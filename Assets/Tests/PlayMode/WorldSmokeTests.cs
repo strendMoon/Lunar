@@ -1025,8 +1025,8 @@ namespace LunarVan.Tests
             Inventory inv = world.Inventory; VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; // Ссылки.
             Assert.IsNotNull(inv); Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); // Проверка.
 
-            // --- 1. ScriptableObject-рецепты: 8 ассетов, два уровня, иконки, описания, ингредиенты ---
-            Assert.AreEqual(8, craft.Recipes.Count, "Ожидается 8 рецептов (3 компонента + 5 снаряжения)"); // Всего.
+            // --- 1. ScriptableObject-рецепты: 11 ассетов (v0.23: +3 инструмента добычи), два уровня, иконки, описания, ингредиенты ---
+            Assert.AreEqual(11, craft.Recipes.Count, "Ожидается 11 рецептов (3 компонента + 8 снаряжения/инструментов)"); // Всего.
             int comp = 0, equip = 0; HashSet<string> ids = new HashSet<string>(); // Счётчики уровней и id.
             for (int i = 0; i < craft.Recipes.Count; i++) // По рецептам.
             {
@@ -1040,7 +1040,7 @@ namespace LunarVan.Tests
                 if (r.tier == RecipeTier.Component) comp++; else equip++; // Уровень.
             }
             Assert.AreEqual(3, comp, "Должно быть 3 рецепта-компонента (уровень 1)"); // Компоненты.
-            Assert.AreEqual(5, equip, "Должно быть 5 рецептов снаряжения (уровень 2)"); // Снаряжение.
+            Assert.AreEqual(8, equip, "Должно быть 8 рецептов снаряжения/инструментов (уровень 2)"); // Снаряжение.
             CraftingRecipe alloy = null, sealant = null, repairKit = null, powerBattery = null; // Нужные рецепты.
             for (int i = 0; i < craft.Recipes.Count; i++) // Ищем по id.
             {
@@ -1132,7 +1132,7 @@ namespace LunarVan.Tests
             Assert.IsFalse(panel.CatalogVisible); Assert.IsTrue(panel.WorkspaceVisible); // Вкладка переключилась.
             panel.CatalogTabButton.onClick.Invoke(); // Возвращаемся на каталог кликом по вкладке.
             Assert.IsTrue(panel.CatalogVisible, "Вкладка «СПИСОК КРАФТОВ / РЕЦЕПТЫ» должна возвращать каталог"); // Каталог снова виден.
-            Assert.AreEqual(8, panel.CardCount, "В каталоге должно быть 8 карточек рецептов"); // Карточки.
+            Assert.AreEqual(11, panel.CardCount, "В каталоге должно быть 11 карточек рецептов"); // Карточки.
             int alloyCard = -1, sealantCard = -1, batteryCard = -1; // Индексы карточек.
             for (int i = 0; i < panel.CardCount; i++) // Ищем карточки.
             {
@@ -3620,6 +3620,189 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.2f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время аудио-сценария были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator MiningV023_CrystalVeins_Tools_Drill_Crafting_And_Network() // Проверка v0.23: жилы с прочностью/отколом/искрами/затуханием, стартовый резак, усиленный резак, мини-буровая, крафт и сеть.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир, игрок, крафт и звук готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            PlayerRig pl = world.Player; Inventory inv = world.Inventory; CraftingSystem craft = world.Crafting; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(inv); Assert.IsNotNull(craft); Assert.IsNotNull(ui); // Проверка.
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Все подбираемые предметы.
+            // Спавнеры ресурсов вдоль дороги и в лут-зонах сохранены (кристаллы-друзы по-прежнему есть).
+            int crystalPickups = 0; for (int i = 0; i < pickups.Count; i++) if (pickups[i].Id == "crystal") crystalPickups++; // Кристаллы-предметы.
+            Assert.GreaterOrEqual(pickups.Count, 40, "Спавнеры ресурсов вдоль дороги/лут-поинтов должны быть сохранены"); Assert.GreaterOrEqual(crystalPickups, 20, "Кристаллы-друзы вдоль дороги сохранены"); // Спавнеры.
+
+            // --- 1. Кристаллические жилы: составная структура (центральный кристалл + сегменты + порода), коллайдер, искры ---
+            Assert.GreaterOrEqual(world.CrystalVeins.Count, 20, "На поверхности планеты должно быть много кристаллических жил"); // Жилы.
+            int fields = 0, clusters = 0; // Счётчики типов.
+            for (int i = 0; i < world.CrystalVeins.Count; i++) // По жилам.
+            {
+                CrystalVein v = world.CrystalVeins[i]; Assert.IsNotNull(v); // Жила.
+                Assert.IsNotNull(v.CorePart, "У жилы есть центральный кристалл"); Assert.IsNotNull(v.RockBase, "У жилы есть каменная порода у основания"); // Состав.
+                Assert.Greater(v.ActiveSegmentsCount, 0, "У жилы есть боковые сегменты/отростки"); // Сегменты.
+                Assert.IsNotNull(v.Sparks, "У жилы должна быть Particle System для искр в точке контакта"); // Частицы.
+                Assert.IsNotNull(v.GetComponent<Collider>(), "У жилы должен быть коллайдер для Raycast инструмента"); // Коллайдер.
+                Assert.AreEqual(Layers.Prop, v.gameObject.layer, "Жила на слое Prop"); // Слой.
+                Assert.GreaterOrEqual(v.MaxDurability, 100f, "У жилы есть запас прочности (100 у полей, 120 у крупных кластеров)"); // Прочность.
+                if (v.name.StartsWith("CrystalField_")) fields++; else if (v.name.StartsWith("BigCrystal_") || v.name.StartsWith("RiftCrystal_")) clusters++; // Тип.
+            }
+            Assert.GreaterOrEqual(fields, 10, "Кристальные поля стали добываемыми жилами"); Assert.GreaterOrEqual(clusters, 10, "Крупные кристаллы/разломы стали добываемыми жилами"); // Типы.
+            Debug.Log($"[LunarVanTest] v0.23 veins ok: total={world.CrystalVeins.Count}, fields={fields}, bigClusters={clusters}, roadCrystalPickups={crystalPickups}"); // Лог.
+
+            // --- 2. Рецепты v0.23: стартовый резак из металлолома, усиленный резак, мини-буровая; иконки и тултипы ---
+            CraftingRecipe basic = null, reinforced = null, drillRecipe = null; // Искомые рецепты.
+            for (int i = 0; i < craft.Recipes.Count; i++) // По рецептам.
+            {
+                CraftingRecipe r = craft.Recipes[i]; // Рецепт.
+                if (r.recipeId == "laser_cutter") basic = r; else if (r.recipeId == "reinforced_cutter") reinforced = r; else if (r.recipeId == "minidrill") drillRecipe = r; // Запоминаем.
+            }
+            Assert.IsNotNull(basic, "Нет рецепта стартового ручного лазерного резака"); Assert.IsNotNull(reinforced, "Нет рецепта усиленного лазерного резака"); Assert.IsNotNull(drillRecipe, "Нет рецепта переносной мини-буровой установки"); // Все есть.
+            Assert.AreEqual(1, basic.ingredients.Length); Assert.AreEqual("metal_scrap", basic.ingredients[0].id); Assert.AreEqual(2, basic.ingredients[0].count, "Стартовый резак крафтится из 2 металлолома"); // Стартовый крафт.
+            Assert.AreEqual(3, reinforced.ingredients.Length); // Усиленный: сплав + кристалл + энергоячейка.
+            bool rAlloy = false, rCrystal = false, rCell = false; for (int i = 0; i < reinforced.ingredients.Length; i++) { if (reinforced.ingredients[i].id == "alloy" && reinforced.ingredients[i].count == 1) rAlloy = true; if (reinforced.ingredients[i].id == "crystal" && reinforced.ingredients[i].count == 1) rCrystal = true; if (reinforced.ingredients[i].id == "energy_cell" && reinforced.ingredients[i].count == 1) rCell = true; } // Состав.
+            Assert.IsTrue(rAlloy && rCrystal && rCell, "Усиленный резак: Очищенный сплав + Кристалл + Энергоячейка"); // Проверка.
+            Assert.AreEqual(3, drillRecipe.ingredients.Length); // Мини-буровая: 2 сплава + 2 энергоячейки + кристалл.
+            int dAlloy = 0, dCell = 0, dCrystal = 0; for (int i = 0; i < drillRecipe.ingredients.Length; i++) { if (drillRecipe.ingredients[i].id == "alloy") dAlloy = drillRecipe.ingredients[i].count; if (drillRecipe.ingredients[i].id == "energy_cell") dCell = drillRecipe.ingredients[i].count; if (drillRecipe.ingredients[i].id == "crystal") dCrystal = drillRecipe.ingredients[i].count; } // Состав.
+            Assert.AreEqual(2, dAlloy, "Мини-буровая: 2 Очищенных сплава"); Assert.AreEqual(2, dCell, "Мини-буровая: 2 Энергоячейки"); Assert.AreEqual(1, dCrystal, "Мини-буровая: 1 Кристалл"); // Проверка.
+            foreach (CraftingRecipe r in new[] { basic, reinforced, drillRecipe }) // Иконки, описания, тултипы.
+            {
+                Assert.IsNotNull(Resources.Load<Texture2D>("Prototype/Icons/" + r.iconId), "Нет иконки рецепта " + r.recipeId); // Иконка.
+                ItemTooltipData td = ItemTooltipDatabase.Get(r.recipeId); Assert.IsTrue(ItemTooltipDatabase.Has(r.recipeId), "Нет тултипа для " + r.recipeId); // Тултип.
+                Assert.IsFalse(string.IsNullOrEmpty(td.Description) || string.IsNullOrEmpty(td.Usage), "Тултип должен содержать описание и применение: " + r.recipeId); // Текст.
+            }
+            Assert.AreEqual("reinforced_cutter", HandItemModels.ResolveKey("reinforced_cutter"), "Модель усиленного резака в руках"); Assert.AreEqual("minidrill", HandItemModels.ResolveKey("minidrill"), "Модель мини-буровой в руках"); // Модели.
+            for (int i = 0; i < pickups.Count; i++) if (pickups[i].Id == "crystal" && pickups[i].SideLoot) { /* боковой лут не тронут */ } // Без изменений.
+
+            // --- 3. Простой первый крафт на верстаке: ручной лазерный резак из металлолома ---
+            int metalBefore = inv.Count("metal_scrap"); Assert.GreaterOrEqual(metalBefore, 2, "На старте есть металлолом для первого крафта"); // Металлолом.
+            Assert.IsTrue(craft.StartCraft(basic), "Стартовый резак должен крафтиться на верстаке из металлолома"); // Крафт.
+            yield return new WaitForSecondsRealtime(1.05f); // Ждём завершения сборки (0.9 с).
+            Assert.AreEqual(1, inv.Count("laser_cutter"), "Ручной лазерный резак скрафчен"); Assert.AreEqual(metalBefore - 2, inv.Count("metal_scrap"), "Списано 2 металлолома"); // Результат.
+            int lcSlot = inv.FindSlot("laser_cutter"); Assert.GreaterOrEqual(lcSlot, 0); // Слот.
+            Assert.IsTrue(inv.EquipToQuick(lcSlot, 2), "Резак экипируется в быстрый слот"); inv.SelectedQuick = 2; yield return null; // В руки.
+            Assert.AreEqual("laser_cutter", pl.HandItems.CurrentItemId); Assert.AreEqual("laser_cutter", pl.HandItems.VisualKey); Assert.IsTrue(pl.HandItems.FirstPersonVisible, "Резак виден в руке от первого лица"); // Модель.
+
+            // --- 4. Добыча резаком: ЛКМ-Raycast по жиле, луч/искры/тряска/Raycast/уменьшение масштаба и Emission, откол 25% ---
+            CrystalVein veinA = world.CrystalVeins[0]; // Первая жила.
+            Vector3 dir = pl.transform.position - veinA.transform.position; dir.y = 0f; if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward; dir.Normalize(); // Направление от жилы к игроку.
+            Vector3 stand = veinA.transform.position + dir * 3.1f; // Точка игрока в 3,1 м от жилы.
+            stand.y = world.Planet.SurfaceHeight(stand.x, stand.z) + 0.05f; // На грунт.
+            pl.transform.position = stand; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Фиксируем.
+            yield return null; // Кадр прилипания.
+            AimLook(world, veinA.transform.TransformPoint(new Vector3(0f, 0.9f, 0f))); yield return null; // Наводим камеру в сферу-коллайдер жилы.
+            CrystalVein aimed = pl.FindAimedVein(7f, out Vector3 hitPoint); Assert.AreEqual(veinA, aimed, "Raycast от камеры должен попадать в кристаллическую жилу"); // Прицел.
+            int useBefore = pl.HandItems.UseCounter, veinSparksBefore = veinA.SparksEmitted, playerSparksBefore = pl.MiningSparksEmitted, hitsBefore = pl.MiningHitCount; // До.
+            float durBefore = veinA.Durability, scaleBefore = veinA.VisualScaleFactor, emBefore = veinA.EmissionFactor; // До.
+            Assert.IsTrue(pl.MineAimedVein("laser_cutter"), "Удар/тик резака по жиле должен сработать"); // Удар.
+            Assert.Less(veinA.Durability, durBefore, "Резак наносит урон жиле"); Assert.AreEqual(1, veinA.HitCount); Assert.AreEqual(1, veinA.ShakeCount, "Жила вздрагивает при ударе"); Assert.Greater(veinA.SparksEmitted, veinSparksBefore, "Искры в точке контакта (Particle System жилы)"); Assert.Greater(pl.MiningSparksEmitted, playerSparksBefore, "Искры инструмента в точке попадания"); // Эффекты.
+            Assert.Greater(pl.HandItems.UseCounter, useBefore, "Анимация удара/работы инструмента запущена"); Assert.AreEqual(hitsBefore + 1, pl.MiningHitCount); Assert.AreEqual(veinA, pl.LastMinedVein); // Рука/счётчики.
+            Assert.IsTrue(pl.LaserBeamActive, "Лазерный луч резака виден после попадания"); // Луч.
+            MiningToolFx fx = Field<MiningToolFx>(pl, "_miningFx"); Assert.IsNotNull(fx); Assert.AreEqual(AudioManager.SfxGroup, fx.ToolAudio.outputAudioMixerGroup, "Звук резака направлен в группу SFX"); // SFX.
+            CaptureCamera(pl.PlayerCamera, "Logs/van_v023_mining.png"); // Скриншот добычи v0.23.
+            yield return new WaitForSecondsRealtime(0.14f); // Ждём плавное уменьшение/затухание и тряску.
+            Assert.Less(veinA.VisualScaleFactor, scaleBefore - 0.002f, "Основной массив кристалла плавно уменьшается в масштабе"); // Масштаб.
+            Assert.Less(veinA.EmissionFactor, emBefore - 0.002f, "Свечение (Emission) жилы постепенно тускнеет"); // Свечение.
+            // Доводим до порога 75% прочности (5 ударов по 5 урона): откалывается первый сегмент.
+            for (int i = 0; i < 4; i++) { AimLook(world, veinA.transform.TransformPoint(new Vector3(0f, 0.9f, 0f))); yield return null; Assert.IsTrue(pl.MineAimedVein("laser_cutter"), "Повторный тик резака"); } // Ещё 4 удара.
+            Assert.AreEqual(1, veinA.ThresholdsCrossed, "На 75% прочности пройден первый порог 25%"); Assert.GreaterOrEqual(veinA.DroppedShardCount, 1, "Откололся осколок"); Assert.GreaterOrEqual(veinA.SpawnedShards.Count, 1); // Порог.
+            CrystalShardPickup shard = veinA.SpawnedShards[0]; Assert.IsNotNull(shard); Assert.IsNotNull(shard.GetComponent<Rigidbody>(), "Отколовшийся кусок получает Rigidbody"); Assert.IsNotNull(shard.GetComponent<Collider>(), "У осколка есть коллайдер для падения"); // Физика.
+            int pickupsBefore = pickups.Count; // До падения.
+            float fallWait = 0f; while (!shard.Landed && fallWait < 3.0f) { fallWait += Time.unscaledDeltaTime; yield return null; } // Ждём падения на грунт.
+            if (!shard.Landed) shard.Land(); // Страховка для batchmode.
+            yield return null; // Кадр регистрации.
+            Assert.IsTrue(shard.Landed, "Осколок упал на грунт"); Assert.Greater(pickups.Count, pickupsBefore, "Упавший осколок превращается в подбираемый предмет"); // Подбор.
+            WorldPickup shardPickup = pickups[pickups.Count - 1]; Assert.AreEqual("crystal", shardPickup.Id); Assert.AreEqual(shard.gameObject, shardPickup.Go); // Запись.
+            int crystalsBefore = inv.Count("crystal"); // До подбора.
+            Assert.IsTrue(world.FootInteract(shardPickup.Pos, pl), "Осколок должен подбираться клавишей E"); yield return null; // Подбор.
+            Assert.AreEqual(crystalsBefore + shardPickup.Count, inv.Count("crystal"), "Осколок попадает в инвентарь"); Assert.IsTrue(shardPickup.Taken); // В инвентаре.
+            Debug.Log($"[LunarVanTest] v0.23 cutter ok: durability {durBefore:0}→{veinA.Durability:0}, scale={veinA.VisualScaleFactor:0.00}, emission={veinA.EmissionFactor:0.00}, shardPickup=+{shardPickup.Count} crystal"); // Лог.
+
+            // --- 5. Полная выработка обычным резаком: 4 осколка (4 порога по 25%), остаётся только порода; Emission/масштаб гаснут ---
+            while (!veinA.Depleted) veinA.ApplyHit(MiningTools.Damage("laser_cutter"), veinA.AimPoint, Vector3.down, false, "laser_cutter"); // Добиваем жилу.
+            Assert.IsTrue(veinA.Depleted); Assert.AreEqual(4, veinA.DroppedShardCount, "Обычный резак выбивает 4 осколка с одной жилы (каждые 25%)"); // Выход.
+            Assert.AreEqual(0, veinA.ActiveSegmentsCount, "Все сегменты отколоты"); Assert.IsFalse(veinA.CorePart.gameObject.activeInHierarchy, "Центральный кристалл исчез"); Assert.IsTrue(veinA.RockBase.gameObject.activeInHierarchy, "Остаётся пустая каменная порода у основания"); // Финал.
+            yield return new WaitForSecondsRealtime(0.55f); // Плавное затухание.
+            Assert.Less(veinA.VisualScaleFactor, 0.25f, "Масштаб жилы дошёл почти до нуля"); Assert.Less(veinA.EmissionFactor, 0.35f, "Свечение погасло"); // Затухание.
+
+            // --- 6. Усиленный резак: в 2 раза быстрее (10 урона за тик) и в 2 раза больше осколков (8 с жилы); кирка тоже поддерживается ---
+            CrystalVein veinB = world.CrystalVeins[1]; int hitsBasic = 0; for (int i = 0; i < 60 && !veinB.Depleted; i++) { veinB.ApplyHit(5f, veinB.AimPoint, Vector3.down, false, "laser_cutter"); hitsBasic++; } // Базовым.
+            Assert.AreEqual(20, hitsBasic, "Обычный резак: 20 тиков по 5 урона"); Assert.AreEqual(4, veinB.DroppedShardCount); // База.
+            CrystalVein veinC = world.CrystalVeins[2]; int hitsReinf = 0; for (int i = 0; i < 60 && !veinC.Depleted; i++) { veinC.ApplyHit(MiningTools.Damage("reinforced_cutter"), veinC.AimPoint, Vector3.down, MiningTools.BonusYield("reinforced_cutter"), "reinforced_cutter"); hitsReinf++; } // Усиленным.
+            Assert.AreEqual(10, hitsReinf, "Усиленный резак режет в 2 раза быстрее (10 тиков)"); Assert.AreEqual(8, veinC.DroppedShardCount, "Усиленный резак выбивает в 2 раза больше осколков (8)"); // Буст.
+            Assert.IsTrue(inv.Add("reinforced_cutter", "Усиленный лазерный резак", 1, 1, false) == 0, "Усиленный резак кладётся в инвентарь"); int rcSlot = inv.FindSlot("reinforced_cutter"); Assert.IsTrue(inv.EquipToQuick(rcSlot, 3)); inv.SelectedQuick = 3; yield return null; // В руки.
+            Assert.AreEqual("reinforced_cutter", pl.HandItems.CurrentItemId); Assert.AreEqual("reinforced_cutter", pl.HandItems.VisualKey); Assert.IsTrue(pl.HandItems.FirstPersonVisible, "Модель усиленного резака в руке"); // Модель.
+            CrystalVein veinPick = world.CrystalVeins[7]; float pickDur = veinPick.Durability; // Кирка.
+            Vector3 pdir = pl.transform.position - veinPick.transform.position; pdir.y = 0f; if (pdir.sqrMagnitude < 0.01f) pdir = Vector3.forward; pdir.Normalize(); // Направление.
+            Vector3 pstand = veinPick.transform.position + pdir * 3.1f; pstand.y = world.Planet.SurfaceHeight(pstand.x, pstand.z) + 0.05f; pl.transform.position = pstand; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return null; // Встаём.
+            AimLook(world, veinPick.transform.TransformPoint(new Vector3(0f, 0.9f, 0f))); yield return null; // Прицел.
+            Assert.IsTrue(pl.MineAimedVein("pickaxe"), "Кирка-перфоратор тоже добывает жилу по ЛКМ/удару"); Assert.AreEqual(pickDur - 9f, veinPick.Durability, 0.01f, "Кирка наносит 9 урона за удар"); // Кирка.
+            Debug.Log($"[LunarVanTest] v0.23 tools ok: basic 20 hits/4 shards, reinforced 10 hits/8 shards, pickaxe 9 dmg, depleted leaves rock"); // Лог.
+
+            // --- 7. Переносная мини-буровая установка: крафт, установка по E перед жилой, автономное бурение/заряд/частицы/звук ---
+            inv.Add("alloy", "Очищенный сплав", 2, 20, true); inv.Add("energy_cell", "Энергоячейка", 2, 20, true); inv.Add("crystal", "Кристалл", 1, 60, true); // Ресурсы для крафта.
+            Assert.IsTrue(craft.StartCraft(drillRecipe), "Мини-буровая установка должна крафтиться на верстаке"); yield return new WaitForSecondsRealtime(1.05f); // Сборка.
+            Assert.AreEqual(1, inv.Count("minidrill"), "Мини-буровая установка скрафчена"); int mdSlot = inv.FindSlot("minidrill"); Assert.GreaterOrEqual(mdSlot, 0); Assert.IsTrue(inv.EquipToQuick(mdSlot, 4)); inv.SelectedQuick = 4; yield return null; // В руки.
+            Assert.AreEqual("minidrill", pl.HandItems.CurrentItemId); Assert.AreEqual("minidrill", pl.HandItems.VisualKey); Assert.IsTrue(pl.HandItems.FirstPersonVisible, "Мини-буровая видна в руке"); // Модель.
+            CrystalVein veinD = world.CrystalVeins[3]; // Свежая жила.
+            Vector3 ddir = pl.transform.position - veinD.transform.position; ddir.y = 0f; if (ddir.sqrMagnitude < 0.01f) ddir = Vector3.forward; ddir.Normalize(); // Сторона игрока.
+            Vector3 dstand = veinD.transform.position + ddir * 3.0f; dstand.y = world.Planet.SurfaceHeight(dstand.x, dstand.z) + 0.05f; pl.transform.position = dstand; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return null; yield return null; // Встаём рядом.
+            string drillPrompt = Field<Text>(ui, "_prompt").text; Assert.IsTrue(drillPrompt.Contains("мини-буров"), "Подсказка E у жилы с мини-буровой: " + drillPrompt); // Подсказка.
+            int drillsBefore = world.CrystalDrills.Count; int mdCountBefore = inv.Count("minidrill"); // До.
+            Assert.IsTrue(world.FootInteract(dstand, pl), "E перед жилой с мини-буровой устанавливает установку"); yield return null; // Установка.
+            Assert.AreEqual(drillsBefore + 1, world.CrystalDrills.Count, "Установка появилась в мире"); Assert.AreEqual(mdCountBefore - 1, inv.Count("minidrill"), "Мини-буровая израсходована из инвентаря"); Assert.AreEqual("", pl.HandItems.CurrentItemId, "Модель исчезла из рук после установки"); // Расход.
+            CrystalDrill drill = world.CrystalDrills[world.CrystalDrills.Count - 1]; Assert.IsNotNull(drill); Assert.AreEqual(veinD, drill.Target, "Бур нацелен на жилу"); Assert.IsTrue(drill.IsActive, "Бур запускается сразу"); // Установка.
+            Assert.IsNotNull(drill.DustParticles, "У бура есть частицы пыли/искр"); Assert.IsNotNull(drill.Bit, "У бура есть вращающийся бур"); Assert.IsNotNull(drill.DrillAudio, "У бура есть звук работы"); Assert.AreEqual(AudioManager.SfxGroup, drill.DrillAudio.outputAudioMixerGroup, "Звук бура → группа SFX"); Assert.IsNotNull(drill.DrillAudio.clip); // Звук/частицы.
+            float dDurBefore = veinD.Durability, dChargeBefore = drill.Charge; drill.AdvanceSimulation(1.0f); yield return null; // Секунда бурения.
+            Assert.Less(veinD.Durability, dDurBefore, "Бур стачивает жилу"); Assert.Less(drill.Charge, dChargeBefore, "Бур расходует заряд"); Assert.Greater(drill.WorkCounter, 0, "Тики работы бура"); Assert.Greater(drill.VibrationOffset, 0.0005f, "Бур вибрирует при работе"); Assert.IsTrue(drill.IsActive); // Процесс.
+            AimLook(world, veinD.transform.TransformPoint(new Vector3(0f, 1.0f, 0f))); yield return null; // Наводим камеру на бурящуюся жилу.
+            CaptureCamera(pl.PlayerCamera, "Logs/van_v023_drill.png"); // Скриншот бура v0.23.
+            drill.AdvanceSimulation(20f); yield return null; // До выработки жилы.
+            Assert.IsTrue(veinD.Depleted, "Бур сам вырабатывает жилу"); Assert.IsFalse(drill.IsActive, "После выработки жилы бур останавливается"); Assert.IsTrue(drill.VeinDepleted || drill.IsDepleted, "Причина остановки зафиксирована"); Assert.AreEqual(4, veinD.DroppedShardCount, "Бур автоматически откалывает кристаллы (4 осколка)"); // Итог.
+            for (int i = 0; i < veinD.SpawnedShards.Count; i++) { CrystalShardPickup sp = veinD.SpawnedShards[i]; if (sp != null && !sp.Landed) sp.Land(); } // Ускоряем приземление осколков.
+            yield return null; // Регистрация.
+            // Проверка остановки по заряду: ставим второй бур на свежую жилу с малым зарядом.
+            CrystalVein veinE = world.CrystalVeins[4]; Vector3 edir = pl.transform.position - veinE.transform.position; edir.y = 0f; if (edir.sqrMagnitude < 0.01f) edir = Vector3.forward; edir.Normalize(); // Сторона.
+            Vector3 estand = veinE.transform.position + edir * 3.0f; estand.y = world.Planet.SurfaceHeight(estand.x, estand.z) + 0.05f; pl.transform.position = estand; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Встаём.
+            inv.Add("minidrill", "Переносная мини-буровая установка", 1, 1, false); int md2 = inv.FindSlot("minidrill"); Assert.GreaterOrEqual(md2, 0); Assert.IsTrue(inv.EquipToQuick(md2, 4)); inv.SelectedQuick = 4; yield return null; yield return null; // Вторая установка в руках.
+            Assert.IsTrue(world.FootInteract(estand, pl), "Вторая мини-буровая устанавливается по E"); yield return null; // Установка.
+            CrystalDrill drill2 = world.CrystalDrills[world.CrystalDrills.Count - 1]; Assert.AreEqual(veinE, drill2.Target); // Цель.
+            drill2.SetCharge(10f); drill2.AdvanceSimulation(3.0f); yield return null; // Заряда на 1.25 с.
+            Assert.IsTrue(drill2.IsDepleted, "Бур останавливается при исчерпании заряда"); Assert.IsFalse(drill2.IsActive, "Исчерпавший заряд бур не активен"); Assert.IsFalse(veinE.Depleted, "Жила при малом заряде не выработана до конца"); // Заряд.
+            Debug.Log($"[LunarVanTest] v0.23 drill ok: placed by E, vein depleted={veinD.Depleted}, charge-stop={drill2.IsDepleted}, shards={veinD.DroppedShardCount}, SFX={drill.DrillAudio.outputAudioMixerGroup.name}"); // Лог.
+
+            // --- 8. Сетевая синхронизация: снимок жил/буров, применение прочности/откола/тряски, удалённая установка ---
+            MiningNetworkState snap = world.CaptureMiningNetworkState(); Assert.IsNotNull(snap.veins); Assert.IsNotNull(snap.drills); // Снимок.
+            Assert.AreEqual(world.CrystalVeins.Count, snap.veins.Length, "В снимок попадают все жилы"); Assert.AreEqual(world.CrystalDrills.Count, snap.drills.Length, "В снимок попадают все буровые установки"); // Полнота.
+            bool hasDepleted = false, hasDropped = false; for (int i = 0; i < snap.veins.Length; i++) { if (snap.veins[i].depleted) hasDepleted = true; if (snap.veins[i].droppedShards > 0) hasDropped = true; } // Признаки.
+            Assert.IsTrue(hasDepleted && hasDropped, "Снимок содержит выработанные жилы и отколотые осколки"); // Содержимое.
+            CrystalVein veinF = world.CrystalVeins[5]; CrystalVeinNetworkState stateA = veinA.CaptureNetworkState(); veinF.ApplyNetworkState(stateA); yield return null; // Применяем состояние выработанной жилы к другой (как удалённый клиент).
+            Assert.IsTrue(veinF.Depleted, "Сетевое состояние выработанной жилы применяется"); Assert.GreaterOrEqual(veinF.DroppedShardCount, 4, "Сетевой откол осколков воспроизводится"); Assert.GreaterOrEqual(veinF.ThresholdsCrossed, 4); Assert.IsFalse(veinF.CorePart.gameObject.activeInHierarchy, "Кристалл удалённой жилы скрыт"); // Синхронизация.
+            CrystalVein veinG = world.CrystalVeins[6]; CrystalVeinNetworkState shakeState = veinG.CaptureNetworkState(); shakeState.shakeCounter += 3; shakeState.durability = 60f; shakeState.droppedStages = 1; shakeState.droppedShards = 1; veinG.ApplyNetworkState(shakeState); // Снимок с уроном/тряской/отколом.
+            yield return null; // Кадр.
+            Assert.AreEqual(3, veinG.ShakeCount, "Счётчик тряски синхронизирован по сети"); Assert.AreEqual(60f, veinG.Durability, 0.5f, "Прочность жилы синхронизирована"); Assert.AreEqual(1, veinG.ThresholdsCrossed, "Стадия откола синхронизирована"); Assert.GreaterOrEqual(veinG.DroppedShardCount, 1, "Осколок отколот по сети"); // Сеть.
+            CrystalDrillNetworkState ds = drill.CaptureNetworkState(); CrystalDrill remoteDrill = CrystalDrill.CreateRemote(world.GeneratedRoot, world, drill.Target, ds); yield return null; // Удалённая копия.
+            Assert.IsTrue(remoteDrill.IsRemote, "Удалённая установка помечена как сетевая копия"); Assert.AreEqual(ds.charge, remoteDrill.Charge, 0.01f, "Заряд установки синхронизирован"); Assert.AreEqual(ds.workCounter, remoteDrill.WorkCounter, "Счётчик работы синхронизирован"); Assert.AreEqual(ds.veinDepleted, remoteDrill.VeinDepleted, "Признак выработки жилы синхронизирован"); Assert.IsFalse(remoteDrill.IsActive, "Остановленная установка у напарника не активна"); // Синхронизация.
+            snap = world.CaptureMiningNetworkState(); // Актуальный снимок для идемпотентного применения.
+            int drillsNow = world.CrystalDrills.Count; world.ApplyMiningNetworkState(snap); yield return null; Assert.AreEqual(drillsNow, world.CrystalDrills.Count, "Повторное применение снимка не создаёт дублей установок"); // Идемпотентность.
+            CrystalDrillNetworkState activeState = new CrystalDrillNetworkState // Снимок активной удалённой установки.
+            {
+                index = 999, targetVeinIndex = veinG.VeinIndex, position = veinG.transform.position + dir * 2.2f, rotation = Quaternion.LookRotation(-dir, Vector3.up),
+                active = true, depleted = false, veinDepleted = false, charge = 55f, maxCharge = 100f, workCounter = 17
+            };
+            CrystalDrill activeRemote = CrystalDrill.CreateRemote(world.GeneratedRoot, world, veinG, activeState); yield return null; // Создаём.
+            Assert.IsTrue(activeRemote.IsActive, "Удалённая установка показывает активную работу"); Assert.Greater(activeRemote.DustParticles.emission.rateOverTime.constant, 1f, "Частицы пыли/искр удалённой установки активны"); Assert.AreEqual(AudioManager.SfxGroup, activeRemote.DrillAudio.outputAudioMixerGroup, "Звук удалённой установки → SFX"); Assert.AreEqual(17, activeRemote.WorkCounter, "Счётчик работы удалённой установки"); // Активность.
+            Debug.Log($"[LunarVanTest] v0.23 network ok: veins={snap.veins.Length}, drills={snap.drills.Length}, syncedDurability={veinG.Durability:0}/{veinG.MaxDurability:0}, syncedShards={veinG.DroppedShardCount}, remoteDrillActive={activeRemote.IsActive}"); // Лог.
+
+            yield return new WaitForSecondsRealtime(0.2f); // Кадры.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария добычи кристаллов v0.23 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureCamera(Camera cam, string relativePath)

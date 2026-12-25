@@ -55,6 +55,11 @@ namespace LunarVan // Пространство имён игры.
         public int JumpCount { get; private set; } // Сколько прыжков совершено (для сети/тестов).
         public int LandCount { get; private set; } // Сколько приземлений (для сети/тестов).
         public SurfaceType LastLandingSurface { get; private set; } // Поверхность последнего приземления (звук по поверхности).
+        public int MiningHitCount { get; private set; } // v0.23: сколько ударов/тиков нанесено по кристаллическим жилам.
+        public CrystalVein LastMinedVein { get; private set; } // v0.23: последняя добытая жила.
+        public bool MiningHeld { get; private set; } // v0.23: удерживается ли ЛКМ и активна ли добыча.
+        public bool LaserBeamActive => _miningFx != null && _miningFx.BeamVisible; // v0.23: виден ли лазерный луч резака.
+        public int MiningSparksEmitted => _miningFx != null ? _miningFx.SparksEmitted : 0; // v0.23: счётчик искр инструмента.
         public DamageCause LastDeathCause { get; private set; } // Причина последней гибели.
         public int DeathCount => Health != null ? Health.DeathCount : 0; // Сколько раз игрок погиб.
         AudioSource _sfx; // Источник процедурных звуков игрока (удушье, радиация).
@@ -84,6 +89,9 @@ namespace LunarVan // Пространство имён игры.
         const float VanZMax = 2.80f; // Дальше вперёд — приборная панель.
         bool _passengerSeated; // Сидит ли игрок на месте переднего пассажира (Raycast-E по креслу).
         bool _jumpAnimPending, _landAnimPending; // Одноразовые триггеры Animator Jump/Land (v0.22).
+        MiningToolFx _miningFx; // v0.23: луч/искры/звук ручного инструмента добычи.
+        float _mineTick; // v0.23: таймер следующего тика добычи.
+        string _miningToolId = ""; // v0.23: id инструмента в руках во время добычи.
         float _fuseHoldTime; // Удержание E на щитке предохранителей (сброс сбоев без ремкомплекта).
         const float FuseHoldSeconds = 1.2f; // Сколько держать E для сброса электроники.
         float _driveYaw; // Поворот головы водителя влево-вправо.
@@ -114,6 +122,8 @@ namespace LunarVan // Пространство имён игры.
             p.Footsteps.Initialize(p); // Локальный 2D-источник шагов (группа SFX) + API для удалённых игроков (3D).
             p.HandItems = root.AddComponent<HandItemVisualizer>(); // v0.22: 3D-предмет в руке от 1-го лица и сокет для 3-го лица.
             p.HandItems.InitializeLocal(p, cam, p._body); // FirstPersonHandSocket на камере, ThirdPersonHandSocket на кисти (выключен локально).
+            p._miningFx = root.AddComponent<MiningToolFx>(); // v0.23: лазерный луч/искры/звук инструментов добычи (SFX-группа).
+            p._miningFx.Initialize(p, cam); // Создаём эффекты инструмента.
             Cursor.lockState = CursorLockMode.Locked; // Прячем курсор и фиксируем его в центре.
             Cursor.visible = false; // Курсор не виден (UI управляется клавиатурой).
             return p; // Возвращаем игрока.
@@ -190,6 +200,9 @@ namespace LunarVan // Пространство имён игры.
 
             // 4. Выбор быстрого слота цифрами 1–5 (работает и пешком, и в фургоне, кроме рюкзака).
             HandleQuickSlots();
+
+            // 4б. v0.23: добыча жил возможна только пешком; в салоне/за рулём инструмент убираем.
+            if (Mode != PlayerMode.OnFoot) StopMining();
 
             // 5. Логика по режиму.
             if (Mode == PlayerMode.OnFoot) UpdateOnFoot(dt); // Пешком.
@@ -359,6 +372,7 @@ namespace LunarVan // Пространство имён игры.
                 if (_scanCooldown <= 0f) { World.FireScanner(transform.position); _scanCooldown = 5f; } // Импульс раз в 5 секунд.
                 else UI.Toast($"Сканер перезаряжается: {_scanCooldown:0.0} с"); // Ещё не готов.
             }
+            UpdateMiningTool(dt); // v0.23: ЛКМ ручным инструментом (резак/кирка) по кристаллической жиле под прицелом.
             // Шлем: на открытом воздухе его можно только надеть (если снят), снять — нельзя.
             if (GameSettings.Pressed(GameAction.Helmet)) // Клавиша шлема.
             {
@@ -382,6 +396,84 @@ namespace LunarVan // Пространство имён игры.
                     UI.Toast("Аварийный возврат к фургону"); // Сообщение.
                 }
             }
+        }
+
+        // ——— v0.23: добыча кристаллических жил ручным инструментом (ЛКМ) ———
+        // Обновляет добычу: если выбран ручной инструмент и зажата ЛКМ, наводит луч и с интервалом наносит урон жиле под прицелом.
+        void UpdateMiningTool(float dt)
+        {
+            ItemStack sel = Inventory != null ? Inventory.SelectedQuickItem() : null; // Активный слот.
+            string toolId = sel != null ? sel.Id : ""; // id предмета в руках.
+            if (!MiningTools.IsHandTool(toolId)) { StopMining(); _mineTick = 0f; _miningToolId = ""; return; } // Не инструмент — добыча выключена.
+            bool held = Mouse.current != null && Mouse.current.leftButton.isPressed; // ЛКМ зажата.
+            if (!held) { StopMining(); _mineTick = 0f; return; } // Не держим — стоп.
+            if (_miningToolId != toolId) { _miningToolId = toolId; _mineTick = 0f; } // Сменили инструмент.
+            CrystalVein vein = FindAimedVein(6.5f, out Vector3 hitPoint); // Жила под прицелом (Raycast).
+            if (vein == null || vein.Depleted) { StopMining(); _mineTick = Mathf.Min(_mineTick, 0.05f); return; } // Нет цели — гасим луч/звук.
+            MiningHeld = true; // Добыча активна.
+            Color beam = toolId == MiningTools.ReinforcedCutter ? new Color(1f, 0.62f, 0.25f) : new Color(0.35f, 0.92f, 1f); // Цвет луча (усиленный — оранжевый).
+            if (MiningTools.IsLaser(toolId)) // Лазерный резак: луч до точки попадания + искры + непрерывный звук.
+            {
+                if (_miningFx != null) { _miningFx.ShowBeam(GetToolMuzzle(), hitPoint, beam); _miningFx.SetLaserLoop(true, toolId == MiningTools.ReinforcedCutter ? 1.12f : 1f); _miningFx.EmitSparks(hitPoint, 2, beam); } // Эффекты.
+            }
+            else if (_miningFx != null) { _miningFx.HideBeam(); _miningFx.SetLaserLoop(false); } // Кирка — без луча (замах в HandItemVisualizer).
+            _mineTick -= dt; // Тик урона.
+            if (_mineTick <= 0f) // Пора нанести удар/тик.
+            {
+                _mineTick = MiningTools.TickInterval(toolId); // Интервал инструмента.
+                ApplyMiningHit(vein, hitPoint, toolId); // Урон жиле + искры/звук/анимация.
+            }
+        }
+
+        // Публичный удар по жиле под прицелом (используется ЛКМ-логикой и тестами): Raycast от камеры, урон, луч, искры, звук, замах.
+        public bool MineAimedVein(string toolId, float maxDistance = 6.5f)
+        {
+            if (!MiningTools.IsHandTool(toolId)) return false; // Не ручной инструмент.
+            CrystalVein vein = FindAimedVein(maxDistance, out Vector3 hitPoint); // Цель под прицелом.
+            if (vein == null || vein.Depleted) return false; // Нет жилы.
+            Color beam = toolId == MiningTools.ReinforcedCutter ? new Color(1f, 0.62f, 0.25f) : new Color(0.35f, 0.92f, 1f); // Цвет луча.
+            if (_miningFx != null && MiningTools.IsLaser(toolId)) { _miningFx.ShowBeam(GetToolMuzzle(), hitPoint, beam); _miningFx.EmitSparks(hitPoint, 6, beam); } // Луч/искры резака.
+            ApplyMiningHit(vein, hitPoint, toolId); // Удар.
+            return true; // Успех.
+        }
+
+        // Raycast от камеры игрока по жилам: возвращает жилу и точку контакта (или null).
+        public CrystalVein FindAimedVein(float maxDistance, out Vector3 hitPoint)
+        {
+            hitPoint = Vector3.zero; // По умолчанию.
+            if (_camera == null || !_camera.enabled) return null; // Нужна активная камера.
+            Ray ray = new Ray(_camera.transform.position, _camera.transform.forward); // Луч взгляда.
+            int mask = (1 << Layers.Prop) | (1 << Layers.Terrain) | (1 << Layers.Van); // Жилы/декор (Prop), рельеф, броневик.
+            if (!Physics.Raycast(ray, out RaycastHit hit, maxDistance, mask, QueryTriggerInteraction.Ignore)) return null; // Ничего не задели.
+            CrystalVein vein = hit.collider != null ? hit.collider.GetComponentInParent<CrystalVein>() : null; // Жила?
+            if (vein == null) return null; // Попали в другой объект.
+            hitPoint = hit.point; // Точка контакта.
+            return vein; // Цель.
+        }
+
+        // Наносит урон жиле: искры в точке контакта, звук инструмента (SFX), анимация замаха/работы в руке.
+        void ApplyMiningHit(CrystalVein vein, Vector3 hitPoint, string toolId)
+        {
+            if (vein == null) return; // Защита.
+            Vector3 dir = _camera != null ? (hitPoint - _camera.transform.position).normalized : Vector3.down; // Направление удара.
+            if (_miningFx != null) _miningFx.PlayImpact(hitPoint, toolId); // Звук попадания (3D, группа SFX).
+            vein.ApplyHit(MiningTools.Damage(toolId), hitPoint, dir, MiningTools.BonusYield(toolId), toolId); // Урон/тряска/откол.
+            if (HandItems != null) HandItems.PlayUseAnimation(); // Замах/работа инструмента (и счётчик для сети).
+            MiningHitCount++; LastMinedVein = vein; // Статистика.
+        }
+
+        // Точка вылета луча: дуло/линза инструмента в руке от первого лица (или камера).
+        Vector3 GetToolMuzzle()
+        {
+            if (HandItems != null && HandItems.FirstPersonSocket != null) return HandItems.FirstPersonSocket.position + HandItems.FirstPersonSocket.forward * 0.28f; // Из сокета в руке.
+            return _camera != null ? _camera.transform.position + _camera.transform.forward * 0.3f : transform.position + Vector3.up * 1.4f; // Запасной вариант.
+        }
+
+        // Останавливает добычу: гасит луч и звук резака.
+        void StopMining()
+        {
+            MiningHeld = false; // Флаг.
+            if (_miningFx != null) { _miningFx.HideBeam(); _miningFx.SetLaserLoop(false); } // Эффекты выкл.
         }
 
         // Текущая подсказка (нужна, чтобы OnFoot не потерял её между кадрами).

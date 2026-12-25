@@ -226,7 +226,7 @@ namespace LunarVan // Пространство имён игры.
         {
             P("Bg", _catalogRoot, PaneBg, 0f, 0f, CatalogW, CatalogH); // Фон каталога.
             P("Stripe", _catalogRoot, Accent, 0f, 0f, CatalogW, 4f); // Акцентная линия.
-            const float cardW = 498f, cardH = 122f, gap = 8f; // Размеры карточек и зазор.
+            const float cardW = 498f, cardH = 100f, gap = 5f; // Размеры карточек и зазор (v0.23: компактнее — 11 рецептов).
             float y = 14f; // Текущая вертикальная позиция внутри каталога.
             AddGroup("УРОВЕНЬ 1 · КОМПОНЕНТЫ — переработка базовых лунных ресурсов", RecipeTier.Component, ref y, cardW, cardH, gap); // Компоненты.
             y += 6f; // Отступ между группами.
@@ -263,17 +263,17 @@ namespace LunarVan // Пространство имён игры.
             ColorBlock cb = btn.colors; cb.normalColor = Color.white; cb.highlightedColor = new Color(1.22f, 1.26f, 1.32f, 1f); cb.pressedColor = new Color(0.82f, 0.88f, 0.96f, 1f); cb.selectedColor = Color.white; cb.fadeDuration = 0.06f; btn.colors = cb; // Цветовые состояния.
             btn.onClick.AddListener(() => { Sfx.PlayUi(SfxId.UiClick, 0.45f); _system.Select(r); }); // Клик — тихий щелчок и выбор рецепта.
             c.Tooltip = c.Root.gameObject.AddComponent<UiTooltipTrigger>(); c.Tooltip.SetItem(r.recipeId, r.displayName); // v0.19: тултип карточки/иконки рецепта.
-            c.Icon = Icon("Icon", c.Root, 12f, 16f, 66f); // Иконка результата.
-            c.Name = T("Name", c.Root, r.displayName, 17, Ink, TextAnchor.UpperLeft, 88f, 8f, 300f, 24f, true); // Название.
-            c.Owned = T("Owned", c.Root, "", 13, Cyan, TextAnchor.UpperRight, 340f, 10f, 148f, 20f); // «в рюкзаке: N».
-            c.Desc = T("Desc", c.Root, r.description, 13, Muted, TextAnchor.UpperLeft, 88f, 34f, 400f, 36f); // Польза (две строки).
-            c.Desc.lineSpacing = 1.0f; // Плотнее.
+            c.Icon = Icon("Icon", c.Root, 12f, 10f, 56f); // Иконка результата.
+            c.Name = T("Name", c.Root, r.displayName, 16, Ink, TextAnchor.UpperLeft, 78f, 5f, 310f, 22f, true); // Название.
+            c.Owned = T("Owned", c.Root, "", 13, Cyan, TextAnchor.UpperRight, 340f, 5f, 148f, 20f); // «в рюкзаке: N».
+            c.Desc = T("Desc", c.Root, r.description, 12, Muted, TextAnchor.UpperLeft, 78f, 27f, 408f, 32f); // Польза (две строки).
+            c.Desc.lineSpacing = 0.95f; // Плотнее.
             int n = Mathf.Min(MaxIng, r.ingredients != null ? r.ingredients.Length : 0); // Число ингредиентов.
             for (int i = 0; i < n; i++) // Чипы ингредиентов.
             {
-                float ix = 88f + i * 98f; // X чипа.
-                c.IngIcons[i] = Icon("IngIcon" + i, c.Root, ix, 76f, 26f); // Иконка ингредиента.
-                c.IngCounts[i] = T("IngCount" + i, c.Root, "", 15, Ink, TextAnchor.MiddleLeft, ix + 30f, 76f, 66f, 26f); // «есть/нужно».
+                float ix = 78f + i * 100f; // X чипа.
+                c.IngIcons[i] = Icon("IngIcon" + i, c.Root, ix, 64f, 24f); // Иконка ингредиента.
+                c.IngCounts[i] = T("IngCount" + i, c.Root, "", 14, Ink, TextAnchor.MiddleLeft, ix + 28f, 64f, 68f, 24f); // «есть/нужно».
                 SetIcon(c.IngIcons[i], r.ingredients[i].id); // Спрайт ингредиента.
             }
             _cards.Add(c); // В список.

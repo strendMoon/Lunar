@@ -1,16 +1,17 @@
 # «Лунный фургон» — история версий
 
-Текущая версия: **v0.22.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.22.0](https://github.com/strendMoon/Lunar/releases/download/v0.22.0/LunarVan_Windows_x64_v0.22.0.zip)
+Текущая версия: **v0.23.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.23.0](https://github.com/strendMoon/Lunar/releases/download/v0.23.0/LunarVan_Windows_x64_v0.23.0.zip)
 
-## Скриншоты актуальной версии (v0.22.0)
+## Скриншоты актуальной версии (v0.23.0)
 
 | | |
 |---|---|
-| ![Старт v0.22: лавандовый реголит, броневик и инструмент в руке от первого лица](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
+| ![Старт v0.23: лавандовый реголит, броневик и инструмент в руке от первого лица](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
 | ![HUD жизнеобеспечения: HP, кислород, RAD, фильтр, датчик бури](docs/screenshots/hud_calm.png) | ![HUD: предупреждение о буре](docs/screenshots/hud_storm_warning.png) |
 | ![HUD: буря, радиация и активный фильтр](docs/screenshots/hud_storm_filter.png) | ![HUD: низкое здоровье и виньетка](docs/screenshots/hud_low_hp.png) |
 | ![Рюкзак: 5 слотов экипировки и превью персонажа](docs/screenshots/inventory_equipment.png) | ![Рюкзак: снятый шлем в герметичной кабине](docs/screenshots/inventory_no_helmet.png) |
 | ![Верстак-терминал в салоне](docs/screenshots/workbench_inside.png) | ![Окно крафта: каталог рецептов](docs/screenshots/crafting_ui.png) |
+| ![Добыча кристаллической жилы ручным лазерным резаком v0.23: луч, искры и уменьшение жилы](docs/screenshots/van_v023_mining.png) | ![Переносная мини-буровая установка v0.23 сама стачивает кристаллическую жилу](docs/screenshots/van_v023_drill.png) |
 | ![Сборка предмета на верстаке](docs/screenshots/crafting_progress.png) | ![Салон v0.17: приборка, тумблеры и индикаторы](docs/screenshots/van_dashboard.png) |
 | ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_generator.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
 | ![Руки на руле v0.20: поворот и перехват, приборы читаются](docs/screenshots/van_cockpit_steer.png) | ![Открытая боковая дверь и выдвижные ступени](docs/screenshots/van_door_open.png) |
@@ -23,6 +24,31 @@
 ---
 
 ## История версий
+
+### v0.23.0 — Добыча крупных кристаллических жил инструментами, откол осколков, мини-буровая и сеть
+**Добавлено:**
+- `CrystalVein` + `CrystalShardPickup`: крупные кристальные поля и кластеры (`CrystalField_*`, `BigCrystal_*`, `RiftCrystal_*`, всего 143 жилы) стали месторождениями с запасом прочности (100/120): центральный кристалл `CrystalCore`, боковые сегменты и каменная порода `Mound`.
+  - При каждом ударе/тике — микро-тряска, светящиеся искры в точке контакта (Particle System), плавное уменьшение масштаба (`Vector3.Lerp`) и затухание Emission (уникальные материалы жилы).
+  - Каждые 25% прочности откалывается сегмент: отцепляется от жилы, получает `Rigidbody` + импульс в сторону, падает со звоном (`SfxId.CrystalClink`), превращается в подбираемый по E осколок «Кристалл» (`WorldPickup`).
+  - При нуле прочности кристаллы исчезают — остаётся только пустая каменная порода у основания; свет жилы гаснет.
+- Стартовый инструмент: рецепт **«Ручной лазерный резак»** (2 Металлолома; доступен сразу на старте) + поддержка кирки-перфоратора. В руках (быстрый слот) ЛКМ по жиле в радиусе 6,5 м (Raycast от камеры): луч `LineRenderer` с искрами в точке попадания, анимация замаха/работы `HandItemVisualizer`, звук работы/попадания через группу SFX (новые CC0-клипы в `Assets/Audio/Mining`: `MiningLaserLoop`, `MiningLaserImpact`, `PickaxeHit`, `CrystalClink`, `CrystalBreak`, `DrillLoop`).
+- Продвинутый крафт на верстаке (+3 рецепта, всего 11; иконки `laser_cutter`, `reinforced_cutter`, `minidrill`, описания в тултипах):
+  - **Усиленный лазерный резак** (Очищенный сплав + Кристалл + Энергоячейка): 10 урона за тик вместо 5 (в 2 раза быстрее) и 8 осколков с жилы вместо 4 (по 2 на порог).
+  - **Переносная мини-буровая установка** (2 Очищенных сплава + 2 Энергоячейки + Кристалл): `CrystalDrill` — установка по E перед жилой; вибрирует, вращает бур, выпускает пыль/искры, звук петли через SFX, стачивает жилу 10 ед./с, расходует заряд 8%/с (100% хватает на 12,5 с), автоматически откалывает 4 осколка; останавливается при выработке жилы или заряда.
+- Сетевая синхронизация: `MiningNetworkState { CrystalVeinNetworkState[] veins; CrystalDrillNetworkState[] drills; }`, `WorldBootstrap.CaptureMiningNetworkState()/ApplyMiningNetworkState()`, `CrystalVein.CaptureNetworkState()/ApplyNetworkState()` (прочность, стадии/осколки, счётчик тряски), `CrystalDrill.CreateRemote/CaptureNetworkState/ApplyNetworkState` (позиция/поворот, цель, заряд, работа/остановка). Удалённые клиенты видят уменьшение жил, откол осколков и работу буров.
+- PlayMode-тест `MiningV023_CrystalVeins_Tools_Drill_Crafting_And_Network` (**19/19**).
+
+**Изменено:**
+- `WorldBootstrap`: `CrystalVeins`/`CrystalDrills`, `NearestActiveVein`, `RegisterMiningShard`, `SpawnDrillAt`, `FindVeinByIndex/FindDrillByIndex`; подсказки E для установки мини-буровой и ЛКМ для жилы; спавнеры ресурсов вдоль дороги и в лут-зонах (включая кристаллы-друзы) не изменены.
+- `CraftingPanel`: карточки каталога компактнее — все 11 рецептов помещаются в окне; `CraftingSystem` fallback-рецепты синхронизированы с `PrototypeSetup.CreateRecipeAssets`.
+- `HandItemVisualizer` + `HandItemModels`: модель `reinforced_cutter` (twin-излучатель), масштабы инструментов; `multitool`/`scanner` по-прежнему отображаются как `minidrill`/`laser_cutter`.
+- `RuntimeKit.MarkStaticTree`: корень жилы остаётся Static, её кристаллы — динамические (для тряски/откола).
+- Сохранены без изменений: управление, FootstepSystem, инвентарь, верстак, экипировка/кастомизация, локальные координаты в движущемся броневике, SFX-микшер и прежние системы.
+
+**Удалено:**
+- Мгновенный подбор крупных кристаллических жил целиком по E (теперь только добыча инструментами и подбор отколотых осколков).
+
+---
 
 ### v0.22.0 — Animator персонажа, предметы в руках от 1-го/3-го лица и сетевая синхронизация
 **Добавлено:**

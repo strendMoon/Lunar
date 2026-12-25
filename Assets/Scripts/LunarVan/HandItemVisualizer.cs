@@ -15,6 +15,7 @@ namespace LunarVan // Пространство имён игры.
             switch (itemId)
             {
                 case "scanner": case "laser_cutter": return "laser_cutter"; // Ручной лазерный резак (сканер → резак).
+                case "reinforced_cutter": return "reinforced_cutter"; // Усиленный лазерный резак (v0.23).
                 case "multitool": case "minidrill": return "minidrill"; // Переносная мини-буровая установка.
                 case "pickaxe": return "pickaxe"; // Кирка.
                 case "crystal": return "crystal"; // Добытый кристалл.
@@ -56,6 +57,18 @@ namespace LunarVan // Пространство имён игры.
                     C("Emitter", new Vector3(0f, 0.005f, 0.16f), new Vector3(0.058f, 0.075f, 0.058f), dark); // Излучатель.
                     S("Lens", new Vector3(0f, 0.005f, 0.24f), new Vector3(0.038f, 0.038f, 0.038f), cyan); // Светящаяся линза.
                     C("Cell", new Vector3(0.052f, 0.0f, -0.02f), new Vector3(0.032f, 0.055f, 0.032f), cyan); // Энергоячейка сбоку.
+                    break;
+                case "reinforced_cutter": // Усиленный лазерный резак (v0.23): массивный корпус, twin-излучатель, оранжевый акцент.
+                    B("Grip", new Vector3(0f, -0.06f, -0.04f), new Vector3(0.05f, 0.12f, 0.055f), dark, new Vector3(-12f, 0f, 0f)); // Рукоять.
+                    B("Body", new Vector3(0f, 0.006f, 0.035f), new Vector3(0.09f, 0.085f, 0.20f), red); // Усиленный корпус.
+                    B("ArmorTop", new Vector3(0f, 0.052f, 0.03f), new Vector3(0.095f, 0.02f, 0.15f), metal); // Броненакладка.
+                    B("Stripe", new Vector3(0f, 0.045f, 0.03f), new Vector3(0.094f, 0.014f, 0.10f), yellow); // Жёлтая полоса.
+                    C("EmitterTop", new Vector3(-0.022f, 0.012f, 0.19f), new Vector3(0.042f, 0.06f, 0.042f), dark); // Верхний излучатель.
+                    C("EmitterBottom", new Vector3(0.022f, 0.012f, 0.19f), new Vector3(0.042f, 0.06f, 0.042f), dark); // Нижний излучатель.
+                    S("LensTop", new Vector3(-0.022f, 0.012f, 0.26f), new Vector3(0.034f, 0.034f, 0.034f), cyan); // Линза 1.
+                    S("LensBottom", new Vector3(0.022f, 0.012f, 0.26f), new Vector3(0.034f, 0.034f, 0.034f), cyan); // Линза 2.
+                    C("Cell", new Vector3(0f, 0.085f, -0.02f), new Vector3(0.045f, 0.06f, 0.045f), cyan); // Доп. энергоячейка.
+                    B("Core", new Vector3(0.052f, 0.0f, 0.0f), new Vector3(0.02f, 0.06f, 0.06f), yellow); // Оранжевый/жёлтый индикатор.
                     break;
                 case "minidrill": // Переносная мини-буровая установка / мультитул.
                     B("Motor", new Vector3(0f, 0.01f, 0.01f), new Vector3(0.085f, 0.095f, 0.16f), yellow); // Моторный корпус.
@@ -283,7 +296,7 @@ namespace LunarVan // Пространство имён игры.
                 {
                     _fpModelRef = HandItemModels.Build(itemId, FirstPersonSocket, "FirstPersonItem"); // Строим.
                     _fpModelRef.transform.localPosition = Vector3.zero; _fpModelRef.transform.localRotation = Quaternion.identity; // В сокете.
-                    _fpModelRef.transform.localScale = Vector3.one * (VisualKey == "pickaxe" ? 0.62f : 0.88f); // Масштаб под руку.
+                    _fpModelRef.transform.localScale = Vector3.one * (VisualKey == "pickaxe" ? 0.62f : (VisualKey == "minidrill" ? 0.76f : (VisualKey == "reinforced_cutter" ? 0.92f : 0.88f))); // Масштаб под руку.
                     FirstPersonModel = _fpModelRef; // Публичная ссылка.
                 }
                 if (ThirdPersonSocket != null) ThirdPersonSocket.gameObject.SetActive(false); // У локального 3-е лицо отключено.

@@ -1204,3 +1204,49 @@
 ### Тесты
 - `PlayerV022_Animator_BlendTree_HandItems_Landing_And_Network`: параметры/11 клипов Animator, Blend Tree движение конечностей (maxDelta ≈ 22°), Jump→Land состояния; Sprint VelocityZ 1→2, шаги, звук приземления по поверхности; локальные сокеты/модели, Bobbing/Sway/Use, смена слотов, исчезновение при расходе кристалла; удалённый игрок (ThirdPersonHandSocket на правой кисти, laser_cutter/pickaxe/crystal/rad_filter/minidrill/repair_kit, пустые руки); PlayerNetworkState capture/apply.
 - Итого **18/18 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
+
+
+---
+
+## 37. v0.23.0 — Кристаллические жилы, инструменты добычи, мини-буровая и сеть
+
+### `CrystalVein.cs`
+- `MiningTools`: id `laser_cutter`, `reinforced_cutter`, `pickaxe`, `minidrill`; `IsHandTool/IsLaser/TickInterval/Damage/BonusYield/DisplayName` (резак 5 урона / 0.16 с, усиленный 10 / 0.16 с и бонусный осколок, кирка 9 / 0.42 с).
+- `CrystalVein.Initialize(world, index, rockBase, core, segments, maxDurability)`: клонирует материалы кристаллов (уникальный Emission на жилу), собирает части `Part` (позиция/масштаб/Emission), создаёт `VeinSparks` (Particle System, `Emit` в точке контакта, родитель — `GeneratedRoot`, чтобы не искажать габариты декора), гарантирует ≥3 боковых сегмента.
+- `ApplyHit(damage, worldHitPoint, hitDir, bonusYield, toolId)`: уменьшает `Durability`, запускает тряску (`ShakeCount`, `_shakeTime`), `EmitSparks`, пересекает пороги `(1 - Durability01) * 4` (75/50/25/0%); `CrossStage` откалывает `Part`/создаёт процедурный куб, `SpawnDroppedShard` добавляет `BoxCollider` + `Rigidbody` + импульс, `CrystalShardPickup.Init`; при 0% `FinalizeDepleted` скрывает кристаллы, гасит свет, оставляет `RockBase`.
+- `Update`: плавно ведёт `VisualScaleFactor` к `Lerp(0.38,1,Durability01)` (0 при выработке) и `EmissionFactor` к `Lerp(0.10,1,Durability01)`, применяет `Vector3.Lerp` к масштабу, `_EmissionColor = BaseEmission * EmissionFactor`, микро-тряску к `BasePos`; спит при стабильном состоянии.
+- `CrystalShardPickup`: падает с физикой, при касании/через 2.4 с вызывает `World.RegisterMiningShard(go, count, pos)` (создаёт `WorldPickup` «Кристалл» для E) и играет `SfxId.CrystalClink` (SFX).
+- Сеть: `CrystalVeinNetworkState { index, durability, maxDurability, droppedStages, droppedShards, shakeCounter, depleted }`; `CaptureNetworkState()`/`ApplyNetworkState(s)` — применяет прочность, досоздаёт недостающие осколки по стадиям (`CrossStage(..., fromNetwork:true)`), запускает тряску/искры по счётчику.
+
+### `CrystalDrill.cs`
+- `CrystalDrill.Create(parent, world, target, position, lookDir, index)` / `CreateRemote(parent, world, target, state)`; модель: плита, тренога, мотор, редуктор, вращающийся `Bit` с лопастями/наконечником, `DrillLight`, `DrillDust` (Particle System, конус от `ContactPoint`), `AudioSource` (loop `SfxId.DrillLoop`, `AudioManager.Route(..., AudioChannel.Sfx)`).
+- `Simulate(dt)`: активный бур расходует `ChargeDrainPerSecond = 8` %/с, каждые `TickSeconds = 0.2` с наносит `DamagePerSecond * TickSeconds = 2` урона через `Target.ApplyHit(..., "minidrill")`, инкрементит `WorkCounter`; при `Charge <= 0` → `IsDepleted`, при `Target.Depleted` → `VeinDepleted`, оба останавливают `SetDrillingVisual(false)` (частицы/звук/свет выкл). `AdvanceSimulation(seconds)` — шагами 0.05 с для тестов; `SetCharge(v)`.
+- `UpdateVisual(dt)`: вибрация `ModelRoot.localPosition = base + vib` (`VibrationOffset`), вращение `Bit` (`_spin`), позиция `DrillDust` в точке контакта; в покое модель возвращается в базу.
+- Сеть: `CrystalDrillNetworkState { index, targetVeinIndex, position, rotation, active, depleted, veinDepleted, charge, maxCharge, workCounter }`; `CaptureNetworkState()`/`ApplyNetworkState(s)` (позиция/поворот, заряд, флаги, визуал/звук, фаза вращения по `workCounter`).
+
+### `MiningToolFx.cs`
+- Компонент игрока: `LineRenderer MiningLaserBeam` (цвет бирюзовый у резака/оранжевый у усиленного, `ShowBeam(from, to, color)`, `_beamTimer` 0.14 с), `ParticleSystem MiningSparks` (`EmitSparks(point, count, color)`), `AudioSource ToolAudio` (loop `SfxId.MiningLaserLoop`, группа SFX), `PlayImpact(point, toolId)` (`SfxId.PickaxeHit` для кирки, `SfxId.MiningLaserImpact` для резака, `Sfx.PlaySpatial`).
+
+### `PlayerRig.cs`
+- Поля/свойства: `_miningFx`, `MiningHitCount`, `LastMinedVein`, `MiningHeld`, `LaserBeamActive`, `MiningSparksEmitted`.
+- `UpdateMiningTool(dt)` (вызывается из `UpdateOnFoot`): если выбран ручной инструмент и `Mouse.leftButton.isPressed` — `FindAimedVein(6.5f, out hitPoint)` (Raycast `Prop|Terrain|Van`), луч/искры/звук резака, тик урона `TickInterval`; `StopMining()` при смене режима/предмета/отпускании. `MineAimedVein(toolId, maxDistance)` — публичный удар для тестов; `ApplyMiningHit` вызывает `vein.ApplyHit(Damage, ..., BonusYield)`, `HandItems.PlayUseAnimation()`, `PlayImpact`.
+- В `Create` создаётся `MiningToolFx`. `Update()` при `Mode != OnFoot` вызывает `StopMining()`.
+
+### `WorldBootstrap.cs`
+- Поля `_veins`/`_drills`, публичные `CrystalVeins`/`CrystalDrills`; очистка в `BuildExpedition`.
+- `AttachVein(frame, core, rockBase, segments, maxDurability)`: слой `Prop`, добавляет `CrystalVein`, `Initialize`, регистрирует. Вызывается для `CrystalField_*` (новая `CrystalCore`, сегменты `Shard*`/`ShardSmall*`, прочность 100) и `BuildCrystalCluster` (`RiftCrystal_*`/`BigCrystal_*`, прочность 120) без изменения последовательности спавнеров/ресурсов.
+- `NearestActiveVein(pos, maxDist)`, `RegisterMiningShard(go, count, pos)` → `WorldPickup` «Кристалл», `SpawnDrillAt(vein, playerPos)` (дистанция 1.9 м от жилы, взгляд на жилу), `FindVeinByIndex/FindDrillByIndex`.
+- `FootPrompt`: при выбранной мини-буровой в руках и жиле ≤5,5 м — «E — установить мини-буровую установку у жилы (прочность N%)»; после предметов — подсказка «Кристаллическая жила · прочность N% · ЛКМ — добывать резаком/киркой» (приоритет почтомата/терминала/предмета сохранён).
+- `FootInteract`: при выбранной `minidrill` и жиле ≤5,5 м списывает предмет, ставит `CrystalDrill`, обновляет руку, тост; затем обычный подбор.
+- Сеть: `MiningNetworkState { veins[], drills[] }`, `CaptureMiningNetworkState()`, `ApplyMiningNetworkState(state)` (жилы по `index`, существующие буры обновляются, отсутствующие создаются через `CrystalDrill.CreateRemote`).
+
+### Ассеты и UI
+- `Assets/Audio/Mining/*.wav` (6 клипов, CC0-собственные): `mining_laser.wav`, `mining_laser_hit.wav`, `pickaxe_hit.wav`, `crystal_clink.wav`, `crystal_break.wav`, `drill_loop.wav`; `SfxId`: `MiningLaserLoop`, `MiningLaserImpact`, `PickaxeHit`, `CrystalClink`, `CrystalBreak`, `DrillLoop`; назначены в `AudioAssetSetup.EnsureLibrary` (SFX=30, missing=0).
+- Рецепты (`PrototypeSetup.CreateRecipeAssets` + `CraftingSystem.CreateRuntimeFallbackRecipes`): `laser_cutter` (2 metal_scrap), `reinforced_cutter` (alloy+crystal+energy_cell), `minidrill` (2 alloy+2 energy_cell+crystal), всего 11 (3 компонента + 8 снаряжения/инструментов); иконки `Assets/Resources/Prototype/Icons/{laser_cutter,reinforced_cutter,minidrill}.png`; `ItemTooltipDatabase` дополнен `laser_cutter`, `pickaxe`, `reinforced_cutter`, `minidrill`.
+- `CraftingPanel`: карточки 498×100, gap 5, иконка 56, компактные строки — каталог из 11 рецептов помещается в 742 px.
+- `HandItemVisualizer`/`HandItemModels`: `ResolveKey("reinforced_cutter") = "reinforced_cutter"`; модель twin-излучателя; масштабы `minidrill` 0.76, `reinforced_cutter` 0.92.
+- `RuntimeKit.MarkStaticTree`: потомки `CrystalVein` не помечаются Static (тряска/откол/масштаб), корень остаётся Static для LOD/декора.
+
+### Тесты
+- `MiningV023_CrystalVeins_Tools_Drill_Crafting_And_Network`: 143 жилы (96 полей + 47 кластеров), состав/коллайдеры/искры; рецепты/иконки/тултипы; крафт стартового резака; Raycast-добыча (урон, тряска, искры, луч, SFX, рука, масштаб/Emission), откол на 75%, падение/Rigidbody/подбор осколка; полная выработка (4 осколка, только порода); усиленный резак (10 тиков, 8 осколков); кирка (9 урона); крафт и установка мини-буровой по E (заряд, вибрация, частицы, SFX, автооткол 4 осколков, остановка по заряду); сетевые снимки жил/буров и удалённая активная установка.
+- Обновлены проверки каталога в `Crafting_Workbench...` (11 рецептов, 8 снаряжения/инструментов, 11 карточек). Итого **19/19 PlayMode**; `SetupAndTest` OK.

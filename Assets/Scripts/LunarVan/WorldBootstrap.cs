@@ -32,6 +32,14 @@ namespace LunarVan // Пространство имён игры.
         public bool Read; // Открыт ли почтомат (сохраняется в сессии v0.19).
     }
 
+    /// <summary>Сетевой снимок всех кристаллических жил и мини-буровых установок мира (v0.23, кооп).</summary>
+    [System.Serializable]
+    public struct MiningNetworkState
+    {
+        public CrystalVeinNetworkState[] veins; // Жилы: прочность, отколотые сегменты/осколки, тряска.
+        public CrystalDrillNetworkState[] drills; // Установки: позиция/поворот, цель, заряд, работа/выработка.
+    }
+
     /// <summary>
     /// Точка входа прототипа: строит небо, планету, маршрут, чекпоинты, фургон, игрока и управляет перелётами.
     /// Сцена содержит только один объект с этим компонентом.
@@ -82,6 +90,10 @@ namespace LunarVan // Пространство имён игры.
         public HashSet<string> ShownHints { get; } = new HashSet<string>(); // Уже показанные контекстные подсказки (id, сохраняются в сессии).
         public Transform GeneratedRoot => _worldRoot; // Корень сгенерированного мира (для менеджера качества/тестов).
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
+        readonly List<CrystalVein> _veins = new List<CrystalVein>(); // v0.23: все кристаллические жилы мира.
+        readonly List<CrystalDrill> _drills = new List<CrystalDrill>(); // v0.23: установленные мини-буровые установки.
+        public IReadOnlyList<CrystalVein> CrystalVeins => _veins; // Публичный доступ к жилам (тесты/сеть).
+        public IReadOnlyList<CrystalDrill> CrystalDrills => _drills; // Публичный доступ к буровым установкам (тесты/сеть).
         float _groundScanTimer; // Таймер сканера (чтобы не запускать чаще раза в 5 с).
         bool _launching; // Идёт ли взлёт/полёт (ввод заблокирован).
         // --- Планетарная буря и радиация (расписание и атмосферу ведёт LunarStormManager) ---
@@ -386,6 +398,7 @@ namespace LunarVan // Пространство имён игры.
             _roadMat = RuntimeKit.Lit("RoadMaterial", new Color(0.13f, 0.12f, 0.20f), 0f, 0.30f); // Тёмный фиолетово-базальтовый грунт дороги.
             Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat, routeLength); // Большая плоская Луна: маршрут 8000 м, плато, каньоны, гребни, кратеры.
             _pickups.Clear(); // Чистим список предметов.
+            _veins.Clear(); _drills.Clear(); // v0.23: чистим жилы и буровые установки (старый мир будет уничтожен).
             _mailboxes.Clear(); // Чистим почтоматы.
             _checkpointArc.Clear(); _checkpointPos.Clear(); _checkpointTops.Clear(); _checkpointOn.Clear(); // Чистим чекпоинты.
             _lastCheckpoint = 0; // Сбрасываем прогресс.
@@ -961,7 +974,9 @@ namespace LunarVan // Пространство имён игры.
                 Material cm = crystalMats[colorIdx]; // Цвет кристаллов поля.
                 Color[] lightColors = { new Color(0.35f, 0.90f, 1f), new Color(0.65f, 0.45f, 1f), new Color(1f, 0.45f, 0.80f), new Color(1f, 0.75f, 0.35f) }; // Цвета точечной подсветки (совпадают с кристаллами).
                 AddDecorLight(frame, (ci % 2 == 1) ? "CrystalLight" : "CrystalLightMinor", new Vector3(0f, 1.9f, 0f), lightColors[colorIdx], 1.5f, 8.5f); // Крупные кристаллы светят на High/Ultra; ключевые — и на Medium; на Low только emission.
-                RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.12f, 0f), new Vector3(2.4f, 0.7f, 2.0f), baseRock, Layers.Prop, false, 0.25f, new Vector3(0f, ci * 37f, 0f)); // Каменный холм-основание.
+                GameObject moundGo = RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.12f, 0f), new Vector3(2.4f, 0.7f, 2.0f), baseRock, Layers.Prop, false, 0.25f, new Vector3(0f, ci * 37f, 0f)); // Каменный холм-основание.
+                GameObject fieldCore = RuntimeKit.Primitive(PrimitiveType.Cube, "CrystalCore", frame, new Vector3(0f, 1.5f, 0f), new Vector3(0.68f, 3.0f, 0.68f), cm, Layers.Prop, false, 0.55f, new Vector3(4f, 20f + ci * 17f, 5f)); // v0.23: центральный кристалл жилы.
+                List<Transform> fieldSegments = new List<Transform>(); // v0.23: боковые сегменты (откалываются по мере добычи).
                 int shards = 4 + (int)(LunarMath.Next01(ref st) * 3f); // 4–6 светящихся шардов.
                 for (int k = 0; k < shards; k++) // Шарды кристаллов.
                 {
@@ -971,14 +986,17 @@ namespace LunarVan // Пространство имён игры.
                     float rad = Mathf.Lerp(0.15f, 0.85f, LunarMath.Next01(ref st)); // Отступ от центра.
                     Vector3 lp = new Vector3(Mathf.Cos(ang) * rad, h * 0.42f, Mathf.Sin(ang) * rad); // Позиция.
                     Vector3 eul = new Vector3(Mathf.Lerp(-24f, 24f, LunarMath.Next01(ref st)), LunarMath.Next01(ref st) * 360f, Mathf.Lerp(-24f, 24f, LunarMath.Next01(ref st))); // Наклон.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Shard" + k, frame, lp, new Vector3(w, h, w), cm, Layers.Prop, false, 0.55f, eul); // Светящийся кристалл.
+                    GameObject shardGo = RuntimeKit.Primitive(PrimitiveType.Cube, "Shard" + k, frame, lp, new Vector3(w, h, w), cm, Layers.Prop, false, 0.55f, eul); // Светящийся кристалл.
+                    fieldSegments.Add(shardGo.transform); // v0.23: сегмент жилы.
                 }
                 if (ci % 3 == 0) // Иногда рядом маленькая россыпь другого цвета.
                 {
                     Material cm2 = crystalMats[(ci + 2 + CurrentSeed) & 3]; // Второй цвет.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "ShardSmallA", frame, new Vector3(-1.2f, 0.35f, 0.6f), new Vector3(0.3f, 1.0f, 0.3f), cm2, Layers.Prop, false, 0.5f, new Vector3(14f, 25f, -18f)); // Малый кристалл.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "ShardSmallB", frame, new Vector3(1.1f, 0.28f, -0.7f), new Vector3(0.26f, 0.8f, 0.26f), cm2, Layers.Prop, false, 0.5f, new Vector3(-10f, 60f, 20f)); // Малый кристалл.
+                    GameObject smallA = RuntimeKit.Primitive(PrimitiveType.Cube, "ShardSmallA", frame, new Vector3(-1.2f, 0.35f, 0.6f), new Vector3(0.3f, 1.0f, 0.3f), cm2, Layers.Prop, false, 0.5f, new Vector3(14f, 25f, -18f)); // Малый кристалл.
+                    GameObject smallB = RuntimeKit.Primitive(PrimitiveType.Cube, "ShardSmallB", frame, new Vector3(1.1f, 0.28f, -0.7f), new Vector3(0.26f, 0.8f, 0.26f), cm2, Layers.Prop, false, 0.5f, new Vector3(-10f, 60f, 20f)); // Малый кристалл.
+                    fieldSegments.Add(smallA.transform); fieldSegments.Add(smallB.transform); // v0.23: тоже части жилы.
                 }
+                AttachVein(frame, fieldCore.transform, moundGo.transform, fieldSegments, 100f); // v0.23: превращаем кристальное поле в добываемую жилу.
             }
             // --- Необычные скалы-шпили (стопки крупных пород, 16–34 м от дороги) ---
             string[] spireRocks = { "rock_largeA", "rock_largeB" }; // Модели пород.
@@ -1624,9 +1642,10 @@ namespace LunarVan // Пространство имён игры.
         // Крупный светящийся кристальный кластер на каменном основании (для разломов и гейзерного плато).
         void BuildCrystalCluster(Transform frame, ref uint st, Material rock, Material cm, float scale)
         {
-            RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.25f * scale, 0f), new Vector3(3.2f * scale, 0.7f * scale, 2.8f * scale), rock, Layers.Prop, false, 0.25f, new Vector3(0f, LunarMath.Next01(ref st) * 60f, 0f)); // Основание.
+            GameObject mound = RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.25f * scale, 0f), new Vector3(3.2f * scale, 0.7f * scale, 2.8f * scale), rock, Layers.Prop, false, 0.25f, new Vector3(0f, LunarMath.Next01(ref st) * 60f, 0f)); // Основание.
             int shards = 5 + (int)(LunarMath.Next01(ref st) * 3f); // Число шардов.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "CrystalCore", frame, new Vector3(0f, 2.1f * scale, 0f), new Vector3(0.75f * scale, 4.2f * scale, 0.75f * scale), cm, Layers.Prop, false, 0.55f, new Vector3(4f, LunarMath.Next01(ref st) * 40f, 5f)); // Главный шард.
+            GameObject core = RuntimeKit.Primitive(PrimitiveType.Cube, "CrystalCore", frame, new Vector3(0f, 2.1f * scale, 0f), new Vector3(0.75f * scale, 4.2f * scale, 0.75f * scale), cm, Layers.Prop, false, 0.55f, new Vector3(4f, LunarMath.Next01(ref st) * 40f, 5f)); // Главный шард.
+            List<Transform> segs = new List<Transform>(); // v0.23: боковые сегменты жилы.
             for (int k = 0; k < shards; k++) // Боковые шарды.
             {
                 float ang = k * Mathf.PI * 2f / shards + LunarMath.Next01(ref st) * 0.5f; // Угол.
@@ -1635,8 +1654,21 @@ namespace LunarVan // Пространство имён игры.
                 float w = Mathf.Lerp(0.28f, 0.58f, LunarMath.Next01(ref st)) * scale; // Толщина.
                 Vector3 p = new Vector3(Mathf.Cos(ang) * rad, h * 0.42f, Mathf.Sin(ang) * rad); // Позиция.
                 Vector3 eul = new Vector3(Mathf.Lerp(-26f, 26f, LunarMath.Next01(ref st)), LunarMath.Next01(ref st) * 360f, Mathf.Lerp(-26f, 26f, LunarMath.Next01(ref st))); // Наклон.
-                RuntimeKit.Primitive(PrimitiveType.Cube, (k < 2 ? "Detail" : "Shard") + k, frame, p, new Vector3(w, h, w), cm, Layers.Prop, false, 0.55f, eul); // Шард.
+                GameObject shard = RuntimeKit.Primitive(PrimitiveType.Cube, (k < 2 ? "Detail" : "Shard") + k, frame, p, new Vector3(w, h, w), cm, Layers.Prop, false, 0.55f, eul); // Шард.
+                segs.Add(shard.transform); // v0.23: в сегменты жилы.
             }
+            AttachVein(frame, core.transform, mound.transform, segs, 120f); // v0.23: крупный кластер — добываемая жила с прочностью.
+        }
+
+        // v0.23: превращает кристаллический кластер во фрейме в добываемую жилу CrystalVein и регистрирует её в мире.
+        CrystalVein AttachVein(Transform frame, Transform core, Transform rockBase, List<Transform> segments, float maxDurability)
+        {
+            if (frame == null || core == null) return null; // Нет основы.
+            frame.gameObject.layer = Layers.Prop; // Слой жилы/декора для Raycast инструмента и столкновений.
+            CrystalVein vein = frame.gameObject.GetComponent<CrystalVein>(); if (vein == null) vein = frame.gameObject.AddComponent<CrystalVein>(); // Компонент жилы.
+            vein.Initialize(this, _veins.Count, rockBase, core, segments, maxDurability); // Инициализация (прочность, материалы, искры).
+            _veins.Add(vein); // В список мира.
+            return vein; // Готово.
         }
 
         // Полуразрушенная эстакада: опоры, обломок пролёта с арматурой и мусором.
@@ -1895,9 +1927,112 @@ namespace LunarVan // Пространство имён игры.
             WorldMailbox mb = NearestMailbox(pos, 4.2f); // Ближайший почтомат.
             if (mb != null) return $"E — открыть почтомат · письмо {mb.Index + 1}"; // Подсказка почтомата.
             if (Vector3.Distance(pos, _terminalPos) < 3.4f) return Van.FuelLoaded ? "Топливо уже загружено в орбитальный модуль" : "E — заправить орбитальный модуль (1 заряд)"; // Терминал.
+            ItemStack held = Player != null && Player.Inventory != null ? Player.Inventory.SelectedQuickItem() : null; // v0.23: активный предмет в руках.
+            if (held != null && held.Id == MiningTools.MiniDrill) // Держим мини-буровую установку.
+            {
+                CrystalVein drillVein = NearestActiveVein(pos, 5.5f); // Жила рядом.
+                if (drillVein != null) return $"E — установить мини-буровую установку у жилы (прочность {Mathf.RoundToInt(drillVein.Durability01 * 100f)}%)"; // Подсказка установки.
+            }
             WorldPickup p = NearestPickup(pos, 2.9f); // Ближайший предмет.
             if (p != null) return $"E — подобрать: {p.Name}" + (p.Count > 1 ? $" ×{p.Count}" : ""); // Подсказка предмета.
+            CrystalVein nearVein = NearestActiveVein(pos, 5.0f); // v0.23: кристаллическая жила рядом.
+            if (nearVein != null) return $"Кристаллическая жила · прочность {Mathf.RoundToInt(nearVein.Durability01 * 100f)}% · ЛКМ — добывать резаком/киркой"; // Подсказка жилы.
             return ""; // Ничего рядом.
+        }
+
+        // v0.23: ближайшая невыработанная кристаллическая жила в радиусе maxDist.
+        public CrystalVein NearestActiveVein(Vector3 pos, float maxDist)
+        {
+            CrystalVein best = null; float bestD = maxDist; // Лучший кандидат.
+            for (int i = 0; i < _veins.Count; i++) // По жилам мира.
+            {
+                CrystalVein v = _veins[i]; if (v == null || v.Depleted) continue; // Пропускаем пустые.
+                float d = Vector3.Distance(pos, v.transform.position); // Расстояние.
+                if (d < bestD) { bestD = d; best = v; } // Ближе — запоминаем.
+            }
+            return best; // Результат.
+        }
+
+        // v0.23: регистрирует упавший осколок жилы как подбираемый по E предмет «Кристалл».
+        public WorldPickup RegisterMiningShard(GameObject go, int count, Vector3 pos)
+        {
+            WorldPickup rec = new WorldPickup // Запись предмета.
+            {
+                Go = go, Id = "crystal", Name = "Кристалл", Count = Mathf.Max(1, count), MaxStack = 60, Resource = true, // Данные кристалла.
+                Pos = pos + Vector3.up * 0.22f, Marker = null, MarkerUntil = 0f, Taken = false, SideLoot = false, PoiIndex = -1 // Позиция/маркер.
+            };
+            _pickups.Add(rec); // В общий список подбираемых предметов.
+            return rec; // Готово.
+        }
+
+        // v0.23: устанавливает мини-буровую установку перед указанной жилой со стороны игрока.
+        public CrystalDrill SpawnDrillAt(CrystalVein vein, Vector3 playerPos)
+        {
+            if (vein == null) return null; // Нет цели.
+            Vector3 up = Vector3.up; // Плоская Луна.
+            Vector3 away = LunarMath.Tangent(playerPos - vein.transform.position, up); // От жилы к игроку.
+            if (away.sqrMagnitude < 0.01f) away = LunarMath.Tangent(vein.transform.forward, up); if (away.sqrMagnitude < 0.01f) away = Vector3.forward; // Защита.
+            away.Normalize(); // Нормализуем.
+            Vector3 drillPos = vein.transform.position + away * 1.9f; // В 1,9 м перед жилой.
+            drillPos.y = Planet != null ? Planet.SurfaceHeight(drillPos.x, drillPos.z) + 0.02f : vein.transform.position.y; // На грунт.
+            Vector3 look = LunarMath.Tangent(vein.transform.position - drillPos, up); if (look.sqrMagnitude < 0.001f) look = -away; look.Normalize(); // Смотрит на жилу.
+            CrystalDrill drill = CrystalDrill.Create(_worldRoot, this, vein, drillPos, look, _drills.Count); // Создаём установку.
+            _drills.Add(drill); // В список мира.
+            return drill; // Готово.
+        }
+
+        // v0.23: находит жилу по сетевому индексу.
+        public CrystalVein FindVeinByIndex(int index)
+        {
+            for (int i = 0; i < _veins.Count; i++) if (_veins[i] != null && _veins[i].VeinIndex == index) return _veins[i]; // Нашли.
+            return null; // Нет.
+        }
+
+        // v0.23: находит мини-буровую установку по сетевому индексу.
+        public CrystalDrill FindDrillByIndex(int index)
+        {
+            for (int i = 0; i < _drills.Count; i++) if (_drills[i] != null && _drills[i].DrillIndex == index) return _drills[i]; // Нашли.
+            return null; // Нет.
+        }
+
+        // v0.23: снимок всех жил и буровых установок для синхронизации в кооперативе (Radmin VPN/хост → клиенты).
+        public MiningNetworkState CaptureMiningNetworkState()
+        {
+            MiningNetworkState state = new MiningNetworkState // Снимок.
+            {
+                veins = new CrystalVeinNetworkState[_veins.Count], // Жилы.
+                drills = new CrystalDrillNetworkState[_drills.Count] // Установки.
+            };
+            for (int i = 0; i < _veins.Count; i++) state.veins[i] = _veins[i] != null ? _veins[i].CaptureNetworkState() : default; // Прочность/осколки/тряска.
+            for (int i = 0; i < _drills.Count; i++) state.drills[i] = _drills[i] != null ? _drills[i].CaptureNetworkState() : default; // Позиция/заряд/работа.
+            return state; // Готово.
+        }
+
+        // v0.23: применяет сетевой снимок жил и буровых установок (удалённые клиенты/кооп): уменьшение жил, откол осколков, работа буров.
+        public void ApplyMiningNetworkState(MiningNetworkState state)
+        {
+            if (state.veins != null) // Жилы.
+            {
+                for (int i = 0; i < state.veins.Length; i++) // По снимкам жил.
+                {
+                    CrystalVeinNetworkState vs = state.veins[i]; CrystalVein vein = FindVeinByIndex(vs.index); // Жила.
+                    if (vein != null) vein.ApplyNetworkState(vs); // Применяем прочность/стадии/тряску.
+                }
+            }
+            if (state.drills != null) // Буровые установки.
+            {
+                for (int i = 0; i < state.drills.Length; i++) // По снимкам установок.
+                {
+                    CrystalDrillNetworkState ds = state.drills[i]; CrystalDrill drill = FindDrillByIndex(ds.index); // Установка.
+                    if (drill == null) // Ещё не создана локально — создаём удалённую копию.
+                    {
+                        CrystalVein target = FindVeinByIndex(ds.targetVeinIndex); // Целевая жила.
+                        drill = CrystalDrill.CreateRemote(_worldRoot, this, target, ds); // Удалённая копия.
+                        _drills.Add(drill); // В список.
+                    }
+                    else drill.ApplyNetworkState(ds); // Обновляем существующую.
+                }
+            }
         }
 
         // Ищет ближайший неподобранный предмет в радиусе maxDist.
@@ -1931,6 +2066,22 @@ namespace LunarVan // Пространство имён игры.
                 Van.FuelLoaded = true; // Заправляем.
                 UI.Toast("Топливо загружено: 1 заряд. Садитесь за руль и нажмите M для орбитальной карты.", 4f); // Сообщение.
                 return true; // Обработано.
+            }
+            if (player != null && player.Inventory != null) // v0.23: установка мини-буровой установки по E перед жилой.
+            {
+                ItemStack held = player.Inventory.SelectedQuickItem(); // Выбранный слот.
+                if (held != null && held.Id == MiningTools.MiniDrill && player.Mode == PlayerMode.OnFoot) // В руках мини-буровая установка.
+                {
+                    CrystalVein vein = NearestActiveVein(pos, 5.5f); // Жила рядом.
+                    if (vein != null) // Можно ставить.
+                    {
+                        if (!player.Inventory.Remove(MiningTools.MiniDrill, 1)) { UI.Toast("Нет мини-буровой установки в рюкзаке"); return true; } // Списываем предмет.
+                        CrystalDrill drill = SpawnDrillAt(vein, player.transform.position); // Ставим перед жилой.
+                        if (player.HandItems != null) player.HandItems.RefreshNow(true); // Модель в руке исчезает сразу.
+                        UI.Toast(drill != null ? $"Мини-буровая установка установлена (заряд {Mathf.RoundToInt(drill.Charge)}%): бурит жилу автоматически" : "Не удалось установить буровую установку", 3.4f); // Сообщение.
+                        return true; // Обработано.
+                    }
+                }
             }
             WorldPickup p = NearestPickup(pos, 2.9f); // Предмет.
             if (p != null) // Если есть предмет.

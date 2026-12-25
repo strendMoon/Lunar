@@ -97,9 +97,16 @@ namespace LunarVan.EditorTools // Отдельное пространство и
                 new[] { I("energy_cell", "Энергоячейка", 1), I("electronics", "Электроника", 1), I("alloy", "Очищенный сплав", 1) });
             make("Recipe_OxygenTank", "oxygen_tank", "Улучшенный баллон кислорода", "Большой запас дыхательной смеси для длительных выходов без фургона.", RecipeTier.Equipment, "oxygen_tank", 1, 1, false,
                 new[] { I("alloy", "Очищенный сплав", 2), I("sealant", "Герметик", 2), I("ice", "Лёд", 1) });
+            // --- v0.23: инструменты добычи кристаллических жил ---
+            make("Recipe_LaserCutter", "laser_cutter", "Ручной лазерный резак", "Стартовый инструмент добычи кристаллов: удерживайте ЛКМ на жиле — резак плавит кристалл, откалывая осколки.", RecipeTier.Equipment, "laser_cutter", 1, 1, false,
+                new[] { I("metal_scrap", "Металлолом", 2) });
+            make("Recipe_ReinforcedCutter", "reinforced_cutter", "Усиленный лазерный резак", "Режет кристаллические жилы в 2 раза быстрее и выбивает в 2 раза больше осколков с одной жилы.", RecipeTier.Equipment, "reinforced_cutter", 1, 1, false,
+                new[] { I("alloy", "Очищенный сплав", 1), I("crystal", "Кристалл", 1), I("energy_cell", "Энергоячейка", 1) });
+            make("Recipe_MiniDrill", "minidrill", "Переносная мини-буровая установка", "Автономный бур: установите по E перед кристаллической жилой — он сам вгрызается в кристалл, пока не выработает жилу или заряд.", RecipeTier.Equipment, "minidrill", 1, 1, false,
+                new[] { I("alloy", "Очищенный сплав", 2), I("energy_cell", "Энергоячейка", 2), I("crystal", "Кристалл", 1) });
             AssetDatabase.SaveAssets(); // Сохраняем ассеты на диск.
             AssetDatabase.Refresh(); // Обновляем базу.
-            Debug.Log("[LunarVan] Recipe assets ready: 3 component + 5 equipment = 8 (Resources/Prototype/Recipes)"); // Лог.
+            Debug.Log("[LunarVan] Recipe assets ready: 3 component + 8 equipment = 11 (Resources/Prototype/Recipes)"); // Лог.
         }
 
         // Записывает имя слоя по индексу, если элемент существует.

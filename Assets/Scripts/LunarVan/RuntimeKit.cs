@@ -203,7 +203,12 @@ namespace LunarVan // Общее пространство имён игры.
         public static void MarkStaticTree(GameObject root)
         {
             if (root == null) return; // Нет объекта.
-            foreach (Transform t in root.GetComponentsInChildren<Transform>(true)) t.gameObject.isStatic = true; // Всё поддерево статично.
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(true)) // Всё поддерево.
+            {
+                // v0.23: корень кристаллической жилы остаётся Static (декор), а её кристаллы динамические (тряска/откол/масштаб).
+                if (t.gameObject != root && t.GetComponentInParent<CrystalVein>() != null) { t.gameObject.isStatic = false; continue; }
+                t.gameObject.isStatic = true; // Статичный объект.
+            }
         }
 
         // Создаёт пустой объект-контейнер.
