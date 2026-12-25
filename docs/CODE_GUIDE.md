@@ -986,3 +986,22 @@
 - `GraphicsQuality_...`: на Low `FogMode.ExponentialSquared`, `StormVisibilityNow` 2.4–4.0 м; остальные проверки сохранены.
 - `Audio_...`: таймеры через `LunarStormManager`; слои SFX/изоляция без изменений.
 - Новый `StormV015_20MinCycle_Phases_3mFog_Palette_Fx_Wind_And_Quality`: 1200/150 с, первый пик >1100 с, спокойный ветер (снос <0.08 м), фаза приближения (fog on, плотность <0.30, визуал 0.08–0.55, искры >0, HUD mode 1, солнце ещё не на пике), пик (fogDensity 0.54–0.62, видимость 2.4–4.0 м, fogColor сине-серый не чёрный, ambient b>0.28/r>0.13, солнце 24–36% и холодное, фары >4.5, 5 слоёв, облака lit `Particles/Lit` и сине-серые, `TriggerLightning` + `StormLightningVisible`, тряска >0.12, ветер, Bloom/Vignette/Grain и `FilmGrain` в Volume, grain >0.30 при радиации), снос в бурю >0.25 м за 0.9 с, Low/Medium/Ultra (одинаковые плотность/видимость тумана, меньше частиц, молнии off/off/on, искры 0/>, пост off/off/on), сетевая синхронизация `CaptureNetworkState/ApplyNetworkState/SyncStormTimeFromHost`, `QuickTestStorm` (полный пик). Итого **13/13 PlayMode**.
+
+
+---
+
+## 30. v0.16.0 — компактный HUD и удаление лишней инструкции управления
+
+### `GameUI.BuildHud`
+- Удалены поле `_hint` и создание текстового блока `Hint` с инструкцией `WASD — идти · Shift — бег …` в правом верхнем углу. Поле объявления: `Text _objectiveTitle, _objectiveSub, _prompt, _status, _toast;`.
+- `_oxygenPanel` (`VitalsPanel`): `RectTransform` 400×138 (было 620×214, −35,5% по обеим осям), `anchoredPosition = (22, 20)`. Все дочерние элементы пересчитаны под компактную сетку (координаты от левого нижнего угла панели):
+  - `VitalsLine` (0,135,400×2), `VitalsAccent` (0,135,78×2), `VitalsCorner` (0,0,2×135);
+  - `VitalsHeader` — 10 px, (10,119,380×14), текст «ЖИЗНЕОБЕСПЕЧЕНИЕ · ЭКСПЕДИЦИЯ»;
+  - HP: `HpLabel` 14 px (10,94,30×22), `HpValue` 13 px (40,94,94×22), `HpBar` (138,100,190×9), `HpPercent` 12 px (334,94,56×22, MiddleRight);
+  - O₂: `O2Icon` 22 px (8,61), `OxygenText` 10 px (36,72,354×15), `O2Bar` (36,62,354×8);
+  - RAD: `RadLabel` 12 px (8,38,32×18), `RadBar` (42,43,206×8) с `RadCriticalMark` (2×14 на 25%), `RadText` 10 px (252,38,140×18, MiddleRight);
+  - фильтр: `FilterRow` (8,17,384×20), `FilterIcon` 16 px (3,2), `FilterText` 10 px (22,2,214×16), `FilterBar` (240,7,136×6);
+  - `Status` 10 px (10,1,380×14).
+- `_weatherPanel` (`WeatherPanel`, 440×60) перенесён в правый верхний угол `(-22, -22)` (было `(-28, -112)` — освободившееся место от удалённой подсказки).
+- Логика `SetHealth`, `SetOxygen`, `SetRadiation`, `SetWeather`, `SetStormStatus`, `UpdateHudAnimations`, `HealthSystem`, `PlayerSave`/`SaveSystem` не изменялась.
+- Тест `Hud_...`: добавлены проверки `vitals.rect.width` в `[620×0.55, 620×0.70]`, `vitals.rect.height` в `[214×0.55, 214×0.70]`, минимальных размеров шрифтов (HP ≥12, O₂/RAD/фильтр ≥10), иконки O₂ ≥16 px, отсутствия текста «WASD — идти» во всех `Text` интерфейса и активности `WeatherPanel` в правом верхнем углу. Итого **13/13 PlayMode**.

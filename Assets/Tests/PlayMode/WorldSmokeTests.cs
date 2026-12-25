@@ -1543,6 +1543,20 @@ namespace LunarVan.Tests
             Assert.IsTrue(weatherPanel.gameObject.activeSelf, "Датчик погоды/бури должен быть виден на HUD"); // Видим.
             Assert.IsFalse(filterRoot.gameObject.activeSelf, "Строка фильтра скрыта, пока фильтр не активирован"); // Скрыт.
             Assert.IsFalse(vignette.enabled, "Виньетка скрыта при полном здоровье"); // Скрыта.
+            // --- Компактный HUD (v0.16): панель слева снизу уменьшена на ~35%, подсказка управления справа сверху удалена ---
+            Canvas.ForceUpdateCanvases(); // Актуализируем размеры RectTransform.
+            RectTransform vitals = Field<RectTransform>(ui, "_oxygenPanel"); // Панель HP/O₂/RAD/фильтра.
+            Assert.That(vitals.rect.width, Is.InRange(620f * 0.55f, 620f * 0.70f), $"Панель жизнеобеспечения должна быть на 30–40% уже (сейчас {vitals.rect.width:0} px)"); // Ширина.
+            Assert.That(vitals.rect.height, Is.InRange(214f * 0.55f, 214f * 0.70f), $"Панель жизнеобеспечения должна быть на 30–40% ниже (сейчас {vitals.rect.height:0} px)"); // Высота.
+            Assert.GreaterOrEqual(hpValue.fontSize, 12, "Числа HP должны оставаться читаемыми"); // Шрифт HP.
+            Assert.GreaterOrEqual(o2Text.fontSize, 10, "Текст кислорода должен оставаться читаемым"); // Шрифт O₂.
+            Assert.GreaterOrEqual(radText.fontSize, 10, "Текст RAD должен оставаться читаемым"); // Шрифт RAD.
+            Assert.GreaterOrEqual(filterText.fontSize, 10, "Текст активного фильтра должен оставаться читаемым"); // Шрифт фильтра.
+            Assert.GreaterOrEqual(Field<Image>(ui, "_hudO2Icon").rectTransform.rect.width, 16f, "Иконка баллона остаётся различимой"); // Иконка.
+            foreach (Text t in ui.GetComponentsInChildren<Text>(true)) // По всем текстам интерфейса игры (включая скрытые окна).
+                Assert.IsFalse(t != null && t.text != null && t.text.Contains("WASD — идти"), "Текстовая инструкция управления в правом верхнем углу должна быть удалена"); // Нет лишней подсказки.
+            Assert.AreEqual(new Vector2(1f, 1f), weatherPanel.anchorMin, "Датчик погоды остаётся в правом верхнем углу"); // Погода.
+            Assert.IsTrue(weatherPanel.gameObject.activeSelf && weatherPanel.GetComponent<Image>().raycastTarget == false, "Датчик погоды видим и не перехватывает клики"); // Погода.
             yield return null; yield return null; // Даём HUD обновиться.
             Assert.IsTrue(hpValue.text.Contains("100") && hpPercent.text.Contains("100"), "HUD должен показывать 100 HP: " + hpValue.text + " / " + hpPercent.text); // HP 100.
             Assert.IsTrue(o2Text.text.Contains("КИСЛОРОД") && o2Text.text.Contains("БАЛЛОН"), "Индикатор кислорода должен показывать баллон: " + o2Text.text); // O2.

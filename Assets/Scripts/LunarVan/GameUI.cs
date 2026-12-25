@@ -24,7 +24,7 @@ namespace LunarVan // Пространство имён игры.
         Font _font; // Шрифт для всех надписей.
 
         // --- Ссылки на HUD ---
-        Text _objectiveTitle, _objectiveSub, _prompt, _status, _toast, _hint; // Текстовые поля HUD.
+        Text _objectiveTitle, _objectiveSub, _prompt, _status, _toast; // Текстовые поля HUD (подсказка управления в правом верхнем углу удалена).
         RectTransform _oxygenPanel; // Панель кислорода на HUD (слева снизу).
         Image _oxygenFill; // Полоса заряда баллона на HUD.
         Text _oxygenText; // Текст заряда баллона и фильтра на HUD.
@@ -130,50 +130,50 @@ namespace LunarVan // Пространство имён игры.
             _objectiveSub = RuntimeKit.UiText("Sub", obj, "", _font, 16, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(18f, 8f), new Vector2(-18f, -46f)); // Подзаголовок.
             // Прицел в центре экрана — маленькая точка.
             RuntimeKit.UiPanel("Crosshair", root, new Color(1f, 1f, 1f, 0.82f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(6f, 6f));
-            // Подсказка управления справа сверху.
-            _hint = RuntimeKit.UiText("Hint", root, "WASD — идти · Shift — бег · E — действие · в фургон — по ступеням\nTab/I — рюкзак · 1–5 — слоты · H — шлем · M — карта · Esc — пауза", _font, 15, Muted, TextAnchor.UpperRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-680f, -104f), new Vector2(-28f, -24f), true);
+            // (Текстовая инструкция управления в правом верхнем углу удалена: остаются обучение и контекстные подсказки.)
             // Панель контекстной подсказки внизу по центру.
             _promptPanel = RuntimeKit.UiPanel("PromptPanel", root, PanelBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 252f), new Vector2(980f, 46f)); // Над панелью жизнеобеспечения (не перекрывает её).
             _prompt = RuntimeKit.UiText("Prompt", _promptPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 4f), new Vector2(-14f, -4f));
 
             // ================= ПАНЕЛЬ ЖИЗНЕОБЕСПЕЧЕНИЯ (слева снизу): HP, O₂, RAD, фильтр, статус =================
-            _oxygenPanel = RuntimeKit.UiPanel("VitalsPanel", root, PanelBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(28f, 26f), new Vector2(620f, 214f)); // Корень панели (имя _oxygenPanel сохранено для совместимости).
+            // Компактная версия v0.16: 400×138 вместо 620×214 (−35% по ширине и высоте), уменьшены отступы, шрифты и иконки.
+            _oxygenPanel = RuntimeKit.UiPanel("VitalsPanel", root, PanelBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(22f, 20f), new Vector2(400f, 138f)); // Корень панели (имя _oxygenPanel сохранено для совместимости).
             TransparentHit(_oxygenPanel); // Панель не перехватывает клики.
             RectTransform vit = _oxygenPanel; // Ссылка для раскладки.
-            HudRect("VitalsLine", vit, new Color(0.30f, 0.80f, 0.95f, 0.85f), 0f, 211f, 620f, 3f); // Бирюзовая линия сверху.
-            HudRect("VitalsAccent", vit, Accent, 0f, 211f, 120f, 3f); // Оранжевый акцент.
-            HudRect("VitalsCorner", vit, new Color(0.30f, 0.80f, 0.95f, 0.55f), 0f, 0f, 3f, 211f); // Боковая линия.
-            HudText("VitalsHeader", vit, "СИСТЕМЫ ЖИЗНЕОБЕСПЕЧЕНИЯ · ЛУННАЯ ЭКСПЕДИЦИЯ", 12, new Color(0.45f, 0.80f, 0.94f, 1f), TextAnchor.UpperLeft, 16f, 190f, 588f, 18f); // Заголовок панели.
+            HudRect("VitalsLine", vit, new Color(0.30f, 0.80f, 0.95f, 0.85f), 0f, 135f, 400f, 2f); // Бирюзовая линия сверху.
+            HudRect("VitalsAccent", vit, Accent, 0f, 135f, 78f, 2f); // Оранжевый акцент.
+            HudRect("VitalsCorner", vit, new Color(0.30f, 0.80f, 0.95f, 0.55f), 0f, 0f, 2f, 135f); // Боковая линия.
+            HudText("VitalsHeader", vit, "ЖИЗНЕОБЕСПЕЧЕНИЕ · ЭКСПЕДИЦИЯ", 10, new Color(0.45f, 0.80f, 0.94f, 1f), TextAnchor.UpperLeft, 10f, 119f, 380f, 14f); // Компактный заголовок панели.
             // --- HP: полоса + число + процент ---
-            HudText("HpLabel", vit, "HP", 20, new Color(0.40f, 0.86f, 1f, 1f), TextAnchor.MiddleLeft, 16f, 150f, 42f, 32f, true); // Метка HP.
-            _hudHpValue = HudText("HpValue", vit, "100 / 100", 18, Ink, TextAnchor.MiddleLeft, 58f, 150f, 152f, 32f, true); // Здоровье числом.
-            _hudHpFill = HudBar("HpBar", vit, 212f, 160f, 320f, 14f, new Color(0.30f, 0.86f, 0.98f, 1f)); // Полоса здоровья.
-            _hudHpPercent = HudText("HpPercent", vit, "100%", 17, Ink, TextAnchor.MiddleRight, 540f, 150f, 64f, 32f, true); // Процент HP.
+            HudText("HpLabel", vit, "HP", 14, new Color(0.40f, 0.86f, 1f, 1f), TextAnchor.MiddleLeft, 10f, 94f, 30f, 22f, true); // Метка HP.
+            _hudHpValue = HudText("HpValue", vit, "100 / 100", 13, Ink, TextAnchor.MiddleLeft, 40f, 94f, 94f, 22f, true); // Здоровье числом.
+            _hudHpFill = HudBar("HpBar", vit, 138f, 100f, 190f, 9f, new Color(0.30f, 0.86f, 0.98f, 1f)); // Полоса здоровья.
+            _hudHpPercent = HudText("HpPercent", vit, "100%", 12, Ink, TextAnchor.MiddleRight, 334f, 94f, 56f, 22f, true); // Процент HP.
             // --- O₂: иконка баллона, подпись, полоса ---
-            _hudO2Icon = HudIcon("O2Icon", vit, "o2_pack", 14f, 110f, 30f); // Иконка баллона.
-            _oxygenText = HudText("OxygenText", vit, "КИСЛОРОД · БАЛЛОН 100%", 14, OxygenGood, TextAnchor.MiddleLeft, 52f, 128f, 552f, 20f, true); // Текст кислорода.
-            _oxygenFill = HudBar("O2Bar", vit, 52f, 114f, 552f, 12f, OxygenGood); // Полоса кислорода.
+            _hudO2Icon = HudIcon("O2Icon", vit, "o2_pack", 8f, 61f, 22f); // Компактная иконка баллона.
+            _oxygenText = HudText("OxygenText", vit, "КИСЛОРОД · БАЛЛОН 100%", 10, OxygenGood, TextAnchor.MiddleLeft, 36f, 72f, 354f, 15f, true); // Текст кислорода.
+            _oxygenFill = HudBar("O2Bar", vit, 36f, 62f, 354f, 8f, OxygenGood); // Полоса кислорода.
             // --- RAD: полоса с отметкой критического порога 25% и подпись ---
-            HudText("RadLabel", vit, "RAD", 16, new Color(1f, 0.72f, 0.30f, 1f), TextAnchor.MiddleLeft, 14f, 74f, 52f, 26f, true); // Метка RAD.
-            _hudRadFill = HudBar("RadBar", vit, 70f, 82f, 352f, 12f, OxygenGood); // Полоса радиации.
+            HudText("RadLabel", vit, "RAD", 12, new Color(1f, 0.72f, 0.30f, 1f), TextAnchor.MiddleLeft, 8f, 38f, 32f, 18f, true); // Метка RAD.
+            _hudRadFill = HudBar("RadBar", vit, 42f, 43f, 206f, 8f, OxygenGood); // Полоса радиации.
             RectTransform radBg = _hudRadFill.transform.parent as RectTransform; // Фон полосы RAD.
             if (radBg != null) // Отметка критического порога (25%) поверх полосы.
             {
-                RectTransform mark = RuntimeKit.UiPanel("RadCriticalMark", radBg, new Color(1f, 0.42f, 0.36f, 0.95f), new Vector2(HealthSystem.CriticalRadiationThreshold, 0f), new Vector2(HealthSystem.CriticalRadiationThreshold, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(2f, 18f));
+                RectTransform mark = RuntimeKit.UiPanel("RadCriticalMark", radBg, new Color(1f, 0.42f, 0.36f, 0.95f), new Vector2(HealthSystem.CriticalRadiationThreshold, 0f), new Vector2(HealthSystem.CriticalRadiationThreshold, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(2f, 14f));
                 mark.GetComponent<Image>().raycastTarget = false; // Не кликабельна.
             }
-            _hudRadText = HudText("RadText", vit, "RAD 0% · норма", 14, Ink, TextAnchor.MiddleRight, 428f, 74f, 176f, 26f, true); // Текст RAD.
+            _hudRadText = HudText("RadText", vit, "RAD 0% · норма", 10, Ink, TextAnchor.MiddleRight, 252f, 38f, 140f, 18f, true); // Текст RAD.
             // --- Активный фильтр от радиации (строка видна только когда фильтр активирован) ---
-            _hudFilterRoot = HudRect("FilterRow", vit, new Color(0.08f, 0.16f, 0.22f, 0.60f), 12f, 34f, 596f, 32f); // Подложка строки фильтра.
-            HudIcon("FilterIcon", _hudFilterRoot, "rad_filter", 4f, 3f, 26f); // Компактная иконка фильтра.
-            _hudFilterText = HudText("FilterText", _hudFilterRoot, "ФИЛЬТР · 100%", 13, OxygenGood, TextAnchor.MiddleLeft, 36f, 2f, 318f, 28f, true); // Текст и ресурс фильтра.
-            _hudFilterFill = HudBar("FilterBar", _hudFilterRoot, 360f, 11f, 228f, 10f, OxygenGood); // Прогресс-бар оставшегося ресурса фильтра.
+            _hudFilterRoot = HudRect("FilterRow", vit, new Color(0.08f, 0.16f, 0.22f, 0.60f), 8f, 17f, 384f, 20f); // Подложка строки фильтра.
+            HudIcon("FilterIcon", _hudFilterRoot, "rad_filter", 3f, 2f, 16f); // Компактная иконка фильтра.
+            _hudFilterText = HudText("FilterText", _hudFilterRoot, "ФИЛЬТР · 100%", 10, OxygenGood, TextAnchor.MiddleLeft, 22f, 2f, 214f, 16f, true); // Текст и ресурс фильтра.
+            _hudFilterFill = HudBar("FilterBar", _hudFilterRoot, 240f, 7f, 136f, 6f, OxygenGood); // Прогресс-бар оставшегося ресурса фильтра.
             _hudFilterRoot.gameObject.SetActive(false); // Скрыта, пока фильтр не активирован.
             // --- Строка статуса/предупреждений (БЕЗ ШЛЕМА, БЕЗ КУРТКИ, зона) ---
-            _status = HudText("Status", vit, "", 14, Ink, TextAnchor.MiddleLeft, 16f, 6f, 588f, 24f, true); // Статус внизу панели.
+            _status = HudText("Status", vit, "", 10, Ink, TextAnchor.MiddleLeft, 10f, 1f, 380f, 14f, true); // Статус внизу панели.
 
             // ================= ДАТЧИК ПОГОДЫ / БУРИ (справа сверху) =================
-            _weatherPanel = RuntimeKit.UiPanel("WeatherPanel", root, PanelBg, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -112f), new Vector2(440f, 60f)); // Компактный индикатор атмосферы.
+            _weatherPanel = RuntimeKit.UiPanel("WeatherPanel", root, PanelBg, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -22f), new Vector2(440f, 60f)); // Компактный индикатор атмосферы в правом верхнем углу (без лишней текстовой инструкции).
             _weatherBg = _weatherPanel.GetComponent<Image>(); _weatherBg.raycastTarget = false; // Фон датчика.
             HudRect("WeatherLine", _weatherPanel, new Color(0.30f, 0.80f, 0.95f, 0.80f), 0f, 0f, 440f, 2f); // Линия снизу.
             _weatherDot = HudRect("WeatherDot", _weatherPanel, OxygenGood, 14f, 24f, 12f, 12f).GetComponent<Image>(); // Светодиод состояния.
