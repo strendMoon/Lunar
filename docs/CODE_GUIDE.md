@@ -717,3 +717,46 @@
 - **Фантазийный декор (`BuildFantasyProps`):** 19 кристальных полей (каменный холм + 4–6 светящихся шардов, палитра cyan/violet/magenta/amber, emission), 14 скалистых шпилей (3 яруса Kenney-пород), 10 тёмных монолитов с светящимися рунами; всё вне полотна (≥11,5 м от оси), не на чекпоинтах.
 - **Триггеры/логика:** `PlayerRig`/`VanRig` не менялись, кроме допуска высоты при авто-открытии двери (`lp.y > -3.2 && lp.y < 3.5` в `UpdateAutoDoor` и в зоне подсказки у ступеней), чтобы подход к трапу срабатывал на склоне/обочине, где грунт ниже фургона.
 - **Тесты:** обновлён `PrototypeScene...` (последовательная активация чекпоинтов перед запуском), добавлен `BigMap_Route_Checkpoints_Mailboxes_Resources_And_FantasyAtmosphere`; всего 6/6 PlayMode-тестов. SelfTest: `len=1800.0 m, flatSpan=1488.5, hStart=12.0, chunks=316, colliders=12, roadFlat=0.000`.
+
+
+---
+
+## 23. v0.9.0 — система крафта и верстак в броневике
+
+### `CraftingRecipe` (ScriptableObject)
+- `Assets/Scripts/LunarVan/CraftingRecipe.cs`: `[CreateAssetMenu(menuName = "Lunar Van/Рецепт крафта")]`. Поля: `recipeId`, `displayName`, `description` (польза), `tier` (`RecipeTier.Component` / `RecipeTier.Equipment`), `iconId`, `sortOrder`, `resultCount`, `resultMaxStack`, `resultIsResource`, `ingredients[]` (`CraftIngredient { id, displayName, count }`). Метод `Configure(...)` используется редакторным генератором.
+- Ассеты: `Assets/Resources/Prototype/Recipes/Recipe_*.asset` (8 шт.: Alloy, EnergyCell, Sealant, RepairKit, RadFilter, PowerBattery, Beacon, OxygenTank). Создаются/обновляются `PrototypeSetup.CreateRecipeAssets()` (меню **Lunar Van → Создать ассеты рецептов крафта**, вызывается из `SetupAndTest`, `CreateSceneMenu`, `BuildWindows`). Новые рецепты добавляются в инспекторе и подхватываются без правок кода.
+
+### `CraftingSystem` (MonoBehaviour на объекте WorldBootstrap)
+- Создаётся в `WorldBootstrap.Start()` после первой экспедиции: `Crafting = gameObject.AddComponent<CraftingSystem>(); Crafting.Initialize(this, Inventory, UI, Van);`. Ссылка доступна как `WorldBootstrap.Crafting`.
+- `LoadRecipes()`: `Resources.LoadAll<CraftingRecipe>("Prototype/Recipes")`, сортировка по `(tier, sortOrder)`; при отсутствии ассетов — встроенный резервный набор `CreateRuntimeFallbackRecipes()`.
+- `Initialize(...)`: строит `CraftingPanel` на дочернем объекте `CraftingUI` (тот же Canvas-родитель, что и `GameUI`), назначает `GameUI.Crafting = panel` (отсюда `GameUI.CraftOpen`), создаёт `AudioSource` + процедурный клип `BuildCraftClip()` (0,95 с: гул, три металлических удара, сигнал готовности) на `Van.WorkbenchTransform`.
+- `Open()`: закрывает рюкзак/записку/карту, показывает окно, освобождает курсор, запоминает `_openedFrame` (чтобы E в кадре открытия не закрыл окно). `Close()`: скрывает окно, возвращает `Cursor.lockState = Locked; Cursor.visible = false`, при Esc ставит `CraftingSystem.EscConsumedFrame = Time.frameCount` (чтобы `PauseMenu` не открыл паузу тем же нажатием). `ForceClose()` вызывается из `GameUI.CloseAllModals()` (перелёт).
+- `StartCraft(recipe)`: проверки `CanAfford` → `HasSpaceFor` → `Inventory.Remove(...)` по каждому ингредиенту → `_crafting = true`, `_craftDuration = 0.9f`, `Van.SetWorkbenchCrafting(true)`, `PlayOneShot(_craftClip)` (громкость `GameSettings.SfxVolume`). `Update()` ведёт `_craftTimer += Time.unscaledDeltaTime`; по достижении длительности `FinishCraft()` кладёт результат в инвентарь (`Inventory.Add`), выключает анимацию, показывает тост «Скрафчено: …», обновляет HUD/рюкзак. Закрытие окна — по `GameSettings.Pressed(GameAction.Interact)` или `Keyboard.current.escapeKey.wasPressedThisFrame` (кроме кадра открытия). Сборка продолжается, даже если окно закрыли.
+- Публичное состояние: `Recipes`, `Selected`, `ActiveRecipe`, `IsOpen`, `CraftingInProgress`, `Progress01`, `CraftDuration`, `LastCrafted`, `CraftedCount`, `RecipesOfTier`, `CountAffordable`, `Select`, `StartCraftSelected`, `StartCraft`.
+
+### `CraftingPanel` (MonoBehaviour, отдельный Canvas sortingOrder 150)
+- `Build(CraftingSystem)`: Canvas `ScreenSpaceOverlay` + `CanvasScaler` (1920×1080, match 0.5). Панель 1680×960: заголовок «ВЕРСТАК · КРАФТ-ТЕРМИНАЛ», сводка рюкзака, вкладки `СПИСОК КРАФТОВ / РЕЦЕПТЫ` и `РАБОЧИЙ СТОЛ`, каталог, правая панель, нижняя подсказка, кнопка «ЗАКРЫТЬ».
+- Каталог: `AddGroup`/`AddCard` — группы «Уровень 1 · Компоненты» и «Уровень 2 · Снаряжение экспедиции», карточки 498×122 в два столбца (`CardView`: фон-кнопка, иконка 66×66, название 17 px, описание 13 px, «в рюкзаке: N», до 4 чипов ингредиентов: иконка 26×26 + текст «есть/нужно» 15 px). Клик по карточке → `CraftingSystem.Select`.
+- Правая панель: иконка 96×96, имя 24 px, уровень, описание, до 4 строк «Требуется» (иконка 28, имя, `есть/нужно`), плашка результата, кнопка `СКРАФТИТЬ` 534×66, статус, полоса прогресса (заполнение = `RectTransform.anchorMax.x`, т.к. `Image.Type.Filled` без спрайта не работает), подпись прогресса.
+- `RefreshUI()` вызывается при `Show`, `Select`, изменениях и каждый кадр сборки: красит вкладки, пересчитывает «есть/нужно» (зелёный `Green` при `have >= need`, красный `Red` иначе), подсвечивает выбранную карточку (`SlotSel`), обновляет правую панель, доступность кнопки (`interactable = affordable && space && !crafting`), статус, прогресс и вкладку «Рабочий стол».
+- Диагностические свойства для тестов: `CardCount`, `CardRecipe`, `CardName`, `CardDesc`, `CardIconReady`, `CardIngredientText/Color`, `CardBackground`, `CatalogVisible`, `WorkspaceVisible`, `CatalogTabButton`, `CraftButton`, `StatusText/Color`, `ProgressText/Fill`, `DetailName`, `DetailIconReady`, `DetailIngredientText/Color`.
+
+### `VanRig.BuildWorkbench` — 3D-верстак
+- Вызывается из `BuildVisuals` после `CargoLatch`. Корень `Workbench` — дочерний `Visual` (едет вместе с броневиком), локально `(1.00; 0.95; −1.50)` (пол салона, правая стена, между грузовым шкафом и задним сиденьем). Габарит ≈ 0.54×1.42×1.34 м.
+- Детали: 4 ножки, тумба `Cabinet`, 3 ящика (`DrawerFront/Handle/Tag`), ниша с канистрой, `Top` + `TopEdge` + жёлтые маркеры, `Backboard`, `MonitorFrame/MonitorScreen/MonitorGlyph0..3/MonitorStand/MonitorLed` (экран — `WbScreen` с emission `(0.22, 1.0, 1.45)`), инструменты на щите (`ToolWrench*`, `ToolHammer*`, `ToolScrewdriver*`, `ToolPliers*`), `Keyboard` + 18 янтарных клавиш, `Tray` с кристаллами, `LooseWrench*`, `LooseScrewdriver*`, `UnderTopLed`, `WorkbenchLight` (Point, range 2.4, intensity 0.85, цвет `(0.55, 0.88, 1)`), скрытая `CraftSpark`.
+- Интерактив: `root.layer = Layers.Workbench (14)` (после `RuntimeKit.SetLayer(transform.gameObject, Layers.Van)` в конце `BuildVisuals` слой верстака восстанавливается), `BoxCollider` (trigger, center `(0; 0.70; 0)`, size `(0.66; 1.42; 1.34)`), компонент `Workbench` с `AimLocalOffset = (-0.12; 1.04; -0.16)`. `Layers.Workbench = 14` добавлен в `RuntimeKit.Layers` и `PrototypeSetup.SetupLayers` («Workbench»).
+- Анимация: `SetWorkbenchCrafting(bool)` включает `CraftSpark` и `_wbCrafting`; `UpdateWorkbenchAnimation(dt)` в `VanRig.Update` (после `SyncStairs`) двигает искру по столешнице и пульсирует `WorkbenchLight.intensity` (0.85 + 1.3·pulse). Публично: `WorkbenchTransform`, `Workbench`.
+
+### `PlayerRig` — взаимодействие
+- `FindAimedWorkbench()`: `Physics.Raycast` из камеры по маске `1 << Layers.Workbench`, дистанция 3.4 м, `QueryTriggerInteraction.Collide`, возвращает `hit.collider.GetComponentInParent<Workbench>()`.
+- `UpdateInVan`: приоритет взаимодействий — верстак → бронеокно → сиденье водителя → дверь. При наведении на верстак: `UI.ShowPrompt($"{key} — открыть верстак: крафт и рецепты")`, по E — `World.Crafting.Open()`.
+- `Update`: ветка `if (UI.CraftOpen)` после записки — скрывает подсказку, блокирует обзор/движение/действия, продолжает `UpdateHealthAndStatus(dt)`; закрытие E/Esc обрабатывает `CraftingSystem.Update`.
+- `GameUI`: поле `Crafting`, свойство `CraftOpen => Crafting != null && Crafting.IsOpen`; `CloseAllModals` вызывает `Crafting.Hide()`; `SetInventoryOpen`/`ShowNote`/`ShowMap` не открываются поверх крафта. `PauseMenu.Update` не открывает паузу, если `UI.CraftOpen` или `CraftingSystem.EscConsumedFrame == Time.frameCount`.
+
+### `Inventory` — новые методы
+- `Count(id)` — сумма по 20 слотам и 5 быстрым; `Remove(id, count)` — списывает сначала из рюкзака, затем из быстрых слотов (всё или ничего); `CanAfford(recipe)`; `HasSpaceFor(id, count, maxStack)` — проверка места под результат в основном рюкзаке.
+
+### Арт и тесты
+- 8 новых PNG-иконок 128×128 в `Assets/Resources/Prototype/Icons/` (`alloy`, `energy_cell`, `sealant`, `repair_kit`, `rad_filter`, `power_battery`, `beacon`, `oxygen_tank`), сгенерированы процедурно (без сторонних ассетов).
+- PlayMode-тест `Crafting_Workbench_Raycast_UI_Recipes_Chain_And_Close` + хелперы `CaptureCanvas`, `FindCard`, `CraftByClick`. Всего **7/7** тестов.

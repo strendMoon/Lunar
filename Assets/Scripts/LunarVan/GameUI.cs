@@ -56,6 +56,8 @@ namespace LunarVan // Пространство имён игры.
         public bool InventoryOpen { get; private set; } // Открыт ли рюкзак.
         public bool NoteOpen { get; private set; } // Открыта ли записка.
         public bool MapOpen { get; private set; } // Открыта ли орбитальная карта.
+        public CraftingPanel Crafting; // Окно верстака (создаётся CraftingSystem в том же Canvas-дереве).
+        public bool CraftOpen => Crafting != null && Crafting.IsOpen; // Открыто ли окно крафта (блокирует обзор/движение игрока).
 
         // Инициализация: создаём Canvas и все элементы. Вызывается из WorldBootstrap после создания UI-объекта.
         public void Build()
@@ -431,6 +433,7 @@ namespace LunarVan // Пространство имён игры.
         // Открывает/закрывает рюкзак; при открытии показывает курсор мыши и включает предпросмотр персонажа.
         public void SetInventoryOpen(bool open)
         {
+            if (open && (NoteOpen || MapOpen || CraftOpen)) return; // Не открываем рюкзак поверх записки/карты/верстака.
             if (open && !InventoryOpen) _selectedSlot = -1; // При новом открытии сбрасываем выбор предмета.
             InventoryOpen = open; // Состояние.
             if (_inventoryRoot != null) _inventoryRoot.gameObject.SetActive(open); // Показ/скрытие.
@@ -487,7 +490,7 @@ namespace LunarVan // Пространство имён игры.
         // Открывает окно записки.
         public void ShowNote(string title, string author, string body)
         {
-            if (NoteOpen || MapOpen) return; // Не перекрываем другие модалки.
+            if (NoteOpen || MapOpen || CraftOpen) return; // Не перекрываем другие модалки.
             NoteOpen = true; // Флаг.
             if (_noteTitle != null) _noteTitle.text = title; // Заголовок.
             if (_noteAuthor != null) _noteAuthor.text = author; // Автор.
@@ -505,7 +508,7 @@ namespace LunarVan // Пространство имён игры.
         // Открывает орбитальную карту с переданным текстом и чек-листом.
         public void ShowMap(string title, string body, string checklist, string hint)
         {
-            if (NoteOpen || InventoryOpen) return; // Не открываем поверх других модалок.
+            if (NoteOpen || InventoryOpen || CraftOpen) return; // Не открываем поверх других модалок.
             MapOpen = true; // Флаг.
             if (_mapTitle != null) _mapTitle.text = title; // Заголовок.
             if (_mapBody != null) _mapBody.text = body; // Описание планеты.
@@ -527,6 +530,7 @@ namespace LunarVan // Пространство имён игры.
             SetInventoryOpen(false); // Рюкзак.
             CloseNote(); // Записка.
             CloseMap(); // Карта.
+            if (Crafting != null) Crafting.Hide(); // Верстак (перелёт/новая экспедиция).
         }
 
         // Показывает крупный титр на несколько секунд.

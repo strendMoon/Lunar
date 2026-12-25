@@ -941,6 +941,290 @@ namespace LunarVan.Tests
         }
 
         // Рендерит камеру в PNG через RenderTexture (работает в batchmode без Game view).
+        // Снимок UI-Canvas (ScreenSpaceOverlay в batch не рендерится в RT, поэтому временно переводим Canvas в ScreenSpaceCamera).
+        static void CaptureCanvas(Canvas canvas, string relativePath)
+        {
+            if (canvas == null) return; // Нет Canvas.
+            RenderTexture rt = new RenderTexture(1920, 1080, 24, RenderTextureFormat.ARGB32); // Буфер.
+            GameObject camGo = new GameObject("UiCaptureCam"); // Временная камера.
+            camGo.transform.position = new Vector3(0f, -6000f, 0f); // Далеко от игрового мира.
+            Camera cam = camGo.AddComponent<Camera>(); // Камера.
+            cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.02f, 0.025f, 0.05f, 1f); // Фон.
+            cam.cullingMask = (1 << 0) | (1 << 5); cam.orthographic = true; cam.orthographicSize = 5.4f; cam.nearClipPlane = 0.1f; cam.farClipPlane = 50f; // Только UI-слои.
+            cam.targetTexture = rt; // Размер кадра известен CanvasScaler-у.
+            RenderMode prevMode = canvas.renderMode; Camera prevCam = canvas.worldCamera; float prevPlane = canvas.planeDistance; // Запоминаем режим.
+            canvas.renderMode = RenderMode.ScreenSpaceCamera; canvas.worldCamera = cam; canvas.planeDistance = 5f; // Временно в режим камеры.
+            Canvas.ForceUpdateCanvases(); // Пересчитываем раскладку.
+            cam.Render(); RenderTexture.active = rt; // Рендерим.
+            Texture2D tex = new Texture2D(1920, 1080, TextureFormat.RGB24, false); // Картинка.
+            tex.ReadPixels(new Rect(0, 0, 1920, 1080), 0, 0); tex.Apply(); // Читаем пиксели.
+            File.WriteAllBytes(Path.GetFullPath(relativePath), tex.EncodeToPNG()); // Сохраняем PNG.
+            RenderTexture.active = null; cam.targetTexture = null; // Возвращаем.
+            canvas.renderMode = prevMode; canvas.worldCamera = prevCam; canvas.planeDistance = prevPlane; // Возвращаем режим Canvas.
+            Canvas.ForceUpdateCanvases(); // Пересчитываем обратно.
+            UnityEngine.Object.Destroy(tex); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(camGo); // Чистим.
+        }
+
+        [UnityTest]
+        public IEnumerator Crafting_Workbench_Raycast_UI_Recipes_Chain_And_Close() // Проверка системы крафта: верстак в броневике, Raycast/E, окно, каталог, рецепты, цепочка, звук и анимация, закрытие.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем сцену.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.6f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            CraftingSystem craft = world.Crafting; // Система крафта.
+            Assert.IsNotNull(craft, "CraftingSystem не создана в WorldBootstrap"); // Проверка.
+            Inventory inv = world.Inventory; VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(inv); Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); // Проверка.
+
+            // --- 1. ScriptableObject-рецепты: 8 ассетов, два уровня, иконки, описания, ингредиенты ---
+            Assert.AreEqual(8, craft.Recipes.Count, "Ожидается 8 рецептов (3 компонента + 5 снаряжения)"); // Всего.
+            int comp = 0, equip = 0; HashSet<string> ids = new HashSet<string>(); // Счётчики уровней и id.
+            for (int i = 0; i < craft.Recipes.Count; i++) // По рецептам.
+            {
+                CraftingRecipe r = craft.Recipes[i]; // Рецепт.
+                Assert.IsNotNull(r); Assert.IsTrue(r is ScriptableObject, "Рецепт должен быть ScriptableObject-ассетом"); // Тип.
+                Assert.IsTrue(ids.Add(r.recipeId), "Дублирующийся id рецепта: " + r.recipeId); // Уникальность.
+                Assert.IsFalse(string.IsNullOrEmpty(r.displayName), "У рецепта нет названия"); // Название.
+                Assert.IsFalse(string.IsNullOrEmpty(r.description), "У рецепта нет описания пользы"); // Описание.
+                Assert.IsNotNull(r.ingredients); Assert.Greater(r.ingredients.Length, 0, "У рецепта нет ингредиентов"); // Состав.
+                Assert.IsNotNull(Resources.Load<Texture2D>("Prototype/Icons/" + r.iconId), "Нет иконки для рецепта " + r.recipeId); // Иконка.
+                if (r.tier == RecipeTier.Component) comp++; else equip++; // Уровень.
+            }
+            Assert.AreEqual(3, comp, "Должно быть 3 рецепта-компонента (уровень 1)"); // Компоненты.
+            Assert.AreEqual(5, equip, "Должно быть 5 рецептов снаряжения (уровень 2)"); // Снаряжение.
+            CraftingRecipe alloy = null, sealant = null, repairKit = null, powerBattery = null; // Нужные рецепты.
+            for (int i = 0; i < craft.Recipes.Count; i++) // Ищем по id.
+            {
+                CraftingRecipe r = craft.Recipes[i]; // Рецепт.
+                if (r.recipeId == "alloy") alloy = r; else if (r.recipeId == "sealant") sealant = r; else if (r.recipeId == "repair_kit") repairKit = r; else if (r.recipeId == "power_battery") powerBattery = r; // Запоминаем.
+            }
+            Assert.IsNotNull(alloy); Assert.IsNotNull(sealant); Assert.IsNotNull(repairKit); Assert.IsNotNull(powerBattery); // Все на месте.
+            Assert.AreEqual(RecipeTier.Component, alloy.tier); Assert.AreEqual(RecipeTier.Component, sealant.tier); // Компоненты — уровень 1.
+            Assert.AreEqual(RecipeTier.Equipment, repairKit.tier); Assert.AreEqual(RecipeTier.Equipment, powerBattery.tier); // Снаряжение — уровень 2.
+            // Двухуровневая цепочка: ремкомплект требует скрафченные компоненты (сплав и герметик), а не только сырьё.
+            bool needsAlloy = false, needsSealant = false; for (int i = 0; i < repairKit.ingredients.Length; i++) { if (repairKit.ingredients[i].id == "alloy") needsAlloy = true; if (repairKit.ingredients[i].id == "sealant") needsSealant = true; } // Проверка состава.
+            Assert.IsTrue(needsAlloy && needsSealant, "Ремкомплект должен требовать скрафченные компоненты (Очищенный сплав и Герметик)"); // Цепочка.
+            Debug.Log($"[LunarVanTest] crafting recipes ok: total={craft.Recipes.Count}, components={comp}, equipment={equip}, assets=Resources/Prototype/Recipes"); // Лог.
+
+            // --- 2. Верстак — 3D-объект в салоне, привязан к корпусу и движется с броневиком ---
+            Transform wb = van.WorkbenchTransform; // Корень верстака.
+            Assert.IsNotNull(wb, "Верстак не создан в VanRig"); // Есть.
+            Assert.IsTrue(wb.IsChildOf(van.transform), "Верстак должен быть дочерним объектом корпуса броневика"); // Привязка.
+            Assert.IsNotNull(wb.GetComponent<Workbench>(), "На верстаке нет компонента Workbench"); // Маркер.
+            Assert.AreEqual(Layers.Workbench, wb.gameObject.layer, "Верстак должен быть на слое Workbench для Raycast"); // Слой.
+            Collider wbCol = wb.GetComponent<Collider>(); Assert.IsNotNull(wbCol, "У верстака нет коллайдера для наведения"); Assert.IsTrue(wbCol.isTrigger, "Коллайдер верстака должен быть триггером"); // Коллайдер.
+            Vector3 wbLocal = van.transform.InverseTransformPoint(wb.position); // Локальная позиция в корпусе.
+            Assert.That(wbLocal.x, Is.InRange(0.6f, 1.35f), "Верстак должен стоять у правой стены салона"); // X.
+            Assert.That(wbLocal.z, Is.InRange(-2.35f, -0.95f), "Верстак должен стоять между грузовым шкафом и задним сиденьем"); // Z.
+            Assert.That(wbLocal.y, Is.InRange(0.85f, 1.05f), "Верстак должен стоять на полу салона"); // Y.
+            string[] wbParts = { "Top", "Cabinet", "DrawerFront0", "MonitorFrame", "MonitorScreen", "MonitorGlyph0", "Keyboard", "Tray", "ToolWrenchShaft", "ToolHammerHead", "ToolScrewdriverHandle", "LooseWrench", "WorkbenchLight", "CraftSpark" }; // Детали модели.
+            for (int i = 0; i < wbParts.Length; i++) Assert.IsNotNull(wb.Find(wbParts[i]), "В модели верстака нет детали " + wbParts[i]); // Проверка.
+            Light wbLight = Field<Light>(van, "_wbLight"); Assert.IsNotNull(wbLight); Assert.IsTrue(wbLight.enabled); Assert.Greater(wbLight.intensity, 0.2f, "Подсветка верстака должна гореть"); // Лампа.
+            Renderer screenR = wb.Find("MonitorScreen").GetComponent<Renderer>(); Assert.IsNotNull(screenR); Material screenMat = screenR.sharedMaterial; // Экран.
+            Assert.IsTrue(screenMat!=null && screenMat.IsKeywordEnabled("_EMISSION"), "Экран верстака должен быть светящимся (emission)"); // Подсветка экрана.
+            // Движение вместе с фургоном: после Teleport локальная позиция верстака не меняется, а мировая следует за машиной.
+            Vector3 vanPos0 = van.transform.position; Quaternion vanRot0 = van.transform.rotation; Vector3 wbWorld0 = wb.position; // Запоминаем.
+            van.Teleport(vanPos0 + Vector3.up * 0.35f, Vector3.up, Quaternion.AngleAxis(18f, Vector3.up) * van.transform.forward); // Сдвигаем и поворачиваем фургон.
+            yield return null; // Кадр.
+            Vector3 wbLocalAfter = van.transform.InverseTransformPoint(wb.position); // Локальная позиция после перемещения.
+            Assert.Less(Vector3.Distance(wbLocalAfter, wbLocal), 0.002f, "Верстак должен оставаться привязанным к корпусу при движении фургона"); // Локально не сместился.
+            Assert.Greater(Vector3.Distance(wb.position, wbWorld0), 0.3f, "Верстак должен двигаться в мире вместе с броневиком"); // Мировая позиция изменилась.
+            van.Teleport(vanPos0, Vector3.up, Quaternion.AngleAxis(-18f, Vector3.up) * Quaternion.AngleAxis(18f, Vector3.up) * vanRot0 * Vector3.forward); // Возвращаем фургон на место.
+            yield return null; // Кадр.
+            Debug.Log($"[LunarVanTest] workbench model ok: local={wbLocal}, parts={wbParts.Length}, light={wbLight.intensity:0.00}, emission=true, followsVan=true"); // Лог.
+
+            // --- 3. Заходим в салон, наводим камеру на верстак (Raycast) и открываем окно по E ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Точка снаружи у ступеней.
+            pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // Подходим к трапу.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Дверь и ступени раскладываются автоматически.
+            Assert.IsTrue(van.DoorOpenForEntry, "Дверь и трап должны быть готовы для входа"); // Проверка.
+            Vector3 entry = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Проём.
+            pl.transform.position = entry; // Ставим игрока в проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен оказаться в салоне броневика"); // В салоне.
+            SetField(pl, "_vanLocal", new Vector3(0.36f, 0.95f, -1.55f)); // Встаём перед верстаком.
+            yield return null; yield return null; // Кадры (позиция и камера обновляются).
+            Workbench wbComp = wb.GetComponent<Workbench>(); // Компонент.
+            AimLook(world, wbComp.AimPoint); // Наводим камеру на верстак.
+            yield return null; yield return null; // Кадры.
+            Ray aimRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч из глаз.
+            Assert.IsTrue(Physics.Raycast(aimRay, out RaycastHit wbHit, 3.4f, 1 << Layers.Workbench, QueryTriggerInteraction.Collide), "Raycast камеры не попадает в коллайдер верстака"); // Raycast.
+            Assert.IsNotNull(wbHit.collider.GetComponentInParent<Workbench>(), "Raycast должен возвращать именно верстак"); // Компонент.
+            string wbPrompt = Field<Text>(ui, "_prompt").text; // Подсказка HUD.
+            Assert.IsTrue(wbPrompt.Contains("верстак"), "При наведении на верстак должна появляться подсказка, а не: " + wbPrompt); // Подсказка.
+            CaptureCamera(pl.PlayerCamera, "Logs/workbench_inside.png"); // Скриншот верстака в салоне.
+            Debug.Log($"[LunarVanTest] workbench raycast prompt ok: '{wbPrompt}', dist={wbHit.distance:0.00} m"); // Лог.
+            SetPressed(GameAction.Interact); // Виртуально нажимаем E.
+            yield return null; // Кадр нажатия.
+            SetPressed(); // Отпускаем.
+            yield return null; // Кадр после.
+            Assert.IsTrue(craft.IsOpen, "Нажатие E при наведении на верстак должно открывать окно крафта"); // Открылось.
+            Assert.IsTrue(ui.CraftOpen, "GameUI.CraftOpen должен быть true при открытом верстаке"); // Флаг UI.
+            Assert.AreEqual(CursorLockMode.None, Cursor.lockState, "В открытом окне крафта курсор должен быть свободен"); Assert.IsTrue(Cursor.visible, "В открытом окне крафта курсор должен быть виден"); // Курсор.
+            yield return null; yield return null; // Ещё кадры — окно не должно закрыться само.
+            Assert.IsTrue(craft.IsOpen, "Окно крафта не должно закрываться в тот же/следующий кадр после открытия по E"); // Не закрылось.
+            CraftingPanel panel = Field<CraftingPanel>(craft, "_panel"); // Окно.
+            Assert.IsNotNull(panel); Assert.IsNotNull(ui.Crafting); Assert.AreEqual(panel, ui.Crafting); // Связь с UI.
+            // Движение заблокировано, пока окно открыто.
+            Vector3 beforeBlocked = Field<Vector3>(pl, "_vanLocal"); // До.
+            SetHeld(GameAction.Forward); // W.
+            yield return new WaitForSecondsRealtime(0.25f); // Пытаемся идти.
+            SetHeld(); // Отпускаем.
+            Assert.Less(Vector3.Distance(Field<Vector3>(pl, "_vanLocal"), beforeBlocked), 0.01f, "При открытом окне крафта движение игрока должно быть заблокировано"); // Блокировка.
+
+            // --- 4. Каталог: вкладка «СПИСОК КРАФТОВ / РЕЦЕПТЫ», карточки с иконкой, названием, пользой и ингредиентами «есть/нужно» ---
+            Assert.IsTrue(panel.CatalogVisible, "По умолчанию открыт полный каталог рецептов"); // Каталог.
+            Assert.IsFalse(panel.WorkspaceVisible); // Рабочий стол скрыт.
+            panel.CatalogTabButton.onClick.Invoke(); // Клик по вкладке «СПИСОК КРАФТОВ / РЕЦЕПТЫ».
+            Assert.IsTrue(panel.CatalogVisible, "Клик по вкладке «СПИСОК КРАФТОВ / РЕЦЕПТЫ» должен показывать полный каталог"); // Каталог.
+            panel.SetCatalogTab(false); // Переключаемся на «Рабочий стол».
+            Assert.IsFalse(panel.CatalogVisible); Assert.IsTrue(panel.WorkspaceVisible); // Вкладка переключилась.
+            panel.CatalogTabButton.onClick.Invoke(); // Возвращаемся на каталог кликом по вкладке.
+            Assert.IsTrue(panel.CatalogVisible, "Вкладка «СПИСОК КРАФТОВ / РЕЦЕПТЫ» должна возвращать каталог"); // Каталог снова виден.
+            Assert.AreEqual(8, panel.CardCount, "В каталоге должно быть 8 карточек рецептов"); // Карточки.
+            int alloyCard = -1, sealantCard = -1, batteryCard = -1; // Индексы карточек.
+            for (int i = 0; i < panel.CardCount; i++) // Ищем карточки.
+            {
+                CraftingRecipe r = panel.CardRecipe(i); // Рецепт карточки.
+                Assert.IsTrue(panel.CardIconReady(i), "В карточке " + r.recipeId + " нет иконки результата"); // Иконка.
+                Assert.AreEqual(r.displayName, panel.CardName(i), "Название в карточке не совпадает с рецептом"); // Название.
+                Assert.AreEqual(r.description, panel.CardDesc(i), "Описание пользы в карточке не совпадает с рецептом"); // Польза.
+                if (r.recipeId == "alloy") alloyCard = i; else if (r.recipeId == "sealant") sealantCard = i; else if (r.recipeId == "power_battery") batteryCard = i; // Запоминаем.
+            }
+            Assert.IsTrue(alloyCard >= 0 && sealantCard >= 0 && batteryCard >= 0); // Нашли.
+            // Исходный инвентарь: металлолом 4, лёд 2, кристалла/полимеров нет.
+            Assert.AreEqual("4/3", panel.CardIngredientText(alloyCard, 0), "Металлолом: должно быть 4/3"); // Есть/нужно.
+            Assert.Greater(panel.CardIngredientColor(alloyCard, 0).g, panel.CardIngredientColor(alloyCard, 0).r, "Достаточный ингредиент должен быть зелёным"); // Зелёный.
+            Assert.AreEqual("0/1", panel.CardIngredientText(alloyCard, 1), "Кристалл: должно быть 0/1"); // Есть/нужно.
+            Assert.Greater(panel.CardIngredientColor(alloyCard, 1).r, panel.CardIngredientColor(alloyCard, 1).g, "Недостающий ингредиент должен быть красным"); // Красный.
+            Assert.AreEqual("2/2", panel.CardIngredientText(sealantCard, 0), "Лёд: должно быть 2/2"); // Хватает.
+            Assert.AreEqual("0/1", panel.CardIngredientText(sealantCard, 1), "Полимеры: должно быть 0/1"); // Не хватает.
+            Assert.AreEqual("0/2", panel.CardIngredientText(batteryCard, 0), "Энергоячейка: должно быть 0/2"); // Не хватает.
+            // Выбор недоступного рецепта: кнопка «СКРАФТИТЬ» неактивна, статус красный, ресурсы не списываются.
+            craft.Select(powerBattery); // Выбираем аккумулятор.
+            yield return null; // Кадр.
+            Assert.AreEqual("Усиленный аккумулятор", panel.DetailName, "Правая панель должна показывать выбранный рецепт"); // Детали.
+            Assert.IsTrue(panel.DetailIconReady, "На правой панели должна быть иконка выбранного предмета"); // Иконка.
+            Assert.IsFalse(panel.CraftButton.interactable, "Кнопка «СКРАФТИТЬ» должна быть недоступна при нехватке ресурсов"); // Недоступна.
+            Assert.IsTrue(panel.StatusText.StartsWith("Не хватает"), "Статус должен сообщать о нехватке ресурсов: " + panel.StatusText); // Статус.
+            Assert.Greater(panel.StatusColor.r, panel.StatusColor.g, "Статус нехватки должен быть красным"); // Красный.
+            int beforeMetal = inv.Count("metal_scrap"), beforeCrystal = inv.Count("crystal"); // До.
+            Assert.IsFalse(craft.StartCraftSelected(), "Крафт недоступного рецепта не должен запускаться"); // Отказ.
+            Assert.AreEqual(beforeMetal, inv.Count("metal_scrap")); Assert.AreEqual(beforeCrystal, inv.Count("crystal")); // Ничего не списалось.
+            Debug.Log($"[LunarVanTest] crafting catalog ok: cards={panel.CardCount}, alloy='{panel.CardIngredientText(alloyCard, 0)}' green / '{panel.CardIngredientText(alloyCard, 1)}' red, tab switch ok"); // Лог.
+
+            // --- 5. Крафт уровня 1: «Очищенный сплав» из металлолома и кристалла ---
+            // Добавляем ресурсы, как будто игрок собрал их вдоль дороги (кристаллы, электроника, полимеры).
+            inv.Add("crystal", "Кристалл", 6, 60, true); inv.Add("electronics", "Электроника", 3, 60, true); inv.Add("polymer", "Полимеры", 2, 60, true); inv.Add("metal_scrap", "Металлолом", 10, 60, true); inv.Add("ice", "Лёд", 6, 60, true); // Набор сырья.
+            craft.Select(alloy); // Выбираем сплав.
+            yield return null; // Кадр.
+            Assert.AreEqual("Очищенный сплав", panel.DetailName); // Выбран.
+            Assert.IsTrue(panel.CraftButton.interactable, "Кнопка «СКРАФТИТЬ» должна быть активна при достатке ресурсов"); // Активна.
+            Assert.IsTrue(panel.StatusText.StartsWith("Ресурсов хватает"), "Статус должен подтверждать готовность к сборке"); // Статус.
+            Assert.AreEqual("14/3", panel.CardIngredientText(alloyCard, 0), "После пополнения металлолома должно быть 14/3"); // 14/3.
+            Assert.AreEqual("6/1", panel.CardIngredientText(alloyCard, 1), "После пополнения кристаллов должно быть 6/1"); // 6/1.
+            CaptureCanvas(Field<Canvas>(panel, "_canvas"), "Logs/crafting_ui.png"); // Скриншот окна крафта (каталог, выбранный сплав, 14/3 зелёным).
+            int metalBefore = inv.Count("metal_scrap"), crystalBefore = inv.Count("crystal"), craftedBefore = craft.CraftedCount; // До крафта.
+            AudioSource wbAudio = Field<AudioSource>(craft, "_audio"); AudioClip wbClip = Field<AudioClip>(craft, "_craftClip"); // Звук.
+            Assert.IsNotNull(wbAudio, "У верстака должен быть AudioSource для звука сборки"); Assert.IsNotNull(wbClip, "Звук сборки не создан"); Assert.Greater(wbClip.length, 0.3f, "Звук сборки слишком короткий"); // Звук.
+            Assert.IsTrue(wbAudio.transform.IsChildOf(wb), "Источник звука сборки должен быть привязан к верстаку"); // Привязка.
+            panel.CraftButton.onClick.Invoke(); // Нажимаем «СКРАФТИТЬ» (реальный клик по кнопке).
+            yield return null; // Кадр.
+            Assert.IsTrue(craft.CraftingInProgress, "После нажатия «СКРАФТИТЬ» должна запуститься анимация сборки"); // Сборка идёт.
+            Assert.AreEqual(alloy, craft.ActiveRecipe, "Активный рецепт сборки — Очищенный сплав"); // Рецепт.
+            Assert.AreEqual(metalBefore - 3, inv.Count("metal_scrap"), "Металлолом должен списаться (3 шт.) сразу при запуске сборки"); // Списание.
+            Assert.AreEqual(crystalBefore - 1, inv.Count("crystal"), "Кристалл должен списаться (1 шт.) сразу при запуске сборки"); // Списание.
+            Assert.AreEqual(craftedBefore, craft.CraftedCount, "Предмет ещё не выдан — идёт анимация сборки"); // Ещё не готово.
+            GameObject spark = Field<GameObject>(van, "_wbSparkGo"); Assert.IsTrue(spark.activeSelf, "Во время сборки на верстаке должна быть видна искра/анимация"); // Анимация.
+            Assert.IsTrue(Field<bool>(van, "_wbCrafting"), "Верстак должен быть в состоянии анимации сборки"); // Состояние.
+            // В batch-режиме кадр может занимать заметное время, поэтому для проверки середины сборки временно удлиняем анимацию в тесте (в игре — 0.9 с).
+            SetField(craft, "_craftDuration", 2.4f); // Тестовая длительность, чтобы надёжно поймать середину анимации и сделать скриншот.
+            yield return new WaitForSecondsRealtime(0.35f); // Середина сборки.
+            Assert.IsTrue(craft.CraftingInProgress, "Сборка ещё идёт"); // Идёт.
+            Assert.Greater(craft.Progress01, 0.05f, "Прогресс сборки должен расти"); Assert.Less(craft.Progress01, 0.95f, "Прогресс сборки ещё не должен быть 100%"); // Прогресс.
+            Assert.Greater(panel.ProgressFill, 0.05f, "Полоса прогресса в окне должна заполняться"); // UI-прогресс.
+            Assert.IsTrue(panel.ProgressText.Contains("СБОРКА"), "Подпись прогресса должна показывать «СБОРКА…»: " + panel.ProgressText); // Подпись.
+            CaptureCanvas(Field<Canvas>(panel, "_canvas"), "Logs/crafting_progress.png"); // Скриншот процесса сборки.
+            yield return new WaitForSecondsRealtime(2.2f); // Ждём завершения.
+            Assert.IsFalse(craft.CraftingInProgress, "Сборка должна завершиться через 0.9 с"); // Завершена.
+            Assert.AreEqual(craftedBefore + 1, craft.CraftedCount, "Счётчик скрафченных предметов должен увеличиться"); // Счётчик.
+            Assert.AreEqual(alloy, craft.LastCrafted, "Последний скрафченный предмет — Очищенный сплав"); // Запомнен.
+            Assert.AreEqual(1, inv.Count("alloy"), "Готовый предмет должен добавиться в инвентарь игрока"); // В инвентаре.
+            Assert.IsFalse(spark.activeSelf, "После сборки искра верстака должна погаснуть"); // Анимация выключена.
+            string toast = Field<Text>(ui, "_toast").text; Assert.IsTrue(toast.Contains("Скрафчено") && toast.Contains("Очищенный сплав"), "Должно появиться сообщение о скрафченном предмете: " + toast); // Тост.
+            Debug.Log($"[LunarVanTest] crafting alloy ok: metal {metalBefore}->{inv.Count("metal_scrap")}, crystal {crystalBefore}->{inv.Count("crystal")}, alloy={inv.Count("alloy")}, duration={craft.CraftDuration:0.00}s, clip={wbClip.length:0.00}s, toast='{toast}'"); // Лог.
+
+            // --- 6. Многоступенчатая цепочка: герметик + второй сплав → ремкомплект для броневика (уровень 2) ---
+            yield return CraftByClick(craft, panel, sealant, "Герметик"); // Герметик (лёд + полимеры).
+            Assert.AreEqual(1, inv.Count("sealant"), "Герметик должен появиться в инвентаре"); // Герметик.
+            yield return CraftByClick(craft, panel, alloy, "Очищенный сплав"); // Второй сплав.
+            Assert.AreEqual(2, inv.Count("alloy"), "Второй очищенный сплав должен появиться в инвентаре"); // 2 сплава.
+            craft.Select(repairKit); // Выбираем ремкомплект.
+            yield return null; // Кадр.
+            Assert.AreEqual("Ремкомплект для броневика", panel.DetailName); // Выбран.
+            Assert.AreEqual("2/2", panel.CardIngredientText(FindCard(panel, "repair_kit"), 0), "Сплав для ремкомплекта: 2/2"); // 2/2.
+            Assert.AreEqual("1/1", panel.DetailIngredientText(1), "Герметик для ремкомплекта: 1/1"); // 1/1.
+            int repairBefore = inv.Count("repair_kit"); int sealantBefore = inv.Count("sealant"); int alloyBefore = inv.Count("alloy"); int metalForKit = inv.Count("metal_scrap"); // До.
+            yield return CraftByClick(craft, panel, repairKit, "Ремкомплект для броневика"); // Собираем ремкомплект.
+            Assert.AreEqual(repairBefore + 1, inv.Count("repair_kit"), "Ремкомплект должен добавиться в инвентарь"); // Готово.
+            Assert.AreEqual(alloyBefore - 2, inv.Count("alloy"), "На ремкомплект должно уйти 2 очищенных сплава"); // Сплав.
+            Assert.AreEqual(sealantBefore - 1, inv.Count("sealant"), "На ремкомплект должен уйти 1 герметик"); // Герметик.
+            Assert.AreEqual(metalForKit - 2, inv.Count("metal_scrap"), "На ремкомплект должно уйти 2 металлолома"); // Металлолом.
+            Assert.AreEqual(4, craft.CraftedCount, "Всего скрафчено 4 предмета (сплав, герметик, сплав, ремкомплект)"); // Счётчик.
+            Assert.IsTrue(panel.StatusText.StartsWith("Не хватает"), "После сборки ремкомплекта ресурсов на него уже не хватает: " + panel.StatusText); // Статус обновился.
+            // В инвентаре — скрафченные предметы с иконками (как обычные предметы рюкзака).
+            Sprite repairIcon = RuntimeKit.IconSprite("repair_kit"); Assert.IsNotNull(repairIcon); // Иконка ремкомплекта.
+            Debug.Log($"[LunarVanTest] crafting chain ok: alloy={inv.Count("alloy")}, sealant={inv.Count("sealant")}, repair_kit={inv.Count("repair_kit")}, craftedTotal={craft.CraftedCount}"); // Лог.
+
+            // --- 7. Закрытие по E возвращает управление камерой и движение ---
+            SetPressed(GameAction.Interact); // E.
+            yield return null; // Кадр.
+            SetPressed(); // Отпускаем.
+            yield return null; // Кадр.
+            Assert.IsFalse(craft.IsOpen, "Повторное нажатие E должно закрывать окно крафта"); // Закрыто.
+            Assert.IsFalse(ui.CraftOpen); // Флаг UI сброшен.
+            Assert.IsFalse(Cursor.visible, "После закрытия окна крафта курсор должен снова прятаться"); // Курсор скрыт.
+            Vector3 beforeMove = Field<Vector3>(pl, "_vanLocal"); // До.
+            SetHeld(GameAction.Forward); // W.
+            yield return new WaitForSecondsRealtime(0.3f); // Идём.
+            SetHeld(); // Отпускаем.
+            Assert.Greater(Vector3.Distance(Field<Vector3>(pl, "_vanLocal"), beforeMove), 0.05f, "После закрытия окна крафта управление движением должно вернуться игроку"); // Движение работает.
+            Debug.Log($"[LunarVanTest] crafting close ok: E closes modal, cursor hidden, movement restored ({beforeMove} -> {Field<Vector3>(pl, "_vanLocal")})"); // Лог.
+
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария крафта были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // Ищет индекс карточки каталога по id рецепта.
+        static int FindCard(CraftingPanel panel, string recipeId)
+        {
+            for (int i = 0; i < panel.CardCount; i++) if (panel.CardRecipe(i) != null && panel.CardRecipe(i).recipeId == recipeId) return i; // Нашли.
+            return -1; // Нет.
+        }
+
+        // Хелпер теста: выбрать рецепт, нажать «СКРАФТИТЬ», дождаться окончания сборки и проверить результат.
+        static IEnumerator CraftByClick(CraftingSystem craft, CraftingPanel panel, CraftingRecipe recipe, string expectedName)
+        {
+            craft.Select(recipe); // Выбираем.
+            yield return null; // Кадр (UI обновляется).
+            Assert.AreEqual(expectedName, panel.DetailName, "Правая панель должна показывать «" + expectedName + "»"); // Детали.
+            Assert.IsTrue(panel.CraftButton.interactable, "Кнопка «СКРАФТИТЬ» должна быть активна для «" + expectedName + "»"); // Доступна.
+            int before = craft.CraftedCount; // До.
+            panel.CraftButton.onClick.Invoke(); // Клик по кнопке.
+            yield return null; // Кадр.
+            Assert.IsTrue(craft.CraftingInProgress, "Сборка «" + expectedName + "» не запустилась"); // Идёт.
+            yield return new WaitForSecondsRealtime(craft.CraftDuration + 0.2f); // Ждём завершения.
+            Assert.IsFalse(craft.CraftingInProgress, "Сборка «" + expectedName + "» не завершилась"); // Завершена.
+            Assert.AreEqual(before + 1, craft.CraftedCount, "Счётчик крафта не увеличился для «" + expectedName + "»"); // Счётчик.
+            Assert.AreEqual(expectedName, craft.LastCrafted != null ? craft.LastCrafted.displayName : "", "Последний скрафченный предмет не «" + expectedName + "»"); // Последний.
+        }
+
         static void CaptureCamera(Camera cam, string relativePath)
         {
             try

@@ -119,6 +119,13 @@ namespace LunarVan // Пространство имён игры.
                 UpdateHealthAndStatus(dt); // Здоровье продолжает идти.
                 return; // Ввод заблокирован.
             }
+            // 1б. Окно крафта (верстак): E/Esc закрывает его в CraftingSystem.Update; здесь блокируем обзор, движение и другие действия.
+            if (UI.CraftOpen)
+            {
+                UI.ShowPrompt(""); // Прячем подсказку мира.
+                UpdateHealthAndStatus(dt); // Здоровье идёт.
+                return; // Ввод заблокирован до закрытия окна.
+            }
             // 2. Орбитальная карта обрабатывается в WorldBootstrap; здесь только блокируем движение.
             if (UI.MapOpen) { UI.ShowPrompt(""); UpdateHealthAndStatus(dt); return; }
 
@@ -320,6 +327,15 @@ namespace LunarVan // Пространство имён игры.
             return hit.collider != null ? hit.collider.GetComponentInParent<ArmorWindow>() : null; // Скрипт конкретного окна.
         }
 
+        // Raycast от камеры игрока по слою верстака: возвращает верстак под прицелом (или null). Только внутри салона.
+        Workbench FindAimedWorkbench()
+        {
+            if (Van == null || _camera == null || !_camera.enabled) return null; // Нужна активная камера игрока.
+            Ray ray = new Ray(_camera.transform.position, _camera.transform.forward); // Луч из глаз по направлению взгляда.
+            if (!Physics.Raycast(ray, out RaycastHit hit, 3.4f, 1 << Layers.Workbench, QueryTriggerInteraction.Collide)) return null; // Ничего не задели.
+            return hit.collider != null ? hit.collider.GetComponentInParent<Workbench>() : null; // Маркер верстака.
+        }
+
         // Подсказка для окна под прицелом: E открывает или закрывает именно его шторку.
         static string WindowPromptText(ArmorWindow w)
         {
@@ -384,9 +400,15 @@ namespace LunarVan // Пространство имён игры.
             if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери и шторках).
             string key = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия.
             ArmorWindow aimedWindow = FindAimedWindow(); // Окно под прицелом (Raycast от камеры игрока).
+            Workbench aimedWorkbench = FindAimedWorkbench(); // Верстак под прицелом (Raycast по слою Workbench).
             bool interactPressed = GameSettings.Pressed(GameAction.Interact); // E нажата в этом кадре.
-            // Взаимодействие: окно под прицелом → его шторка; иначе сиденье → за руль; иначе дверь → кнопка открытия/закрытия.
-            if (aimedWindow != null) // Игрок смотрит на конкретное бронеокно.
+            // Взаимодействие: верстак под прицелом → окно крафта; иначе окно → его шторка; иначе сиденье → за руль; иначе дверь → кнопка.
+            if (aimedWorkbench != null) // Игрок навёл камеру на верстак.
+            {
+                UI.ShowPrompt($"{key} — открыть верстак: крафт и рецепты"); // Подсказка.
+                if (interactPressed && World.Crafting != null) World.Crafting.Open(); // E открывает окно крафта (E/Esc закроют его).
+            }
+            else if (aimedWindow != null) // Игрок смотрит на конкретное бронеокно.
             {
                 if (interactPressed) aimedWindow.Toggle(); // Открываем/закрываем только это окно.
                 UI.ShowPrompt(WindowPromptText(aimedWindow)); // Подсказка именно про это окно.
@@ -413,7 +435,7 @@ namespace LunarVan // Пространство имён игры.
                     if (interactPressed) { Van.ToggleDoorFromInside(); UI.Toast("Дверь закрывается, ступени убираются…"); } // Закрываем кнопкой.
                 }
             }
-            else UI.ShowPrompt("WASD — ходить по салону (по направлению камеры) · E у сиденья — за руль · E у двери — открыть/закрыть дверь · H — шлем · Q — радио"); // Общая подсказка.
+            else UI.ShowPrompt("WASD — ходить по салону · E у верстака — крафт · E у сиденья — за руль · E у двери — дверь · H — шлем · Q — радио"); // Общая подсказка.
         }
 
         // Снять или надеть шлем внутри фургона. Снять можно только при закрытой боковой двери.

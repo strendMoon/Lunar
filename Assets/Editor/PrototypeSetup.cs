@@ -16,6 +16,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
         public static void CreateSceneMenu()
         {
             SetupLayers(); // Сначала слои.
+            CreateRecipeAssets(); // ScriptableObject-рецепты крафта (готовый набор в Resources/Prototype/Recipes).
             CreateScene(); // Потом сцена.
             RunSelfTest(); // И быстрый самотест математики/чанков.
         }
@@ -25,6 +26,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
         {
             Debug.Log("[LunarVan] SetupAndTest: start"); // Метка старта в логе.
             SetupLayers(); // Настраиваем слои.
+            CreateRecipeAssets(); // Создаём/обновляем ScriptableObject-рецепты крафта.
             CreateScene(); // Создаём сцену.
             bool ok = RunSelfTest(); // Проверяем генерацию.
             Debug.Log(ok ? "[LunarVan] SETUP_AND_SELFTEST_OK" : "[LunarVan] SETUP_AND_SELFTEST_FAILED"); // Итог для парсера.
@@ -46,7 +48,51 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             SetLayer(layers, Layers.Prop, "Prop"); // Слой 11.
             SetLayer(layers, Layers.Step, "Step"); // Слой 12 — ступени фургона.
             SetLayer(layers, Layers.Window, "Window"); // Слой 13 — интерактивные бронеокна (Raycast).
+            SetLayer(layers, Layers.Workbench, "Workbench"); // Слой 14 — интерактивный верстак в броневике (Raycast).
             tagManager.ApplyModifiedPropertiesWithoutUndo(); // Применяем.
+        }
+
+        // Создаёт (или обновляет) набор ScriptableObject-рецептов крафта в Resources/Prototype/Recipes.
+        // Двухуровневая цепочка: уровень 1 — компоненты из базовых ресурсов, уровень 2 — снаряжение из ресурсов и компонентов.
+        [MenuItem("Lunar Van/Создать ассеты рецептов крафта")]
+        public static void CreateRecipeAssets()
+        {
+            const string dir = "Assets/Resources/Prototype/Recipes"; // Папка ресурсов-рецептов.
+            System.IO.Directory.CreateDirectory(dir); // Создаём папку при необходимости.
+            System.IO.Directory.CreateDirectory("Assets/Resources/Prototype/Icons"); // Иконки новых предметов уже лежат здесь.
+            // Единый список рецептов: id, название, польза, тир, иконка, количество, стак, ресурс?, ингредиенты (id, имя, кол-во).
+            int order = 0; // Порядок карточек в каталоге.
+            System.Action<string, string, string, string, RecipeTier, string, int, int, bool, CraftIngredient[]> make = (file, id, name, desc, tier, icon, count, maxStack, isRes, ings) =>
+            {
+                string path = dir + "/" + file + ".asset"; // Путь ассета.
+                CraftingRecipe r = AssetDatabase.LoadAssetAtPath<CraftingRecipe>(path); // Уже есть?
+                if (r == null) { r = ScriptableObject.CreateInstance<CraftingRecipe>(); AssetDatabase.CreateAsset(r, path); } // Создаём новый.
+                r.Configure(id, name, desc, tier, icon, count, maxStack, isRes, ings); // Заполняем поля.
+                order += 10; r.sortOrder = order; // Порядок в каталоге.
+                EditorUtility.SetDirty(r); // Помечаем изменённым.
+            };
+            CraftIngredient I(string id, string name, int count) => new CraftIngredient { id = id, displayName = name, count = count }; // Хелпер ингредиента.
+            // --- Уровень 1: компоненты (переработка базовых лунных ресурсов) ---
+            make("Recipe_Alloy", "alloy", "Очищенный сплав", "Пластичный лунный сплав для корпусов, крепежа и снаряжения.", RecipeTier.Component, "alloy", 1, 20, true,
+                new[] { I("metal_scrap", "Металлолом", 3), I("crystal", "Кристалл", 1) });
+            make("Recipe_EnergyCell", "energy_cell", "Энергоячейка", "Компактный источник питания для приборов, маяков и батарей.", RecipeTier.Component, "energy_cell", 1, 20, true,
+                new[] { I("crystal", "Кристалл", 2), I("electronics", "Электроника", 1) });
+            make("Recipe_Sealant", "sealant", "Герметик", "Быстротвердеющая смесь для ремонта и защиты от радиации.", RecipeTier.Component, "sealant", 1, 20, true,
+                new[] { I("ice", "Лёд", 2), I("polymer", "Полимеры", 1) });
+            // --- Уровень 2: снаряжение экспедиции (из базовых ресурсов и скрафченных компонентов) ---
+            make("Recipe_RepairKit", "repair_kit", "Ремкомплект для броневика", "Полевой ремонт брони и ходовой: экономит время в долгой дороге.", RecipeTier.Equipment, "repair_kit", 1, 1, false,
+                new[] { I("alloy", "Очищенный сплав", 2), I("sealant", "Герметик", 1), I("metal_scrap", "Металлолом", 2) });
+            make("Recipe_RadFilter", "rad_filter", "Фильтр от радиации", "Сменный фильтр вентиляции: снижает дозу радиации в бурю.", RecipeTier.Equipment, "rad_filter", 1, 1, false,
+                new[] { I("alloy", "Очищенный сплав", 1), I("sealant", "Герметик", 1), I("electronics", "Электроника", 1), I("ice", "Лёд", 1) });
+            make("Recipe_PowerBattery", "power_battery", "Усиленный аккумулятор", "Ёмкая батарея для приборов и орбитального модуля в долгой экспедиции.", RecipeTier.Equipment, "power_battery", 1, 1, false,
+                new[] { I("energy_cell", "Энергоячейка", 2), I("alloy", "Очищенный сплав", 1), I("crystal", "Кристалл", 2) });
+            make("Recipe_Beacon", "beacon", "Сигнальный маячок", "Радиомаяк для отметки стоянок и подачи сигнала бедствия.", RecipeTier.Equipment, "beacon", 1, 1, false,
+                new[] { I("energy_cell", "Энергоячейка", 1), I("electronics", "Электроника", 1), I("alloy", "Очищенный сплав", 1) });
+            make("Recipe_OxygenTank", "oxygen_tank", "Улучшенный баллон кислорода", "Большой запас дыхательной смеси для длительных выходов без фургона.", RecipeTier.Equipment, "oxygen_tank", 1, 1, false,
+                new[] { I("alloy", "Очищенный сплав", 2), I("sealant", "Герметик", 2), I("ice", "Лёд", 1) });
+            AssetDatabase.SaveAssets(); // Сохраняем ассеты на диск.
+            AssetDatabase.Refresh(); // Обновляем базу.
+            Debug.Log("[LunarVan] Recipe assets ready: 3 component + 5 equipment = 8 (Resources/Prototype/Recipes)"); // Лог.
         }
 
         // Записывает имя слоя по индексу, если элемент существует.
@@ -65,7 +111,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             WorldBootstrap bootstrap = root.AddComponent<WorldBootstrap>(); // Добавляем загрузчик мира.
             bootstrap.startSeed = 1969; // Стартовый сид.
             bootstrap.planetRadius = 2400f; // Радиус Луны из ТЗ.
-            bootstrap.routeLength = 650f; // Демо-длина маршрута.
+            bootstrap.routeLength = 1800f; // Длина большого маршрута экспедиции.
             // Настраиваем фон и базовые параметры сцены (окончательно небо строит WorldBootstrap в Start).
             RenderSettings.skybox = null; // Пока пусто — скайбокс создастся в игре.
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat; // Плоский ambient.
@@ -183,6 +229,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
         [MenuItem("Lunar Van/Собрать Windows-билд")]
         public static void BuildWindows()
         {
+            CreateRecipeAssets(); // Гарантируем наличие ScriptableObject-рецептов в сборке.
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.
             System.IO.Directory.CreateDirectory(outDir); // Создаём папку.

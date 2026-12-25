@@ -46,6 +46,7 @@ namespace LunarVan // Пространство имён игры.
         public VanRig Van { get; private set; } // Фургон.
         public GameUI UI { get; private set; } // Интерфейс.
         public Inventory Inventory { get; private set; } // Инвентарь.
+        public CraftingSystem Crafting { get; private set; } // Система крафта и верстак в броневике.
         public int ExpeditionIndex { get; private set; } = 1; // Номер экспедиции (1 = Луна).
         public int CurrentSeed { get; private set; } // Сид текущей планеты.
         public bool IsLaunching => _launching; // Идёт ли сейчас взлёт/полёт (для паузы и сохранения).
@@ -115,6 +116,8 @@ namespace LunarVan // Пространство имён игры.
             _actorsRoot = new GameObject("Actors").transform; // Контейнер актёров.
             BuildSky(); // Небо, Земля, планеты, солнце.
             BuildExpedition(startSeed, 1); // Первая экспедиция на Луну.
+            Crafting = gameObject.AddComponent<CraftingSystem>(); // Система крафта: ScriptableObject-рецепты, окно верстака, звук сборки.
+            Crafting.Initialize(this, Inventory, UI, Van); // Привязываем к инвентарю, UI и верстаку броневика (после создания фургона).
             PauseMenu.Create(this); // Меню паузы по Esc.
             // Если пришли из главного меню кнопкой «Продолжить» — загружаем сохранение хоста.
             if (GameSession.LoadOnStart) // Флаг выставлен в GameSession.ContinueGame().

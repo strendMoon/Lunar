@@ -109,5 +109,64 @@ namespace LunarVan // Пространство имён игры.
         {
             return Quick[Mathf.Clamp(SelectedQuick, 0, QuickCount - 1)]; // Просто читаем массив.
         }
+
+        // Сколько предметов с данным id в инвентаре (основные ячейки + быстрые слоты).
+        public int Count(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return 0; // Нет id.
+            int n = 0; // Счётчик.
+            for (int i = 0; i < Slots.Length; i++) if (Slots[i] != null && Slots[i].Id == id) n += Slots[i].Count; // Рюкзак.
+            for (int i = 0; i < Quick.Length; i++) if (Quick[i] != null && Quick[i].Id == id) n += Quick[i].Count; // Быстрые слоты.
+            return n; // Итого.
+        }
+
+        // Списывает count предметов с данным id (сначала из рюкзака, затем из быстрых слотов). Возвращает false, если не хватает.
+        public bool Remove(string id, int count)
+        {
+            if (count <= 0) return true; // Нечего списывать.
+            if (Count(id) < count) return false; // Недостаточно — ничего не меняем.
+            int left = count; // Сколько ещё списать.
+            for (int i = 0; i < Slots.Length && left > 0; i++) // Основные ячейки.
+            {
+                ItemStack s = Slots[i]; // Текущий стак.
+                if (s == null || s.Id != id) continue; // Не тот предмет.
+                int take = Mathf.Min(s.Count, left); s.Count -= take; left -= take; // Списываем.
+                if (s.Count <= 0) Slots[i] = null; // Стак опустел.
+            }
+            for (int i = 0; i < Quick.Length && left > 0; i++) // Быстрые слоты.
+            {
+                ItemStack s = Quick[i]; // Текущий стак.
+                if (s == null || s.Id != id) continue; // Не тот предмет.
+                int take = Mathf.Min(s.Count, left); s.Count -= take; left -= take; // Списываем.
+                if (s.Count <= 0) Quick[i] = null; // Стак опустел.
+            }
+            return left == 0; // Всё списано.
+        }
+
+        // Проверяет, хватает ли в инвентаре ингредиентов для рецепта.
+        public bool CanAfford(CraftingRecipe recipe)
+        {
+            if (recipe == null || recipe.ingredients == null) return false; // Нет рецепта/ингредиентов.
+            for (int i = 0; i < recipe.ingredients.Length; i++) // По ингредиентам.
+            {
+                CraftIngredient ing = recipe.ingredients[i]; // Ингредиент.
+                if (Count(ing.id) < ing.count) return false; // Не хватает.
+            }
+            return true; // Всё есть.
+        }
+
+        // Проверяет, поместится ли результат крафта в основную часть рюкзака (пустая ячейка или место в стаке того же id).
+        public bool HasSpaceFor(string id, int count, int maxStack)
+        {
+            if (count <= 0) return true; // Нечего класть.
+            int free = 0; // Сколько предметов влезет в существующие стаки и пустые ячейки.
+            for (int i = 0; i < Slots.Length; i++) // По основным ячейкам.
+            {
+                ItemStack s = Slots[i]; // Ячейка.
+                if (s == null) free += Mathf.Max(1, maxStack); // Пустая ячейка.
+                else if (maxStack > 1 && s.Id == id && s.Count < s.MaxStack) free += s.MaxStack - s.Count; // Место в стаке.
+            }
+            return free >= count; // Хватает ли места.
+        }
     }
 }

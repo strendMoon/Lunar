@@ -101,6 +101,18 @@ namespace LunarVan // Пространство имён игры.
         bool _drivingViewActive; // Активен ли вид из кабины.
         public bool DrivingViewActive => _drivingViewActive; // Публичное чтение.
 
+        // --- Верстак (крафт-терминал) внутри кабины ---
+        Transform _workbenchRoot; // Корень 3D-модели верстака (дочерний корпусу броневика — движется вместе с машиной).
+        Workbench _workbench; // Компонент-маркер для Raycast-взаимодействия.
+        Light _wbLight; // Локальная подсветка верстака.
+        GameObject _wbSparkGo; // Светящаяся «искра» анимации сборки.
+        bool _wbCrafting; // Идёт ли анимация сборки.
+        float _wbCraftT; // Время анимации сборки.
+        float _wbBaseIntensity = 0.85f; // Базовая яркость подсветки верстака.
+        Material _wbScreenMat; // Материал экрана (для лёгкой пульсации emission при сборке).
+        public Transform WorkbenchTransform => _workbenchRoot; // Корень верстака (для звука и тестов).
+        public Workbench Workbench => _workbench; // Маркер верстака.
+
         // --- Радио ---
         AudioSource _radioSource; // Источник.
         readonly AudioClip[] _radioClips = new AudioClip[2]; // Тишина FM, Волна 666.
@@ -325,6 +337,8 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "CargoLid", visual, new Vector3(0.68f, 2.17f, -3.15f), new Vector3(1.02f, 0.07f, 0.92f), accent, Layers.Van, false); // Синяя крышка-столешница.
             RuntimeKit.Primitive(PrimitiveType.Cube, "CargoHandle", visual, new Vector3(0.68f, 1.55f, -2.71f), new Vector3(0.24f, 0.06f, 0.04f), metal, Layers.Van, false); // Ручка.
             RuntimeKit.Primitive(PrimitiveType.Cube, "CargoLatch", visual, new Vector3(0.68f, 1.76f, -2.70f), new Vector3(0.16f, 0.045f, 0.04f), yellow, Layers.Van, false); // Жёлтый замок.
+            // Компактный индустриальный верстак-терминал у свободной правой стены между грузовым шкафом и задним сиденьем.
+            BuildWorkbench(visual, armor, panel, metal, accent, cyanGlow, yellow, dark);
             RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinet", visual, new Vector3(-1.12f, 2.96f, -2.1f), new Vector3(0.36f, 0.42f, 2.4f), interior, Layers.Van, false); // Верхние шкафчики.
             RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinetDoor1", visual, new Vector3(-0.93f, 2.96f, -1.55f), new Vector3(0.025f, 0.34f, 0.5f), panel, Layers.Van, false); // Светлая дверца.
             RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinetDoor2", visual, new Vector3(-0.93f, 2.96f, -2.6f), new Vector3(0.025f, 0.34f, 0.5f), panel, Layers.Van, false); // Светлая дверца.
@@ -469,6 +483,7 @@ namespace LunarVan // Пространство имён игры.
                 _armorWindows[i].gameObject.layer = Layers.Window; // Корень окна (коллайдер + скрипт).
                 if (_armorWindows[i].Shutter != null) _armorWindows[i].Shutter.gameObject.layer = Layers.Window; // Подвижная шторка (свой коллайдер).
             }
+            if (_workbenchRoot != null) _workbenchRoot.gameObject.layer = Layers.Workbench; // Возвращаем верстаку его интерактивный слой (SetLayer выше перекрасил всё в Van).
             _cockpitCamera.gameObject.layer = 0; // Камере слой не важен.
         }
 
@@ -799,6 +814,116 @@ namespace LunarVan // Пространство имён игры.
         static Material HxCabinetTop()
         {
             return RuntimeKit.Lit("HxCounterTop", new Color(0.52f, 0.58f, 0.62f), 0.55f, 0.45f); // Серо-синий композит.
+        }
+
+        // Строит компактный индустриальный верстак-терминал в салоне: тумба с ящиками, столешница, щит с инструментами,
+        // монитор с подсветкой, клавиатура, инструменты и лампа. Всё привязано к корпусу (дочерний объект visual) и движется с фургоном.
+        void BuildWorkbench(Transform visual, Material armor, Material panel, Material metal, Material accent, Material cyanGlow, Material yellow, Material dark)
+        {
+            Material wbBody = RuntimeKit.Lit("WbBody", new Color(0.15f, 0.19f, 0.24f), 0.35f, 0.34f); // Корпус тумбы.
+            Material wbTop = RuntimeKit.Lit("WbTop", new Color(0.36f, 0.42f, 0.48f), 0.55f, 0.42f); // Металлическая столешница.
+            Material wbDrawer = RuntimeKit.Lit("WbDrawer", new Color(0.24f, 0.29f, 0.35f), 0.40f, 0.34f); // Фасады ящиков.
+            Material wbScreen = RuntimeKit.Lit("WbScreen", new Color(0.10f, 0.52f, 0.72f), 0f, 0.4f, new Color(0.22f, 1.0f, 1.45f)); // Светящийся экран терминала.
+            Material wbGlyph = RuntimeKit.Lit("WbGlyph", new Color(0.85f, 0.98f, 1f), 0f, 0.3f, new Color(0.9f, 1.5f, 1.8f)); // Строки на экране.
+            Material wbAmber = RuntimeKit.Lit("WbAmber", new Color(0.95f, 0.66f, 0.24f), 0.1f, 0.35f, new Color(0.55f, 0.32f, 0.08f)); // Янтарные клавиши/канистра.
+            Material wbRed = RuntimeKit.Lit("WbRed", new Color(0.82f, 0.22f, 0.14f), 0.15f, 0.35f); // Красные рукоятки инструментов.
+            Material wbGreen = RuntimeKit.Lit("WbGreen", new Color(0.25f, 0.85f, 0.55f), 0.1f, 0.35f, new Color(0.12f, 0.55f, 0.3f)); // Зелёный индикатор.
+            Material wbSpark = RuntimeKit.Lit("WbSpark", new Color(1f, 0.78f, 0.35f), 0f, 0.3f, new Color(2.6f, 1.4f, 0.4f)); // Искра сборки.
+            // Корень верстака: пол салона y=0.95, правая стена x≈1.28, между грузовым шкафом (z<-2.72) и задним сиденьем (z>-0.86).
+            Transform root = RuntimeKit.Child("Workbench", visual, new Vector3(1.00f, 0.95f, -1.50f)); // Привязан к корпусу (visual) — едет вместе с броневиком.
+            _workbenchRoot = root; // Запоминаем.
+            // --- Тумба, ножки, ящики ---
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2) // Четыре опоры.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Leg", root, new Vector3(sx * 0.19f, 0.06f, sz * 0.54f), new Vector3(0.07f, 0.12f, 0.07f), dark, Layers.Van, false); // Ножка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Cabinet", root, new Vector3(0f, 0.44f, 0f), new Vector3(0.46f, 0.64f, 1.16f), wbBody, Layers.Van, false); // Тумба.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "KickPlate", root, new Vector3(-0.225f, 0.15f, 0f), new Vector3(0.02f, 0.12f, 1.12f), dark, Layers.Van, false); // Цоколь.
+            for (int d = 0; d < 3; d++) // Три ящика с ручками (лицом в салон, local −X).
+            {
+                float dy = 0.27f + d * 0.21f; // Высота ящика.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "DrawerFront" + d, root, new Vector3(-0.243f, dy, -0.24f), new Vector3(0.03f, 0.17f, 0.54f), wbDrawer, Layers.Van, false); // Фасад.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "DrawerHandle" + d, root, new Vector3(-0.27f, dy + 0.02f, -0.24f), new Vector3(0.03f, 0.03f, 0.24f), metal, Layers.Van, false); // Ручка.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "DrawerTag" + d, root, new Vector3(-0.26f, dy - 0.04f, -0.44f), new Vector3(0.012f, 0.045f, 0.07f), yellow, Layers.Van, false); // Жёлтая бирка.
+            }
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ShelfRecess", root, new Vector3(-0.235f, 0.50f, 0.30f), new Vector3(0.02f, 0.42f, 0.40f), dark, Layers.Van, false); // Ниша-полка справа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ShelfCanister", root, new Vector3(-0.22f, 0.42f, 0.34f), new Vector3(0.10f, 0.20f, 0.14f), wbAmber, Layers.Van, false); // Янтарная канистра.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ShelfLed", root, new Vector3(-0.255f, 0.68f, 0.30f), new Vector3(0.012f, 0.02f, 0.34f), cyanGlow, Layers.Van, false); // Синяя подсветка полки.
+            // --- Столешница и передняя кромка ---
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Top", root, new Vector3(0f, 0.80f, 0f), new Vector3(0.54f, 0.06f, 1.24f), wbTop, Layers.Van, false); // Столешница.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TopEdge", root, new Vector3(-0.272f, 0.80f, 0f), new Vector3(0.012f, 0.045f, 1.22f), accent, Layers.Van, false); // Синяя кромка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TopHazardL", root, new Vector3(-0.274f, 0.80f, -0.56f), new Vector3(0.014f, 0.05f, 0.08f), yellow, Layers.Van, false); // Жёлтый маркер.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TopHazardR", root, new Vector3(-0.274f, 0.80f, 0.56f), new Vector3(0.014f, 0.05f, 0.08f), yellow, Layers.Van, false); // Жёлтый маркер.
+            // --- Задний щит с инструментами и экраном (со стороны стены) ---
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Backboard", root, new Vector3(0.235f, 1.00f, 0f), new Vector3(0.04f, 0.36f, 1.20f), wbBody, Layers.Van, false); // Щит.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BackTopLed", root, new Vector3(0.205f, 1.20f, 0f), new Vector3(0.02f, 0.02f, 1.16f), cyanGlow, Layers.Van, false); // Синяя линия сверху щита.
+            // Монитор терминала (левая половина щита, лицом в салон −X): тяжёлая рамка, светящийся экран, строки, стойка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MonitorFrame", root, new Vector3(0.20f, 1.02f, -0.22f), new Vector3(0.06f, 0.36f, 0.54f), armor, Layers.Van, false, 0.2f); // Рамка монитора.
+            _wbScreenMat = wbScreen; // Запоминаем материал экрана (для пульсации при сборке).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MonitorScreen", root, new Vector3(0.167f, 1.02f, -0.22f), new Vector3(0.012f, 0.28f, 0.44f), wbScreen, Layers.Van, false); // Экран (яркая бирюзовая подсветка).
+            for (int g = 0; g < 4; g++) // Строки интерфейса на экране.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "MonitorGlyph" + g, root, new Vector3(0.158f, 1.12f - g * 0.06f, -0.29f + (g % 2) * 0.05f), new Vector3(0.006f, 0.022f, 0.20f - g * 0.025f), wbGlyph, Layers.Van, false); // Строка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MonitorStand", root, new Vector3(0.215f, 0.875f, -0.22f), new Vector3(0.05f, 0.09f, 0.16f), armor, Layers.Van, false); // Стойка монитора.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MonitorLed", root, new Vector3(0.158f, 0.875f, -0.44f), new Vector3(0.01f, 0.02f, 0.02f), wbGreen, Layers.Van, false); // Зелёный индикатор питания.
+            // Инструменты на щите (правая половина): гаечный ключ, молоток, отвёртка, плоскогубцы.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolWrenchShaft", root, new Vector3(0.205f, 1.03f, 0.14f), new Vector3(0.025f, 0.26f, 0.05f), metal, Layers.Van, false, 0.4f); // Стержень ключа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolWrenchHeadTop", root, new Vector3(0.205f, 1.17f, 0.14f), new Vector3(0.03f, 0.07f, 0.11f), metal, Layers.Van, false, 0.4f); // Зев ключа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolWrenchHeadBottom", root, new Vector3(0.205f, 0.89f, 0.14f), new Vector3(0.03f, 0.06f, 0.09f), metal, Layers.Van, false, 0.4f); // Второй зев.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolHammerHandle", root, new Vector3(0.205f, 1.00f, 0.30f), new Vector3(0.028f, 0.32f, 0.045f), wbAmber, Layers.Van, false, 0.4f); // Рукоять молотка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolHammerHead", root, new Vector3(0.195f, 1.17f, 0.30f), new Vector3(0.07f, 0.08f, 0.17f), metal, Layers.Van, false, 0.4f); // Головка молотка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolScrewdriverHandle", root, new Vector3(0.20f, 1.08f, 0.44f), new Vector3(0.04f, 0.13f, 0.065f), wbRed, Layers.Van, false, 0.4f); // Рукоять отвёртки.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolScrewdriverShaft", root, new Vector3(0.20f, 0.965f, 0.44f), new Vector3(0.016f, 0.16f, 0.022f), metal, Layers.Van, false, 0.4f); // Жало отвёртки.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolPliersL", root, new Vector3(0.205f, 1.02f, 0.54f), new Vector3(0.025f, 0.24f, 0.035f), wbRed, Layers.Van, false, 0.4f, new Vector3(7f, 0f, 0f)); // Губка плоскогубцев.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ToolPliersR", root, new Vector3(0.205f, 1.02f, 0.57f), new Vector3(0.025f, 0.24f, 0.035f), wbRed, Layers.Van, false, 0.4f, new Vector3(-7f, 0f, 0f)); // Вторая губка.
+            for (int p = 0; p < 4; p++) RuntimeKit.Primitive(PrimitiveType.Sphere, "Peg" + p, root, new Vector3(0.185f, 1.14f - p * 0.085f, 0.36f), new Vector3(0.03f, 0.03f, 0.03f), metal, Layers.Van, false); // Крючки-держатели.
+            // --- Клавиатура, лоток с деталями и инструменты на столешнице ---
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Keyboard", root, new Vector3(-0.07f, 0.842f, -0.20f), new Vector3(0.22f, 0.025f, 0.44f), dark, Layers.Van, false); // Основание клавиатуры.
+            for (int row = 0; row < 3; row++) for (int col = 0; col < 6; col++) // Клавиши.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Key", root, new Vector3(-0.085f + row * 0.045f, 0.862f, -0.36f + col * 0.062f), new Vector3(0.03f, 0.015f, 0.045f), wbAmber, Layers.Van, false); // Янтарная клавиша.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Tray", root, new Vector3(0.02f, 0.84f, 0.12f), new Vector3(0.24f, 0.025f, 0.22f), armor, Layers.Van, false); // Лоток для деталей.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TrayCrystalA", root, new Vector3(0.00f, 0.875f, 0.08f), new Vector3(0.05f, 0.09f, 0.05f), cyanGlow, Layers.Van, false, 0.4f, new Vector3(0f, 30f, 12f)); // Кристалл в лотке.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TrayCrystalB", root, new Vector3(0.06f, 0.87f, 0.16f), new Vector3(0.04f, 0.07f, 0.04f), wbAmber, Layers.Van, false, 0.4f, new Vector3(10f, 15f, -14f)); // Второй кристалл.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LooseWrench", root, new Vector3(-0.08f, 0.845f, 0.34f), new Vector3(0.035f, 0.035f, 0.26f), metal, Layers.Van, false, 0.4f, new Vector3(0f, 18f, 0f)); // Ключ на столе.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LooseWrenchHead", root, new Vector3(-0.12f, 0.847f, 0.46f), new Vector3(0.075f, 0.032f, 0.075f), metal, Layers.Van, false, 0.4f, new Vector3(0f, 18f, 0f)); // Головка ключа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LooseScrewdriverHandle", root, new Vector3(-0.02f, 0.85f, 0.48f), new Vector3(0.045f, 0.04f, 0.12f), wbRed, Layers.Van, false, 0.4f, new Vector3(0f, -24f, 0f)); // Отвёртка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LooseScrewdriverShaft", root, new Vector3(-0.06f, 0.85f, 0.36f), new Vector3(0.02f, 0.02f, 0.18f), metal, Layers.Van, false, 0.4f, new Vector3(0f, -24f, 0f)); // Жало.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "UnderTopLed", root, new Vector3(-0.262f, 0.748f, 0f), new Vector3(0.014f, 0.022f, 1.0f), cyanGlow, Layers.Van, false); // Подсветка под столешницей.
+            // --- Анимация сборки: искра над столешницей + локальный свет ---
+            GameObject spark = RuntimeKit.Primitive(PrimitiveType.Sphere, "CraftSpark", root, new Vector3(-0.22f, 0.96f, -0.10f), new Vector3(0.01f, 0.01f, 0.01f), wbSpark, Layers.Van, false); // Искра (скрыта в покое).
+            spark.SetActive(false); _wbSparkGo = spark; // Запоминаем.
+            GameObject lightGo = new GameObject("WorkbenchLight"); // Лампа верстака.
+            lightGo.transform.SetParent(root, false); // На верстак (едет с фургоном).
+            lightGo.transform.localPosition = new Vector3(-0.26f, 0.42f, 0f); // Над столешницей, чуть в стороне от экрана.
+            _wbLight = lightGo.AddComponent<Light>(); // Компонент Light.
+            _wbLight.type = LightType.Point; _wbLight.range = 2.4f; _wbLight.intensity = _wbBaseIntensity; _wbLight.color = new Color(0.55f, 0.88f, 1f); _wbLight.shadows = LightShadows.None; // Мягкая бирюзовая подсветка.
+            // --- Интерактивный collider и маркер (слой Workbench — только для Raycast) ---
+            root.gameObject.layer = Layers.Workbench; // Слой взаимодействия.
+            BoxCollider bc = root.gameObject.AddComponent<BoxCollider>(); // Коллайдер-триггер для наведения камеры.
+            bc.center = new Vector3(0f, 0.70f, 0f); bc.size = new Vector3(0.66f, 1.42f, 1.34f); bc.isTrigger = true; // Габарит верстака.
+            _workbench = root.gameObject.AddComponent<Workbench>(); // Маркер.
+            _workbench.AimLocalOffset = new Vector3(-0.12f, 1.04f, -0.16f); // Точка прицеливания (экран/столешница).
+            // Дочерние коллайдеры не нужны; слой Workbench назначен только корню.
+        }
+
+        // Включает/выключает анимацию сборки на верстаке (вызывает CraftingSystem на время крафта).
+        public void SetWorkbenchCrafting(bool active)
+        {
+            _wbCrafting = active; _wbCraftT = 0f; // Состояние и таймер.
+            if (_wbSparkGo != null) _wbSparkGo.SetActive(active); // Искра видна только во время сборки.
+            if (!active && _wbLight != null) _wbLight.intensity = _wbBaseIntensity; // Возвращаем базовую яркость.
+        }
+
+        // Анимация верстака во время сборки: мерцающая искра над столешницей и пульсация света.
+        void UpdateWorkbenchAnimation(float dt)
+        {
+            if (!_wbCrafting) return; // Сборка не идёт.
+            _wbCraftT += dt; // Время.
+            float pulse = 0.5f + 0.5f * Mathf.Sin(_wbCraftT * 26f); // Быстрое мерцание.
+            if (_wbSparkGo != null) // Искра.
+            {
+                float sc = 0.10f + 0.15f * pulse; // Размер.
+                _wbSparkGo.transform.localScale = new Vector3(sc, sc, sc); // Масштаб.
+                _wbSparkGo.transform.localPosition = new Vector3(-0.24f + 0.05f * Mathf.Sin(_wbCraftT * 17f), 0.95f + 0.12f * pulse, -0.12f + 0.32f * Mathf.Sin(_wbCraftT * 9f)); // Метался над столешницей.
+            }
+            if (_wbLight != null) _wbLight.intensity = _wbBaseIntensity + 1.3f * pulse; // Свет пульсирует.
         }
 
         // Сиденье: подушка, спинка, основание.
@@ -1213,6 +1338,7 @@ namespace LunarVan // Пространство имён игры.
             if (_sideDoor != null) _sideDoor.localPosition = new Vector3(1.345f, 2.03f, 1.0f - 1.55f * _doorOpen); // Позиция двери.
             UpdateStairsAnimation(dt); // Последовательное раскладывание/складывание ступеней (Step1→Step2→Step3 / обратно).
             SyncStairs(); // Применяем позиции ступеней/направляющих и коллайдеры секций.
+            UpdateWorkbenchAnimation(dt); // Анимация сборки на верстаке (искра и пульсация света).
 
             // Руль: вправо (D, _steer>0) — по часовой стрелке, влево — против. Ось Z пивота смотрит вперёд.
             if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Знак как в реальном авто.

@@ -143,7 +143,8 @@ namespace LunarVan // Пространство имён игры.
             }
             if (_world == null || _world.Player == null) return; // Мир ещё не готов.
             if (!esc) return; // Esc не нажат.
-            if (_world.UI == null || _world.UI.InventoryOpen || _world.UI.NoteOpen || _world.UI.MapOpen) return; // Другие окна обрабатывают Esc сами.
+            if (_world.UI == null || _world.UI.InventoryOpen || _world.UI.NoteOpen || _world.UI.MapOpen || _world.UI.CraftOpen) return; // Другие окна обрабатывают Esc сами.
+            if (CraftingSystem.EscConsumedFrame == Time.frameCount) return; // Esc уже обработан окном крафта в этом кадре — пауза не открывается.
             if (_world.IsLaunching || _world.Player.enabled == false) return; // Во время ролика перелёта пауза не нужна.
             Open(); // Открываем паузу.
         }
