@@ -31,9 +31,16 @@ namespace LunarVan // Пространство имён игры.
         const int Lod0Res = 32; // LOD0: 32×32 квада (шаг 2 м), с коллайдером.
         const int Lod1Res = 16; // LOD1: 16×16 квадов (шаг 4 м).
         const int Lod2Res = 8; // LOD2: 8×8 квадов (шаг 8 м).
-        const float Lod0Radius = 128f; // Ближняя зона подробного рельефа с коллайдером.
-        const float Lod1Radius = 320f; // Средняя зона.
-        const float ActiveRadius = 640f; // Дальняя зона (горизонт вокруг игрока).
+        const float Lod0Radius = 128f; // Ближняя зона подробного рельефа с коллайдером (не зависит от качества — физика идентична на всех пресетах).
+        float _lod1Radius = 320f; // Средняя зона LOD1 (зависит от пресета графики: 200 / 270 / 320 / 420).
+        float _activeRadius = 640f; // Дальняя зона отрисовки рельефа (380 / 520 / 640 / 820).
+        int _lod1Res = 16; // Разрешение сетки LOD1 (12 / 14 / 16 / 20).
+        int _lod2Res = 8; // Разрешение сетки LOD2 (6 / 6 / 8 / 10).
+        bool _lod1Shadows; // Тени от LOD1 (только Ультра).
+        public float ActiveRadiusNow => _activeRadius; // Текущая дальность рельефа (для тестов/отладки).
+        public float Lod1RadiusNow => _lod1Radius; // Текущий радиус LOD1.
+        public int Lod1ResNow => _lod1Res; // Текущее разрешение LOD1.
+        public int Lod2ResNow => _lod2Res; // Текущее разрешение LOD2.
         const float StepMeters = 4f; // Шаг точек маршрута.
         const float RoadHalfWidth = 4.5f; // Половина ширины выровненной полосы дороги (полотно 4,9 м + обочины).
         const float RoadShoulder = 6f; // Ширина плавного перехода от дороги к дикому рельефу (зона влияния 10,5 м).
@@ -471,13 +478,28 @@ namespace LunarVan // Пространство имён игры.
         // Ключ чанка по координатам сетки (cx, cz).
         static int ChunkKey(int cx, int cz) => ((cx + 32768) & 0xFFFF) | (((cz + 32768) & 0xFFFF) << 16); // Упаковка.
 
-        // Выбор LOD по расстоянию от фокуса; −1 — чанк не нужен.
-        static int LodForDistance(float dist)
+        // Выбор LOD по расстоянию от фокуса; −1 — чанк не нужен. Радиусы LOD1/дальней зоны зависят от пресета качества.
+        int LodForDistance(float dist)
         {
-            if (dist <= Lod0Radius) return 0; // Подробный LOD с коллайдером.
-            if (dist <= Lod1Radius) return 1; // Средний.
-            if (dist <= ActiveRadius) return 2; // Дальний.
+            if (dist <= Lod0Radius) return 0; // Подробный LOD с коллайдером (всегда 128 м — коллизия не зависит от качества).
+            if (dist <= _lod1Radius) return 1; // Средний.
+            if (dist <= _activeRadius) return 2; // Дальний.
             return -1; // Не строим.
+        }
+
+        // Применяет пресет качества окружения: меняет только визуальные LOD1/2 и дальность отрисовки рельефа.
+        // LOD0 (128 м, разрешение 32, MeshCollider) остаётся неизменным на всех пресетах — физика и коллизия идентичны.
+        public void SetQuality(EnvQualityProfile q)
+        {
+            float newLod1 = q.TerrainLod1Radius, newActive = q.TerrainActiveRadius; int newR1 = q.TerrainLod1Res, newR2 = q.TerrainLod2Res; bool newSh = q.Tier >= 3; // Новые параметры.
+            if (Mathf.Approximately(newLod1, _lod1Radius) && Mathf.Approximately(newActive, _activeRadius) && newR1 == _lod1Res && newR2 == _lod2Res && newSh == _lod1Shadows) return; // Ничего не изменилось.
+            _lod1Radius = newLod1; _activeRadius = newActive; _lod1Res = newR1; _lod2Res = newR2; _lod1Shadows = newSh; // Запоминаем.
+            // Удаляем только дальние/средние чанки (LOD1/2): LOD0 с коллайдерами не трогаем.
+            List<int> remove = new List<int>(); // Ключи на удаление.
+            foreach (KeyValuePair<int, Chunk> kv in _chunks) if (kv.Value.Lod >= 1) remove.Add(kv.Key); // Только LOD1/2.
+            foreach (int key in remove) { if (_chunks.TryGetValue(key, out Chunk ch)) { _chunks.Remove(key); if (ch.Go != null) Object.Destroy(ch.Go); } } // Удаляем.
+            _queue.Clear(); _queued.Clear(); _desired.Clear(); // Очередь и желаемый набор пересоберутся.
+            if (_lastFocus.x < 900000f) Refresh(_lastFocus); // Пересчитываем чанки вокруг последнего фокуса.
         }
 
         // Полное обновление набора чанков вокруг точки focus.
@@ -485,10 +507,10 @@ namespace LunarVan // Пространство имён игры.
         {
             _lastFocus = focus; // Запоминаем фокус.
             _desired.Clear(); // Сбрасываем желаемый набор.
-            int minCx = Mathf.FloorToInt((focus.x - ActiveRadius) / ChunkSize); // Индексы по X.
-            int maxCx = Mathf.FloorToInt((focus.x + ActiveRadius) / ChunkSize);
-            int minCz = Mathf.FloorToInt((focus.z - ActiveRadius) / ChunkSize); // Индексы по Z.
-            int maxCz = Mathf.FloorToInt((focus.z + ActiveRadius) / ChunkSize);
+            int minCx = Mathf.FloorToInt((focus.x - _activeRadius) / ChunkSize); // Индексы по X.
+            int maxCx = Mathf.FloorToInt((focus.x + _activeRadius) / ChunkSize);
+            int minCz = Mathf.FloorToInt((focus.z - _activeRadius) / ChunkSize); // Индексы по Z.
+            int maxCz = Mathf.FloorToInt((focus.z + _activeRadius) / ChunkSize);
             for (int cz = minCz; cz <= maxCz; cz++) // По Z.
             {
                 for (int cx = minCx; cx <= maxCx; cx++) // По X.
@@ -567,7 +589,7 @@ namespace LunarVan // Пространство имён игры.
             int cz = ((key >> 16) & 0xFFFF) - 32768; // Координата Z.
             float baseX = cx * ChunkSize, baseZ = cz * ChunkSize; // Мировой угол чанка.
             float pivotY = SurfaceHeight(baseX + ChunkSize * 0.5f, baseZ + ChunkSize * 0.5f); // Пивот по высоте центра.
-            int res = lod == 0 ? Lod0Res : (lod == 1 ? Lod1Res : Lod2Res); // Разрешение.
+            int res = lod == 0 ? Lod0Res : (lod == 1 ? _lod1Res : _lod2Res); // Разрешение (LOD0 константный — коллизия идентична на всех пресетах).
             int side = res + 1; // Вершин вдоль стороны.
             Vector3[] verts = new Vector3[side * side]; // Вершины.
             Vector2[] uvs = new Vector2[side * side]; // UV.
@@ -604,10 +626,11 @@ namespace LunarVan // Пространство имён игры.
             go.transform.SetParent(ChunksRoot, false); // В контейнер.
             go.transform.position = new Vector3(baseX, pivotY, baseZ); // Пивот — угол чанка на высоте центра.
             go.layer = Layers.Terrain; // Слой земли.
+            go.isStatic = true; // Неподвижный рельеф — Static (батчировка/куллинг).
             go.AddComponent<MeshFilter>().sharedMesh = mesh; // Меш.
             MeshRenderer mr = go.AddComponent<MeshRenderer>(); // Рендерер.
             mr.sharedMaterial = TerrainMaterial; // Материал реголита.
-            mr.shadowCastingMode = ShadowCastingMode.On; // Тени.
+            mr.shadowCastingMode = lod == 0 ? ShadowCastingMode.On : ((lod == 1 && _lod1Shadows) ? ShadowCastingMode.On : ShadowCastingMode.Off); // Тени: LOD0 всегда, LOD1 только на Ультра, LOD2 — нет.
             if (lod == 0) // Коллайдер только у LOD0.
             {
                 MeshCollider mc = go.AddComponent<MeshCollider>(); // Коллайдер.

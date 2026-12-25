@@ -1,4 +1,5 @@
 using System; // Enum, Action.
+using System.Reflection; // PropertyInfo/FieldInfo для настроек URP через рефлексию.
 using UnityEngine; // PlayerPrefs, Screen, QualitySettings, Application.
 using UnityEngine.InputSystem; // Keyboard, Key.
 using UnityEngine.InputSystem.Controls; // KeyControl.
@@ -27,6 +28,7 @@ namespace LunarVan // Пространство имён игры.
         // --- Графика ---
         public static int ResolutionIndex = -1; // Индекс выбранного разрешения (-1 = текущее).
         public static int QualityIndex = 2; // 0 Низкое, 1 Среднее, 2 Высокое, 3 Ультра.
+        public static event Action<int> OnQualityChanged; // Событие смены пресета графики (реальное время): на него подписан менеджер окружения.
         public static int FpsIndex = 2; // Индекс в FpsOptions.
 
         public static readonly string[] QualityNames = { "Низкое", "Среднее", "Высокое", "Ультра" }; // Подписи качества.
@@ -202,21 +204,45 @@ namespace LunarVan // Пространство имён игры.
             Application.targetFrameRate = fps; // -1 = без ограничения.
         }
 
-        // Применяет качество графики: тени, URP render scale, shadow distance (через рефлексию, без жёсткой зависимости от URP API).
+        // Применяет качество графики: тени, LOD Bias, свет, анизотропия, URP render scale/shadow settings (через рефлексию)
+        // и уведомляет менеджер окружения (LOD рельефа, декор, огни, частицы, туман, постобработка) для смены в реальном времени.
         public static void ApplyQuality()
         {
-            QualitySettings.shadows = QualityIndex == 0 ? ShadowQuality.Disable : (QualityIndex == 1 ? ShadowQuality.HardOnly : ShadowQuality.All); // Тени по уровню.
-            QualitySettings.shadowDistance = QualityIndex == 0 ? 25f : (QualityIndex == 1 ? 55f : (QualityIndex == 2 ? 90f : 140f)); // Дальность теней.
+            EnvQualityProfile q = EnvironmentQuality.Get(QualityIndex); // Профиль текущего пресета (0 Низкое … 3 Ультра).
+            QualitySettings.lodBias = q.LodBias; // Агрессивность LOD: Low 0.55 (ранний переход на простые модели) … Ultra 1.6.
+            QualitySettings.shadows = q.ShadowQuality; // Тени: HardOnly на Low/Medium, All (мягкие) на High/Ultra.
+            QualitySettings.shadowDistance = q.ShadowDistance; // Дальность теней.
+            QualitySettings.shadowCascades = q.ShadowCascades; // Каскады теней.
+            QualitySettings.shadowResolution = (ShadowResolution)Mathf.Clamp(q.ShadowResolutionLevel, 0, 3); // Разрешение теней.
+            QualitySettings.pixelLightCount = q.PixelLightCount; // Сколько точечных источников учитывает рендер.
             QualitySettings.antiAliasing = QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 0); // MSAA для встроенного рендера.
+            QualitySettings.anisotropicFiltering = QualityIndex == 0 ? AnisotropicFiltering.Disable : (QualityIndex == 1 ? AnisotropicFiltering.Enable : AnisotropicFiltering.ForceEnable); // Анизотропия.
+            QualitySettings.realtimeReflectionProbes = QualityIndex >= 2; // Реалтайм-пробы отражений только на High/Ultra.
             var rp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline; // Текущий URP-ассет.
             if (rp != null)
             {
                 Type t = rp.GetType(); // Тип ассета.
-                var pScale = t.GetProperty("renderScale"); // Свойство масштаба рендера.
-                if (pScale != null && pScale.CanWrite) pScale.SetValue(rp, QualityIndex == 0 ? 0.7f : (QualityIndex == 1 ? 0.85f : (QualityIndex == 2 ? 1.0f : 1.2f))); // 0.7 / 0.85 / 1.0 / 1.2.
-                var pShadow = t.GetProperty("shadowDistance"); // Свойство дальности теней URP.
-                if (pShadow != null && pShadow.CanWrite) pShadow.SetValue(rp, QualityIndex == 0 ? 25f : (QualityIndex == 1 ? 55f : (QualityIndex == 2 ? 90f : 140f))); // Дублируем в URP.
+                SetUrpProp(t, rp, "renderScale", QualityIndex == 0 ? 0.7f : (QualityIndex == 1 ? 0.85f : (QualityIndex == 2 ? 1.0f : 1.2f))); // 0.7 / 0.85 / 1.0 / 1.2.
+                SetUrpProp(t, rp, "shadowDistance", q.ShadowDistance); // Дублируем дальность теней в URP.
+                SetUrpProp(t, rp, "shadowCascadeCount", q.ShadowCascades); // Каскады URP.
+                SetUrpProp(t, rp, "mainLightShadowmapResolution", QualityIndex == 0 ? 512 : (QualityIndex == 1 ? 1024 : (QualityIndex == 2 ? 2048 : 4096))); // Карта теней основного света.
+                SetUrpProp(t, rp, "supportsHDR", QualityIndex >= 2); // HDR на High/Ultra.
+                SetUrpProp(t, rp, "msaaSampleCount", QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 1)); // MSAA URP.
             }
+            OnQualityChanged?.Invoke(QualityIndex); // Менеджер окружения применяет пресет в реальном времени.
+        }
+
+        // Устанавливает свойство (или поле) URP-ассета через рефлексию; ошибки игнорируются, чтобы не ломать игру.
+        static void SetUrpProp(Type t, object rp, string name, object value)
+        {
+            try // Безопасно.
+            {
+                PropertyInfo p = t.GetProperty(name, BindingFlags.Public | BindingFlags.Instance); // Свойство.
+                if (p != null && p.CanWrite) { p.SetValue(rp, value); return; } // Записываем свойство.
+                FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.Instance); // Поле.
+                if (f != null) f.SetValue(rp, value); // Записываем поле.
+            }
+            catch { /* Свойство может отсутствовать в другой версии URP — не страшно. */ }
         }
 
         // Применяет выбранное разрешение (оконный режим).

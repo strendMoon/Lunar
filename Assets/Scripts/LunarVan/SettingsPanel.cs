@@ -121,8 +121,7 @@ namespace LunarVan // Пространство имён игры.
             // Ограничение FPS.
             Text fText = null; // Заранее.
             fText = CyclerRow(2, "Ограничение FPS", FpsLabel(), d => { GameSettings.FpsIndex = (GameSettings.FpsIndex + d + GameSettings.FpsOptions.Length) % GameSettings.FpsOptions.Length; GameSettings.ApplyFps(); GameSettings.Save(); fText.text = FpsLabel(); }); // Циклер FPS.
-            AddLabel(_content, "Качество меняет тени, дальность теней, MSAA и масштаб рендера URP. Разрешение применяется в оконном режиме (в редакторе — после сборки билда).", 0f, 310f, 1000f, 70f, 16, Muted, TextAnchor.UpperLeft); // Пояснение.
-        }
+            AddLabel(_content, "Качество меняет в реальном времени: LOD и дальность рельефа, дистанцию/детализацию декора и плотность флоры, тени, окклюзию, огни кристаллов и маяков, частицы и туман бури, постобработку. Коллайдеры и геймплейные объекты не меняются.", 0f, 270f, 1000f, 96f, 15, Muted, TextAnchor.UpperLeft);        }
 
         // Подпись текущего разрешения.
         string ResLabel()

@@ -155,6 +155,55 @@ namespace LunarVan // Общее пространство имён игры.
             foreach (Transform child in go.transform) SetLayer(child.gameObject, layer); // И все потомки.
         }
 
+        // Заменяет тяжёлые MeshCollider в декоративном объекте на простые примитивные коллайдеры (Box/Capsule/Sphere)
+        // по локальным габаритам меша. Коллайдеры не удаляются бесследно — физика объекта сохраняется, но считается дешевле.
+        public static int ReplaceMeshCollidersWithPrimitives(GameObject root)
+        {
+            if (root == null) return 0; // Нет объекта.
+            MeshCollider[] meshes = root.GetComponentsInChildren<MeshCollider>(true); // Все MeshCollider в поддереве.
+            int replaced = 0; // Счётчик замен.
+            for (int i = 0; i < meshes.Length; i++) // По MeshCollider.
+            {
+                MeshCollider mc = meshes[i]; if (mc == null) continue; // Пропускаем.
+                GameObject go = mc.gameObject; // Объект коллайдера.
+                MeshFilter mf = go.GetComponent<MeshFilter>(); // Меш объекта.
+                Bounds lb; string meshName = go.name.ToLowerInvariant(); // Локальные габариты и имя для выбора формы.
+                if (mf != null && mf.sharedMesh != null) { lb = mf.sharedMesh.bounds; meshName = mf.sharedMesh.name.ToLowerInvariant(); } // Габариты меша.
+                else // Меша нет — оцениваем по рендереру и масштабу.
+                {
+                    Renderer r = go.GetComponent<Renderer>(); if (r == null) { Object.Destroy(mc); continue; } // Нечего измерять.
+                    Vector3 ls = go.transform.lossyScale; // Масштаб.
+                    Vector3 size = new Vector3(r.bounds.size.x / Mathf.Max(0.001f, Mathf.Abs(ls.x)), r.bounds.size.y / Mathf.Max(0.001f, Mathf.Abs(ls.y)), r.bounds.size.z / Mathf.Max(0.001f, Mathf.Abs(ls.z))); // Локальный размер.
+                    lb = new Bounds(Vector3.zero, size); // Локальные габариты.
+                }
+                Object.Destroy(mc); // Убираем тяжёлый MeshCollider.
+                if (meshName.Contains("crystal") || meshName.Contains("sphere") || meshName.Contains("ball")) // Круглые/кристальные объекты.
+                {
+                    SphereCollider sc = go.AddComponent<SphereCollider>(); // Простой шар.
+                    sc.center = lb.center; sc.radius = Mathf.Max(0.01f, Mathf.Max(lb.extents.x, Mathf.Max(lb.extents.y, lb.extents.z))); // Центр и радиус.
+                }
+                else if (meshName.Contains("cylinder") || meshName.Contains("capsule") || meshName.Contains("barrel") || meshName.Contains("tank")) // Вытянутые круглые объекты.
+                {
+                    CapsuleCollider cc = go.AddComponent<CapsuleCollider>(); // Капсула.
+                    cc.center = lb.center; cc.radius = Mathf.Max(0.01f, Mathf.Max(lb.extents.x, lb.extents.z)); cc.height = Mathf.Max(cc.radius * 2f, lb.size.y); cc.direction = lb.size.y >= lb.size.x && lb.size.y >= lb.size.z ? 1 : (lb.size.x >= lb.size.z ? 0 : 2); // Параметры.
+                }
+                else // Остальное — коробка по габаритам.
+                {
+                    BoxCollider bc = go.AddComponent<BoxCollider>(); // Коробка.
+                    bc.center = lb.center; bc.size = Vector3.Max(lb.size, Vector3.one * 0.01f); // Центр и размер.
+                }
+                replaced++; // Успешная замена.
+            }
+            return replaced; // Сколько заменили.
+        }
+
+        // Помечает объект и всех его потомков как Static (неподвижное окружение: статическая батчировка/куллинг).
+        public static void MarkStaticTree(GameObject root)
+        {
+            if (root == null) return; // Нет объекта.
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(true)) t.gameObject.isStatic = true; // Всё поддерево статично.
+        }
+
         // Создаёт пустой объект-контейнер.
         public static GameObject Empty(string name, Transform parent, Vector3 localPos = default)
         {

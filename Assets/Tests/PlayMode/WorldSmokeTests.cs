@@ -10,6 +10,7 @@ using UnityEngine.TestTools; // UnityTest.
 using UnityEngine.InputSystem; // InputSystem, Keyboard.
 using UnityEngine.InputSystem.LowLevel; // KeyboardState.
 using UnityEngine.UI; // Image.
+using UnityEngine.Rendering; // ShadowCastingMode/FogMode в тесте качества.
 using LunarVan; // Проверяемый код игры.
 
 namespace LunarVan.Tests
@@ -1728,6 +1729,211 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.2f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария HUD/здоровья/респауна были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // Снимок всех коллайдеров под root: тип, включённость, позиция, границы. Используется для проверки, что качество графики не меняет физику.
+        static string CollidersFingerprint(Transform root)
+        {
+            List<string> list = new List<string>(); // Строки-отпечатки.
+            foreach (Collider c in root.GetComponentsInChildren<Collider>(true)) // Все коллайдеры поддерева.
+            {
+                Bounds b = c.bounds; Vector3 p = c.transform.position; // Границы и позиция.
+                list.Add($"{c.GetType().Name}|{c.enabled}|{c.gameObject.name}|{p.x:0.00},{p.y:0.00},{p.z:0.00}|{b.center.x:0.00},{b.center.y:0.00},{b.center.z:0.00}|{b.size.x:0.00},{b.size.y:0.00},{b.size.z:0.00}|{c.isTrigger}"); // Отпечаток.
+            }
+            list.Sort(StringComparer.Ordinal); // Детерминированный порядок.
+            return string.Join("\n", list); // Строка.
+        }
+
+        [UnityTest]
+        public IEnumerator GraphicsQuality_EnvironmentLod_Culling_Colliders_And_StormFx() // Проверка v0.12: пресеты Низкое/Среднее/Высокое/Ультра в реальном времени меняют только визуал окружения, не трогая коллайдеры и геймплей.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.8f); // Мир и менеджер качества готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            WorldQualityManager q = world.Quality; // Менеджер качества окружения.
+            Assert.IsNotNull(q, "В мире должен быть WorldQualityManager"); // Проверка.
+            PlanetTerrain planet = world.Planet; // Рельеф.
+            Transform gen = world.GeneratedRoot; // Корень сгенерированного мира.
+            Assert.IsNotNull(gen); // Проверка.
+            // В тесте явно выбираем пресет «Высокое» (как в меню настроек), чтобы не зависеть от сохранённых PlayerPrefs.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality();
+            yield return null; yield return new WaitForSecondsRealtime(0.35f); // Менеджер применяет пресет и пересчитывает видимость.
+
+            // --- 1. Исходный пресет — Высокое (индекс 2) ---
+            Assert.AreEqual(2, q.CurrentTier, "Пресет «Высокое» должен примениться в реальном времени"); // Проверка.
+            Assert.AreEqual(EnvironmentQuality.Tier, q.CurrentTier); // Синхронизация с настройками.
+            EnvQualityProfile high = EnvironmentQuality.Get(2); // Профиль High.
+            Assert.Greater(q.DecorTotal, 120, "Должно быть зарегистрировано много декоративных объектов"); // Декор.
+            Assert.Greater(q.FloraTotal, 30, "Вдоль трассы должна быть инопланетная флора"); // Флора.
+            Assert.Greater(q.TotalLights, 10, "У кристаллов и маяков должны быть декоративные точечные источники света"); // Огни.
+            Assert.AreEqual(q.TotalLights, q.ActiveLights, "На «Высоком» пресете включены все декоративные огни"); // Огни вкл.
+            Assert.IsTrue(q.PostFxAvailable, "Постобработка URP Volume должна быть доступна (Bloom + Vignette)"); // Постобработка.
+            Assert.IsTrue(q.PostFxActive, "На «Высоком» пресете постобработка включена"); // Постобработка вкл.
+            Assert.AreEqual(1.15f, QualitySettings.lodBias, 0.001f, "LOD Bias на «Высоком» — 1.15"); // LOD Bias.
+            Assert.AreEqual(ShadowQuality.All, QualitySettings.shadows, "На «Высоком» — мягкие тени (All)"); // Тени.
+            Assert.AreEqual(640f, planet.ActiveRadiusNow, 0.01f, "Дальность рельефа на «Высоком» — 640 м"); // Рельеф.
+            Assert.IsTrue(high.SmallDecorShadows, "На «Высоком» мелкий декор отбрасывает тени"); // Тени мелкого декора.
+            // Static-флаги и примитивные коллайдеры декора.
+            Transform crystalField = gen.Find("CrystalField_1"); Assert.IsNotNull(crystalField, "Не найден CrystalField_1"); // Кристальное поле.
+            Assert.IsNotNull(crystalField.GetComponent<DecorTag>(), "У кристального поля должен быть DecorTag"); // Тег.
+            Assert.IsTrue(crystalField.gameObject.isStatic, "Декоративное окружение должно быть помечено Static"); // Static.
+            int decorMesh = 0, decorPrim = 0; // Коллайдеры декора.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                if (ch.GetComponent<DecorTag>() == null) continue; // Только декор.
+                decorMesh += ch.GetComponentsInChildren<MeshCollider>(true).Length; // Тяжёлые MeshCollider.
+                decorPrim += ch.GetComponentsInChildren<BoxCollider>(true).Length + ch.GetComponentsInChildren<SphereCollider>(true).Length + ch.GetComponentsInChildren<CapsuleCollider>(true).Length; // Примитивные коллайдеры.
+            }
+            Assert.AreEqual(0, decorMesh, "В декоративном окружении не должно остаться тяжёлых MeshCollider"); // Замена на примитивы.
+            if (q.DecorWithColliders > 0) Assert.Greater(decorPrim, 0, "Коллайдеры декора должны быть заменены примитивными (Box/Sphere/Capsule), а не удалены"); // Примитивы есть.
+            int terrainMeshColliders = 0; bool chunkStatic = false; // Коллайдеры и Static-флаг рельефа.
+            foreach (MeshCollider mc in gen.GetComponentsInChildren<MeshCollider>(true)) { if (!mc.gameObject.name.StartsWith("Chunk_")) continue; terrainMeshColliders++; if (!chunkStatic) chunkStatic = mc.gameObject.isStatic; } // Только чанки рельефа.
+            Assert.GreaterOrEqual(terrainMeshColliders, 1, "Рельеф по-прежнему использует коллайдеры LOD0"); // Рельеф.
+            Assert.IsTrue(chunkStatic, "Чанки рельефа должны быть помечены Static"); // Static-чанки.
+            // Снимок физики и геймплея ДО переключения качества.
+            string collidersHigh = CollidersFingerprint(gen); // Все коллайдеры мира.
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Ресурсы.
+            List<Vector3> checkpointPos = Field<List<Vector3>>(world, "_checkpointPos"); // Чекпоинты.
+            IReadOnlyList<WorldMailbox> mailboxes = world.Mailboxes; // Почтоматы.
+            int highVisible = q.DecorVisible, highFlora = q.FloraVisible, highLights = q.ActiveLights; // Показатели High.
+            Assert.Greater(highFlora, 0, "На «Высоком» флора видна"); // Флора видна.
+            Renderer floraR = null; foreach (Transform ch in gen) if (ch.name.StartsWith("Flora_")) { floraR = ch.GetComponentInChildren<Renderer>(true); break; } Assert.IsNotNull(floraR, "Не найден рендерер флоры"); // Флора.
+            Assert.AreEqual(ShadowCastingMode.On, floraR.shadowCastingMode, "На «Высоком» мелкая флора отбрасывает тени"); // Тени флоры.
+            Debug.Log($"[LunarVanTest] quality High ok: decor={q.DecorTotal}, visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, decorColliders(mesh={decorMesh}, prim={decorPrim}, with={q.DecorWithColliders}), postfx={q.PostFxActive}, terrain={planet.Lod1RadiusNow:0}/{planet.ActiveRadiusNow:0}"); // Лог.
+
+            // --- 2. Низкое: минимальные дистанции, агрессивный LOD Bias, без теней флоры, простые частицы/туман, без точечных огней ---
+            GameSettings.QualityIndex = 0; GameSettings.ApplyQuality(); // Переключаем пресет в реальном времени (как в меню настроек).
+            yield return null; yield return new WaitForSecondsRealtime(0.35f); // Даём менеджеру применить и пересчитать.
+            Assert.AreEqual(0, q.CurrentTier, "Пресет «Низкое» должен примениться сразу"); // Проверка.
+            EnvQualityProfile low = EnvironmentQuality.Get(0); // Профиль Low.
+            Assert.AreEqual(0.55f, QualitySettings.lodBias, 0.001f, "Агрессивный LOD Bias на «Низком» — 0.55"); // LOD Bias.
+            Assert.AreEqual(ShadowQuality.HardOnly, QualitySettings.shadows, "На «Низком» — только жёсткие тени ключевых объектов"); // Тени.
+            Assert.AreEqual(28f, QualitySettings.shadowDistance, 0.01f, "Малая дальность теней на «Низком»"); // Дистанция теней.
+            Assert.AreEqual(0, QualitySettings.pixelLightCount, "На «Низком» точечные источники не учитываются рендером"); // Пиксельные огни.
+            Assert.AreEqual(0, q.ActiveLights, "Все декоративные Point Lights должны быть выключены на «Низком»"); // Огни выкл.
+            foreach (Component l in crystalField.GetComponentsInChildren<Light>(true)) Assert.IsFalse(((Light)l).enabled, "Точечный свет кристаллов должен быть выключен на «Низком»"); // Свет выкл.
+            Renderer crystalShard = crystalField.Find("Shard0") != null ? crystalField.Find("Shard0").GetComponent<Renderer>() : crystalField.GetComponentInChildren<Renderer>(); // Шард кристалла.
+            Assert.IsTrue(crystalShard != null && crystalShard.sharedMaterial != null && crystalShard.sharedMaterial.IsKeywordEnabled("_EMISSION"), "Emission кристаллов должно оставаться активным на «Низком» (свет только от материала)"); // Emission.
+            Assert.Greater(q.DecorCulled, 0, "На «Низком» дальний декор должен отсекаться по дистанции"); // Отсечение.
+            Assert.Less(q.FloraVisible, highFlora, "Плотность флоры на «Низком» должна быть меньше, чем на «Высоком»"); // Плотность флоры.
+            Assert.Less(q.DecorVisible, highVisible, "Видимого декора на «Низком» должно быть меньше"); // Декор.
+            Assert.AreEqual(ShadowCastingMode.Off, floraR.shadowCastingMode, "На «Низком» тени от мелкой флоры отключены"); // Тени флоры выкл.
+            Assert.IsFalse(q.PostFxActive, "На «Низком» постобработка выключена"); // Постобработка выкл.
+            Assert.AreEqual(380f, planet.ActiveRadiusNow, 0.01f, "Дальность рельефа на «Низком» — 380 м"); // Рельеф.
+            Assert.AreEqual(200f, planet.Lod1RadiusNow, 0.01f, "LOD1 рельефа на «Низком» — 200 м"); // LOD1.
+            // Частицы и туман бури на «Низком»: упрощённые (мало частиц, простой линейный туман).
+            world.ForceStorm(30f); world.StormIntensity = 1f; // Буря для замера эффектов.
+            yield return null; yield return new WaitForSecondsRealtime(0.25f); // Кадры обновления эффектов.
+            world.StormIntensity = 1f; yield return null; // Держим интенсивность 100%.
+            Assert.LessOrEqual(q.StormMaxParticles, 100, "На «Низком» максимум частиц бури минимален"); // Частицы.
+            Assert.Less(q.StormRateNow, 40f, "На «Низком» упрощённая плотность частиц бури"); // Плотность.
+            Assert.IsTrue(q.FogActive, "Во время бури туман включён и на «Низком» (упрощённый)"); // Туман.
+            Assert.AreEqual(FogMode.Linear, q.FogModeNow, "На «Низком» — простой линейный туман"); // Режим тумана.
+            float lowRate = q.StormRateNow; // Запоминаем плотность Low.
+            Debug.Log($"[LunarVanTest] quality Low ok: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, stormRate={lowRate:0}/s, maxParticles={q.StormMaxParticles}, fog={q.FogModeNow}, terrain={planet.Lod1RadiusNow:0}/{planet.ActiveRadiusNow:0}"); // Лог.
+            // Коллайдеры и геймплей не изменились.
+            Assert.AreEqual(collidersHigh, CollidersFingerprint(gen), "На «Низком» коллайдеры мира должны остаться точно такими же, как на «Высоком»"); // Физика идентична.
+            AssertGameplayIntact(world, pickups, checkpointPos, mailboxes, "Низкое"); // Геймплей на месте.
+
+            // --- 3. Среднее: сбалансированные дистанции, базовые тени, ключевые огни, умеренные частицы ---
+            GameSettings.QualityIndex = 1; GameSettings.ApplyQuality(); // Переключаем на Среднее.
+            yield return null; yield return new WaitForSecondsRealtime(0.3f); // Кадры.
+            world.StormIntensity = 1f; yield return null; // Держим бурю.
+            EnvQualityProfile medium = EnvironmentQuality.Get(1); // Профиль Medium.
+            Assert.AreEqual(1, q.CurrentTier); // Пресет.
+            Assert.AreEqual(0.80f, QualitySettings.lodBias, 0.001f, "LOD Bias на «Среднем» — 0.80"); // LOD Bias.
+            Assert.AreEqual(58f, QualitySettings.shadowDistance, 0.01f, "Дальность теней на «Среднем» — 58 м"); // Тени.
+            Assert.Greater(q.ActiveLights, 0, "На «Среднем» включены ключевые огни (кристаллы/маяки)"); // Ключевые огни.
+            Assert.Less(q.ActiveLights, q.TotalLights, "На «Среднем» включены не все декоративные огни"); // Не все.
+            Assert.IsFalse(q.PostFxActive, "На «Среднем» постобработка выключена"); // Постобработка.
+            Assert.AreEqual(520f, planet.ActiveRadiusNow, 0.01f, "Дальность рельефа на «Среднем» — 520 м"); // Рельеф.
+            Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "На «Среднем» — экспоненциальный туман"); // Туман.
+            Assert.That(q.StormRateNow, Is.InRange(lowRate + 10f, 120f), "Плотность частиц на «Среднем» умеренная (больше Low, меньше High)"); // Частицы.
+            Assert.Less(q.StormMaxParticles, 400); Assert.Greater(q.StormMaxParticles, 100); // Максимум частиц.
+            Debug.Log($"[LunarVanTest] quality Medium ok: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, stormRate={q.StormRateNow:0}/s, maxParticles={q.StormMaxParticles}, postfx={q.PostFxActive}, terrain={planet.Lod1RadiusNow:0}/{planet.ActiveRadiusNow:0}"); // Лог.
+
+            // --- 4. Высокое: полная плотность флоры/камней, мягкие тени, объёмный туман, все огни, постобработка ---
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); // Высокое.
+            yield return null; yield return new WaitForSecondsRealtime(0.3f); // Кадры.
+            world.StormIntensity = 1f; yield return null; // Буря 100%.
+            Assert.AreEqual(2, q.CurrentTier); // Пресет.
+            Assert.AreEqual(1.15f, QualitySettings.lodBias, 0.001f); // LOD Bias.
+            Assert.AreEqual(ShadowQuality.All, QualitySettings.shadows, "На «Высоком» — мягкие тени"); // Мягкие тени.
+            Assert.AreEqual(q.TotalLights, q.ActiveLights, "На «Высоком» включены все декоративные огни"); // Все огни.
+            Assert.AreEqual(ShadowCastingMode.On, floraR.shadowCastingMode, "На «Высоком» флора снова отбрасывает тени"); // Тени флоры.
+            Assert.AreEqual(highFlora, q.FloraVisible, "На «Высоком» полная плотность флоры"); // Плотность.
+            Assert.GreaterOrEqual(q.FloraVisible, highFlora); // Не меньше.
+            Assert.IsTrue(q.PostFxActive, "На «Высоком» постобработка включена"); // Постобработка.
+            Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "На «Высоком» — объёмный экспоненциальный туман"); // Туман.
+            Assert.That(q.StormRateNow, Is.InRange(120f, 140f), "Плотность частиц бури на «Высоком» — 130/с"); // Частицы.
+            Assert.AreEqual(700, q.StormMaxParticles, "Максимум частиц на «Высоком» — 700"); // Частицы.
+            Assert.Greater(q.ActiveLights, highLights - 1); // Все огни как в начале.
+            Debug.Log($"[LunarVanTest] quality High (storm) ok: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, stormRate={q.StormRateNow:0}/s, maxParticles={q.StormMaxParticles}, fogDensity={q.FogDensityNow:0.000}, postfx={q.PostFxActive}"); // Лог.
+
+            // --- 5. Ультра: максимальные дальности, качество теней, частиц и постобработки ---
+            GameSettings.QualityIndex = 3; GameSettings.ApplyQuality(); // Ультра.
+            yield return null; yield return new WaitForSecondsRealtime(0.3f); // Кадры.
+            world.StormIntensity = 1f; yield return null; // Буря 100%.
+            EnvQualityProfile ultra = EnvironmentQuality.Get(3); // Профиль Ultra.
+            Assert.AreEqual(3, q.CurrentTier); // Пресет.
+            Assert.AreEqual(1.60f, QualitySettings.lodBias, 0.001f, "LOD Bias на «Ультра» — 1.6"); // LOD Bias.
+            Assert.AreEqual(150f, QualitySettings.shadowDistance, 0.01f, "Дальность теней на «Ультра» — 150 м"); // Тени.
+            Assert.AreEqual(ShadowQuality.All, QualitySettings.shadows); // Тени.
+            Assert.AreEqual(ShadowResolution.VeryHigh, QualitySettings.shadowResolution, "Максимальное разрешение теней на «Ультра»"); // Разрешение теней.
+            Assert.AreEqual(4, QualitySettings.shadowCascades, "4 каскада теней на «Ультра»"); // Каскады.
+            Assert.AreEqual(820f, planet.ActiveRadiusNow, 0.01f, "Дальность рельефа на «Ультра» — 820 м"); // Рельеф.
+            Assert.AreEqual(420f, planet.Lod1RadiusNow, 0.01f, "LOD1 рельефа на «Ультра» — 420 м"); // LOD1.
+            Assert.AreEqual(20, planet.Lod1ResNow, "Разрешение LOD1 на «Ультра» — 20"); // Сетка.
+            Assert.AreEqual(q.TotalLights, q.ActiveLights, "На «Ультра» включены все декоративные огни"); // Огни.
+            Assert.AreEqual(1200, q.StormMaxParticles, "Максимум частиц на «Ультра» — 1200"); // Частицы.
+            Assert.That(q.StormRateNow, Is.InRange(200f, 240f), "Плотность частиц на «Ультра» — 220/с"); // Частицы.
+            Assert.IsTrue(q.PostFxActive, "На «Ультра» постобработка включена"); // Постобработка.
+            Debug.Log($"[LunarVanTest] quality Ultra ok: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, stormRate={q.StormRateNow:0}/s, maxParticles={q.StormMaxParticles}, postfx={q.PostFxActive}, terrain={planet.Lod1RadiusNow:0}/{planet.ActiveRadiusNow:0} LOD1res={planet.Lod1ResNow}"); // Лог.
+
+            // --- 6. Сохранность коллайдеров/геймплея после всех переключений качества (в той же точке мира) ---
+            Assert.AreEqual(collidersHigh, CollidersFingerprint(gen), "После всех переключений качества коллайдеры мира должны остаться идентичными исходным (High)"); // Физика не зависит от качества.
+            AssertGameplayIntact(world, pickups, checkpointPos, mailboxes, "Ультра"); // Геймплей на месте.
+            int highDecorVisible = highVisible; // Видимость на High для сравнения.
+            Assert.Greater(q.DecorVisible, highDecorVisible, "На «Ультра» видно больше декора, чем на «Высоком»"); // Дальность выше.
+            // Окклюзия: перемещаем игрока к серпантину/каньону и проверяем, что менеджер скрывает декор за рельефом (только рендереры).
+            Vector3 canyon = planet.RoutePointAt(560f, 0f) + Vector3.up * 0.1f; // Точка в серпантине у каньона/гребня.
+            world.Player.transform.position = canyon; // Перемещаем игрока к каньону.
+            SetField(world.Player, "_velocity", Vector3.zero); SetField(world.Player, "_verticalSpeed", 0f); SetField(world.Player, "_grounded", true); // Скорости.
+            world.Planet.Refresh(canyon); // Синхронно строим LOD0-чанки вокруг новой точки (рельеф для окклюзии).
+            yield return new WaitForSecondsRealtime(1.0f); // Менеджер пересчитывает окклюзию/дистанции.
+            Debug.Log($"[LunarVanTest] quality culling at canyon: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culledByDistance={q.DecorCulled}, occludedByTerrain={q.DecorOccluded}"); // Лог.
+            Assert.Greater(q.DecorCulled + q.DecorOccluded, 0, "На серпантине часть декора скрыта дистанцией/окклюзией"); // Куллинг работает.
+
+            // Возвращаем «Высокое» (по умолчанию) и убираем тестовую бурю.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); // Назад на High.
+            yield return null; yield return null; // Кадры.
+            world.ForceStorm(0.1f); world.StormIntensity = 0f; yield return new WaitForSecondsRealtime(1.35f); // Буря заканчивается.
+            Assert.AreEqual(2, q.CurrentTier); // Проверка.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария качества графики/оптимизации были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // Проверяет, что собираемые ресурсы, чекпоинты и почтоматы остались на местах и видимы после смены пресета качества.
+        static void AssertGameplayIntact(WorldBootstrap world, List<WorldPickup> pickups, List<Vector3> checkpointPos, IReadOnlyList<WorldMailbox> mailboxes, string preset)
+        {
+            for (int i = 0; i < pickups.Count; i++) // По ресурсам.
+            {
+                WorldPickup p = pickups[i]; // Ресурс.
+                Assert.IsTrue(p.Go != null && p.Go.activeInHierarchy, $"Ресурс {p.Id} должен оставаться активным на пресете «{preset}»"); // Активен.
+                foreach (Renderer r in p.Go.GetComponentsInChildren<Renderer>(true)) Assert.IsTrue(r.enabled, $"Визуал ресурса {p.Id} не должен отключаться пресетом «{preset}»"); // Видим.
+            }
+            List<Vector3> cp = Field<List<Vector3>>(world, "_checkpointPos"); // Чекпоинты.
+            Assert.AreEqual(checkpointPos.Count, cp.Count); for (int i = 0; i < cp.Count; i++) Assert.Less(Vector3.Distance(cp[i], checkpointPos[i]), 0.001f, $"Чекпоинт {i} сместился на пресете «{preset}»"); // Позиции.
+            Assert.AreEqual(checkpointPos.Count, mailboxes.Count); // Почтоматы на месте.
+            Transform gen = world.GeneratedRoot; // Корень мира.
+            foreach (Transform t in gen) // Объекты мира.
+            {
+                if (t.name.StartsWith("Checkpoint_") || t.name.StartsWith("Mailbox_") || t.name.StartsWith("Pickup_") || t.name.StartsWith("FuelTerminal")) // Геймплейные объекты.
+                    Assert.IsTrue(t.gameObject.activeInHierarchy, $"Геймплейный объект {t.name} должен быть активен на пресете «{preset}»"); // Активен.
+            }
         }
 
         static void CaptureCamera(Camera cam, string relativePath)

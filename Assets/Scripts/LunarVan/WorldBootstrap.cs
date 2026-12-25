@@ -69,6 +69,8 @@ namespace LunarVan // Пространство имён игры.
         Vector3 _terminalPos; // Позиция топливного терминала.
         readonly List<WorldMailbox> _mailboxes = new List<WorldMailbox>(); // Почтоматы с письмами вдоль маршрута (на чекпоинтах/стоянках).
         public IReadOnlyList<WorldMailbox> Mailboxes => _mailboxes; // Публичный доступ (тесты/подсказки).
+        public WorldQualityManager Quality { get; private set; } // Менеджер качества окружения (LOD/декор/свет/частицы/туман/постобработка).
+        public Transform GeneratedRoot => _worldRoot; // Корень сгенерированного мира (для менеджера качества/тестов).
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
         float _groundScanTimer; // Таймер сканера (чтобы не запускать чаще раза в 5 с).
         bool _launching; // Идёт ли взлёт/полёт (ввод заблокирован).
@@ -127,6 +129,8 @@ namespace LunarVan // Пространство имён игры.
             BuildExpedition(startSeed, 1); // Первая экспедиция на Луну.
             Crafting = gameObject.AddComponent<CraftingSystem>(); // Система крафта: ScriptableObject-рецепты, окно верстака, звук сборки.
             Crafting.Initialize(this, Inventory, UI, Van); // Привязываем к инвентарю, UI и верстаку броневика (после создания фургона).
+            Quality = gameObject.AddComponent<WorldQualityManager>(); // Менеджер качества окружения: LOD рельефа/декора, окклюзия, огни, частицы, туман, постобработка.
+            Quality.Initialize(this); // Подключаем к настройкам графики (Ультра/Высокие/Средние/Низкие) и текущему миру.
             PauseMenu.Create(this); // Меню паузы по Esc.
             // Если пришли из главного меню кнопкой «Продолжить» — загружаем сохранение хоста.
             if (GameSession.LoadOnStart) // Флаг выставлен в GameSession.ContinueGame().
@@ -352,6 +356,7 @@ namespace LunarVan // Пространство имён игры.
             BuildPickups(); // Ресурсы строго вдоль дороги (трасса, обочины, стоянки, чекпоинты).
             BuildSceneryProps(); // Камни, ровер, генератор (Kenney).
             BuildFantasyProps(); // Светящиеся кристаллы, необычные скалы-шпили и монолиты вдоль трассы.
+            BuildAlienFlora(); // Инопланетная флора вдоль обочин (чистый визуал: плотность/дальность зависят от качества, коллайдеров нет).
             // --- Ставим фургон и игрока ---
             int finalIdx = Planet.RoutePoints.Length - 1; // Индекс финальной точки.
             Vector3 padP = Planet.RoutePoints[finalIdx]; // Точка финиша в плане.
@@ -395,6 +400,7 @@ namespace LunarVan // Пространство имён игры.
             ActivateCheckpoint(0, true); // Без всплывающего сообщения? С сообщением — красиво.
             UI.ShowTitle($"ЭКСПЕДИЦИЯ {index}", PlanetNames[Mathf.Clamp(index - 1, 0, PlanetNames.Length - 1)], 3.5f); // Титр планеты.
             UI.Toast("Следуйте по колее и вехам к финальной площадке. На финальном чекпоинте — топливо для перелёта.", 5f); // Стартовая подсказка.
+            if (Quality != null) Quality.OnWorldRebuilt(_worldRoot); // После перелёта/пересоздания мира заново регистрируем декор и применяем пресет качества.
         }
 
         // Возвращает индекс точки маршрута по расстоянию s (с ограничением).
@@ -532,7 +538,11 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Stand", plaque, new Vector3(0f, 0.45f, 0f), new Vector3(0.16f, 1.0f, 0.16f), dark, Layers.Prop, false); // Стойка.
             // Старый ровер и ящики Kenney (CC0).
             Vector3 roverDir = RouteOffsetDir(startS + 3f, -6.5f); // Справа от лендера, ближе к дороге.
+            AddDecorTag(site.gameObject, 1, 1.0f, 1f); // Лендер и площадка — крупный статичный декор (LOD/окклюзия по качеству).
+            AddSolidCapsule(site, new Vector3(0f, 2.2f, 0f), 2.5f, 5.0f); // Простой коллайдер лендера (капсула) — не меняется от качества.
             Transform roverFrame = MakeSurfaceFrame("RoverFrame", roverDir, RoadForwardAt(startS + 3f), _worldRoot); // Фрейм ровера.
+            AddDecorTag(roverFrame.gameObject, 0, 1.2f, 1f); // Ровер — мелкий декор.
+            AddSolidBox(roverFrame, new Vector3(0f, 0.6f, 0f), new Vector3(2.2f, 1.2f, 1.8f)); // Простой коллайдер ровера (коробка).
             RuntimeKit.Kenney("SpaceKit", "rover", roverFrame, new Vector3(0f, 0.05f, 0f), 1.6f, Quaternion.Euler(0f, 120f, 0f)); // Ровер Kenney.
             RuntimeKit.Kenney("SpaceKit", "barrel", site, new Vector3(-3.0f, 0.15f, 1.9f), 0.9f, Quaternion.Euler(0f, 30f, 0f)); // Бочка.
             RuntimeKit.Kenney("SpaceKit", "barrels", site, new Vector3(-3.7f, 0.15f, 1.2f), 0.9f, Quaternion.Euler(0f, -15f, 0f)); // Группа бочек.
@@ -577,6 +587,7 @@ namespace LunarVan // Пространство имён игры.
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "Antenna", frame, new Vector3(0f, 4.8f, 0f), new Vector3(0.05f, 0.55f, 0.05f), metal, Layers.Prop, false); // Антенна.
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "FlagStick", frame, new Vector3(0.5f, 2.9f, 0f), new Vector3(0.04f, 0.7f, 0.04f), metal, Layers.Prop, false, 0.25f, new Vector3(0f, 0f, -12f)); // Флажок.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Flag", frame, new Vector3(0.78f, 3.35f, 0f), new Vector3(0.55f, 0.32f, 0.025f), RuntimeKit.Lit("FlagWhite", new Color(0.86f, 0.91f, 0.95f), 0f, 0.2f), Layers.Prop, false); // Полотнище.
+                AddDecorLight(frame, "CheckpointLight", new Vector3(0f, 2.7f, -0.7f), new Color(0.55f, 0.86f, 1f), 1.1f, 7.5f); // Декоративная подсветка маяка (вкл. на Средних/Высоких/Ультра, на Низких — только emission).
                 _checkpointArc.Add(s); // Запоминаем дугу.
                 _checkpointPos.Add(frame.position + frame.up * 1.2f); // Позиция для проверки близости.
                 _checkpointTops.Add(top.GetComponent<Renderer>()); // Рендерер верхушки для смены цвета.
@@ -616,6 +627,7 @@ namespace LunarVan // Пространство имён игры.
                 {
                     Vector3 dir = RouteOffsetDir(s, side * 3.5f); // Направление сбоку от дороги.
                     Transform frame = MakeSurfaceFrame($"Beacon_{s:0}_{side}", dir, RoadForwardAt(s), _worldRoot); // На поверхности.
+                    AddDecorTag(frame.gameObject, 1, 0.8f, 1f); // Вехи — крупный статичный декор (дальность зависит от пресета).
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Post", frame, new Vector3(0f, 0.55f, 0f), new Vector3(0.08f, 1.1f, 0.08f), post, Layers.Prop, false); // Столбик.
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Reflector", frame, new Vector3(0f, 1.16f, 0f), new Vector3(0.15f, 0.15f, 0.15f), glow, Layers.Prop, false, 0.25f, new Vector3(45f, 45f, 0f)); // Отражатель-ромбик.
                 }
@@ -628,6 +640,8 @@ namespace LunarVan // Пространство имён игры.
             float s = Planet.RouteActualLength * 0.50f; // Ключевая стоянка около середины пути (рядом с чекпоинтом 4).
             Vector3 dir = RouteOffsetDir(s, -17f); // Слева от дороги, в стороне от полотна.
             Transform frame = MakeSurfaceFrame("SatelliteWreck", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм обломка.
+            AddDecorTag(frame.gameObject, 1, 0.9f, 1f); // Ключевая стоянка — крупный декор (LOD/окклюзия по качеству, коллайдеры сохраняются).
+            AddSolidBox(frame, new Vector3(1.1f, 0.8f, -0.1f), new Vector3(3.4f, 1.6f, 2.6f)); // Простой коллайдер обломка спутника (коробка).
             int tier = Mathf.Min(2, (ExpeditionIndex - 1) / 3); // Тир удалённости от Луны.
             RuntimeKit.Kenney("SpaceKit", tier == 0 ? "satelliteDish" : "satelliteDish_detailed", frame, new Vector3(0f, 0.1f, 0f), tier == 2 ? 2.4f : 2.0f, Quaternion.Euler(0f, 35f + tier * 40f, tier == 2 ? 18f : 0f)); // Тарелка спутника.
             Material metal = RuntimeKit.Lit("WreckMetal", new Color(0.55f, 0.57f, 0.62f), 0.5f, 0.35f); // Металл обломков.
@@ -830,8 +844,10 @@ namespace LunarVan // Пространство имён игры.
                 float lat = (LunarMath.Next01(ref st) < 0.5f ? -1f : 1f) * Mathf.Lerp(8f, 20f, LunarMath.Next01(ref st)); // Сторона и удалённость от дороги.
                 Vector3 dir = RouteOffsetDir(s + LunarMath.Next01(ref st) * 22f, lat); // Точка на поверхности.
                 Transform frame = MakeSurfaceFrame($"Rock_{s:0}", dir, RoadForwardAt(s), _worldRoot); // Фрейм.
+                AddDecorTag(frame.gameObject, 0, 1f, 1f); // Камень — мелкий декор (дистанция отрисовки зависит от качества).
                 string model = rocks[(int)(LunarMath.Next01(ref st) * rocks.Length) % rocks.Length]; // Выбор модели.
                 float scale = model.StartsWith("rock_large") ? Mathf.Lerp(2.4f, 4.2f, LunarMath.Next01(ref st)) : Mathf.Lerp(2.2f, 3.6f, LunarMath.Next01(ref st)); // Размер.
+                AddSolidSphere(frame, new Vector3(0f, 0.75f, 0f), scale * 0.62f); // Простой сферический коллайдер камня.
                 RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0f, 0.05f, 0f), scale, Quaternion.Euler(0f, LunarMath.Next01(ref st) * 360f, 0f)); // Камень.
             }
             // Пара крупных камней у старта — для красоты кадра.
@@ -839,6 +855,8 @@ namespace LunarVan // Пространство имён игры.
             {
                 Vector3 dir = RouteOffsetDir(s, lat); // Направление.
                 Transform frame = MakeSurfaceFrame("StartRock_" + model + s, dir, RoadForwardAt(s), _worldRoot); // Фрейм.
+                AddDecorTag(frame.gameObject, 0, 1.3f, 1f); // Стартовые камни — мелкий декор с чуть большей дистанцией.
+                AddSolidSphere(frame, new Vector3(0f, 0.75f, 0f), scale * 0.62f); // Простой сферический коллайдер камня.
                 RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0f, 0.05f, 0f), scale, Quaternion.Euler(0f, s * 17f, 0f)); // Модель.
             }
         }
@@ -874,7 +892,12 @@ namespace LunarVan // Пространство имён игры.
                 float lat = side * Mathf.Lerp(11.5f, 24f, LunarMath.Next01(ref st)); // Боковое смещение.
                 Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
                 Transform frame = MakeSurfaceFrame($"CrystalField_{ci}", ground, RoadForwardAt(s), _worldRoot); // Фрейм поля.
-                Material cm = crystalMats[(ci + CurrentSeed) & 3]; // Цвет кристаллов поля.
+                AddDecorTag(frame.gameObject, 1, 1.0f, 1f, new[] { "ShardSmallA", "ShardSmallB" }); // Крупный декор; на упрощённом LOD мелкие шарды скрываются.
+                AddSolidSphere(frame, new Vector3(0f, 0.9f, 0f), 2.3f); // Простой сферический коллайдер кристального поля.
+                int colorIdx = (ci + CurrentSeed) & 3; // Индекс цвета поля.
+                Material cm = crystalMats[colorIdx]; // Цвет кристаллов поля.
+                Color[] lightColors = { new Color(0.35f, 0.90f, 1f), new Color(0.65f, 0.45f, 1f), new Color(1f, 0.45f, 0.80f), new Color(1f, 0.75f, 0.35f) }; // Цвета точечной подсветки (совпадают с кристаллами).
+                AddDecorLight(frame, (ci % 2 == 1) ? "CrystalLight" : "CrystalLightMinor", new Vector3(0f, 1.9f, 0f), lightColors[colorIdx], 1.5f, 8.5f); // Крупные кристаллы светят на High/Ultra; ключевые — и на Medium; на Low только emission.
                 RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.12f, 0f), new Vector3(2.4f, 0.7f, 2.0f), baseRock, Layers.Prop, false, 0.25f, new Vector3(0f, ci * 37f, 0f)); // Каменный холм-основание.
                 int shards = 4 + (int)(LunarMath.Next01(ref st) * 3f); // 4–6 светящихся шардов.
                 for (int k = 0; k < shards; k++) // Шарды кристаллов.
@@ -908,7 +931,10 @@ namespace LunarVan // Пространство имён игры.
                 float yaw = LunarMath.Next01(ref st) * 360f; // Поворот.
                 RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0f, 0.1f, 0f), 5.4f, Quaternion.Euler(0f, yaw, 0f)); // Нижняя глыба.
                 RuntimeKit.Kenney("SpaceKit", spireRocks[(si + 1) & 1], frame, new Vector3(0.5f, 2.9f, 0.2f), 3.6f, Quaternion.Euler(8f, yaw + 70f, 6f)); // Средняя глыба.
-                RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0.1f, 5.1f, -0.1f), 2.2f, Quaternion.Euler(-6f, yaw + 150f, 8f)); // Верхушка-навершие.
+                GameObject topSpire = RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0.1f, 5.1f, -0.1f), 2.2f, Quaternion.Euler(-6f, yaw + 150f, 8f)); // Верхушка-навершие.
+                topSpire.name = "SpireTop"; // Имя для упрощённого LOD (верхушка скрывается на среднем плане).
+                AddDecorTag(frame.gameObject, 1, 1.0f, 1f, new[] { "SpireTop" }); // Крупный декор; на упрощённом LOD скрывается верхушка.
+                AddSolidCapsule(frame, new Vector3(0.2f, 2.8f, 0.05f), 2.4f, 6.4f); // Простой капсульный коллайдер скалы-шпиля.
             }
             // --- Тёмные монолиты с светящимися рунами (12,5–19 м от оси, на фоне плато и каньонов) ---
             int mi = 0; // Номер монолита.
@@ -919,7 +945,9 @@ namespace LunarVan // Пространство имён игры.
                 float lat = side * Mathf.Lerp(12.5f, 19f, LunarMath.Next01(ref st)); // Смещение от оси (за пределами полотна).
                 Vector3 ground = RouteOffsetDir(s, lat); // Точка.
                 Transform frame = MakeSurfaceFrame($"Monolith_{mi}", ground, RoadForwardAt(s), _worldRoot); // Фрейм.
+                AddDecorTag(frame.gameObject, 1, 1.0f, 1f, new[] { "RuneBack", "Cap" }); // Крупный декор; на упрощённом LOD скрываются тыльная руна и верхняя плита.
                 float h = Mathf.Lerp(5.0f, 8.4f, LunarMath.Next01(ref st)); // Высота монолита.
+                AddSolidBox(frame, new Vector3(0f, h * 0.5f - 0.1f, 0f), new Vector3(1.5f, h + 0.3f, 1.15f)); // Простой коробчатый коллайдер монолита.
                 Quaternion rot = Quaternion.Euler(Mathf.Lerp(-12f, 12f, LunarMath.Next01(ref st)), LunarMath.Next01(ref st) * 360f, Mathf.Lerp(-12f, 12f, LunarMath.Next01(ref st))); // Наклон.
                 Transform mono = RuntimeKit.Child("Stone", frame, new Vector3(0f, h * 0.5f - 0.2f, 0f), rot); // Наклонённый монолит.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Body", mono, Vector3.zero, new Vector3(1.15f, h, 0.78f), monolithMat, Layers.Prop, false, 0.35f); // Тело монолита.
@@ -928,6 +956,79 @@ namespace LunarVan // Пространство имён игры.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "RuneA", mono, new Vector3(-0.18f, 0.4f, 0.40f), new Vector3(0.12f, h * 0.46f, 0.035f), rune, Layers.Prop, false, 0.3f); // Светящаяся руна.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "RuneB", mono, new Vector3(0.20f, -0.5f, 0.40f), new Vector3(0.10f, h * 0.24f, 0.035f), rune, Layers.Prop, false, 0.3f); // Вторая руна.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "RuneBack", mono, new Vector3(0f, 0f, -0.40f), new Vector3(0.12f, h * 0.55f, 0.035f), rune, Layers.Prop, false, 0.3f); // Руна с обратной стороны.
+            }
+        }
+
+        // Простой примитивный коллайдер-коробка на статичном объекте (вместо тяжёлого MeshCollider; одинаков на всех пресетах качества).
+        void AddSolidBox(Transform frame, Vector3 center, Vector3 size)
+        {
+            BoxCollider bc = frame.gameObject.AddComponent<BoxCollider>(); bc.center = center; bc.size = size; // Коробка по габаритам объекта.
+        }
+
+        // Простой примитивный коллайдер-сфера на статичном объекте (камни, кристальные поля).
+        void AddSolidSphere(Transform frame, Vector3 center, float radius)
+        {
+            SphereCollider sc = frame.gameObject.AddComponent<SphereCollider>(); sc.center = center; sc.radius = radius; // Сфера.
+        }
+
+        // Простой примитивный коллайдер-капсула на статичном объекте (скалы-шпили).
+        void AddSolidCapsule(Transform frame, Vector3 center, float radius, float height)
+        {
+            CapsuleCollider cc = frame.gameObject.AddComponent<CapsuleCollider>(); cc.center = center; cc.radius = radius; cc.height = height; cc.direction = 1; // Вертикальная капсула.
+        }
+
+        // Помечает объект как декоративный для менеджера качества (LOD/дистанция/окклюзия). Коллайдеры объекта не трогаются.
+        void AddDecorTag(GameObject go, int kind, float distanceScale, float densityRank, string[] detailNames = null)
+        {
+            if (go == null) return; // Нет объекта.
+            DecorTag tag = go.AddComponent<DecorTag>(); // Маркер декора.
+            tag.Kind = kind; tag.DistanceScale = distanceScale; tag.DensityRank = densityRank; tag.DetailChildNames = detailNames; // Параметры.
+        }
+
+        // Добавляет декоративный точечный источник света (управляется пресетом качества: Low — выкл, Medium — ключевые, High/Ultra — все).
+        void AddDecorLight(Transform parent, string name, Vector3 localPos, Color color, float intensity, float range)
+        {
+            GameObject go = new GameObject(name); // Объект света.
+            go.transform.SetParent(parent, false); // Дочерний фрейму.
+            go.transform.localPosition = localPos; // Позиция.
+            go.layer = 0; // Слой по умолчанию (не влияет на физику).
+            Light l = go.AddComponent<Light>(); // Компонент Light.
+            l.type = LightType.Point; l.color = color; l.intensity = intensity; l.range = range; l.shadows = LightShadows.None; // Мягкая подсветка без теней.
+        }
+
+        // Инопланетная флора вдоль обочин: светящиеся стебли, листья и «фонарики» (чистый визуал, без коллайдеров).
+        // Полный набор генерируется детерминированно; пресет качества управляет только плотностью (DensityRank) и дальностью отрисовки.
+        void BuildAlienFlora()
+        {
+            Material stalk = RuntimeKit.Lit("FloraStalk", new Color(0.20f, 0.58f, 0.62f), 0.1f, 0.34f); // Стебли.
+            Material leaf = RuntimeKit.Lit("FloraLeaf", new Color(0.20f, 0.52f, 0.46f), 0.05f, 0.30f, new Color(0.05f, 0.22f, 0.20f)); // Листья (лёгкое свечение).
+            Material glowA = RuntimeKit.Lit("FloraGlowViolet", new Color(0.65f, 0.42f, 1f), 0f, 0.4f, new Color(0.55f, 0.25f, 1.2f)); // Фиолетовый фонарик.
+            Material glowB = RuntimeKit.Lit("FloraGlowPink", new Color(1f, 0.46f, 0.80f), 0f, 0.4f, new Color(1.1f, 0.3f, 0.8f)); // Розовый фонарик.
+            Material glowC = RuntimeKit.Lit("FloraGlowCyan", new Color(0.35f, 0.90f, 1f), 0f, 0.4f, new Color(0.25f, 1.0f, 1.3f)); // Бирюзовый фонарик.
+            Material[] glows = { glowA, glowB, glowC }; // Палитра фонариков.
+            uint st = (uint)(CurrentSeed * 9173 + 41); if (st == 0) st = 1; // Детерминированный генератор.
+            float L = Planet.RouteActualLength; // Длина маршрута.
+            int fi = 0; // Номер куста.
+            for (float s0 = 26f; s0 < L - 18f; s0 += 26f) // Каждые ~26 м.
+            {
+                fi++; // Следующий куст.
+                if (NearCheckpointArc(s0, 5f)) continue; // Не загораживаем стоянки.
+                float side = (fi % 2 == 0) ? 1f : -1f; // Чередуем обочины.
+                float lat = side * Mathf.Lerp(5.8f, 13.5f, LunarMath.Next01(ref st)); // Обочина/камни, вне полотна (|lat| >= 5,8 м).
+                float s = Mathf.Clamp(s0 + (LunarMath.Next01(ref st) - 0.5f) * 7f, 12f, L - 12f); // Разброс вдоль дороги.
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
+                Transform frame = MakeSurfaceFrame($"Flora_{fi}", ground, RoadForwardAt(s), _worldRoot); // Фрейм куста.
+                Material gm = glows[(fi + CurrentSeed) & 1]; // Цвет фонарика (2 варианта).
+                float h = Mathf.Lerp(0.35f, 0.65f, LunarMath.Next01(ref st)); // Высота стебля.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "StalkA", frame, new Vector3(0f, h * 0.5f, 0f), new Vector3(0.07f, h * 0.5f, 0.07f), stalk, Layers.Prop, false, 0.3f, new Vector3(LunarMath.Next01(ref st) * 16f - 8f, 0f, LunarMath.Next01(ref st) * 16f - 8f)); // Стебель A.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "StalkB", frame, new Vector3(0.16f, h * 0.38f, 0.08f), new Vector3(0.055f, h * 0.38f, 0.055f), stalk, Layers.Prop, false, 0.3f, new Vector3(LunarMath.Next01(ref st) * 20f - 10f, 0f, 18f)); // Стебель B.
+                float yaw = LunarMath.Next01(ref st) * 360f; // Поворот листьев.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "LeafA", frame, new Vector3(-0.10f, h * 0.62f, 0.02f), new Vector3(0.24f, 0.035f, 0.09f), leaf, Layers.Prop, false, 0.3f, new Vector3(12f, yaw, -28f)); // Лист A.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "LeafB", frame, new Vector3(0.12f, h * 0.78f, -0.04f), new Vector3(0.20f, 0.03f, 0.08f), leaf, Layers.Prop, false, 0.3f, new Vector3(-10f, yaw + 130f, 26f)); // Лист B.
+                RuntimeKit.Primitive(PrimitiveType.Sphere, "BulbA", frame, new Vector3(0f, h + 0.06f, 0f), new Vector3(0.14f, 0.18f, 0.14f), gm, Layers.Prop, false); // Светящийся фонарик A.
+                RuntimeKit.Primitive(PrimitiveType.Sphere, "BulbB", frame, new Vector3(0.16f, h * 0.78f + 0.02f, 0.08f), new Vector3(0.10f, 0.13f, 0.10f), gm, Layers.Prop, false); // Фонарик B.
+                float rank = ((fi * 37) % 100) / 100f; // Детерминированный ранг плотности 0..1 (равномерно).
+                AddDecorTag(frame.gameObject, 0, 1f, rank); // Мелкий декор: плотность ограничивается пресетом (Low 0.30, Medium 0.60, High/Ultra 1.0).
             }
         }
 
