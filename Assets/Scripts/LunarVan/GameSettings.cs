@@ -1,0 +1,248 @@
+using System; // Enum, Action.
+using UnityEngine; // PlayerPrefs, Screen, QualitySettings, Application.
+using UnityEngine.InputSystem; // Keyboard, Key.
+using UnityEngine.InputSystem.Controls; // KeyControl.
+
+namespace LunarVan // Пространство имён игры.
+{
+    /// <summary>Действия, для которых можно переназначить клавишу в настройках управления.</summary>
+    public enum GameAction
+    {
+        Forward, Back, Left, Right, Jump, Sprint, Interact, Inventory, Helmet, Door, Radio, Map, SelfRight
+    }
+
+    /// <summary>Настройки игры: звук, графика, управление, привязки клавиш. Хранятся в PlayerPrefs.</summary>
+    public static class GameSettings
+    {
+        // --- Звук (0..1) ---
+        public static float MasterVolume = 1f; // Общая громкость.
+        public static float MusicVolume = 0.8f; // Музыка/радио.
+        public static float SfxVolume = 0.9f; // Эффекты (задел).
+        public static float VoiceVolume = 1f; // Голосовой чат (задел).
+
+        // --- Управление ---
+        public static float MouseSensitivity = 0.115f; // Чувствительность мыши (рад на пиксель).
+        public static bool InvertMouse = false; // Инверсия оси Y.
+
+        // --- Графика ---
+        public static int ResolutionIndex = -1; // Индекс выбранного разрешения (-1 = текущее).
+        public static int QualityIndex = 2; // 0 Низкое, 1 Среднее, 2 Высокое, 3 Ультра.
+        public static int FpsIndex = 2; // Индекс в FpsOptions.
+
+        public static readonly string[] QualityNames = { "Низкое", "Среднее", "Высокое", "Ультра" }; // Подписи качества.
+        public static readonly int[] FpsOptions = { 30, 60, 90, 120, 144, 240, -1 }; // Ограничение FPS (-1 = без ограничения).
+        public static readonly Vector2Int[] Resolutions = // Доступные разрешения (оконный режим).
+        {
+            new Vector2Int(1280, 720), new Vector2Int(1600, 900), new Vector2Int(1920, 1080),
+            new Vector2Int(2560, 1440), new Vector2Int(3840, 2160)
+        };
+
+        // Действия в том порядке, в котором они показываются в настройках.
+        public static readonly GameAction[] Actions =
+        {
+            GameAction.Forward, GameAction.Back, GameAction.Left, GameAction.Right, GameAction.Jump, GameAction.Sprint,
+            GameAction.Interact, GameAction.Inventory, GameAction.Helmet, GameAction.Door, GameAction.Radio, GameAction.Map, GameAction.SelfRight
+        };
+
+        // Русские подписи действий для меню настроек.
+        public static string ActionLabel(GameAction a)
+        {
+            switch (a)
+            {
+                case GameAction.Forward: return "Вперёд";
+                case GameAction.Back: return "Назад";
+                case GameAction.Left: return "Влево";
+                case GameAction.Right: return "Вправо";
+                case GameAction.Jump: return "Прыжок / ручник";
+                case GameAction.Sprint: return "Бег";
+                case GameAction.Interact: return "Взаимодействие / сесть / выйти";
+                case GameAction.Inventory: return "Рюкзак";
+                case GameAction.Helmet: return "Шлем";
+                case GameAction.Door: return "Боковая дверь";
+                case GameAction.Radio: return "Радио";
+                case GameAction.Map: return "Орбитальная карта";
+                case GameAction.SelfRight: return "Поставить фургон на колёса";
+            }
+            return a.ToString();
+        }
+
+        // Клавиши по умолчанию.
+        static Key DefaultKey(GameAction a)
+        {
+            switch (a)
+            {
+                case GameAction.Forward: return Key.W;
+                case GameAction.Back: return Key.S;
+                case GameAction.Left: return Key.A;
+                case GameAction.Right: return Key.D;
+                case GameAction.Jump: return Key.Space;
+                case GameAction.Sprint: return Key.LeftShift;
+                case GameAction.Interact: return Key.E;
+                case GameAction.Inventory: return Key.Tab;
+                case GameAction.Helmet: return Key.H;
+                case GameAction.Door: return Key.G;
+                case GameAction.Radio: return Key.Q;
+                case GameAction.Map: return Key.M;
+                case GameAction.SelfRight: return Key.R;
+            }
+            return Key.None;
+        }
+
+        static Key[] _keys; // Текущие привязки (индекс = (int)GameAction).
+
+        // Загружает настройки из PlayerPrefs (вызывается при старте меню/игры).
+        public static void Load()
+        {
+            MasterVolume = PlayerPrefs.GetFloat("lv_vol_master", 1f); // Громкость.
+            MusicVolume = PlayerPrefs.GetFloat("lv_vol_music", 0.8f);
+            SfxVolume = PlayerPrefs.GetFloat("lv_vol_sfx", 0.9f);
+            VoiceVolume = PlayerPrefs.GetFloat("lv_vol_voice", 1f);
+            MouseSensitivity = PlayerPrefs.GetFloat("lv_mouse_sens", 0.115f); // Чувствительность.
+            InvertMouse = PlayerPrefs.GetInt("lv_mouse_invert", 0) == 1; // Инверсия.
+            ResolutionIndex = PlayerPrefs.GetInt("lv_res_index", -1); // Разрешение.
+            QualityIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_quality", 2), 0, 3); // Качество.
+            FpsIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_fps", 2), 0, FpsOptions.Length - 1); // Лимит FPS.
+            _keys = new Key[Actions.Length]; // Массив привязок.
+            for (int i = 0; i < Actions.Length; i++) // Для каждого действия.
+            {
+                _keys[i] = (Key)PlayerPrefs.GetInt("lv_key_" + Actions[i], (int)DefaultKey(Actions[i])); // Читаем или берём по умолчанию.
+            }
+        }
+
+        // Сохраняет все настройки в PlayerPrefs.
+        public static void Save()
+        {
+            PlayerPrefs.SetFloat("lv_vol_master", MasterVolume);
+            PlayerPrefs.SetFloat("lv_vol_music", MusicVolume);
+            PlayerPrefs.SetFloat("lv_vol_sfx", SfxVolume);
+            PlayerPrefs.SetFloat("lv_vol_voice", VoiceVolume);
+            PlayerPrefs.SetFloat("lv_mouse_sens", MouseSensitivity);
+            PlayerPrefs.SetInt("lv_mouse_invert", InvertMouse ? 1 : 0);
+            PlayerPrefs.SetInt("lv_res_index", ResolutionIndex);
+            PlayerPrefs.SetInt("lv_quality", QualityIndex);
+            PlayerPrefs.SetInt("lv_fps", FpsIndex);
+            if (_keys != null) for (int i = 0; i < Actions.Length; i++) PlayerPrefs.SetInt("lv_key_" + Actions[i], (int)_keys[i]);
+            PlayerPrefs.Save();
+        }
+
+        // Возвращает клавишу для действия.
+        public static Key KeyFor(GameAction a)
+        {
+            if (_keys == null) Load(); // На всякий случай.
+            return _keys[(int)a];
+        }
+
+        // Назначает новую клавишу действию и сохраняет настройки.
+        public static void SetKey(GameAction a, Key key)
+        {
+            if (_keys == null) Load();
+            _keys[(int)a] = key;
+            Save();
+        }
+
+        // Нажата ли клавиша действия в этом кадре.
+        public static bool Pressed(GameAction a)
+        {
+            Keyboard k = Keyboard.current; // Текущая клавиатура.
+            if (k == null) return false;
+            KeyControl ctrl = k[KeyFor(a)]; // Контрол нужной клавиши.
+            return ctrl != null && ctrl.wasPressedThisFrame;
+        }
+
+        // Удерживается ли клавиша действия.
+        public static bool Held(GameAction a)
+        {
+            Keyboard k = Keyboard.current;
+            if (k == null) return false;
+            KeyControl ctrl = k[KeyFor(a)];
+            return ctrl != null && ctrl.isPressed;
+        }
+
+        // Красивая подпись клавиши для интерфейса.
+        public static string KeyLabel(Key k)
+        {
+            switch (k)
+            {
+                case Key.Space: return "Пробел";
+                case Key.LeftShift: return "Левый Shift";
+                case Key.RightShift: return "Правый Shift";
+                case Key.LeftCtrl: return "Левый Ctrl";
+                case Key.RightCtrl: return "Правый Ctrl";
+                case Key.LeftAlt: return "Левый Alt";
+                case Key.RightAlt: return "Правый Alt";
+                case Key.Enter: return "Enter";
+                case Key.Escape: return "Esc";
+                case Key.Backspace: return "Backspace";
+                case Key.Tab: return "Tab";
+                case Key.UpArrow: return "Стрелка вверх";
+                case Key.DownArrow: return "Стрелка вниз";
+                case Key.LeftArrow: return "Стрелка влево";
+                case Key.RightArrow: return "Стрелка вправо";
+                case Key.None: return "—";
+            }
+            return k.ToString();
+        }
+
+        // Применяет звук и управление (вызывается при загрузке и изменении).
+        public static void ApplyAudioAndControls()
+        {
+            AudioListener.volume = Mathf.Clamp01(MasterVolume); // Общая громкость всех источников.
+        }
+
+        // Применяет лимит FPS.
+        public static void ApplyFps()
+        {
+            int fps = FpsOptions[Mathf.Clamp(FpsIndex, 0, FpsOptions.Length - 1)]; // Выбранный лимит.
+            QualitySettings.vSyncCount = 0; // Чтобы targetFrameRate работал, VSync выключаем.
+            Application.targetFrameRate = fps; // -1 = без ограничения.
+        }
+
+        // Применяет качество графики: тени, URP render scale, shadow distance (через рефлексию, без жёсткой зависимости от URP API).
+        public static void ApplyQuality()
+        {
+            QualitySettings.shadows = QualityIndex == 0 ? ShadowQuality.Disable : (QualityIndex == 1 ? ShadowQuality.HardOnly : ShadowQuality.All); // Тени по уровню.
+            QualitySettings.shadowDistance = QualityIndex == 0 ? 25f : (QualityIndex == 1 ? 55f : (QualityIndex == 2 ? 90f : 140f)); // Дальность теней.
+            QualitySettings.antiAliasing = QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 0); // MSAA для встроенного рендера.
+            var rp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline; // Текущий URP-ассет.
+            if (rp != null)
+            {
+                Type t = rp.GetType(); // Тип ассета.
+                var pScale = t.GetProperty("renderScale"); // Свойство масштаба рендера.
+                if (pScale != null && pScale.CanWrite) pScale.SetValue(rp, QualityIndex == 0 ? 0.7f : (QualityIndex == 1 ? 0.85f : (QualityIndex == 2 ? 1.0f : 1.2f))); // 0.7 / 0.85 / 1.0 / 1.2.
+                var pShadow = t.GetProperty("shadowDistance"); // Свойство дальности теней URP.
+                if (pShadow != null && pShadow.CanWrite) pShadow.SetValue(rp, QualityIndex == 0 ? 25f : (QualityIndex == 1 ? 55f : (QualityIndex == 2 ? 90f : 140f))); // Дублируем в URP.
+            }
+        }
+
+        // Применяет выбранное разрешение (оконный режим).
+        public static void ApplyResolution()
+        {
+            int idx = ResolutionIndex; // Индекс.
+            if (idx < 0) idx = FindResolutionIndex(Screen.width, Screen.height); // Если не выбран — ближайшее к текущему.
+            Vector2Int r = Resolutions[Mathf.Clamp(idx, 0, Resolutions.Length - 1)]; // Размер.
+            if (Screen.width != r.x || Screen.height != r.y) Screen.SetResolution(r.x, r.y, FullScreenMode.Windowed); // Меняем, если отличается.
+        }
+
+        // Находит ближайшее разрешение из списка к текущему.
+        public static int FindResolutionIndex(int w, int h)
+        {
+            int best = 0; int bestDelta = int.MaxValue; // Лучший индекс и разница.
+            for (int i = 0; i < Resolutions.Length; i++) // Перебираем.
+            {
+                int d = Mathf.Abs(Resolutions[i].x - w) + Mathf.Abs(Resolutions[i].y - h); // Манхэттенское расстояние.
+                if (d < bestDelta) { bestDelta = d; best = i; } // Запоминаем ближайшее.
+            }
+            return best; // Результат.
+        }
+
+        // Применяет все настройки сразу.
+        public static void ApplyAll()
+        {
+            if (_keys == null) Load(); // Гарантируем загрузку.
+            ApplyAudioAndControls(); // Звук.
+            ApplyQuality(); // Качество.
+            ApplyFps(); // FPS.
+            if (ResolutionIndex >= 0) ApplyResolution(); // Разрешение меняем только если игрок явно выбрал его в настройках.
+        }
+    }
+}

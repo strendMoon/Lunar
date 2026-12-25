@@ -1,0 +1,194 @@
+using System; // Serializable, DateTime.
+using System.Collections.Generic; // List.
+using System.IO; // File, Directory, Path.
+using UnityEngine; // JsonUtility, Application, SceneManager.
+using UnityEngine.SceneManagement; // SceneManager.
+
+namespace LunarVan // Пространство имён игры.
+{
+    /// <summary>Один предмет в сохранении.</summary>
+    [Serializable]
+    public class ItemSave
+    {
+        public int slot; // Номер ячейки (0..19 для рюкзака, 0..4 для быстрых).
+        public string id; // Технический id.
+        public string name; // Название.
+        public int count; // Количество.
+        public int maxStack; // Максимум в стаке.
+        public bool resource; // Ресурс или крафтовый предмет.
+    }
+
+    /// <summary>Снимок одного игрока: позиция, состояние, инвентарь. В мультиплеере таких записей будет по одной на каждого игрока.</summary>
+    [Serializable]
+    public class PlayerSave
+    {
+        public string playerId = "host"; // ID игрока (позже — SteamID/сетевой ID).
+        public bool isHost = true; // Хост ли это.
+        public Vector3 position; // Позиция корня (ноги / место в фургоне).
+        public Vector3 up; // Локальная вертикаль в точке сохранения.
+        public Vector3 lookForward; // Направление взгляда.
+        public float hp = 100f; // Здоровье.
+        public bool helmetOn = true; // Надет ли шлем.
+        public int mode; // 0 — пешком, 1 — в салоне, 2 — за рулём.
+        public int selectedQuick; // Выбранный быстрый слот.
+        public List<ItemSave> slots = new List<ItemSave>(); // Основные ячейки.
+        public List<ItemSave> quick = new List<ItemSave>(); // Быстрые слоты.
+    }
+
+    /// <summary>Снимок фургона.</summary>
+    [Serializable]
+    public class VanSave
+    {
+        public Vector3 position; // Позиция.
+        public Vector3 forward; // Направление вперёд (поворот).
+        public bool fuelLoaded; // Заправлен ли модуль.
+        public bool sideDoorClosed = true; // Закрыта ли боковая дверь.
+        public bool orbitalModuleInstalled = true; // Установлен ли орбитальный модуль.
+    }
+
+    /// <summary>Полное сохранение хоста.</summary>
+    [Serializable]
+    public class SaveData
+    {
+        public int version = 1; // Версия формата.
+        public string savedAt = ""; // Дата сохранения (для меню).
+        public int seed; // Сид текущей планеты.
+        public int expeditionIndex = 1; // Номер экспедиции.
+        public List<PlayerSave> players = new List<PlayerSave>(); // Все игроки (в одиночной игре — один хост; задел под мультиплеер).
+        public VanSave van = new VanSave(); // Фургон.
+        public List<bool> checkpoints = new List<bool>(); // Активированные чекпоинты.
+        public int lastCheckpoint; // Последний активный чекпоинт.
+        public List<int> takenPickups = new List<int>(); // Индексы подобранных предметов.
+    }
+
+    /// <summary>Локальное сохранение и загрузка JSON. В мультиплеере файл пишет только хост.</summary>
+    public static class SaveSystem
+    {
+        public const string DefaultSlot = "slot1"; // Основной слот.
+
+        // Папка сохранений: Application.persistentDataPath/saves.
+        public static string SavesFolder => Path.Combine(Application.persistentDataPath, "saves"); // Путь к папке.
+
+        // Полный путь к файлу слота.
+        public static string SlotPath(string slot = DefaultSlot) => Path.Combine(SavesFolder, slot + ".json"); // .../saves/slot1.json.
+
+        // Есть ли сохранение.
+        public static bool HasSave(string slot = DefaultSlot) => File.Exists(SlotPath(slot)); // Проверяем файл.
+
+        // Сохраняет данные атомарно: сначала во временный файл, затем заменяем основной.
+        public static bool Save(SaveData data, string slot = DefaultSlot)
+        {
+            try
+            {
+                Directory.CreateDirectory(SavesFolder); // Создаём папку, если её нет.
+                data.savedAt = DateTime.Now.ToString("dd.MM.yyyy HH:mm"); // Ставим дату.
+                string json = JsonUtility.ToJson(data, true); // Красивый JSON.
+                string path = SlotPath(slot); // Основной путь.
+                string tmp = path + ".tmp"; // Временный файл.
+                File.WriteAllText(tmp, json); // Пишем во временный.
+                if (File.Exists(path)) File.Replace(tmp, path, path + ".bak"); else File.Move(tmp, path); // Атомарно заменяем (с бэкапом).
+                return true; // Успех.
+            }
+            catch (Exception e) // Ошибка диска/прав.
+            {
+                Debug.LogWarning("[LunarVan] Не удалось сохранить игру: " + e.Message); // Лог.
+                return false; // Провал.
+            }
+        }
+
+        // Пытается загрузить сохранение; при ошибке возвращает false.
+        public static bool TryLoad(out SaveData data, string slot = DefaultSlot)
+        {
+            data = null; // По умолчанию пусто.
+            try
+            {
+                string path = SlotPath(slot); // Путь.
+                if (!File.Exists(path)) return false; // Нет файла.
+                data = JsonUtility.FromJson<SaveData>(File.ReadAllText(path)); // Читаем JSON.
+                return data != null; // Успех, если что-то прочитали.
+            }
+            catch (Exception e) // Битый JSON/доступ.
+            {
+                Debug.LogWarning("[LunarVan] Не удалось загрузить сохранение: " + e.Message); // Лог.
+                data = null; // Сбрасываем.
+                return false; // Провал.
+            }
+        }
+
+        // Упаковывает инвентарь в список для сохранения.
+        public static List<ItemSave> PackInventory(Inventory inv)
+        {
+            List<ItemSave> result = new List<ItemSave>(); // Результат.
+            for (int i = 0; i < Inventory.SlotCount; i++) // Основные ячейки.
+            {
+                ItemStack s = inv.Slots[i]; // Предмет.
+                if (s == null) continue; // Пустые пропускаем.
+                result.Add(new ItemSave { slot = i, id = s.Id, name = s.DisplayName, count = s.Count, maxStack = s.MaxStack, resource = s.IsResource }); // Добавляем запись.
+            }
+            return result; // Отдаём.
+        }
+
+        // Упаковывает быстрые слоты.
+        public static List<ItemSave> PackQuick(Inventory inv)
+        {
+            List<ItemSave> result = new List<ItemSave>(); // Результат.
+            for (int i = 0; i < Inventory.QuickCount; i++) // Быстрые слоты.
+            {
+                ItemStack s = inv.Quick[i]; // Предмет.
+                if (s == null) continue; // Пустые пропускаем.
+                result.Add(new ItemSave { slot = i, id = s.Id, name = s.DisplayName, count = s.Count, maxStack = s.MaxStack, resource = s.IsResource }); // Добавляем.
+            }
+            return result; // Отдаём.
+        }
+
+        // Восстанавливает инвентарь из сохранения (сначала очищает текущий).
+        public static void UnpackInventory(Inventory inv, PlayerSave ps)
+        {
+            for (int i = 0; i < inv.Slots.Length; i++) inv.Slots[i] = null; // Очищаем основные.
+            for (int i = 0; i < inv.Quick.Length; i++) inv.Quick[i] = null; // Очищаем быстрые.
+            if (ps.slots != null) foreach (ItemSave s in ps.slots) // Основные.
+            {
+                if (s == null || s.slot < 0 || s.slot >= inv.Slots.Length || string.IsNullOrEmpty(s.id)) continue; // Защита от мусора.
+                inv.Slots[s.slot] = new ItemStack(s.id, s.name, s.count, Mathf.Max(1, s.maxStack), s.resource); // Восстанавливаем стак.
+            }
+            if (ps.quick != null) foreach (ItemSave s in ps.quick) // Быстрые.
+            {
+                if (s == null || s.slot < 0 || s.slot >= inv.Quick.Length || string.IsNullOrEmpty(s.id)) continue; // Защита.
+                inv.Quick[s.slot] = new ItemStack(s.id, s.name, s.count, Mathf.Max(1, s.maxStack), s.resource); // Восстанавливаем.
+            }
+            inv.SelectedQuick = Mathf.Clamp(ps.selectedQuick, 0, Inventory.QuickCount - 1); // Выбранный слот.
+        }
+    }
+
+    /// <summary>Состояние между сценами: новую игру начинаем или продолжаем сохранение.</summary>
+    public static class GameSession
+    {
+        public static bool LoadOnStart; // true — после загрузки сцены применить сохранение.
+        public static string PendingSlot = SaveSystem.DefaultSlot; // Какой слот грузить.
+
+        // Запуск новой одиночной игры.
+        public static void StartNewGame()
+        {
+            LoadOnStart = false; // Без загрузки.
+            Time.timeScale = 1f; // Сбрасываем паузу.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру.
+        }
+
+        // Продолжение последнего сохранения.
+        public static void ContinueGame(string slot = SaveSystem.DefaultSlot)
+        {
+            LoadOnStart = true; // После старта применить сейв.
+            PendingSlot = slot; // Слот.
+            Time.timeScale = 1f; // Сбрасываем паузу.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру.
+        }
+
+        // Выход в главное меню.
+        public static void GoToMainMenu()
+        {
+            Time.timeScale = 1f; // Снимаем паузу.
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Показываем курсор.
+            SceneManager.LoadScene("MainMenu"); // Главное меню.
+        }
+    }
+}

@@ -1,0 +1,244 @@
+using System.Collections.Generic; // Нужен для Dictionary и List.
+using UnityEngine; // Базовые типы Unity.
+using UnityEngine.Rendering; // Нужно для ShadowCastingMode у renderer'ов.
+using UnityEngine.UI; // Нужно для UI-компонентов (Text, Image, RectTransform).
+
+namespace LunarVan // Общее пространство имён игры.
+{
+    /// <summary>Номера слоёв. Мы используем пользовательские слои 6–11, чтобы маски физики и камеры были предсказуемыми.</summary>
+    public static class Layers
+    {
+        public const int Terrain = 6; // Слой чанков планеты и дороги.
+        public const int Player = 8; // Слой персонажа: его коллайдер не должен мешать его же капсульному касту.
+        public const int Interactable = 9; // Слой интерактивных объектов (капсулы, терминалы, чекпоинты).
+        public const int Van = 10; // Слой фургона и его частей.
+        public const int Prop = 11; // Слой декораций и подобранных предметов.
+    }
+
+    /// <summary>Фабрика материалов и объектов, создаваемых во время игры.</summary>
+    public static class RuntimeKit
+    {
+        static readonly Dictionary<string, Material> MatCache = new Dictionary<string, Material>(); // Кэш материалов, чтобы не плодить копии.
+        static Shader _litShader; // Ссылка на шейдер URP Lit — ищем один раз.
+        static Texture2D _kenneyColormap; // Палитра Kenney Car Kit, нужна для колёс.
+        static Font _uiFont; // Общий шрифт интерфейса (системный, с кириллицей).
+
+        // Возвращает общий шрифт UI; создаётся один раз.
+        public static Font UiFont()
+        {
+            if (_uiFont != null) return _uiFont; // Уже создан.
+            _uiFont = Font.CreateDynamicFontFromOSFont(new[] { "Arial", "Helvetica", "Segoe UI", "Liberation Sans" }, 22); // Системный шрифт с кириллицей.
+            if (_uiFont == null) _uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); // Запасной встроенный шрифт.
+            return _uiFont; // Отдаём.
+        }
+
+        // Возвращает шейдер URP Lit, а если его нет — запасной шейдер, чтобы игра не падала.
+        public static Shader LitShader()
+        {
+            if (_litShader == null) _litShader = Shader.Find("Universal Render Pipeline/Lit"); // Ищем стандартный lit-шейдер URP.
+            if (_litShader == null) _litShader = Shader.Find("Sprites/Default"); // Аварийный запасной вариант.
+            return _litShader; // Отдаём найденный шейдер.
+        }
+
+        // Создаёт (или достаёт из кэша) URP Lit материал с заданным цветом, металличностью и гладкостью.
+        public static Material Lit(string key, Color color, float metallic = 0f, float smoothness = 0.25f, Color? emission = null)
+        {
+            if (MatCache.TryGetValue(key, out Material cached) && cached != null) return cached; // Если материал уже есть — возвращаем его.
+            Material m = new Material(LitShader()) { name = key }; // Создаём новый материал.
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color); // Основной цвет в URP.
+            if (m.HasProperty("_Color")) m.SetColor("_Color", color); // Запасной вариант для старого шейдера.
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic); // Металличность.
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness); // Гладкость (блики).
+            if (emission.HasValue) // Если нужен «светящийся» материал (маяки, фары, подсветка).
+            {
+                m.EnableKeyword("_EMISSION"); // Включаем emission-ключ.
+                if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", emission.Value); // Задаём цвет свечения.
+                m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission; // Помечаем свечение как реальное (актуальное имя флага в Unity 6).
+            }
+            MatCache[key] = m; // Кладём в кэш.
+            return m; // Возвращаем готовый материал.
+        }
+
+        // Материал колёс Kenney: URP Lit с текстурой colormap из Car Kit.
+        public static Material KenneyWheelMaterial()
+        {
+            const string key = "KenneyWheel"; // Ключ кэша.
+            if (MatCache.TryGetValue(key, out Material cached) && cached != null) return cached; // Уже создавали — возвращаем.
+            if (_kenneyColormap == null) _kenneyColormap = Resources.Load<Texture2D>("Prototype/Kenney/CarKit/Textures/colormap"); // Грузим палитру из Resources.
+            Material m = Lit(key, Color.white, 0f, 0.2f); // Берём базовый белый материал.
+            if (_kenneyColormap != null) // Если палитра нашлась.
+            {
+                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", _kenneyColormap); // Назначаем текстуру в URP.
+                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", _kenneyColormap); // И в старое свойство.
+            }
+            return m; // Отдаём материал.
+        }
+
+        // Создаёт примитив Unity (куб, сферу, цилиндр, квад) с нужным материалом, слоем и (опционально) без коллайдера.
+        public static GameObject Primitive(PrimitiveType type, string name, Transform parent, Vector3 localPos, Vector3 localScale,
+            Material mat, int layer = 0, bool collider = true, float smoothness = 0.25f, Vector3? localEuler = null)
+        {
+            GameObject go = GameObject.CreatePrimitive(type); // Создаём стандартный примитив.
+            go.name = name; // Имя для иерархии.
+            go.transform.SetParent(parent, false); // Делаем дочерним, сохраняя локальные координаты.
+            go.transform.localPosition = localPos; // Ставим локальную позицию.
+            go.transform.localScale = localScale; // Задаём масштаб.
+            if (localEuler.HasValue) go.transform.localEulerAngles = localEuler.Value; // При необходимости поворачиваем.
+            Renderer r = go.GetComponent<Renderer>(); // Берём рендерер.
+            if (r != null) // Если рендерер есть.
+            {
+                r.sharedMaterial = mat; // Назначаем материал (sharedMaterial — без создания копии).
+                r.shadowCastingMode = ShadowCastingMode.On; // Включаем отбрасывание теней.
+            }
+            if (!collider) // Если коллайдер не нужен.
+            {
+                Collider c = go.GetComponent<Collider>(); // Находим стандартный коллайдер примитива.
+                if (c != null) Object.Destroy(c); // Убираем его (в Play Mode уничтожится в конце кадра).
+            }
+            SetLayer(go, layer); // Назначаем слой всему поддереву.
+            return go; // Возвращаем созданный объект.
+        }
+
+        // Рекурсивно назначает слой объекту и всем его детям.
+        public static void SetLayer(GameObject go, int layer)
+        {
+            go.layer = layer; // Сам объект.
+            foreach (Transform child in go.transform) SetLayer(child.gameObject, layer); // И все потомки.
+        }
+
+        // Создаёт пустой объект-контейнер.
+        public static GameObject Empty(string name, Transform parent, Vector3 localPos = default)
+        {
+            GameObject go = new GameObject(name); // Новый пустой GameObject.
+            go.transform.SetParent(parent, false); // В иерархию.
+            go.transform.localPosition = localPos; // Локальная позиция.
+            return go; // Возвращаем.
+        }
+
+        // Создаёт объект с готовым мешем (используется для дороги, капсул, стрелок и т. п.).
+        public static GameObject MeshObject(string name, Transform parent, Mesh mesh, Material mat, int layer = 0, bool addCollider = false)
+        {
+            GameObject go = new GameObject(name); // Пустой объект.
+            go.transform.SetParent(parent, false); // В иерархию.
+            go.layer = layer; // Слой.
+            MeshFilter mf = go.AddComponent<MeshFilter>(); // Компонент, хранящий меш.
+            mf.sharedMesh = mesh; // Назначаем меш.
+            MeshRenderer mr = go.AddComponent<MeshRenderer>(); // Компонент отрисовки.
+            mr.sharedMaterial = mat; // Материал.
+            if (addCollider) go.AddComponent<MeshCollider>().sharedMesh = mesh; // При необходимости добавляем коллайдер по мешу.
+            return go; // Возвращаем объект.
+        }
+
+        /// <summary>Загружает и мгновенно создаёт low-poly модель Kenney из Resources, заменяя материалы на URP-совместимые.</summary>
+        public static GameObject Kenney(string folder, string model, Transform parent, Vector3 localPos, float scale, Quaternion? localRot = null, bool wheel = false)
+        {
+            string path = $"Prototype/Kenney/{folder}/Models/{model}"; // Путь внутри Resources без расширения .fbx.
+            GameObject prefab = Resources.Load<GameObject>(path); // Загружаем префаб модели.
+            if (prefab == null) return Empty($"MISSING_{model}", parent, localPos); // Если модели нет — создаём пустышку, чтобы не падать.
+            GameObject go = Object.Instantiate(prefab, parent); // Инстанциируем модель.
+            go.name = model; // Красивое имя.
+            go.transform.localPosition = localPos; // Локальная позиция.
+            go.transform.localRotation = localRot ?? Quaternion.identity; // Локальный поворот.
+            go.transform.localScale = Vector3.one * scale; // Масштаб.
+            go.layer = Layers.Prop; // Слой декораций.
+            foreach (Renderer r in go.GetComponentsInChildren<Renderer>(true)) // Проходим по всем рендерерам модели.
+            {
+                Material[] source = r.sharedMaterials; // Запоминаем исходные материалы.
+                Material[] replacement = new Material[source.Length]; // Готовим массив замен.
+                for (int i = 0; i < source.Length; i++) // По каждому материалу.
+                {
+                    replacement[i] = wheel ? KenneyWheelMaterial() : RemapKenneyMaterial(source[i]); // Колёса — по палитре, остальное — по цвету/имени.
+                }
+                r.sharedMaterials = replacement; // Назначаем URP-материалы.
+                r.shadowCastingMode = ShadowCastingMode.On; // Включаем тени.
+            }
+            return go; // Возвращаем созданный объект.
+        }
+
+        // Подбирает URP-материал для материала из FBX Kenney: сохраняет явные цвета, серые/белые заменяет палитрой по имени.
+        static Material RemapKenneyMaterial(Material source)
+        {
+            string sname = source != null ? source.name.ToLowerInvariant() : "unknown"; // Имя исходного материала в нижнем регистре.
+            Color c = Color.white; // Цвет по умолчанию.
+            if (source != null) // Если исходный материал есть.
+            {
+                if (source.HasProperty("_BaseColor")) c = source.GetColor("_BaseColor"); // URP-цвет.
+                else if (source.HasProperty("_Color")) c = source.GetColor("_Color"); // Старый цвет.
+            }
+            float max = Mathf.Max(c.r, Mathf.Max(c.g, c.b)); // Максимальная компонента цвета.
+            float min = Mathf.Min(c.r, Mathf.Min(c.g, c.b)); // Минимальная компонента.
+            bool colorful = (max - min) > 0.16f; // Насыщенный ли цвет (не серый/белый).
+            if (!colorful) // Если цвет серый/белый, выбираем цвет из палитры по ключевым словам в имени.
+            {
+                int h = StableHash(sname); // Стабильный хэш имени.
+                Color[] palette = { new Color(0.86f, 0.82f, 0.74f), new Color(0.86f, 0.47f, 0.22f), new Color(0.27f, 0.46f, 0.62f), new Color(0.36f, 0.39f, 0.43f), new Color(0.58f, 0.62f, 0.66f), new Color(0.16f, 0.18f, 0.21f) }; // Тёплая low-poly палитра.
+                if (sname.Contains("rock") || sname.Contains("stone") || sname.Contains("meteor")) c = new Color(0.44f, 0.42f, 0.40f); // Камни — серо-коричневые.
+                else if (sname.Contains("crystal")) c = new Color(0.35f, 0.78f, 0.82f); // Кристаллы — бирюзовые.
+                else if (sname.Contains("glass") || sname.Contains("window") || sname.Contains("solar")) c = new Color(0.10f, 0.20f, 0.34f); // Стекло/солнечные панели — тёмно-синие.
+                else if (sname.Contains("dark") || sname.Contains("black") || sname.Contains("rubber")) c = palette[5]; // Тёмные детали.
+                else c = palette[h % palette.Length]; // Иначе — цвет из палитры по хэшу.
+            }
+            string key = "Kenney_" + sname + "_" + ColorUtility.ToHtmlStringRGB(c); // Ключ кэша материала.
+            Color? em = (sname.Contains("crystal") || sname.Contains("light") || sname.Contains("glow")) ? c * 0.6f : (Color?)null; // Светящиеся детали.
+            return Lit(key, c, 0.05f, 0.22f, em); // Возвращаем URP-материал.
+        }
+
+        // Простой стабильный строковый хэш (чтобы цвет не зависел от запуска).
+        public static int StableHash(string s)
+        {
+            unchecked // Переполнение допустимо.
+            {
+                int h = 23; // Начальное значение.
+                foreach (char ch in s) h = h * 31 + ch; // Полиномиальный хэш.
+                return h & 0x7fffffff; // Делаем неотрицательным.
+            }
+        }
+
+        // Создаёт дочерний объект и возвращает его Transform — короткая запись для сцены.
+        public static Transform Child(string name, Transform parent, Vector3 localPos, Quaternion? localRot = null)
+        {
+            GameObject go = Empty(name, parent, localPos); // Создаём пустышку.
+            if (localRot.HasValue) go.transform.localRotation = localRot.Value; // Назначаем поворот, если передан.
+            return go.transform; // Возвращаем трансформ.
+        }
+
+        // Рисует простую UI-панель (Image) и возвращает её RectTransform.
+        public static RectTransform UiPanel(string name, Transform parent, Color color, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 anchoredPos, Vector2 size)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image)); // Создаём объект с RectTransform и Image.
+            go.transform.SetParent(parent, false); // В родительский Canvas.
+            RectTransform rt = go.GetComponent<RectTransform>(); // Берём RectTransform.
+            rt.anchorMin = anchorMin; rt.anchorMax = anchorMax; rt.pivot = pivot; // Настройки якорей.
+            rt.anchoredPosition = anchoredPos; rt.sizeDelta = size; // Позиция и размер.
+            go.GetComponent<Image>().color = color; // Цвет фона.
+            return rt; // Возвращаем для дальнейшей настройки/добавления текста.
+        }
+
+        // Создаёт UI-текст с заданным шрифтом, размером, цветом и выравниванием.
+        public static Text UiText(string name, Transform parent, string content, Font font, int fontSize, Color color, TextAnchor anchor,
+            Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax, bool shadow = false)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform), typeof(Text)); // Объект с RectTransform и Text.
+            go.transform.SetParent(parent, false); // В родителя.
+            RectTransform rt = go.GetComponent<RectTransform>(); // RectTransform.
+            rt.anchorMin = anchorMin; rt.anchorMax = anchorMax; // Якоря.
+            rt.offsetMin = offsetMin; rt.offsetMax = offsetMax; // Отступы относительно якорей.
+            Text t = go.GetComponent<Text>(); // Компонент текста.
+            t.font = font; // Шрифт.
+            t.fontSize = fontSize; // Размер.
+            t.color = color; // Цвет.
+            t.alignment = anchor; // Выравнивание.
+            t.text = content; // Содержимое.
+            t.horizontalOverflow = HorizontalWrapMode.Wrap; // Перенос по словам.
+            t.verticalOverflow = VerticalWrapMode.Overflow; // Не обрезаем текст.
+            t.raycastTarget = false; // Текст не должен ловить клики.
+            if (shadow) // Если нужна тень для читаемости на фоне космоса.
+            {
+                Shadow sh = go.AddComponent<Shadow>(); // Компонент тени.
+                sh.effectColor = new Color(0f, 0f, 0f, 0.75f); // Чёрная полупрозрачная тень.
+                sh.effectDistance = new Vector2(1.5f, -1.5f); // Смещение тени.
+            }
+            return t; // Возвращаем текст.
+        }
+    }
+}
