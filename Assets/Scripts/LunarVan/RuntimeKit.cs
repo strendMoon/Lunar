@@ -14,6 +14,7 @@ namespace LunarVan // Общее пространство имён игры.
         public const int Van = 10; // Слой фургона и его частей.
         public const int Prop = 11; // Слой декораций и подобранных предметов.
         public const int Step = 12; // Слой ступеней/трапа фургона: по ним можно ходить (прилипание к земле), но не блокируют проход.
+        public const int Window = 13; // Слой интерактивных бронеокон/шторок: только для Raycast взаимодействия (триггерные коллайдеры).
         public const int Preview = 30; // Слой сцены предпросмотра персонажа в рюкзаке: виден только камере предпросмотра.
     }
 
@@ -59,6 +60,32 @@ namespace LunarVan // Общее пространство имён игры.
             if (_litShader == null) _litShader = Shader.Find("Universal Render Pipeline/Lit"); // Ищем стандартный lit-шейдер URP.
             if (_litShader == null) _litShader = Shader.Find("Sprites/Default"); // Аварийный запасной вариант.
             return _litShader; // Отдаём найденный шейдер.
+        }
+
+        // Создаёт прозрачный стеклянный материал (URP Unlit, альфа-смешивание): окна и лобовое остекление.
+        public static Material Glass(string key, Color color, float alpha = 0.18f)
+        {
+            if (MatCache.TryGetValue(key, out Material cached) && cached != null) return cached; // Кэш.
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit"); // Unlit проще всего настроить на прозрачность.
+            if (unlit == null) unlit = Shader.Find("Sprites/Default"); // Запасной вариант.
+            Material m = new Material(unlit) { name = key }; // Новый материал.
+            Color c = new Color(color.r, color.g, color.b, Mathf.Clamp01(alpha)); // Цвет стекла с прозрачностью.
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c); // URP цвет.
+            if (m.HasProperty("_Color")) m.SetColor("_Color", c); // Запасной цвет.
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f); // Surface = Transparent.
+            if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 0f); // Blend = Alpha.
+            if (m.HasProperty("_SrcBlend")) m.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha); // Источник — альфа.
+            if (m.HasProperty("_DstBlend")) m.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha); // Цель — 1−альфа.
+            if (m.HasProperty("_SrcBlendAlpha")) m.SetInt("_SrcBlendAlpha", (int)BlendMode.One); // Альфа-канал источника.
+            if (m.HasProperty("_DstBlendAlpha")) m.SetInt("_DstBlendAlpha", (int)BlendMode.OneMinusSrcAlpha); // Альфа-канал цели.
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f); // Не пишем глубину.
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); // Ключ прозрачности URP.
+            m.SetOverrideTag("RenderType", "Transparent"); // Тег прозрачного рендера.
+            m.renderQueue = (int)RenderQueue.Transparent; // Очередь прозрачных объектов.
+            m.SetShaderPassEnabled("DepthOnly", false); // Без DepthOnly-прохода, чтобы стекло не перекрывало сцену.
+            m.SetShaderPassEnabled("DepthNormals", false); // Без DepthNormals-прохода.
+            MatCache[key] = m; // В кэш.
+            return m; // Готово.
         }
 
         // Создаёт (или достаёт из кэша) URP Lit материал с заданным цветом, металличностью и гладкостью.

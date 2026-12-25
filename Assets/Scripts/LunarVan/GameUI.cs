@@ -21,6 +21,8 @@ namespace LunarVan // Пространство имён игры.
         // --- Ссылки на HUD ---
         Text _objectiveTitle, _objectiveSub, _prompt, _status, _toast, _hint; // Текстовые поля HUD.
         RectTransform _promptPanel, _toastPanel; // Подложки подсказки и всплывающего сообщения.
+        RectTransform _stormPanel; // Панель предупреждения о планетарной буре и радиации.
+        Text _stormText; // Текст состояния бури/радиации в салоне.
         Text _flightTitle, _flightSub; // Крупный титр при перелёте.
         Image _fade; // Чёрный полноэкранный прямоугольник для затемнения.
         Text[] _quickNames = new Text[Inventory.QuickCount]; // Названия предметов в быстрых слотах.
@@ -106,6 +108,10 @@ namespace LunarVan // Пространство имён игры.
             // Всплывающее сообщение сверху по центру.
             _toastPanel = RuntimeKit.UiPanel("ToastPanel", root, new Color(0.04f, 0.07f, 0.12f, 0.92f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -132f), new Vector2(980f, 52f));
             _toast = RuntimeKit.UiText("Toast", _toastPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(16f, 4f), new Vector2(-16f, -4f));
+            // Панель состояния планетарной бури/радиации (под всплывающим сообщением).
+            _stormPanel = RuntimeKit.UiPanel("StormPanel", root, new Color(0.12f, 0.06f, 0.03f, 0.90f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -196f), new Vector2(1220f, 44f)); // Тёмно-янтарная подложка.
+            _stormText = RuntimeKit.UiText("StormText", _stormPanel, "", _font, 18, new Color(1f, 0.78f, 0.42f), TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 3f), new Vector2(-14f, -3f)); // Текст.
+            _stormPanel.gameObject.SetActive(false); // Пока нет бури — скрыта.
         }
 
         // Создаёт окно рюкзака: 20 кликабельных ячеек 5×4, 5 быстрых слотов и панель предпросмотра персонажа справа.
@@ -392,6 +398,34 @@ namespace LunarVan // Пространство имён игры.
             string zone = !inVan ? "ВНЕ ФУРГОНА" : (doorClosed ? "САЛОН ГЕРМЕТИЧЕН" : "ДВЕРЬ ОТКРЫТА"); // Где мы и герметичен ли салон.
             _status.text = (!helmetOn ? "⚠ БЕЗ ШЛЕМА · " : "") + $"HP {Mathf.CeilToInt(hp)} / 100 · {zone}"; // Формируем строку.
             _status.color = (!helmetOn || hp < 50f) ? new Color(1f, 0.55f, 0.42f) : Ink; // Красноватый оттенок при опасности.
+        }
+
+        // Показывает состояние планетарной бури и радиации в салоне (0% при всех закрытых шторках).
+        public void SetStormStatus(bool active, float intensity, int openWindows, int totalWindows, float radInside, bool insideVan)
+        {
+            if (_stormPanel == null || _stormText == null) return; // UI ещё не построен.
+            bool show = active || intensity > 0.01f; // Показывать, пока буря идёт или затухает.
+            if (!show) { if (_stormPanel.gameObject.activeSelf) _stormPanel.gameObject.SetActive(false); return; } // Скрываем в спокойное время.
+            if (!_stormPanel.gameObject.activeSelf) _stormPanel.gameObject.SetActive(true); // Показываем панель.
+            int percent = Mathf.RoundToInt(Mathf.Clamp01(radInside) * 100f); // Радиация в салоне в процентах.
+            if (insideVan) // Игрок внутри бронекабины.
+            {
+                if (openWindows <= 0) // Все шторки закрыты.
+                {
+                    _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · все бронешторки закрыты ({totalWindows}/{totalWindows}) · радиация в салоне: 0% · безопасно"; // Защита полная.
+                    _stormText.color = new Color(0.55f, 0.95f, 0.75f); // Зелёный.
+                }
+                else // Часть шторок открыта — радиация проникает пропорционально.
+                {
+                    _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · открыто шторок: {openWindows}/{totalWindows} · радиация в салоне: {percent}% · закройте шторки (E)"; // Предупреждение.
+                    _stormText.color = new Color(1f, 0.62f, 0.38f); // Оранжево-красный.
+                }
+            }
+            else // Снаружи.
+            {
+                _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · наденьте шлем, укройтесь в фургоне и закройте все бронешторки ({openWindows}/{totalWindows} открыто)"; // Совет.
+                _stormText.color = new Color(1f, 0.72f, 0.40f); // Янтарный.
+            }
         }
 
         // Открывает/закрывает рюкзак; при открытии показывает курсор мыши и включает предпросмотр персонажа.

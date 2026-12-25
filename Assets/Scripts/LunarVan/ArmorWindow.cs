@@ -1,0 +1,70 @@
+using UnityEngine; // MonoBehaviour, Transform, BoxCollider, Renderer, Material.
+
+namespace LunarVan // Пространство имён игры.
+{
+    /// <summary>
+    /// Интерактивное бронированное окно: стекло + индивидуальная подвижная бронешторка со своим состоянием (открыто/закрыто).
+    /// Открывается/закрывается только по взаимодействию с этим конкретным окном (Raycast + E в PlayerRig).
+    /// Открытая шторка пропускает радиацию бури в салон; закрытая — полностью блокирует. Радиация в салоне пропорциональна доле открытых окон.
+    /// </summary>
+    public class ArmorWindow : MonoBehaviour
+    {
+        public VanRig Van; // Ссылка на фургон (для статистики радиации).
+        public int Index; // Порядковый номер окна (для отладки/тестов).
+        public bool IsOpen { get; private set; } // Собственное состояние конкретного окна: false — броня закрыта, true — шторка поднята.
+        public float OpenAmount => _anim; // Текущая степень открытия 0..1 (для анимации/тестов).
+        public Transform Shutter; // Подвижная бронешторка (двигается вверх при открытии).
+        public Vector3 ShutterClosedLocal; // Локальная позиция шторки в закрытом состоянии.
+        public Vector3 ShutterOpenLocal; // Локальная позиция шторки в открытом состоянии.
+        public Vector3 AimPoint => transform.position; // Точка прицеливания/центр окна в мировых координатах.
+        public Renderer Lamp; // Индикатор состояния на корпусе (красный — закрыто, зелёный — открыто).
+        public Material LampClosed; // Материал индикатора «закрыто».
+        public Material LampOpen; // Материал индикатора «открыто».
+        float _anim; // 0 — шторка полностью опущена (закрыта), 1 — полностью поднята (открыта).
+
+        // Инициализация после сборки геометрии: запоминаем позиции шторки и начальное состояние (закрыто).
+        public void Init(VanRig van, int index, Transform shutter, Vector3 closedLocal, Vector3 openLocal)
+        {
+            Van = van; Index = index; Shutter = shutter; ShutterClosedLocal = closedLocal; ShutterOpenLocal = openLocal; // Ссылки и координаты.
+            IsOpen = false; _anim = 0f; // По умолчанию все шторки закрыты бронёй.
+            if (Shutter != null) Shutter.localPosition = ShutterClosedLocal; // Ставим шторку в закрытое положение.
+            RefreshLamp(); // Красный индикатор.
+        }
+
+        // Переключает состояние этого окна (вызывается PlayerRig по E при наведении на окно).
+        public void Toggle()
+        {
+            IsOpen = !IsOpen; // Открыто ↔ закрыто.
+            RefreshLamp(); // Меняем цвет индикатора.
+        }
+
+        // Принудительно задаёт состояние (для загрузки/тестов); анимация плавно догонит цель.
+        public void SetOpen(bool open)
+        {
+            IsOpen = open; // Состояние.
+            RefreshLamp(); // Индикатор.
+            if (!open) _anim = Mathf.Min(_anim, 1f); // При закрытии просто анимируем вниз.
+        }
+
+        // Обновляет цвет индикатора на корпусе окна.
+        public void RefreshLamp()
+        {
+            if (Lamp == null) return; // Нет индикатора.
+            Material m = IsOpen ? LampOpen : LampClosed; // Зелёный/бирюзовый при открытом обзоре, красный при броне.
+            if (m != null) Lamp.sharedMaterial = m; // Меняем материал.
+        }
+
+        // Плавная анимация сдвига бронешторки вверх/вниз (независимо для каждого окна).
+        void Update()
+        {
+            if (Shutter == null) return; // Нет шторки.
+            float target = IsOpen ? 1f : 0f; // Куда стремимся.
+            if (!Mathf.Approximately(_anim, target)) // Если ещё не в целевом положении.
+            {
+                _anim = Mathf.MoveTowards(_anim, target, Time.deltaTime * 2.4f); // Скорость хода шторки.
+                float k = _anim * _anim * (3f - 2f * _anim); // Плавное ускорение/замедление.
+                Shutter.localPosition = Vector3.Lerp(ShutterClosedLocal, ShutterOpenLocal, k); // Сдвигаем только эту шторку.
+            }
+        }
+    }
+}

@@ -568,6 +568,130 @@ namespace LunarVan.Tests
             UnityEngine.Object.Destroy(tex); // Чистим буфер.
         }
 
+        [UnityTest]
+        public IEnumerator ArmoredWindows_Shutters_Raycast_Radiation_And_Storm() // Проверка бронеокон: индивидуальные шторки, Raycast+E, буря и радиация.
+        {
+            Application.logMessageReceived += OnLog; // Подписываемся на ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем сцену.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.6f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); // Проверка.
+            IReadOnlyList<ArmorWindow> windows = van.ArmorWindows; // Все интерактивные окна.
+            Assert.AreEqual(6, windows.Count, "Ожидалось 6 бронеокон (по 3 на борт)"); // Проверка количества.
+            for (int i = 0; i < windows.Count; i++) // Проверяем исходное состояние каждого окна.
+            {
+                ArmorWindow w = windows[i]; // Окно.
+                Assert.IsNotNull(w); Assert.IsFalse(w.IsOpen, $"Окно {i} должно быть по умолчанию закрыто бронёй"); // Все шторки закрыты.
+                Assert.IsTrue(Mathf.Abs(w.Shutter.localPosition.y - w.ShutterClosedLocal.y) < 0.02f, $"Шторка окна {i} не в закрытом положении"); // Шторка опущена.
+                BoxCollider rootCol = w.GetComponent<BoxCollider>(); // Коллайдер окна.
+                BoxCollider shutterCol = w.Shutter.GetComponent<BoxCollider>(); // Отдельный коллайдер шторки.
+                Assert.IsNotNull(rootCol); Assert.IsNotNull(shutterCol); // Коллайдеры есть.
+                Assert.AreEqual(Layers.Window, w.gameObject.layer); // Слой интерактивного окна.
+                Assert.AreEqual(Layers.Window, w.Shutter.gameObject.layer); // Слой шторки.
+                Assert.IsTrue(rootCol.isTrigger && shutterCol.isTrigger, "Коллайдеры окон должны быть триггерами (не влиять на физику)"); // Проверка.
+                Assert.IsNotNull(w.Lamp); // Индикатор состояния.
+            }
+            Assert.AreEqual(0, van.OpenWindowCount); // Ни одно окно не открыто.
+            Assert.AreEqual(0f, van.WindowRadiationFraction, 0.001f); // Радиация через закрытые шторки не проходит.
+            yield return new WaitForSecondsRealtime(0.5f); // Ждём, пока игрок встанет на грунт.
+
+            // --- Индивидуальное открытие/закрытие через Raycast от камеры + E ---
+            ArmorWindow wa = windows[4]; // Правое окно за дверью (z ≈ -0.56).
+            Vector3 sideOffset = van.transform.right * 3.0f; // Отходим от правого борта на 3 м.
+            Vector3 standXZ = wa.AimPoint + sideOffset; // Точка стоянки игрока в плане.
+            Vector3 standPos = new Vector3(standXZ.x, world.Planet.SurfaceHeight(standXZ.x, standXZ.z) + 0.04f, standXZ.z); // На грунте.
+            pl.transform.position = standPos; // Ставим игрока снаружи.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Гасим скорости.
+            yield return new WaitForSecondsRealtime(0.3f); // Прилипание к грунту.
+            AimLook(world, wa.AimPoint); // Наводим камеру точно на окно 4.
+            yield return null; yield return null; // Кадры на применение камеры.
+            SetPressed(GameAction.Interact); // E (один кадр).
+            yield return null; // Кадр нажатия.
+            SetPressed(); // Отпускаем.
+            yield return null; // Кадр после.
+            Assert.IsTrue(wa.IsOpen, "E по наведению на окно 4 должно открыть именно его шторку"); // Окно 4 открыто.
+            for (int i = 0; i < windows.Count; i++) if (i != 4) Assert.IsFalse(windows[i].IsOpen, $"Окно {i} не должно было открываться"); // Остальные не тронуты.
+            yield return new WaitForSecondsRealtime(0.55f); // Шторка поднимается.
+            Assert.Greater(wa.OpenAmount, 0.8f); // Анимация открытия.
+            Assert.Greater(wa.Shutter.localPosition.y, wa.ShutterClosedLocal.y + 0.55f, "Шторка окна 4 не поднялась в короб"); // Шторка сдвинулась вверх.
+            CaptureCamera(pl.PlayerCamera, "Logs/armor_window_open.png"); // Скриншот открытой шторки и стекла снаружи.
+            Debug.Log("[LunarVanTest] window 4 opened individually via E, others closed"); // Лог.
+
+            ArmorWindow wb = windows[3]; // Правое переднее окно (z ≈ 2.685).
+            AimLook(world, wb.AimPoint); // Наводим камеру на окно 3.
+            yield return null; yield return null; // Кадры.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E по окну 3 (один кадр).
+            Assert.IsTrue(wb.IsOpen, "E по наведению на окно 3 должно открыть его"); // Окно 3 открыто.
+            Assert.IsTrue(wa.IsOpen, "Окно 4 должно остаться открытым"); // Независимость окон.
+            Assert.AreEqual(2, van.OpenWindowCount); // Открыто два окна.
+            Assert.AreEqual(2f / 6f, van.WindowRadiationFraction, 0.01f, "Доля радиации должна быть 2/6 при двух открытых окнах"); // Доля.
+            // Закрываем окно 4 повторным E — окно 3 остаётся открытым.
+            AimLook(world, wa.AimPoint); // Снова на окно 4.
+            yield return null; yield return null; // Кадры.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E (один кадр).
+            Assert.IsFalse(wa.IsOpen, "Повторное E по окну 4 должно закрыть его"); // Окно 4 закрыто.
+            Assert.IsTrue(wb.IsOpen, "Окно 3 не должно закрываться вместе с окном 4"); // Окно 3 осталось открытым.
+            Assert.AreEqual(1, van.OpenWindowCount); // Открыто одно окно.
+            Assert.AreEqual(1f / 6f, van.WindowRadiationFraction, 0.01f); // Доля 1/6.
+            yield return new WaitForSecondsRealtime(0.55f); // Шторка окна 4 опускается.
+            Assert.Less(wa.OpenAmount, 0.15f, "Шторка окна 4 не вернулась в закрытое положение"); // Проверка анимации закрытия.
+            // Закрываем окно 3.
+            AimLook(world, wb.AimPoint); // На окно 3.
+            yield return null; yield return null; // Кадры.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E (один кадр).
+            Assert.IsFalse(wb.IsOpen); Assert.AreEqual(0, van.OpenWindowCount); Assert.AreEqual(0f, van.WindowRadiationFraction, 0.001f); // Всё закрыто.
+
+            // --- Буря и радиация: все шторки закрыты → 0 радиации; каждое открытое окно добавляет долю ---
+            world.ForceStorm(25f); // Запускаем планетарную бурю.
+            yield return new WaitForSecondsRealtime(1.0f); // Буря набирает силу.
+            Assert.IsTrue(world.StormActive, "Буря должна быть активна"); // Проверка.
+            Assert.Greater(world.StormIntensity, 0.4f, "Интенсивность бури должна расти"); // Проверка.
+            Assert.AreEqual(0f, van.WindowRadiationFraction, 0.001f); // При закрытых шторках радиация в салон не идёт.
+
+            // Входим в фургон (открываем дверь и ставим игрока в проём — сработает бесшовный вход).
+            van.TrySetSideDoor(false); // Открыть дверь и выдвинуть ступени.
+            yield return new WaitForSecondsRealtime(0.8f); // Дверь и ступени выехали.
+            Vector3 entry = van.transform.TransformPoint(new Vector3(1.24f, 1.0f, 1.0f)); // Точка в дверном проёме.
+            pl.transform.position = entry; // Ставим игрока в проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Кадры входа.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен оказаться в салоне"); // В салоне.
+            SetField(pl, "_hp", 100f); // Полное здоровье для замера.
+            yield return new WaitForSecondsRealtime(1.0f); // Секунда бури при закрытых шторках.
+            float hpClosed = Field<float>(pl, "_hp"); // Здоровье.
+            Assert.Greater(hpClosed, 99.5f, "При всех закрытых шторках радиация не должна отнимать здоровье"); // 0 радиации.
+            van.TrySetSideDoor(true); // Закрываем дверь (полная герметизация).
+            yield return new WaitForSecondsRealtime(0.4f); // Дверь закрывается.
+            // Открываем два окна — радиация 2/6, здоровье должно падать, а снятие шлема во время бури запрещено.
+            windows[0].SetOpen(true); windows[1].SetOpen(true); // Два окна открыты.
+            yield return null; // Кадр.
+            Assert.AreEqual(2, van.OpenWindowCount); // Два открытых окна.
+            SetField(pl, "_hp", 100f); // Снова 100 HP.
+            SetField(pl, "_helmetOn", true); // Шлем надет.
+            Priv(pl, "ToggleHelmetInVan"); // Пытаемся снять шлем при открытых шторках в бурю.
+            Assert.IsTrue(Field<bool>(pl, "_helmetOn"), "Во время бури с открытыми шторками шлем снимать нельзя"); // Запрет.
+            yield return new WaitForSecondsRealtime(1.4f); // Буря и радиация 2/6 действуют.
+            float hpOpen = Field<float>(pl, "_hp"); // Здоровье.
+            Assert.Less(hpOpen, 99.0f, "Открытые шторки во время бури должны пропускать радиацию и отнимать здоровье"); // Урон есть.
+            // Закрываем все окна — радиация 0, здоровье снова восстанавливается в герметичном салоне.
+            for (int i = 0; i < windows.Count; i++) windows[i].SetOpen(false); // Все шторки закрыты.
+            yield return null; // Кадр.
+            Assert.AreEqual(0, van.OpenWindowCount); Assert.AreEqual(0f, van.WindowRadiationFraction, 0.001f); // Радиация 0.
+            yield return new WaitForSecondsRealtime(1.6f); // Секунда с закрытыми шторками.
+            float hpAfterClose = Field<float>(pl, "_hp"); // Здоровье.
+            Assert.Greater(hpAfterClose, hpOpen + 0.5f, "После закрытия всех шторок радиация прекращается и здоровье восстанавливается"); // Реген.
+            Priv(pl, "ToggleHelmetInVan"); // Теперь шлем снять можно (дверь и все шторки закрыты).
+            Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "При закрытых двери и шторках шлем снимать можно"); // Разрешено.
+            SetField(pl, "_helmetOn", true); // Возвращаем шлем.
+            Debug.Log($"[LunarVanTest] storm/windows radiation ok: closedHP={hpClosed:0.00}, openHP={hpOpen:0.00} (2/6 windows), afterCloseHP={hpAfterClose:0.00}, fractionClosed=0, fraction2={2f / 6f:0.000}"); // Лог.
+            yield return new WaitForSecondsRealtime(0.3f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария бронеокон/бури были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         // Рендерит камеру в PNG через RenderTexture (работает в batchmode без Game view).
         static void CaptureCamera(Camera cam, string relativePath)
         {

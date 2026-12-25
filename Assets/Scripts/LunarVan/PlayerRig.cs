@@ -253,7 +253,14 @@ namespace LunarVan // Пространство имён игры.
                     return; // Кадр закончен.
                 }
                 float dx = vlp.x, dz = vlp.z - 1.0f; // Смещение от центра ступеней.
-                if (dx > 1.0f && dx < 5.4f && Mathf.Abs(dz) < 1.35f && vlp.y > -1.0f && vlp.y < 2.8f) // Рядом с лестницей снаружи.
+                ArmorWindow aimedWindow = FindAimedWindow(); // Окно, на которое смотрит камера (Raycast по слою Window).
+                if (aimedWindow != null) // Приоритет: навели камеру на бронеокно и нажали E.
+                {
+                    if (GameSettings.Pressed(GameAction.Interact)) aimedWindow.Toggle(); // Переключаем только это окно.
+                    UI.ShowPrompt(WindowPromptText(aimedWindow)); // Подсказка для конкретного окна.
+                    CurrentPrompt = ""; // Мирные взаимодействия не запускаем.
+                }
+                else if (dx > 1.0f && dx < 5.4f && Mathf.Abs(dz) < 1.35f && vlp.y > -1.0f && vlp.y < 2.8f) // Рядом с лестницей снаружи.
                 {
                     if (vlp.x < 1.70f && vlp.y > 0.70f) UI.ShowPrompt("Спуститесь по ступеням — дверь и ступени уберутся сами"); // Стоим на площадке после выхода.
                     else if (!Van.DoorOpenForEntry) UI.ShowPrompt("Подойдите к ступеням — дверь откроется и ступени выедут сами"); // Дверь ещё выезжает.
@@ -303,6 +310,22 @@ namespace LunarVan // Пространство имён игры.
 
         // Текущая подсказка (нужна, чтобы OnFoot не потерял её между кадрами).
         string CurrentPrompt = "";
+
+        // Raycast от камеры игрока по слою интерактивных бронеокон: возвращает конкретное окно под прицелом (или null).
+        ArmorWindow FindAimedWindow()
+        {
+            if (Van == null || _camera == null || !_camera.enabled) return null; // Нужна активная камера игрока (OnFoot/InVan).
+            Ray ray = new Ray(_camera.transform.position, _camera.transform.forward); // Луч из глаз по направлению взгляда.
+            if (!Physics.Raycast(ray, out RaycastHit hit, 6.5f, 1 << Layers.Window, QueryTriggerInteraction.Collide)) return null; // Ничего не задели.
+            return hit.collider != null ? hit.collider.GetComponentInParent<ArmorWindow>() : null; // Скрипт конкретного окна.
+        }
+
+        // Подсказка для окна под прицелом: E открывает или закрывает именно его шторку.
+        static string WindowPromptText(ArmorWindow w)
+        {
+            string key = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия.
+            return w.IsOpen ? $"{key} — закрыть бронешторку окна" : $"{key} — открыть бронешторку окна"; // Состояние конкретного окна.
+        }
 
         // Бесшовный вход в фургон: персонаж остаётся примерно там, где шагнул в проём; направление взгляда сохраняется.
         void EnterVan()
@@ -358,20 +381,27 @@ namespace LunarVan // Пространство имён игры.
             UpdateCameraTransform(); // Камера = корень + 1.62 м вверх.
             // Клавиши в салоне.
             if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
-            if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери).
+            if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери и шторках).
             string key = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия.
-            // Взаимодействие: у водительского сиденья — сесть за руль; у двери — кнопка открытия/закрытия двери (ступени едут вместе с ней).
-            if (nearDriver) // У водительского сиденья.
+            ArmorWindow aimedWindow = FindAimedWindow(); // Окно под прицелом (Raycast от камеры игрока).
+            bool interactPressed = GameSettings.Pressed(GameAction.Interact); // E нажата в этом кадре.
+            // Взаимодействие: окно под прицелом → его шторка; иначе сиденье → за руль; иначе дверь → кнопка открытия/закрытия.
+            if (aimedWindow != null) // Игрок смотрит на конкретное бронеокно.
+            {
+                if (interactPressed) aimedWindow.Toggle(); // Открываем/закрываем только это окно.
+                UI.ShowPrompt(WindowPromptText(aimedWindow)); // Подсказка именно про это окно.
+            }
+            else if (nearDriver) // У водительского сиденья.
             {
                 UI.ShowPrompt($"{key} — сесть за руль"); // Подсказка.
-                if (GameSettings.Pressed(GameAction.Interact)) EnterDriving(); // Садимся.
+                if (interactPressed) EnterDriving(); // Садимся.
             }
             else if (nearDoor) // У двери.
             {
                 if (Van.SideDoorClosed) // Дверь закрыта.
                 {
                     UI.ShowPrompt($"{key} — открыть дверь и выдвинуть ступени"); // Подсказка.
-                    if (GameSettings.Pressed(GameAction.Interact)) { Van.ToggleDoorFromInside(); UI.Toast("Дверь открывается, ступени выезжают…"); } // Открываем кнопкой.
+                    if (interactPressed) { Van.ToggleDoorFromInside(); UI.Toast("Дверь открывается, ступени выезжают…"); } // Открываем кнопкой.
                 }
                 else if (!Van.DoorOpenForEntry) // Дверь ещё едет.
                 {
@@ -380,7 +410,7 @@ namespace LunarVan // Пространство имён игры.
                 else // Дверь открыта и ступени выдвинуты.
                 {
                     UI.ShowPrompt($"{key} — закрыть дверь · идите вправо, чтобы выйти"); // Подсказка.
-                    if (GameSettings.Pressed(GameAction.Interact)) { Van.ToggleDoorFromInside(); UI.Toast("Дверь закрывается, ступени убираются…"); } // Закрываем кнопкой.
+                    if (interactPressed) { Van.ToggleDoorFromInside(); UI.Toast("Дверь закрывается, ступени убираются…"); } // Закрываем кнопкой.
                 }
             }
             else UI.ShowPrompt("WASD — ходить по салону (по направлению камеры) · E у сиденья — за руль · E у двери — открыть/закрыть дверь · H — шлем · Q — радио"); // Общая подсказка.
@@ -392,6 +422,7 @@ namespace LunarVan // Пространство имён игры.
             if (_helmetOn) // Шлем надет — хотим снять.
             {
                 if (!Van.SideDoorClosed) { UI.Toast("Закройте боковую дверь, чтобы снять шлем"); return; } // Нельзя при открытой двери.
+                if (World != null && World.StormActive && Van.OpenWindowCount > 0) { UI.Toast("Во время бури закройте все бронешторки (E), чтобы снять шлем: открытые окна пропускают радиацию."); return; } // Нельзя при открытых шторках в бурю.
                 _helmetOn = false; // Снимаем.
                 UI.Toast("Шлем снят. В салоне с закрытой дверью безопасно; не открывайте дверь и не выходите без шлема."); // Предупреждение.
             }
@@ -627,12 +658,20 @@ namespace LunarVan // Пространство имён игры.
             if (UI == null || World == null || World.Planet == null) return; // Не готово.
             bool inVan = Mode == PlayerMode.InVan || Mode == PlayerMode.Driving; // Внутри фургона?
             bool doorClosed = Van != null && Van.SideDoorClosed; // Закрыта ли боковая дверь.
-            bool sealedInside = inVan && doorClosed; // Герметичная безопасная зона.
-            bool exposed = !_helmetOn && !sealedInside; // Нет шлема и мы не в герметичном салоне → вакуум.
+            int totalWindows = Van != null ? Van.WindowCount : 0; // Всего бронеокон.
+            int openWindows = Van != null ? Van.OpenWindowCount : 0; // Сколько шторок открыто (у каждого окна своё состояние).
+            // Радиация в салоне: только внутри, только во время бури и пропорционально доле открытых шторок.
+            // Все шторки закрыты → доля 0 → радиация в салон не поступает (0%).
+            float radInside = inVan && Van != null ? Mathf.Clamp01(World.StormIntensity * Van.WindowRadiationFraction) : 0f; // 0..1.
+            bool radiationSafe = radInside <= 0.001f; // Радиация не проникает.
+            bool sealedInside = inVan && doorClosed && radiationSafe; // Полная безопасная зона: дверь закрыта и все шторки закрыты (или нет бури).
+            bool exposed = !_helmetOn && !sealedInside; // Нет шлема и нет полной защиты → вакуум.
             if (exposed) _hp -= 2f * dt; // Урон 2 HP/сек.
             else if (sealedInside && _hp < 100f) _hp = Mathf.Min(100f, _hp + 2f * dt); // В безопасной зоне +2 HP/сек.
+            if (radInside > 0.001f) _hp -= (_helmetOn ? 4.5f : 7.5f) * radInside * dt; // Открытые шторки пропускают радиацию бури даже в шлеме.
             _hp = Mathf.Clamp(_hp, 0f, 100f); // HP всегда в [0..100].
             UI.SetStatus(_hp, _helmetOn, inVan, doorClosed); // Обновляем строку статуса.
+            UI.SetStormStatus(World.StormActive, World.StormIntensity, openWindows, totalWindows, radInside, inVan); // Строка бури/радиации.
             if (_hp <= 0f && !_respawning) StartCoroutine(RespawnRoutine()); // Если здоровье кончилось — возрождение.
         }
 

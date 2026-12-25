@@ -45,6 +45,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             SetLayer(layers, Layers.Van, "Van"); // Слой 10.
             SetLayer(layers, Layers.Prop, "Prop"); // Слой 11.
             SetLayer(layers, Layers.Step, "Step"); // Слой 12 — ступени фургона.
+            SetLayer(layers, Layers.Window, "Window"); // Слой 13 — интерактивные бронеокна (Raycast).
             tagManager.ApplyModifiedPropertiesWithoutUndo(); // Применяем.
         }
 
