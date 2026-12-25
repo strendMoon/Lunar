@@ -1225,6 +1225,279 @@ namespace LunarVan.Tests
             Assert.AreEqual(expectedName, craft.LastCrafted != null ? craft.LastCrafted.displayName : "", "Последний скрафченный предмет не «" + expectedName + "»"); // Последний.
         }
 
+        [UnityTest]
+        public IEnumerator Survival_Equipment_Oxygen_Filter_And_Crystals() // Проверка v0.10: 5 слотов экипировки, превью, снятие шлема/куртки в кабине, кислород, заправка кристаллами, фильтр от радиации.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.6f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            Inventory inv = world.Inventory; VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; CraftingSystem craft = world.Crafting; // Ссылки.
+            Assert.IsNotNull(inv); Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); Assert.IsNotNull(craft); // Проверка.
+
+            // --- 1. Стартовый комплект надет в 5 слотов экипировки ---
+            Assert.AreEqual("helmet", inv.EquippedId((int)EquipmentSlot.Head), "В слоте «Голова» должен быть шлем"); // Голова.
+            Assert.AreEqual("jacket", inv.EquippedId((int)EquipmentSlot.Jacket), "В слоте «Куртка» должна быть куртка"); // Куртка.
+            Assert.AreEqual("pants", inv.EquippedId((int)EquipmentSlot.Pants), "В слоте «Штаны» должны быть штаны"); // Штаны.
+            Assert.AreEqual("shoes", inv.EquippedId((int)EquipmentSlot.Shoes), "В слоте «Обувь» должна быть обувь"); // Обувь.
+            Assert.AreEqual("o2_pack", inv.EquippedId((int)EquipmentSlot.Backpack), "В слоте «Рюкзак» должен быть рюкзак с баллоном"); // Рюкзак.
+            Assert.IsTrue(pl.HelmetEquipped && pl.JacketEquipped && pl.BackpackEquipped, "Игрок должен начинать в полном скафандре"); // Проверка.
+            Assert.Greater(pl.OxygenPercent, 0.9f, "На старте баллон должен быть почти полон"); // Кислород.
+            Assert.AreEqual(0, pl.FilterHost); Assert.IsFalse(pl.FilterActive, "На старте фильтр не активен"); // Фильтр.
+            Assert.IsTrue(ui.Player == pl, "GameUI должен знать игрока для экипировки/кислорода"); // Связь UI.
+            Debug.Log($"[LunarVanTest] equipment starter ok: 5 slots = {inv.EquippedId(0)},{inv.EquippedId(1)},{inv.EquippedId(2)},{inv.EquippedId(3)},{inv.EquippedId(4)}; oxygen={pl.OxygenPercent * 100f:0}%"); // Лог.
+
+            // --- 2. Кристаллы в генерации ресурсов: много светящихся друз у обочин ---
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Все ресурсы.
+            int crystalPickups = 0; float maxCrystalDist = 0f; WorldPickup firstCrystal = null; // Счётчики.
+            for (int i = 0; i < pickups.Count; i++) // По ресурсам.
+            {
+                WorldPickup p = pickups[i]; if (p.Id != "crystal") continue; // Только кристаллы.
+                crystalPickups++; // Счётчик.
+                float d = world.Planet.DistanceToRoute(p.Pos); maxCrystalDist = Mathf.Max(maxCrystalDist, d); // Удаление от дороги.
+                if (firstCrystal == null) firstCrystal = p; // Первый для проверки визуала и подбора.
+                Assert.IsNotNull(p.Go); // Визуал есть.
+                Transform vis = p.Go.transform; // Он же контейнер Visual.
+                Assert.IsNotNull(vis.Find("CrystalA"), "У кристалла нет шарда CrystalA"); Assert.IsNotNull(vis.Find("CrystalGlow"), "У кристалла нет светящегося ореола CrystalGlow"); Assert.IsNotNull(vis.Find("CrystalRock"), "У кристалла нет каменного основания"); // Друза.
+                Renderer cr = vis.Find("CrystalA").GetComponent<Renderer>(); Assert.IsNotNull(cr); Material cm = cr.sharedMaterial; // Материал шарда.
+                Assert.IsTrue(cm != null && cm.IsKeywordEnabled("_EMISSION"), "Кристалл должен светиться (emission) для заметности"); // Свечение.
+            }
+            Assert.GreaterOrEqual(crystalPickups, 20, "Вдоль маршрута должно быть много кристаллов (друзы + лента ресурсов)"); // Количество.
+            Assert.LessOrEqual(maxCrystalDist, 12.5f, "Кристаллы должны быть у обочин/камней вдоль дороги, а не в пустоши"); // Радиус.
+            Assert.IsNotNull(firstCrystal); // Есть первый.
+            Vector3 cpos = firstCrystal.Pos; Vector3 cground = new Vector3(cpos.x, world.Planet.SurfaceHeight(cpos.x, cpos.z) + 0.05f, cpos.z); // Точка подбора.
+            int crystalsBefore = inv.Count("crystal"); // До подбора.
+            Assert.IsTrue(world.FootInteract(cground, pl), "Кристалл должен подбираться как обычный ресурс"); // Подбор.
+            yield return null; // Кадр.
+            Assert.AreEqual(crystalsBefore + 1, inv.Count("crystal"), "Кристалл должен попасть в инвентарь"); Assert.IsTrue(firstCrystal.Taken); // В инвентаре.
+            Debug.Log($"[LunarVanTest] crystal pickups ok: totalCrystals={crystalPickups}, maxDistFromRoad={maxCrystalDist:0.00} m, pickedUp={inv.Count("crystal")}"); // Лог.
+
+            // --- 3. Окно инвентаря: 5 слотов экипировки, иконки, превью, шкала O₂ ---
+            ui.SetInventoryOpen(true); // Открываем рюкзак.
+            yield return null; // Кадр.
+            PlayerBody preview = Field<PlayerBody>(ui, "_previewBody"); // Модель в превью.
+            Assert.IsNotNull(preview, "В окне рюкзака должна остаться модель предпросмотра персонажа"); // Превью на месте.
+            Button[] eqButtons = Field<Button[]>(ui, "_equipButtons"); // Кнопки слотов экипировки.
+            Image[] eqIcons = Field<Image[]>(ui, "_equipIcons"); // Иконки слотов.
+            Text[] eqNames = Field<Text[]>(ui, "_equipNames"); // Названия в слотах.
+            Text[] eqExtras = Field<Text[]>(ui, "_equipExtras"); // Нижние строки.
+            Assert.AreEqual(5, eqButtons.Length, "Должно быть 5 слотов экипировки"); // Пять.
+            for (int e = 0; e < 5; e++) { Assert.IsNotNull(eqButtons[e]); Assert.IsTrue(eqIcons[e].enabled && eqIcons[e].sprite != null, "В слоте экипировки " + e + " нет иконки"); Assert.IsFalse(string.IsNullOrEmpty(eqNames[e].text) || eqNames[e].text.StartsWith("—"), "В слоте экипировки " + e + " нет названия"); } // Заполнены.
+            Assert.IsTrue(eqExtras[4].text.Contains("O₂") && eqExtras[4].text.Contains("%"), "На слоте рюкзака должен отображаться процент кислорода: " + eqExtras[4].text); // Шкала O₂ на слоте.
+            Image o2Bar = Field<Image>(ui, "_o2BarFill"); Assert.IsNotNull(o2Bar); Assert.IsTrue(o2Bar.enabled && o2Bar.rectTransform.anchorMax.x > 0.9f, "Шкала кислорода на слоте рюкзака должна быть заполнена почти на 100%"); // Полоса.
+            Assert.IsTrue(preview.HelmetVisualActive && !preview.BareHeadVisualActive, "В превью должен быть шлем"); // Шлем.
+            Assert.IsTrue(preview.JacketVisualActive, "В превью должна быть куртка"); Assert.IsTrue(preview.PantsVisualActive && preview.ShoesVisualActive && preview.BackpackVisualActive, "В превью должны быть штаны, обувь и рюкзак"); // Остальное.
+            // Расположение: слоты экипировки — вертикальная колонка слева от рамки превью.
+            RectTransform equip0 = eqButtons[0].GetComponent<RectTransform>(); RectTransform equip4 = eqButtons[4].GetComponent<RectTransform>(); // Первый и последний слоты.
+            Assert.Greater(equip0.anchoredPosition.x, 1000f, "Слоты экипировки должны быть справа от рюкзака (напротив превью)"); Assert.Less(equip0.anchoredPosition.x, 1300f, "Слоты экипировки должны стоять слева от рамки превью"); // Колонка.
+            Assert.Greater(equip0.anchoredPosition.y, equip4.anchoredPosition.y, "Слоты экипировки должны идти вертикально сверху вниз"); // Вертикально.
+            yield return new WaitForSecondsRealtime(1.3f); // Ждём, пока погаснет стартовый титр экспедиции (чистый скриншот).
+            CaptureCanvas(ui.GetComponentInChildren<Canvas>(true), "Logs/inventory_equipment.png"); // Скриншот окна с экипировкой.
+            ui.SetInventoryOpen(false); yield return null; // Закрываем.
+            Debug.Log($"[LunarVanTest] inventory equipment UI ok: 5 slots, icons ready, preview helmet/jacket/pants/shoes/backpack, backpack extra='{eqExtras[4].text}'"); // Лог.
+
+            // --- 4. Вне герметичной кабины снаряжение не снимается ---
+            Assert.IsFalse(pl.TryUnequipEquipment((int)EquipmentSlot.Jacket), "Вне герметичной кабины куртку снимать нельзя"); // Запрет.
+            Assert.IsTrue(inv.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), "Куртка должна остаться надетой"); // Осталась.
+            Assert.IsFalse(pl.TryUnequipEquipment((int)EquipmentSlot.Head), "Вне герметичной кабины шлем снимать нельзя"); // Запрет.
+            Assert.IsTrue(inv.HasEquipped((int)EquipmentSlot.Head, "helmet"), "Шлем должен остаться надетым"); // Остался.
+
+            // --- 5. Заходим в салон, закрываем дверь: герметичная кабина ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Снаружи у трапа.
+            pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К ступеням.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап раскладывается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап должен быть готов для входа"); // Проверка.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен войти в салон"); // В салоне.
+            van.TrySetSideDoor(true); // Закрываем дверь.
+            yield return new WaitForSecondsRealtime(0.85f); // Дверь закрыта, кабина герметична.
+            Assert.IsTrue(van.SideDoorClosed, "Дверь должна быть закрыта"); // Проверка.
+            Assert.IsTrue(pl.CanRemoveGearNow(), "В герметичной кабине снаряжение снимать можно"); // Можно раздеваться.
+            float o2Sealed = pl.Oxygen; // До.
+            yield return new WaitForSecondsRealtime(0.7f); // Секунда в герметичной кабине.
+            Assert.GreaterOrEqual(pl.Oxygen, o2Sealed - 0.02f, "В герметичной кабине с надетым шлемом кислород не расходуется"); // Не тратится.
+
+            // --- 6. Снятие куртки и шлема в герметичной кабине через слоты: превью, мировое тело и логика обновляются ---
+            ui.SetInventoryOpen(true); yield return null; // Рюкзак.
+            PlayerBody body = Field<PlayerBody>(pl, "_body"); Assert.IsNotNull(body); // Тело от первого лица.
+            Button[] slotButtons = Field<Button[]>(ui, "_slotButtons"); // Кнопки основных ячеек.
+            Text statusText = Field<Text>(ui, "_status"); // Строка статуса HUD.
+            eqButtons[1].onClick.Invoke(); yield return null; // Клик по слоту «Куртка» без выбранного предмета — снять.
+            Assert.IsNull(inv.Equipment[(int)EquipmentSlot.Jacket], "Куртка должна сняться в рюкзак"); // Снята.
+            int jacketSlot = inv.FindSlot("jacket"); Assert.GreaterOrEqual(jacketSlot, 0, "Снятая куртка должна лежать в рюкзаке"); // В рюкзаке.
+            Assert.IsFalse(preview.JacketVisualActive, "Снятая куртка должна исчезнуть с модели в превью (виден комбинезон)"); // Превью.
+            yield return null; // Кадр — обновляется мировое тело и HUD.
+            Assert.IsFalse(body.JacketVisualActive, "Снятая куртка должна исчезнуть и с тела игрока"); // Тело.
+            Assert.IsTrue(statusText.text.Contains("БЕЗ КУРТКИ"), "HUD должен предупреждать о снятой куртке: " + statusText.text); // HUD.
+            // Надеваем куртку обратно: выбираем её в рюкзаке и кликаем по слоту «Куртка».
+            slotButtons[jacketSlot].onClick.Invoke(); yield return null; // Выбрали куртку.
+            eqButtons[1].onClick.Invoke(); yield return null; // Надели.
+            Assert.IsTrue(inv.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), "Куртка должна снова надеться из рюкзака"); Assert.IsNull(inv.Slots[jacketSlot], "Ячейка рюкзака должна опустеть"); // Надета.
+            Assert.IsTrue(preview.JacketVisualActive, "Куртка должна вернуться на модель в превью"); // Превью.
+            yield return null; Assert.IsTrue(body.JacketVisualActive, "Куртка должна вернуться на тело игрока"); // Тело.
+            // Снимаем шлем кликом по слоту «Голова»: в превью появляется голова без шлема, HUD пишет «БЕЗ ШЛЕМА».
+            eqButtons[0].onClick.Invoke(); yield return null; // Снять шлем.
+            Assert.IsNull(inv.Equipment[(int)EquipmentSlot.Head], "Шлем должен сняться в рюкзак"); // Снят.
+            int helmetSlot = inv.FindSlot("helmet"); Assert.GreaterOrEqual(helmetSlot, 0, "Снятый шлем должен лежать в рюкзаке"); // В рюкзаке.
+            Assert.IsFalse(pl.HelmetEquipped, "Шлем больше не надет"); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "Флаг _helmetOn должен стать false"); // Логика.
+            Assert.IsFalse(preview.HelmetVisualActive, "Шлем должен исчезнуть с превью"); Assert.IsTrue(preview.BareHeadVisualActive, "В превью должна появиться голова без шлема"); // Визуал превью.
+            yield return null; // Кадр HUD.
+            Assert.IsTrue(statusText.text.Contains("БЕЗ ШЛЕМА"), "HUD должен показывать «БЕЗ ШЛЕМА»: " + statusText.text); // HUD.
+            CaptureCanvas(ui.GetComponentInChildren<Canvas>(true), "Logs/inventory_no_helmet.png"); // Скриншот: куртка и шлем сняты (виден комбинезон и голова).
+            // Надеваем шлем обратно через H (ToggleHelmetInVan) — проверяем и горячую клавишу.
+            Priv(pl, "ToggleHelmetInVan"); yield return null; // Надеть.
+            Assert.IsTrue(pl.HelmetEquipped && Field<bool>(pl, "_helmetOn"), "H в герметичной кабине должен надеть шлем из рюкзака"); // Надет.
+            Assert.IsTrue(preview.HelmetVisualActive && !preview.BareHeadVisualActive, "Шлем должен вернуться на превью"); // Превью.
+            Assert.IsTrue(inv.HasEquipped((int)EquipmentSlot.Head, "helmet")); // Шлем на месте.
+            // И снимаем/надеваем шлем через H ещё раз (штатный тумблер).
+            Priv(pl, "ToggleHelmetInVan"); yield return null; Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "H должен снять шлем в герметичной кабине"); // Снят.
+            Priv(pl, "ToggleHelmetInVan"); yield return null; Assert.IsTrue(Field<bool>(pl, "_helmetOn") && inv.HasEquipped((int)EquipmentSlot.Head, "helmet"), "Повторный H должен надеть шлем"); // Надет.
+            ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
+            Debug.Log("[LunarVanTest] equipment removal ok: jacket/helmet unequipped in sealed cabin, preview+body+HUD updated, re-equipped via UI and H"); // Лог.
+
+            // --- 7. Расход кислорода вне герметичной кабины и заправка кристаллами ---
+            float o2BeforeLeak = pl.Oxygen; // До разгерметизации.
+            van.ToggleDoorFromInside(); // Открываем дверь изнутри (кабина разгерметизируется).
+            yield return new WaitForSecondsRealtime(1.35f); // Дверь и ступени открываются.
+            Assert.IsFalse(van.SideDoorClosed, "Дверь открыта"); // Проверка.
+            Assert.Less(pl.Oxygen, o2BeforeLeak - 0.2f, "При открытой двери (вне герметичной кабины) кислород должен расходоваться"); // Расход.
+            SetField(pl, "_vanLocal", new Vector3(1.30f, 0.95f, 1.0f)); // Идём к выходу.
+            yield return new WaitForSecondsRealtime(0.3f); // Выход.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок должен выйти на поверхность Луны"); // Снаружи.
+            float o2Outside = pl.Oxygen; // До.
+            yield return new WaitForSecondsRealtime(0.8f); // На поверхности.
+            Assert.Less(pl.Oxygen, o2Outside - 0.2f, "На поверхности Луны с надетым шлемом кислород должен расходоваться"); // Расход.
+            Text o2Text = Field<Text>(ui, "_oxygenText"); RectTransform o2Panel = Field<RectTransform>(ui, "_oxygenPanel"); // HUD кислорода.
+            Assert.IsTrue(o2Panel.gameObject.activeSelf, "Панель кислорода на HUD должна быть видна"); // Видна.
+            Assert.IsTrue(o2Text.text.Contains("КИСЛОРОД") && o2Text.text.Contains("РАСХОД"), "На HUD должен отображаться расход кислорода: " + o2Text.text); // Текст.
+            // Заправка кнопкой «Заправить баллон»: кислород 30% + кристалл → 75%.
+            SetField(pl, "_oxygen", 30f); // Для проверки заправки.
+            ui.SetInventoryOpen(true); yield return null; // Рюкзак.
+            Button useBtn = Field<Button>(ui, "_useButton"); Text useLabel = Field<Text>(ui, "_useButtonLabel"); // Контекстная кнопка.
+            int cslot = inv.FindSlot("crystal"); Assert.GreaterOrEqual(cslot, 0, "В рюкзаке должен быть подобранный кристалл"); // Кристалл в рюкзаке.
+            slotButtons[cslot].onClick.Invoke(); yield return null; // Выбираем кристалл.
+            Assert.IsTrue(useLabel.text.Contains("ЗАПРАВИТЬ"), "Кнопка должна называться «Заправить баллон» для кристалла: " + useLabel.text); // Подпись.
+            Assert.IsTrue(useBtn.interactable, "Кнопка «Заправить баллон» должна быть активна при надетом баллоне и неполном кислороде"); // Активна.
+            int crystalsNow = inv.Count("crystal"); // До.
+            useBtn.onClick.Invoke(); yield return null; // Жмём «Заправить баллон».
+            Assert.AreEqual(crystalsNow - 1, inv.Count("crystal"), "Один кристалл должен израсходоваться"); // Расход.
+            Assert.That(pl.Oxygen, Is.InRange(72f, 76f), "Кристалл должен восполнить кислород на +45% (30% → ~75%)"); // Восполнение.
+            // ПКМ по кристаллу в рюкзаке — тот же эффект заправки.
+            inv.Add("crystal", "Кристалл", 1, 60, true); // Ещё кристалл.
+            cslot = inv.FindSlot("crystal"); ui.RefreshInventoryUI(); // Обновляем окно.
+            UiRightClick rc = slotButtons[cslot].GetComponent<UiRightClick>(); Assert.IsNotNull(rc, "У ячейки рюкзака должен быть обработчик ПКМ"); // ПКМ.
+            yield return null; // Кадр.
+            float o2BeforeRmb = pl.Oxygen; int cBeforeRmb = inv.Count("crystal"); // До.
+            rc.OnRightClick(); yield return null; // ПКМ по кристаллу.
+            Assert.AreEqual(cBeforeRmb - 1, inv.Count("crystal"), "ПКМ по кристаллу должен израсходовать кристалл"); // Расход.
+            Assert.Greater(pl.Oxygen, o2BeforeRmb + 1f, "ПКМ по кристаллу должен заправить баллон"); // Заправка.
+            Assert.That(pl.Oxygen, Is.InRange(99f, 100f), "Кислород должен восполниться до 100% (75% + 45% с ограничением)"); // Полный.
+            // Клик кристаллом по слоту рюкзака — тоже заправка.
+            SetField(pl, "_oxygen", 20f); inv.Add("crystal", "Кристалл", 1, 60, true); // Снова 20% и кристалл.
+            cslot = inv.FindSlot("crystal"); ui.RefreshInventoryUI(); yield return null; // Обновляем.
+            slotButtons[cslot].onClick.Invoke(); yield return null; // Выбираем кристалл.
+            int cBeforeClick = inv.Count("crystal"); // До.
+            eqButtons[(int)EquipmentSlot.Backpack].onClick.Invoke(); yield return null; // Клик по слоту рюкзака с выбранным кристаллом.
+            Assert.AreEqual(cBeforeClick - 1, inv.Count("crystal"), "Клик кристаллом по слоту рюкзака должен израсходовать кристалл"); // Расход.
+            Assert.That(pl.Oxygen, Is.InRange(63f, 67f), "Клик кристаллом по слоту рюкзака должен заправить баллон (20% → ~65%)"); // Заправка.
+            Assert.IsTrue(eqExtras[4].text.Contains("O₂ 6") || eqExtras[4].text.Contains("O₂ 7"), "Процент кислорода на слоте рюкзака должен обновиться: " + eqExtras[4].text); // UI слота.
+            Assert.IsTrue(o2Text.text.Contains("6") || o2Text.text.Contains("7"), "Процент кислорода на HUD должен обновиться: " + o2Text.text); // HUD.
+            ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
+            Debug.Log($"[LunarVanTest] oxygen + crystal refuel ok: sealed→no drain, unsealed/outside→drain, button/RMB/click-on-backpack restored O₂ (now {pl.Oxygen:0}%)"); // Лог.
+
+            // --- 8. Возвращаемся в салон и крафтим фильтр от радиации (должен лечь в основной инвентарь и стакаться) ---
+            Vector3 nearSteps2 = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Снаружи у трапа.
+            pl.transform.position = new Vector3(nearSteps2.x, world.Planet.SurfaceHeight(nearSteps2.x, nearSteps2.z) + 0.04f, nearSteps2.z); // К ступеням.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап (дверь могла закрыться после выхода).
+            if (!van.DoorOpenForEntry) { van.ToggleDoorFromInside(); yield return new WaitForSecondsRealtime(1.3f); } // Если дверь закрылась — открываем изнутри (игрок уже в салоне? проверяем ниже).
+            if (pl.Mode == PlayerMode.OnFoot) { pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); } // Входим.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен снова оказаться в салоне"); // В салоне.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.85f); // Герметичная кабина.
+            Assert.IsTrue(van.SideDoorClosed && pl.CanRemoveGearNow()); // Проверка.
+            CraftingRecipe filterRecipe = null; for (int i = 0; i < craft.Recipes.Count; i++) if (craft.Recipes[i].recipeId == "rad_filter") filterRecipe = craft.Recipes[i]; // Рецепт фильтра.
+            Assert.IsNotNull(filterRecipe, "Рецепт Фильтра от радиации не найден"); // Проверка.
+            Assert.AreEqual(5, filterRecipe.resultMaxStack, "Фильтр от радиации должен стакаться в основной ячейке (до 5 шт.)"); // Стак.
+            // Крафтим два фильтра (сырьё добавляем в рюкзак).
+            for (int n = 0; n < 2; n++) // Два раза.
+            {
+                inv.Add("alloy", "Очищенный сплав", 1, 20, true); inv.Add("sealant", "Герметик", 1, 20, true); inv.Add("electronics", "Электроника", 1, 60, true); inv.Add("ice", "Лёд", 1, 60, true); // Ингредиенты.
+                Assert.IsTrue(craft.StartCraft(filterRecipe), "Крафт фильтра от радиации должен запускаться (попытка " + (n + 1) + ")"); // Старт.
+                yield return new WaitForSecondsRealtime(craft.CraftDuration + 0.25f); // Ждём сборку.
+                Assert.IsFalse(craft.CraftingInProgress, "Сборка фильтра должна завершиться"); // Готово.
+            }
+            Assert.AreEqual(2, inv.Count("rad_filter"), "Два скрафченных фильтра должны лежать в инвентаре"); // В инвентаре.
+            int filterStackSlot = inv.FindSlot("rad_filter"); Assert.GreaterOrEqual(filterStackSlot, 0, "Фильтр должен лежать в основной ячейке рюкзака"); // В основном инвентаре.
+            Assert.IsNotNull(inv.Slots[filterStackSlot]); Assert.AreEqual("rad_filter", inv.Slots[filterStackSlot].Id); Assert.AreEqual(2, inv.Slots[filterStackSlot].Count, "Скрафченные фильтры должны складываться в один стак (2 шт.)"); // Стак.
+            Debug.Log($"[LunarVanTest] rad filter crafted into inventory ok: slot={filterStackSlot}, count={inv.Slots[filterStackSlot].Count}/{inv.Slots[filterStackSlot].MaxStack}"); // Лог.
+
+            // --- 9. Прямое использование фильтра (кнопка «Использовать фильтр»), защита от радиации и расход ресурса ---
+            ui.SetInventoryOpen(true); yield return null; // Рюкзак.
+            slotButtons[filterStackSlot].onClick.Invoke(); yield return null; // Выбираем фильтр.
+            Assert.IsTrue(useLabel.text.Contains("ИСПОЛЬЗОВАТЬ ФИЛЬТР"), "Кнопка должна предлагать использование фильтра: " + useLabel.text); // Подпись.
+            Assert.IsTrue(useBtn.interactable, "Кнопка использования фильтра должна быть активна"); // Активна.
+            useBtn.onClick.Invoke(); yield return null; // Активируем фильтр напрямую.
+            Assert.IsTrue(pl.FilterActive, "Фильтр должен активироваться из инвентаря"); // Активен.
+            Assert.AreEqual(1, pl.FilterHost, "Фильтр активирован напрямую (host=1)"); // Прямое использование.
+            Assert.AreEqual(100f, pl.FilterCharge, 0.01f, "Ресурс фильтра на старте 100%"); // Заряд.
+            Assert.AreEqual(1, inv.Count("rad_filter"), "Один фильтр израсходован при активации, второй остался в рюкзаке"); // Расход.
+            ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
+            var windows = van.ArmorWindows; // Все бронеокна.
+            Assert.GreaterOrEqual(windows.Count, 2); // Есть окна.
+            world.StormIntensity = 1f; world.ForceStorm(30f); // Буря для проверки фильтра.
+            windows[0].SetOpen(true); windows[1].SetOpen(true); // Открываем 2 окна (радиация 2/6).
+            yield return null; // Кадр.
+            float o2BeforeStormLeak = pl.Oxygen; // Кислород до разгерметизации шторками.
+            SetField(pl, "_hp", 100f); // Полное здоровье для замера.
+            yield return new WaitForSecondsRealtime(1.2f); // Секунда под радиацией с фильтром.
+            float hpFiltered = Field<float>(pl, "_hp"); // Здоровье.
+            Assert.Greater(hpFiltered, 99.0f, "Активный фильтр должен нейтрализовать радиацию в салоне (HP не падает)"); // Защита.
+            Assert.Less(pl.FilterCharge, 99.7f, "Ресурс фильтра должен расходоваться при защите от радиации"); // Расход.
+            Assert.Less(pl.Oxygen, o2BeforeStormLeak - 0.1f, "При открытых шторках во время бури кабина разгерметизируется — кислород расходуется"); // Кислород в бурю.
+            Text stormText = Field<Text>(ui, "_stormText"); Assert.IsTrue(stormText.text.Contains("фильтр") || stormText.text.Contains("ФИЛЬТР"), "Строка бури должна сообщать о работе фильтра: " + stormText.text); // HUD бури.
+            Assert.IsTrue(o2Text.text.Contains("ФИЛЬТР"), "HUD кислорода должен показывать активный фильтр: " + o2Text.text); // HUD кислорода.
+            Debug.Log($"[LunarVanTest] direct filter ok: HP={hpFiltered:0.00} (no rad damage), charge={pl.FilterCharge:0.0}%, storm='{stormText.text}'"); // Лог.
+            // Истощаем ресурс фильтра: заряд → 0, защита прекращается, здоровье снова падает.
+            SetField(pl, "_filterCharge", 0.4f); // Почти исчерпан.
+            yield return new WaitForSecondsRealtime(0.6f); // Вырабатывается.
+            Assert.IsFalse(pl.FilterActive, "Исчерпанный фильтр должен отключиться"); // Отключён.
+            Assert.AreEqual(0, pl.FilterHost, "Исчерпанный фильтр освобождает слот"); // Слот свободен.
+            SetField(pl, "_hp", 100f); // Здоровье для замера.
+            yield return new WaitForSecondsRealtime(1.1f); // Радиация без фильтра.
+            Assert.Less(Field<float>(pl, "_hp"), 99.5f, "Без фильтра радиация снова отнимает здоровье"); // Урон вернулся.
+            windows[0].SetOpen(false); windows[1].SetOpen(false); // Закрываем шторки.
+            yield return null; // Кадр.
+
+            // --- 10. Вставка второго фильтра в связке со слотом Рюкзака и защита в бурю ---
+            ui.SetInventoryOpen(true); yield return null; // Рюкзак.
+            int fslot2 = inv.FindSlot("rad_filter"); Assert.GreaterOrEqual(fslot2, 0, "В рюкзаке остался второй фильтр"); // Второй фильтр.
+            slotButtons[fslot2].onClick.Invoke(); yield return null; // Выбираем фильтр.
+            eqButtons[(int)EquipmentSlot.Backpack].onClick.Invoke(); yield return null; // Клик по слоту рюкзака — вставить фильтр.
+            Assert.IsTrue(pl.FilterActive, "Фильтр должен активироваться в связке со слотом рюкзака"); // Активен.
+            Assert.AreEqual(3, pl.FilterHost, "Фильтр вставлен в рюкзак (host=3)"); // В рюкзаке.
+            Assert.AreEqual(100f, pl.FilterCharge, 0.01f); // Полный ресурс.
+            Assert.AreEqual(0, inv.Count("rad_filter"), "Фильтр ушёл из рюкзака в слот"); // Израсходован из рюкзака.
+            Assert.IsTrue(eqExtras[4].text.Contains("Ф 100%"), "На слоте рюкзака должен отображаться вставленный фильтр: " + eqExtras[4].text); // UI слота.
+            ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
+            windows[0].SetOpen(true); windows[1].SetOpen(true); // Снова 2 окна под бурей (буря ещё активна благодаря ForceStorm(30)).
+            yield return null; // Кадр.
+            SetField(pl, "_hp", 100f); // Здоровье.
+            float chargeBeforeInserted = pl.FilterCharge; // До.
+            yield return new WaitForSecondsRealtime(1.0f); // Секунда с фильтром в рюкзаке.
+            Assert.Greater(Field<float>(pl, "_hp"), 99.0f, "Фильтр в рюкзаке должен нейтрализовать радиацию"); // Защита.
+            Assert.Less(pl.FilterCharge, chargeBeforeInserted - 0.1f, "Ресурс фильтра в рюкзаке должен расходоваться"); // Расход.
+            Debug.Log($"[LunarVanTest] filter in backpack ok: host={pl.FilterHost}, charge={pl.FilterCharge:0.0}%, HP={Field<float>(pl, "_hp"):0.00}"); // Лог.
+
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария экипировки/кислорода/фильтра были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static void CaptureCamera(Camera cam, string relativePath)
         {
             try

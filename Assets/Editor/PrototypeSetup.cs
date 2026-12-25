@@ -82,7 +82,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             // --- Уровень 2: снаряжение экспедиции (из базовых ресурсов и скрафченных компонентов) ---
             make("Recipe_RepairKit", "repair_kit", "Ремкомплект для броневика", "Полевой ремонт брони и ходовой: экономит время в долгой дороге.", RecipeTier.Equipment, "repair_kit", 1, 1, false,
                 new[] { I("alloy", "Очищенный сплав", 2), I("sealant", "Герметик", 1), I("metal_scrap", "Металлолом", 2) });
-            make("Recipe_RadFilter", "rad_filter", "Фильтр от радиации", "Сменный фильтр вентиляции: снижает дозу радиации в бурю.", RecipeTier.Equipment, "rad_filter", 1, 1, false,
+            make("Recipe_RadFilter", "rad_filter", "Фильтр от радиации", "Сменный фильтр вентиляции: нейтрализует радиацию в бурю, расходуя ресурс.", RecipeTier.Equipment, "rad_filter", 1, 5, false,
                 new[] { I("alloy", "Очищенный сплав", 1), I("sealant", "Герметик", 1), I("electronics", "Электроника", 1), I("ice", "Лёд", 1) });
             make("Recipe_PowerBattery", "power_battery", "Усиленный аккумулятор", "Ёмкая батарея для приборов и орбитального модуля в долгой экспедиции.", RecipeTier.Equipment, "power_battery", 1, 1, false,
                 new[] { I("energy_cell", "Энергоячейка", 2), I("alloy", "Очищенный сплав", 1), I("crystal", "Кристалл", 2) });

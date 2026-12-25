@@ -42,7 +42,20 @@ namespace LunarVan // Пространство имён игры.
         float _vanMoveSpeed; // Скорость шага в салоне (для анимации рук/ног тела).
         PlayerBody _body; // Видимое тело персонажа (руки, ноги, корпус при взгляде вниз; в рюкзаке — отдельная копия).
         float _hp = 100f; // Здоровье.
-        bool _helmetOn = true; // Надет ли шлем.
+        bool _helmetOn = true; // Надет ли шлем (синхронизируется со слотом экипировки «Голова»).
+        float _oxygen = 100f; // Заряд баллона кислорода (0..100%).
+        int _filterHost; // Где активен фильтр от радиации: 0 — нет, 1 — прямое использование, 2 — в шлеме, 3 — в рюкзаке.
+        float _filterCharge; // Остаток ресурса защиты фильтра (0..100%).
+        bool _warnedOxygenLow, _warnedOxygenEmpty; // Предупреждения о низком/пустом кислороде (чтобы не спамить).
+        public const float OxygenPerCrystal = 45f; // Сколько процентов кислорода даёт один кристалл при заправке.
+        public float Oxygen => _oxygen; // Абсолютный заряд баллона 0..100.
+        public float OxygenPercent => Mathf.Clamp01(_oxygen / 100f); // Доля заряда 0..1.
+        public int FilterHost => _filterHost; // Где установлен фильтр (0/1/2/3).
+        public float FilterCharge => _filterCharge; // Остаток ресурса фильтра 0..100.
+        public bool FilterActive => _filterHost != 0 && _filterCharge > 0f; // Работает ли фильтр сейчас.
+        public bool HelmetEquipped => Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Надет ли шлем-предмет.
+        public bool JacketEquipped => Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Надета ли куртка.
+        public bool BackpackEquipped => Inventory != null && EquipmentRules.IsBackpack(Inventory.EquippedId((int)EquipmentSlot.Backpack)); // Надет ли рюкзак с баллоном.
         bool _respawning; // Идёт ли возрождение (ввод заблокирован).
         float _scanCooldown; // Остаток перезарядки сканера.
         Vector3 _spawnPos, _spawnUp, _spawnFwd; // Точка старта (для аварийного возврата).
@@ -87,7 +100,9 @@ namespace LunarVan // Пространство имён игры.
             _spawnPos = pos; _spawnUp = up; _spawnFwd = forward; // Запоминаем точку старта.
             _lookForward = LunarMath.Tangent(forward, up).normalized; // Направление взгляда вдоль дороги.
             _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // Сбрасываем скорости.
-            _hp = 100f; _helmetOn = true; _respawning = false; // Полное здоровье, шлем надет.
+            _hp = 100f; _respawning = false; _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; // Полное здоровье, чистый баллон, фильтра нет.
+            EnsureSuitOn(); // На новом месте гарантированно надеваем шлем/куртку/штаны/обувь/рюкзак, если они лежат в рюкзаке.
+            _helmetOn = HelmetEquipped; // Шлем надет, если он в слоте головы.
             _grounded = true; // Считаем, что стоим на земле; первый кадр притянет к поверхности.
             if (Physics.Raycast(pos + up * 2f, -up, out RaycastHit snapHit, 4f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) transform.position = snapHit.point + up * 0.03f; // Сразу ставим ноги на реальный меш рельефа (зазор строго по вертикали).
             if (Van != null) { Van.SetDrivingView(false); Van.InputEnabled = false; Van.SetParked(true); } // Выключаем вид из кабины, фургон на стоянке.
@@ -298,8 +313,13 @@ namespace LunarVan // Пространство имён игры.
             // Шлем: на открытом воздухе его можно только надеть (если снят), снять — нельзя.
             if (GameSettings.Pressed(GameAction.Helmet)) // Клавиша шлема.
             {
-                if (!_helmetOn) { _helmetOn = true; UI.Toast("Шлем надет. Дышим спокойно."); } // Надеть можно везде.
-                else UI.Toast("Снять шлем можно только в салоне фургона при закрытой боковой двери"); // Снять снаружи нельзя.
+                if (!_helmetOn) // Шлем снят — надеваем из рюкзака (надеть можно везде).
+                {
+                    if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) { _helmetOn = true; }
+                    else { int hi = Inventory != null ? Inventory.FindSlot("helmet") : -1; if (hi >= 0 && Inventory.TryEquipFromSlot(hi, (int)EquipmentSlot.Head)) { _helmetOn = true; RefreshEquipmentUI(); } else { UI.Toast("Шлема нет в рюкзаке"); _helmetOn = false; } }
+                    if (_helmetOn) UI.Toast("Шлем надет. Дышим спокойно."); // Сообщение.
+                }
+                else UI.Toast("Снять шлем можно только в салоне фургона при закрытой боковой двери и шторках"); // Снять снаружи нельзя.
             }
             // Аварийный возврат к фургону (Backspace, фиксированная клавиша).
             if (Keyboard.current != null && Keyboard.current.backspaceKey.wasPressedThisFrame)
@@ -438,21 +458,169 @@ namespace LunarVan // Пространство имён игры.
             else UI.ShowPrompt("WASD — ходить по салону · E у верстака — крафт · E у сиденья — за руль · E у двери — дверь · H — шлем · Q — радио"); // Общая подсказка.
         }
 
-        // Снять или надеть шлем внутри фургона. Снять можно только при закрытой боковой двери.
+        // Снять или надеть шлем внутри фургона. Снять можно только в герметичной кабине (дверь и шторки закрыты); шлем убирается в рюкзак.
         void ToggleHelmetInVan()
         {
             if (_helmetOn) // Шлем надет — хотим снять.
             {
                 if (!Van.SideDoorClosed) { UI.Toast("Закройте боковую дверь, чтобы снять шлем"); return; } // Нельзя при открытой двери.
                 if (World != null && World.StormActive && Van.OpenWindowCount > 0) { UI.Toast("Во время бури закройте все бронешторки (E), чтобы снять шлем: открытые окна пропускают радиацию."); return; } // Нельзя при открытых шторках в бурю.
+                if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Шлем надет как предмет экипировки.
+                {
+                    if (!Inventory.TryUnequip((int)EquipmentSlot.Head, out _)) { UI.Toast("В рюкзаке нет места, чтобы снять шлем"); return; } // Нет места в рюкзаке.
+                }
                 _helmetOn = false; // Снимаем.
-                UI.Toast("Шлем снят. В салоне с закрытой дверью безопасно; не открывайте дверь и не выходите без шлема."); // Предупреждение.
+                UI.Toast("Шлем снят и убран в рюкзак. В салоне с закрытой дверью безопасно; не выходите без шлема."); // Предупреждение.
+                RefreshEquipmentUI(); // Обновляем окно рюкзака/превью.
             }
             else // Шлем снят — надеваем.
             {
+                bool ok = true; // Получилось ли надеть.
+                if (Inventory != null && !Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Надеваем предмет из рюкзака.
+                {
+                    int hi = Inventory.FindSlot("helmet"); // Где лежит шлем.
+                    ok = hi >= 0 && Inventory.TryEquipFromSlot(hi, (int)EquipmentSlot.Head); // Надеваем.
+                }
+                if (!ok) { UI.Toast("Шлема нет в рюкзаке"); return; } // Нечего надевать.
                 _helmetOn = true; // Надеваем.
                 UI.Toast("Шлем надет."); // Сообщение.
+                RefreshEquipmentUI(); // Обновляем окно рюкзака/превью.
             }
+        }
+
+        // Обновляет окно рюкзака (если открыто) и HUD после смены экипировки/кислорода/фильтра.
+        void RefreshEquipmentUI()
+        {
+            if (_body != null && Inventory != null) _body.SetEquipment(_helmetOn, Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
+                Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), BackpackEquipped); // Сразу обновляем визуал тела (куртка/штаны/обувь/рюкзак), даже пока открыт рюкзак.
+            if (UI == null) return; // UI не готов.
+            UI.RefreshHotbar(); // Быстрые слоты.
+            if (UI.InventoryOpen) UI.RefreshInventoryUI(); // Открытый рюкзак (слоты экипировки, превью, шкала O₂).
+        }
+
+        // Герметична ли кабина для снятия/замены снаряжения: игрок внутри, дверь закрыта, во время бури все шторки закрыты.
+        public bool CanRemoveGearNow()
+        {
+            bool inVan = Mode == PlayerMode.InVan || Mode == PlayerMode.Driving; // Игрок в броневике.
+            if (Van == null || !inVan || !Van.SideDoorClosed) return false; // Нужна закрытая дверь изнутри.
+            if (World != null && World.StormActive && Van.OpenWindowCount > 0) return false; // В бурю с открытыми шторками снимать нельзя.
+            return true; // Герметичная кабина.
+        }
+
+        // Гарантированно надевает стартовый комплект из рюкзака (шлем, куртку, штаны, обувь, рюкзак с баллоном), если слот пуст.
+        void EnsureSuitOn()
+        {
+            if (Inventory == null) return; // Нет инвентаря.
+            for (int slot = 0; slot < EquipmentRules.SlotCount; slot++) // По слотам.
+            {
+                if (Inventory.Equipment[slot] != null) continue; // Уже надето.
+                if (slot == (int)EquipmentSlot.Backpack) // Рюкзак: предпочитаем улучшенный баллон, если он есть, иначе базовый.
+                {
+                    int bi = Inventory.FindSlot("oxygen_tank"); if (bi < 0) bi = Inventory.FindSlot("o2_pack"); if (bi >= 0) Inventory.TryEquipFromSlot(bi, slot); // Надеваем.
+                    continue; // Следующий слот.
+                }
+                string id = EquipmentRules.ExpectedId(slot); // id предмета для слота.
+                int idx = Inventory.FindSlot(id); // Где лежит.
+                if (idx >= 0) Inventory.TryEquipFromSlot(idx, slot); // Надеваем.
+            }
+        }
+
+        // Надевает предмет из основной ячейки рюкзака в слот экипировки (вызывается кликом по слоту/ПКМ/кнопкой «Надеть»).
+        public bool TryEquipFromInventory(int mainIndex, int equipSlot)
+        {
+            if (Inventory == null || equipSlot < 0 || equipSlot >= EquipmentRules.SlotCount) return false; // Защита.
+            if (mainIndex < 0 || mainIndex >= Inventory.SlotCount) return false; // Неверная ячейка.
+            ItemStack from = Inventory.Slots[mainIndex]; // Что надеваем.
+            if (from == null) return false; // Пусто.
+            if (!EquipmentRules.Accepts(equipSlot, from.Id)) { UI.Toast($"«{from.DisplayName}» не подходит для слота «{EquipmentRules.SlotName(equipSlot)}»"); return false; } // Не тот тип.
+            bool swapping = Inventory.Equipment[equipSlot] != null; // Слот занят — будет обмен.
+            if (swapping && !CanRemoveGearNow()) { UI.Toast("Заменить снаряжение можно только в герметичной кабине броневика (дверь и все шторки закрыты)"); return false; } // Снимать можно только в герметичной кабине.
+            if (!Inventory.TryEquipFromSlot(mainIndex, equipSlot)) return false; // Пробуем надеть (обмен местами).
+            if (equipSlot == (int)EquipmentSlot.Head) _helmetOn = Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Синхронизируем шлем.
+            if (equipSlot == (int)EquipmentSlot.Backpack) // Сменили рюкзак.
+            {
+                if (_filterHost == 3) DiscardFilter("Фильтр отсоединён вместе с рюкзаком"); // Фильтр был в старом рюкзаке.
+                _warnedOxygenLow = false; _warnedOxygenEmpty = false; // Сбрасываем предупреждения по кислороду.
+            }
+            UI.Toast(swapping ? $"Заменено: {from.DisplayName}" : $"Надето: {from.DisplayName}"); // Сообщение.
+            RefreshEquipmentUI(); // Обновляем окно/превью.
+            return true; // Успех.
+        }
+
+        // Снимает предмет экипировки в рюкзак (только в герметичной кабине; шлем/куртка обновляют визуал и логику).
+        public bool TryUnequipEquipment(int equipSlot)
+        {
+            if (Inventory == null || equipSlot < 0 || equipSlot >= EquipmentRules.SlotCount) return false; // Защита.
+            if (!CanRemoveGearNow()) { UI.Toast("Снять снаряжение можно только в герметичной кабине броневика (закройте дверь и все шторки)"); return false; } // Нельзя в вакууме/при разгерметизации.
+            if (!Inventory.TryUnequip(equipSlot, out ItemStack removed)) { UI.Toast("В рюкзаке нет свободного места, чтобы снять предмет"); return false; } // Нет места.
+            if (equipSlot == (int)EquipmentSlot.Head) _helmetOn = false; // Шлем снят.
+            if ((equipSlot == (int)EquipmentSlot.Head && _filterHost == 2) || (equipSlot == (int)EquipmentSlot.Backpack && _filterHost == 3)) DiscardFilter("Фильтр отсоединён вместе со снаряжением"); // Фильтр был в снятом предмете.
+            UI.Toast($"Снято в рюкзак: {removed.DisplayName}"); // Сообщение.
+            RefreshEquipmentUI(); // Обновляем окно/превью.
+            return true; // Успех.
+        }
+
+        // Вставляет фильтр от радиации в связке со слотом Шлема (0) или Рюкзака (4): фильтр уходит из рюкзака и активируется.
+        public bool TryInsertFilterIntoSlot(int equipSlot)
+        {
+            if (Inventory == null || (equipSlot != (int)EquipmentSlot.Head && equipSlot != (int)EquipmentSlot.Backpack)) { if (UI != null) UI.Toast("Фильтр вставляется только в шлем или рюкзак с баллоном"); return false; } // Только голова/рюкзак.
+            if (equipSlot == (int)EquipmentSlot.Backpack && !EquipmentRules.IsBackpack(Inventory.EquippedId(4))) { UI.Toast("Сначала наденьте рюкзак с баллоном кислорода"); return false; } // Нужен рюкзак.
+            if (equipSlot == (int)EquipmentSlot.Head && Inventory.EquippedId(0) != "helmet") { UI.Toast("Сначала наденьте шлем"); return false; } // Нужен шлем.
+            if (FilterActive) { UI.Toast($"Фильтр уже активен (заряд {Mathf.RoundToInt(_filterCharge)}%)"); return false; } // Один активный фильтр.
+            if (!Inventory.Remove("rad_filter", 1)) { UI.Toast("В рюкзаке нет фильтра от радиации (скрафтите его на верстаке)"); return false; } // Нет фильтра.
+            _filterHost = equipSlot == (int)EquipmentSlot.Head ? 2 : 3; // Куда вставлен.
+            _filterCharge = 100f; // Полный ресурс.
+            UI.Toast(equipSlot == (int)EquipmentSlot.Head ? "Фильтр от радиации вставлен в шлем: ресурс защиты 100%" : "Фильтр от радиации вставлен в рюкзак: ресурс защиты 100%"); // Сообщение.
+            RefreshEquipmentUI(); // Обновляем слоты.
+            return true; // Успех.
+        }
+
+        // Активирует фильтр прямо из рюкзака (ПКМ / кнопка «Использовать фильтр»): ресурс расходуется при защите от радиации.
+        public bool TryUseFilterDirect()
+        {
+            if (Inventory == null) return false; // Защита.
+            if (FilterActive) { UI.Toast($"Фильтр уже активен (заряд {Mathf.RoundToInt(_filterCharge)}%)"); return false; } // Уже работает.
+            if (!Inventory.Remove("rad_filter", 1)) { UI.Toast("В рюкзаке нет фильтра от радиации (скрафтите его на верстаке)"); return false; } // Нет фильтра.
+            _filterHost = 1; _filterCharge = 100f; // Прямое использование.
+            UI.Toast("Фильтр от радиации активирован (заряд 100%): нейтрализует радиацию, расходуя ресурс"); // Сообщение.
+            RefreshEquipmentUI(); // Обновляем окно/HUD.
+            return true; // Успех.
+        }
+
+        // Заправляет баллон кислорода одним кристаллом (+45%, кристалл расходуется). Работает при надетом рюкзаке с баллоном.
+        public bool TryRefuelFromCrystal()
+        {
+            if (Inventory == null) return false; // Защита.
+            if (!BackpackEquipped) { UI.Toast("Нужен надетый рюкзак с баллоном кислорода (слот 5)"); return false; } // Нет баллона.
+            if (_oxygen >= 99.5f) { UI.Toast("Баллон уже полон"); return false; } // Полный.
+            if (!Inventory.Remove("crystal", 1)) { UI.Toast("Нужен кристалл — ищите светящиеся друзы у обочин дороги"); return false; } // Нет кристалла.
+            float before = _oxygen; // Было.
+            _oxygen = Mathf.Min(100f, _oxygen + OxygenPerCrystal); // Заправляем.
+            if (_oxygen > 25f) { _warnedOxygenLow = false; _warnedOxygenEmpty = false; } // Сбрасываем предупреждения.
+            UI.Toast($"Баллон заправлен кристаллом: O₂ {Mathf.RoundToInt(before)}% → {Mathf.RoundToInt(_oxygen)}%"); // Сообщение.
+            RefreshEquipmentUI(); // Обновляем шкалу в слоте и HUD.
+            return true; // Успех.
+        }
+
+        // Действие с предметом из основной ячейки (ПКМ или контекстная кнопка): кристалл — заправка, фильтр — активация, снаряжение — надеть.
+        // Возвращает true, если предмет ушёл из основной ячейки (выбор можно сбросить).
+        public bool UseInventoryItem(int mainSlot, bool rightClick)
+        {
+            if (Inventory == null || mainSlot < 0 || mainSlot >= Inventory.SlotCount) return false; // Защита.
+            ItemStack s = Inventory.Slots[mainSlot]; if (s == null) return false; // Пусто.
+            if (s.Id == "crystal") return TryRefuelFromCrystal(); // Кристалл → заправка баллона.
+            if (s.Id == "rad_filter") return TryUseFilterDirect(); // Фильтр → прямое использование.
+            int equip = EquipmentRules.SlotForItem(s.Id); // Снаряжение?
+            if (equip >= 0) return TryEquipFromInventory(mainSlot, equip); // Надеть в соответствующий слот.
+            if (rightClick && UI != null) UI.Toast("Этот предмет нельзя использовать или надеть"); // Остальное не используется.
+            return false; // Предмет остался в ячейке.
+        }
+
+        // Сбрасывает активный фильтр (выработал ресурс или отсоединён вместе со снаряжением).
+        void DiscardFilter(string reason)
+        {
+            _filterHost = 0; _filterCharge = 0f; // Фильтр больше не работает.
+            if (UI != null && !string.IsNullOrEmpty(reason)) UI.Toast(reason + ": фильтр израсходован"); // Сообщение.
         }
 
         // Сесть за руль (режим Driving).
@@ -591,6 +759,7 @@ namespace LunarVan // Пространство имён игры.
             ps.up = Mode == PlayerMode.OnFoot ? Up : Van.transform.up; // Локальная вертикаль.
             ps.lookForward = _lookForward; // Взгляд.
             ps.hp = _hp; ps.helmetOn = _helmetOn; ps.mode = (int)Mode; // Состояние.
+            ps.hasEquipment = true; ps.equipment = SaveSystem.PackEquipment(Inventory); ps.oxygen = _oxygen; ps.filterCharge = _filterCharge; ps.filterHost = _filterHost; // Экипировка и выживание.
             ps.selectedQuick = Inventory.SelectedQuick; // Выбранный слот.
             ps.slots = SaveSystem.PackInventory(Inventory); // Рюкзак.
             ps.quick = SaveSystem.PackQuick(Inventory); // Быстрые слоты.
@@ -604,6 +773,7 @@ namespace LunarVan // Пространство имён игры.
             SaveSystem.UnpackInventory(Inventory, ps); // Инвентарь.
             UI.RefreshHotbar(); // Обновляем HUD.
             _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = ps.helmetOn; _respawning = false; // HP и шлем.
+            RestoreEquipmentAndSurvival(ps); // Экипировка, кислород и фильтр из сохранения.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _pitch = 0f; // Сбрасываем скорости.
             Vector3 up = Vector3.up; // Плоская Луна: верх — всегда мировая вертикаль.
             Vector3 look = LunarMath.Tangent(ps.lookForward, up); // Горизонтальный взгляд.
@@ -642,6 +812,26 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
+        // Восстанавливает экипировку, кислород и фильтр из сохранения (старые сохранения без экипировки считаются стартовым комплектом).
+        void RestoreEquipmentAndSurvival(PlayerSave ps)
+        {
+            if (ps.hasEquipment) // Новое сохранение: восстанавливаем слоты экипировки и ресурсы.
+            {
+                SaveSystem.UnpackEquipment(Inventory, ps); // 5 слотов экипировки.
+                _helmetOn = Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Шлем = слот головы.
+                _oxygen = Mathf.Clamp(ps.oxygen, 0f, 100f); // Кислород.
+                _filterHost = Mathf.Clamp(ps.filterHost, 0, 3); _filterCharge = Mathf.Clamp(ps.filterCharge, 0f, 100f); // Фильтр.
+                if (_filterHost != 0 && _filterCharge <= 0f) { _filterHost = 0; _filterCharge = 0f; } // Пустой фильтр не активен.
+                if ((_filterHost == 2 && !_helmetOn) || (_filterHost == 3 && !BackpackEquipped)) { _filterHost = 0; _filterCharge = 0f; } // Нет носителя — фильтр снят.
+            }
+            else // Старое сохранение: стартовый комплект уже надет, шлем как в ps.helmetOn, баллон полный.
+            {
+                _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; // Чистый баллон.
+            }
+            _warnedOxygenLow = false; _warnedOxygenEmpty = false; // Предупреждения.
+            RefreshEquipmentUI(); // Обновляем HUD/окно.
+        }
+
         // Обновляет видимое тело: в Driving оно скрыто (там руки на руле), в остальных режимах повёрнуто по взгляду и анимировано.
         void UpdateBody(float dt)
         {
@@ -656,6 +846,8 @@ namespace LunarVan // Пространство имён игры.
             Vector3 flat = LunarMath.Tangent(_lookForward, up); // Горизонтальное направление взгляда.
             if (flat.sqrMagnitude < 0.001f) flat = LunarMath.Tangent(Van != null ? Van.transform.forward : Vector3.forward, up); // Защита от вырождения.
             _body.SetFirstPerson(true); // Голова скрыта, чтобы камера не оказалась внутри шлема.
+            _body.SetEquipment(_helmetOn, Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
+                Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), BackpackEquipped); // Визуал надетой экипировки (куртка/штаны/обувь/рюкзак).
             Vector3 bodyForward = flat.normalized; // Куда смотрит игрок.
             _body.transform.position = transform.position - bodyForward * 0.40f; // Тело позади камеры: при взгляде вниз видны кисти/рукава по бокам, ноги и ботинки, а грудь не закрывает весь обзор.
             _body.transform.rotation = Quaternion.LookRotation(bodyForward, up); // Корпус развёрнут туда же, куда смотрит игрок.
@@ -674,7 +866,7 @@ namespace LunarVan // Пространство имён игры.
             _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
         }
 
-        // Здоровье, урон от вакуума, реген в безопасной зоне и строка статуса.
+        // Здоровье, кислород, радиация/фильтр, урон от вакуума, реген в безопасной зоне, HUD.
         void UpdateHealthAndStatus(float dt)
         {
             if (UI == null || World == null || World.Planet == null) return; // Не готово.
@@ -682,18 +874,48 @@ namespace LunarVan // Пространство имён игры.
             bool doorClosed = Van != null && Van.SideDoorClosed; // Закрыта ли боковая дверь.
             int totalWindows = Van != null ? Van.WindowCount : 0; // Всего бронеокон.
             int openWindows = Van != null ? Van.OpenWindowCount : 0; // Сколько шторок открыто (у каждого окна своё состояние).
+            bool hasJacket = Inventory == null || Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Надета ли куртка скафандра (если инвентаря нет — считаем надетой).
+            bool hasBackpack = BackpackEquipped; // Надет ли рюкзак с баллоном.
             // Радиация в салоне: только внутри, только во время бури и пропорционально доле открытых шторок.
             // Все шторки закрыты → доля 0 → радиация в салон не поступает (0%).
             float radInside = inVan && Van != null ? Mathf.Clamp01(World.StormIntensity * Van.WindowRadiationFraction) : 0f; // 0..1.
             bool radiationSafe = radInside <= 0.001f; // Радиация не проникает.
             bool sealedInside = inVan && doorClosed && radiationSafe; // Полная безопасная зона: дверь закрыта и все шторки закрыты (или нет бури).
-            bool exposed = !_helmetOn && !sealedInside; // Нет шлема и нет полной защиты → вакуум.
+            // --- Кислород: расходуется вне герметичной кабины (снаружи или при открытой двери / открытых шторках в бурю), если надет шлем ---
+            bool stormLeak = World.StormActive && openWindows > 0; // Разгерметизация из-за открытых шторок в бурю.
+            bool cabinSealedForO2 = inVan && doorClosed && !stormLeak; // Кабина герметична для дыхания.
+            bool o2Draining = _helmetOn && !cabinSealedForO2; // Кислород расходуется из баллона.
+            if (o2Draining) // Дышим из баллона.
+            {
+                if (hasBackpack && _oxygen > 0f) // Баллон надет и не пуст.
+                {
+                    bool improved = Inventory != null && Inventory.EquippedId((int)EquipmentSlot.Backpack) == "oxygen_tank"; // Улучшенный баллон.
+                    float rate = improved ? 0.45f : 0.60f; // Процентов в секунду (улучшенный — экономичнее).
+                    _oxygen = Mathf.Max(0f, _oxygen - rate * dt); // Расход.
+                }
+                if (!hasBackpack || _oxygen <= 0f) _hp -= 3f * dt; // Нет баллона или кислород кончился — удушье.
+            }
+            if (hasBackpack && o2Draining && _oxygen > 0f && _oxygen < 15f && !_warnedOxygenLow) { _warnedOxygenLow = true; UI.Toast("Кислород на исходе! Заправьте баллон кристаллом: ПКМ по кристаллу или кнопка «Заправить баллон»", 5f); } // Предупреждение.
+            if (hasBackpack && o2Draining && _oxygen <= 0f && !_warnedOxygenEmpty) { _warnedOxygenEmpty = true; UI.Toast("Кислород закончился! Заправьте баллон кристаллом или укройтесь в герметичной кабине", 5f); } // Предупреждение.
+            // --- Защита скафандра: без шлема или без куртки вне герметичной кабины — вакуум ---
+            bool suitSealed = _helmetOn && hasJacket; // Шлем + куртка = скафандр герметичен.
+            bool exposed = !suitSealed && !sealedInside; // Нет полной защиты → вакуум.
             if (exposed) _hp -= 2f * dt; // Урон 2 HP/сек.
             else if (sealedInside && _hp < 100f) _hp = Mathf.Min(100f, _hp + 2f * dt); // В безопасной зоне +2 HP/сек.
-            if (radInside > 0.001f) _hp -= (_helmetOn ? 4.5f : 7.5f) * radInside * dt; // Открытые шторки пропускают радиацию бури даже в шлеме.
+            // --- Фильтр от радиации: пока есть ресурс, нейтрализует радиацию в салоне, расходуя заряд ---
+            bool filterWorks = _filterHost != 0 && _filterCharge > 0f; // Фильтр активен.
+            float radEffective = radInside; // Какая радиация реально действует на игрока.
+            if (filterWorks && radInside > 0.001f) // Радиация есть — фильтр работает.
+            {
+                radEffective = 0f; // Нейтрализуем урон.
+                _filterCharge = Mathf.Max(0f, _filterCharge - 10f * radInside * dt); // Расход ресурса защиты (10%/с при 100% радиации).
+                if (_filterCharge <= 0f) { _filterHost = 0; _filterCharge = 0f; UI.Toast("Фильтр от радиации выработал ресурс — вставьте или активируйте новый фильтр", 5f); RefreshEquipmentUI(); } // Ресурс закончился.
+            }
+            if (radEffective > 0.001f) _hp -= (_helmetOn ? 4.5f : 7.5f) * (hasJacket ? 1f : 1.35f) * radEffective * dt; // Открытые шторки пропускают радиацию бури (без куртки — сильнее).
             _hp = Mathf.Clamp(_hp, 0f, 100f); // HP всегда в [0..100].
-            UI.SetStatus(_hp, _helmetOn, inVan, doorClosed); // Обновляем строку статуса.
-            UI.SetStormStatus(World.StormActive, World.StormIntensity, openWindows, totalWindows, radInside, inVan); // Строка бури/радиации.
+            UI.SetStatus(_hp, _helmetOn, inVan, doorClosed, hasJacket); // Строка статуса (HP/шлем/куртка/зона).
+            UI.SetStormStatus(World.StormActive, World.StormIntensity, openWindows, totalWindows, radInside, inVan, filterWorks, _filterCharge); // Строка бури/радиации/фильтра.
+            UI.SetOxygen(OxygenPercent, hasBackpack, o2Draining, filterWorks, _filterCharge); // Панель кислорода на HUD.
             if (_hp <= 0f && !_respawning) StartCoroutine(RespawnRoutine()); // Если здоровье кончилось — возрождение.
         }
 
@@ -704,7 +926,7 @@ namespace LunarVan // Пространство имён игры.
             UI.Toast("Вы потеряли сознание…"); // Сообщение.
             yield return UI.FadeTo(1f, 0.9f); // Плавно затемняем экран.
             yield return new WaitForSecondsRealtime(0.8f); // Небольшая пауза.
-            _hp = 50f; _helmetOn = true; // 50 HP и шлем надет.
+            _hp = 50f; _oxygen = Mathf.Max(_oxygen, 50f); _filterHost = 0; _filterCharge = 0f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; EnsureSuitOn(); _helmetOn = HelmetEquipped || _helmetOn; // 50 HP, запас кислорода, шлем и скафандр снова на месте.
             if (Van != null) // Если фургон есть — приходим в себя в салоне.
             {
                 Mode = PlayerMode.InVan; // Режим салона.

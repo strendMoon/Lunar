@@ -107,7 +107,8 @@ namespace LunarVan // Пространство имён игры.
             routeLength = 1800f; // Большая карта: протяжённый маршрут 1800 м (перекрываем старое сериализованное значение сцены).
             GameSettings.Load(); // Читаем настройки звука/графики/управления.
             GameSettings.ApplyAll(); // Применяем их (громкость, качество, FPS, разрешение).
-            Inventory = new Inventory(); // Личный инвентарь по ТЗ (20 + 5 быстрых).
+            Inventory = new Inventory(); // Личный инвентарь по ТЗ (20 + 5 быстрых + 5 слотов экипировки).
+            Inventory.EquipStarterGear(); // Надеваем стартовый комплект: шлем, куртку, штаны, ботинки, рюкзак с баллоном кислорода.
             GameObject uiGo = new GameObject("GameUI"); // Объект интерфейса.
             UI = uiGo.AddComponent<GameUI>(); // Компонент UI.
             UI.Build(); // Строим HUD и модальные окна.
@@ -378,6 +379,7 @@ namespace LunarVan // Пространство имён игры.
                 Player = PlayerRig.Create(_actorsRoot, this, Inventory); // Создаём.
             }
             Player.Van = Van; // Даём игроку ссылку на фургон.
+            UI.Player = Player; // UI получает доступ к экипировке, кислороду и фильтру (окно рюкзака/подсказки).
             Player.SpawnAt(spawnPos, spawnDir, spawnFwd); // Ставим на дорогу.
             // Синхронно строим чанки вокруг старта, чтобы игрок и фургон стояли на земле.
             Planet.Refresh(spawnPos); // Первичная потоковая генерация.
@@ -703,7 +705,7 @@ namespace LunarVan // Пространство имён игры.
             Material ice = RuntimeKit.Lit("PickIce", new Color(0.55f, 0.85f, 0.95f), 0.1f, 0.5f, new Color(0.2f, 0.5f, 0.7f)); // Лёд.
             Material board = RuntimeKit.Lit("PickBoard", new Color(0.80f, 0.58f, 0.32f), 0.0f, 0.2f); // Доски.
             Material chip = RuntimeKit.Lit("PickElectronics", new Color(0.16f, 0.5f, 0.36f), 0.2f, 0.3f, new Color(0.1f, 0.5f, 0.3f)); // Электроника.
-            Material crystal = RuntimeKit.Lit("PickCrystal", new Color(0.55f, 0.35f, 0.9f), 0.1f, 0.5f, new Color(0.5f, 0.2f, 1.1f)); // Кристалл.
+            Material crystal = RuntimeKit.Lit("PickCrystal", new Color(0.58f, 0.38f, 0.95f), 0.1f, 0.5f, new Color(0.80f, 0.38f, 1.7f)); // Кристалл (яркое свечение для заметности).
             Material polymer = RuntimeKit.Lit("PickPolymer", new Color(0.25f, 0.45f, 0.65f), 0.0f, 0.3f); // Полимеры.
             Material markerMat = RuntimeKit.Lit("ScannerMarker", new Color(1f, 0.7f, 0.25f), 0f, 0.3f, new Color(2.2f, 1.2f, 0.3f)); // Материал маркера сканера.
             // Типы ресурсов (повторяются по кругу вдоль маршрута): id, название, количество, максимум стака, ресурс ли.
@@ -762,6 +764,24 @@ namespace LunarVan // Пространство имён игры.
                 SpawnPickup(ground, d.id, d.name, d.count, d.maxStack, d.res, RoadForwardAt(s), idx, metal, ice, board, chip, crystal, polymer, markerMat); // Создаём.
                 idx++; // Следующий.
             }
+            // 3) Светящиеся друзы кристаллов на камнях/обочинах вдоль всего маршрута — topливо для заправки баллона кислорода.
+            int crystalIdx = 0; // Номер друзы.
+            for (float s0 = 46f; s0 < L - 20f; s0 += 64f) // Каждые ~64 м.
+            {
+                crystalIdx++; // Следующая друза.
+                float r = LunarMath.Next01(ref st); // Случайное смещение.
+                float side = (crystalIdx % 2 == 0) ? 1f : -1f; // Чередуем обочины.
+                float lat = side * Mathf.Lerp(4.8f, 9.0f, r); // У обочины/камней, но не дальше 9 м от оси.
+                float s = Mathf.Clamp(s0 + (LunarMath.Next01(ref st) - 0.5f) * 8f, 16f, L - 12f); // Небольшой разброс вдоль дороги.
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
+                if (Occupied(ground, 2.3f)) // Занято почтоматом/маяком/другим ресурсом — пробуем другую сторону.
+                {
+                    ground = RouteOffsetDir(Mathf.Clamp(s + 5f, 16f, L - 12f), -lat * 0.85f); // Альтернатива.
+                    if (Occupied(ground, 2.3f)) continue; // Всё равно занято — пропускаем.
+                }
+                SpawnPickup(ground, "crystal", "Кристалл", 1, 60, true, RoadForwardAt(s), idx, metal, ice, board, chip, crystal, polymer, markerMat); // Создаём светящуюся друзу.
+                idx++; // Следующий.
+            }
         }
 
         // Создаёт визуал одного ресурса (существующие префабы-примитивы: металл, лёд, доски, электроника, кристалл, полимеры) и добавляет его в _pickups.
@@ -774,8 +794,18 @@ namespace LunarVan // Пространство имён игры.
             else if (id == "ice") { for (int k = 0; k < 3; k++) RuntimeKit.Primitive(PrimitiveType.Cube, "Ice" + k, visual.transform, new Vector3((k - 1) * 0.22f, 0.22f + k * 0.06f, (k % 2) * 0.12f), new Vector3(0.26f, 0.55f + k * 0.15f, 0.26f), ice, Layers.Prop, false, 0.5f, new Vector3(18f * (k - 1), 35f * k, 14f * (k - 1))); } // Кристаллы льда.
             else if (id == "planks") { RuntimeKit.Primitive(PrimitiveType.Cube, "BoardA", visual.transform, new Vector3(0f, 0.06f, 0f), new Vector3(0.32f, 0.07f, 1.9f), board, Layers.Prop, false, 0.2f, new Vector3(0f, 15f, 0f)); RuntimeKit.Primitive(PrimitiveType.Cube, "BoardB", visual.transform, new Vector3(0.12f, 0.14f, 0.1f), new Vector3(0.32f, 0.07f, 1.9f), board, Layers.Prop, false, 0.2f, new Vector3(0f, 22f, 0f)); } // Стопка досок.
             else if (id == "electronics") { RuntimeKit.Primitive(PrimitiveType.Cube, "ChipBox", visual.transform, new Vector3(0f, 0.16f, 0f), new Vector3(0.42f, 0.3f, 0.32f), chip, Layers.Prop, false); RuntimeKit.Primitive(PrimitiveType.Cube, "ChipLight", visual.transform, new Vector3(0f, 0.32f, -0.085f), new Vector3(0.22f, 0.07f, 0.02f), RuntimeKit.Lit("PickLight", new Color(1f, 0.8f, 0.3f), 0f, 0.2f, new Color(1f, 0.7f, 0.2f)), Layers.Prop, false); } // Коробка с микросхемами.
-            else if (id == "crystal") { RuntimeKit.Primitive(PrimitiveType.Cube, "Crystal", visual.transform, new Vector3(0f, 0.35f, 0f), new Vector3(0.34f, 0.72f, 0.34f), crystal, Layers.Prop, false, 0.55f, new Vector3(0f, 45f, 0f)); } // Кристалл.
-            else { RuntimeKit.Primitive(PrimitiveType.Cylinder, "PolyA", visual.transform, new Vector3(-0.16f, 0.12f, 0f), new Vector3(0.3f, 0.5f, 0.3f), polymer, Layers.Prop, false, 0.3f, new Vector3(0f, 0f, 90f)); RuntimeKit.Primitive(PrimitiveType.Cylinder, "PolyB", visual.transform, new Vector3(0.16f, 0.12f, 0.05f), new Vector3(0.3f, 0.5f, 0.3f), polymer, Layers.Prop, false, 0.3f, new Vector3(0f, 0f, 90f)); } // Рулоны полимера.
+            else if (id == "crystal") // Светящаяся друза кристаллов на каменном основании: несколько шардов с ярким emission и ореол-свечение.
+            {
+                Material rockBase = RuntimeKit.Lit("PickCrystalRock", new Color(0.13f, 0.11f, 0.20f), 0.2f, 0.28f); // Тёмное основание-порода.
+                Material glowMat = RuntimeKit.Lit("PickCrystalGlow", new Color(0.82f, 0.62f, 1f), 0f, 0.35f, new Color(1.3f, 0.65f, 2.4f)); // Яркое свечение для заметности.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "CrystalRock", visual.transform, new Vector3(0f, -0.10f, 0f), new Vector3(0.62f, 0.09f, 0.62f), rockBase, Layers.Prop, false, 0.3f); // Каменная подложка.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "CrystalA", visual.transform, new Vector3(0f, 0.44f, 0f), new Vector3(0.30f, 0.86f, 0.30f), crystal, Layers.Prop, false, 0.55f, new Vector3(0f, 35f, 0f)); // Главный шард.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "CrystalB", visual.transform, new Vector3(-0.24f, 0.30f, 0.10f), new Vector3(0.22f, 0.56f, 0.22f), crystal, Layers.Prop, false, 0.5f, new Vector3(14f, 20f, 28f)); // Боковой шард слева.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "CrystalC", visual.transform, new Vector3(0.24f, 0.27f, -0.08f), new Vector3(0.20f, 0.50f, 0.20f), crystal, Layers.Prop, false, 0.5f, new Vector3(-12f, 60f, -26f)); // Боковой шард справа.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "CrystalD", visual.transform, new Vector3(0.05f, 0.20f, 0.28f), new Vector3(0.16f, 0.38f, 0.16f), glowMat, Layers.Prop, false, 0.5f, new Vector3(22f, 15f, 8f)); // Маленький яркий шард.
+                GameObject halo = RuntimeKit.Primitive(PrimitiveType.Sphere, "CrystalGlow", visual.transform, new Vector3(0f, 0.52f, 0f), new Vector3(0.95f, 0.95f, 0.95f), glowMat, Layers.Prop, false); // Мягкое светящееся облачко-ореол.
+                Renderer hr = halo.GetComponent<Renderer>(); if (hr != null) { hr.shadowCastingMode = ShadowCastingMode.Off; hr.receiveShadows = false; } // Ореол не отбрасывает теней.
+            } // Кристалл.
             Transform marker = RuntimeKit.Child("ScannerMarker", frame, new Vector3(0f, 1.25f, 0f)); // Маркер для сканера.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Diamond", marker, Vector3.zero, new Vector3(0.16f, 0.16f, 0.16f), markerMat, Layers.Prop, false, 0.3f, new Vector3(45f, 45f, 0f)); // Ромбик.
             marker.gameObject.SetActive(false); // Скрыт до сканера.

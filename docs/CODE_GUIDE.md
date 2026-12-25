@@ -760,3 +760,39 @@
 ### Арт и тесты
 - 8 новых PNG-иконок 128×128 в `Assets/Resources/Prototype/Icons/` (`alloy`, `energy_cell`, `sealant`, `repair_kit`, `rad_filter`, `power_battery`, `beacon`, `oxygen_tank`), сгенерированы процедурно (без сторонних ассетов).
 - PlayMode-тест `Crafting_Workbench_Raycast_UI_Recipes_Chain_And_Close` + хелперы `CaptureCanvas`, `FindCard`, `CraftByClick`. Всего **7/7** тестов.
+
+
+---
+
+## 24. v0.10.0 — экипировка, кислород, фильтр от радиации и кристаллы
+
+### `Equipment.cs` + `Inventory`
+- `EquipmentSlot { Head=0, Jacket=1, Pants=2, Shoes=3, Backpack=4 }`; `EquipmentRules`: `StarterIds/StarterNames` (`helmet`, `jacket`, `pants`, `shoes`, `o2_pack`), `SlotForItem(id)` (`oxygen_tank` тоже принимается в слот рюкзака), `Accepts(slot,id)`, `ExpectedId`, `SlotLabel` («1 · ГОЛОВА» … «5 · РЮКЗАК + O₂»), `SlotName`, `IsBackpack(id)`.
+- `Inventory`: `ItemStack[] Equipment` (5), конструктор добавляет стартовый комплект в основные ячейки (после металлолома/льда/досок: слоты 4–8), `EquipStarterGear()` переносит его в слоты; `FindSlot(id)`, `EquippedId(slot)`, `HasEquipped(slot,id)`, `TryEquipFromSlot(mainIndex, equipSlot)` (обмен с занятым слотом), `TryUnequip(equipSlot, out removed)` (в первую свободную ячейку), `ForceEquip` (для загрузки сохранения).
+
+### `PlayerBody`
+- Группы визуала: `_helmetRoot` (шлем, визор, полоса, фонари) и `_bareHeadRoot` (лицо, волосы, уши) внутри `_headRoot`; `_jacketParts` (внешняя оболочка куртки, воротник, нагрудная панель, полоса, молния, наплечники, карманы); `_pantsParts` (накладки бёдер/голеней и оранжевые полосы, крепятся к пивотам ног и двигаются при ходьбе); `_shoesParts` (`Boot`/`BootToe` обеих ног); `_backpackParts` (рюкзак, LED, два баллона с колпачками).
+- `SetEquipment(helmet, jacket, pants, shoes, backpack)` (кэширует состояние), `ApplyEquipment()` (голова видна только не в первом лице; `_helmetRoot`/`_bareHeadRoot` по флагу шлема; остальные группы по флагам), `SetFirstPerson` вызывает `ApplyEquipment`. Диагностика: `HelmetVisualActive`, `BareHeadVisualActive`, `JacketVisualActive`, `PantsVisualActive`, `ShoesVisualActive`, `BackpackVisualActive`.
+
+### `PlayerRig` — выживание и действия с экипировкой
+- Поля: `_oxygen` (0..100), `_filterHost` (0 нет / 1 прямо / 2 шлем / 3 рюкзак), `_filterCharge` (0..100), флаги предупреждений; свойства `Oxygen`, `OxygenPercent`, `FilterHost`, `FilterCharge`, `FilterActive`, `HelmetEquipped`, `JacketEquipped`, `BackpackEquipped`; `OxygenPerCrystal = 45f`.
+- `SpawnAt`: `_oxygen = 100`, сброс фильтра, `EnsureSuitOn()` (надевает недостающие стартовые предметы из рюкзака; для рюкзака предпочитает `oxygen_tank`), `_helmetOn = HelmetEquipped`.
+- `CanRemoveGearNow()` — `Mode` InVan/Driving, `Van.SideDoorClosed`, и не `(StormActive && OpenWindowCount > 0)`.
+- `ToggleHelmetInVan()`: снятие/надевание через слот головы (`Inventory.TryUnequip` / `TryEquipFromSlot`), синхронизация `_helmetOn`, `RefreshEquipmentUI()`; старые проверки двери/шторок и тексты сохранены. На пешем ходу H надевает шлем из рюкзака (`TryEquipFromSlot`) или пишет «Шлема нет в рюкзаке».
+- `TryEquipFromInventory(mainIndex, equipSlot)`, `TryUnequipEquipment(equipSlot)` (проверка `CanRemoveGearNow`, при снятии шлема `_helmetOn=false`, отсоединение фильтра от снятого носителя: `DiscardFilter`), `TryInsertFilterIntoSlot(equipSlot)` (0 или 4; нужен надетый шлем/рюкзак; `Inventory.Remove("rad_filter",1)`, `_filterHost=2/3`, `_filterCharge=100`), `TryUseFilterDirect()` (`_filterHost=1`), `TryRefuelFromCrystal()` (нужен рюкзак, `_oxygen < 99.5`, `Inventory.Remove("crystal",1)`, `+45` с ограничением 100), `UseInventoryItem(mainSlot, rightClick)` — единая точка для ПКМ/кнопки (кристалл → заправка, фильтр → прямое использование, снаряжение → надеть). `RefreshEquipmentUI()` обновляет тело (`_body.SetEquipment`), HUD и открытый рюкзак.
+- `UpdateHealthAndStatus(dt)`: `stormLeak = StormActive && openWindows > 0`; `cabinSealedForO2 = inVan && doorClosed && !stormLeak`; `o2Draining = _helmetOn && !cabinSealedForO2`; расход `0.60 %/с` (`0.45 %/с` для `oxygen_tank`) при надетом баллоне; при `!hasBackpack || _oxygen <= 0` — `-3 HP/с`; предупреждения при `<15%` и `0%`. `hasJacket = HasEquipped(Jacket,"jacket")`; `suitSealed = _helmetOn && hasJacket`; `exposed = !suitSealed && !sealedInside` → `-2 HP/с`. Фильтр: при `filterWorks && radInside > 0.001` → `radEffective = 0`, `_filterCharge -= 10 * radInside * dt`; при нуле `_filterHost=0`, тост, обновление UI. Без фильтра урон `(_helmetOn ? 4.5 : 7.5) * (hasJacket ? 1 : 1.35) * radEffective * dt`. Вызывает `UI.SetStatus(..., hasJacket)`, `UI.SetStormStatus(..., filterWorks, _filterCharge)`, `UI.SetOxygen(...)`.
+- `CapturePlayerSave` / `RestoreFromSave` + `RestoreEquipmentAndSurvival(ps)`: `hasEquipment`, `equipment[]`, `oxygen`, `filterCharge`, `filterHost`; старые сохранения (`hasEquipment=false`) — стартовый комплект и полный баллон. `RespawnRoutine` восстанавливает кислород минимум до 50%, сбрасывает фильтр, вызывает `EnsureSuitOn()`.
+
+### `GameUI`
+- HUD: панель `OxygenPanel` (слева снизу над статусом): `_oxygenText` («КИСЛОРОД · БАЛЛОН N% · РАСХОД · ФИЛЬТР N%» / «БАЛЛОН НЕ НАДЕТ»), `_oxygenFill` (ширина = `anchorMax.x`). `SetOxygen(percent, hasBackpack, draining, filterActive, filterCharge)`. `SetStatus(..., jacketOn)` добавляет «⚠ БЕЗ КУРТКИ». `SetStormStatus(..., filterActive, filterCharge)` показывает «радиация N% нейтрализуется фильтром · заряд фильтра: N%».
+- Рюкзак: панель 1580×820; основная сетка 5×4 сжата (198×106, шаг 212/120, x=30..1076, y=126..594); быстрые слоты 198×62 (низ 70); **колонка экипировки** x=1084, ширина 150, высота 106, шаг 112 (y=128…682) — слева от рамки превью (`CharacterFrame` 312×600, top-right (-24,-126)); рамка превью и `_previewBody` сохранены. Слоты: подпись, иконка 44, имя (для рюкзака сокращённое), нижняя строка `Extra` (O₂/фильтр), у слота 5 — `O2BarBg/O2BarFill`. Внизу: `_invInfo`, контекстная кнопка `_useButton` (создаётся неактивной, подпись меняется `UiWidgets.SetButtonLabel`: «ИСПОЛЬЗОВАТЬ ФИЛЬТР» / «ЗАПРАВИТЬ БАЛЛОН» / «НАДЕТЬ»), подсказка, футер.
+- Обработчики: `OnMainSlotClicked` (выбор), `OnMainSlotRightClicked` → `Player.UseInventoryItem(i,true)` (через `UiRightClick`), `OnEquipSlotClicked(slot)` (фильтр + Head/Backpack → `TryInsertFilterIntoSlot`; кристалл + Backpack → `TryRefuelFromCrystal`; выбран предмет → `TryEquipFromInventory`; без выбора занятый слот → `TryUnequipEquipment`), `OnUseButtonClicked` → `Player.UseInventoryItem(selected,false)`. `RefreshInventoryUI` обновляет слоты, шкалу O₂, превью (`_previewBody.SetEquipment(...)`), подписи/доступность кнопки.
+- `UiWidgets.MakeButton`: `onClick` подписывается всегда (раньше — только если `interactable=true` при создании; из-за этого кнопка, включённая позже, не срабатывала).
+
+### `WorldBootstrap` и сохранение
+- `Start`: `Inventory.EquipStarterGear()`; `BuildExpedition`: `UI.Player = Player`.
+- `BuildPickups`: секция 3 — друзы кристаллов каждые ~64 м (s≈46…1780, |lat| 4,8–9,0 м, обход `Occupied`), `SpawnPickup` для `crystal`: `CrystalRock` (каменное основание), `CrystalA..D`, `CrystalGlow` (светящийся ореол без теней), материалы `PickCrystal` / `PickCrystalGlow` с emission. Итого 37 кристаллов (друзы + лента), максимум 11,12 м от оси.
+- `SaveSystem`: `PlayerSave` + `hasEquipment`, `equipment`, `oxygen=100`, `filterCharge`, `filterHost`; `PackEquipment` / `UnpackEquipment` (через `ForceEquip`).
+- `PrototypeSetup.CreateRecipeAssets` / `CraftingSystem` fallback: `rad_filter` — `resultMaxStack = 5`, описание «нейтрализует радиацию в бурю, расходуя ресурс».
+- Иконки: `helmet`, `jacket`, `pants`, `shoes`, `o2_pack` (128×128 PNG, сгенерированы процедурно).
+- Тест: `Survival_Equipment_Oxygen_Filter_And_Crystals` (PlayMode, 8/8 всего).

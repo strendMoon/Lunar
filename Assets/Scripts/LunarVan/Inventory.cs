@@ -24,6 +24,7 @@ namespace LunarVan // Пространство имён игры.
         public const int QuickCount = 5; // Число быстрых слотов в прототипе.
         public readonly ItemStack[] Slots = new ItemStack[SlotCount]; // Основные ячейки (null = пусто).
         public readonly ItemStack[] Quick = new ItemStack[QuickCount]; // Быстрые слоты (null = пусто).
+        public readonly ItemStack[] Equipment = new ItemStack[EquipmentRules.SlotCount]; // 5 слотов экипировки: голова, куртка, штаны, обувь, рюкзак с баллоном.
         public int SelectedQuick; // Индекс выбранного быстрого слота (0–4).
 
         public Inventory()
@@ -33,6 +34,80 @@ namespace LunarVan // Пространство имён игры.
             Add("metal_scrap", "Металлолом", 4, 60, true); // Немного металлолома на старт.
             Add("ice", "Лёд", 2, 60, true); // Немного льда.
             Add("planks", "Доска", 2, 1, false); // Две доски — каждая занимает отдельную ячейку (maxStack = 1).
+            // Стартовый комплект экипировки кладём в рюкзак; при старте игры он автоматически надевается в 5 слотов (EquipStarterGear).
+            for (int i = 0; i < EquipmentRules.StarterIds.Length; i++) Add(EquipmentRules.StarterIds[i], EquipmentRules.StarterNames[i], 1, 1, false); // Шлем, куртка, штаны, ботинки, рюкзак с баллоном.
+        }
+
+        // Надевает стартовый комплект из рюкзака в слоты экипировки (вызывается при старте новой игры).
+        public void EquipStarterGear()
+        {
+            for (int i = 0; i < EquipmentRules.StarterIds.Length; i++) // По стартовым предметам.
+            {
+                int slot = EquipmentRules.SlotForItem(EquipmentRules.StarterIds[i]); // Нужный слот.
+                if (Equipment[slot] != null) continue; // Уже надето.
+                int idx = FindSlot(EquipmentRules.StarterIds[i]); // Где лежит в рюкзаке.
+                if (idx >= 0) TryEquipFromSlot(idx, slot); // Надеваем.
+            }
+        }
+
+        // Ищет первую основную ячейку с предметом id (или -1).
+        public int FindSlot(string id)
+        {
+            for (int i = 0; i < Slots.Length; i++) if (Slots[i] != null && Slots[i].Id == id) return i; // Нашли.
+            return -1; // Нет такого.
+        }
+
+        // id предмета в слоте экипировки (или null).
+        public string EquippedId(int equipSlot)
+        {
+            if (equipSlot < 0 || equipSlot >= Equipment.Length) return null; // Неверный слот.
+            ItemStack s = Equipment[equipSlot]; // Предмет.
+            return s != null ? s.Id : null; // id или null.
+        }
+
+        // Надет ли предмет с данным id в указанном слоте.
+        public bool HasEquipped(int equipSlot, string id)
+        {
+            return equipSlot >= 0 && equipSlot < Equipment.Length && Equipment[equipSlot] != null && Equipment[equipSlot].Id == id; // Сравниваем id.
+        }
+
+        // Надевает предмет из основной ячейки mainIndex в слот экипировки equipSlot (с обменом, если слот занят).
+        // Возвращает false, если предмет не подходит к слоту или ячейка пуста. Правила «где можно снимать» проверяет PlayerRig.
+        public bool TryEquipFromSlot(int mainIndex, int equipSlot)
+        {
+            if (mainIndex < 0 || mainIndex >= Slots.Length || equipSlot < 0 || equipSlot >= Equipment.Length) return false; // Индексы.
+            ItemStack from = Slots[mainIndex]; // Что надеваем.
+            if (from == null || from.Count <= 0) return false; // Пусто.
+            if (!EquipmentRules.Accepts(equipSlot, from.Id)) return false; // Предмет не для этого слота.
+            if (from.Count > 1) return false; // Экипировка не стакается (все предметы экипировки maxStack = 1).
+            ItemStack old = Equipment[equipSlot]; // Что было надето.
+            Equipment[equipSlot] = from; // Надеваем.
+            Slots[mainIndex] = old; // Старый предмет — в освободившуюся ячейку (или null).
+            return true; // Успех.
+        }
+
+        // Снимает предмет из слота экипировки в первую свободную основную ячейку. Возвращает false, если рюкзак полон.
+        public bool TryUnequip(int equipSlot, out ItemStack removed)
+        {
+            removed = null; // По умолчанию ничего не сняли.
+            if (equipSlot < 0 || equipSlot >= Equipment.Length) return false; // Неверный слот.
+            ItemStack eq = Equipment[equipSlot]; // Что снимаем.
+            if (eq == null) return false; // Слот пуст.
+            for (int i = 0; i < Slots.Length; i++) // Ищем свободную ячейку.
+            {
+                if (Slots[i] != null) continue; // Занято.
+                Slots[i] = eq; Equipment[equipSlot] = null; removed = eq; return true; // Переносим.
+            }
+            return false; // Места нет.
+        }
+
+        // Принудительно кладёт предмет в слот экипировки (используется при восстановлении сохранения).
+        public void ForceEquip(int equipSlot, ItemStack item)
+        {
+            if (equipSlot < 0 || equipSlot >= Equipment.Length) return; // Неверный слот.
+            if (item == null) { Equipment[equipSlot] = null; return; } // Пусто.
+            if (!EquipmentRules.Accepts(equipSlot, item.Id)) return; // Не подходит.
+            Equipment[equipSlot] = item; // Ставим.
         }
 
         // Добавляет предметы в инвентарь; возвращает, сколько не поместилось.

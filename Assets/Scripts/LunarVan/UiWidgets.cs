@@ -39,7 +39,7 @@ namespace LunarVan // Пространство имён игры.
             cb.fadeDuration = 0.08f; // Скорость смены цвета.
             b.colors = cb; // Применяем.
             b.interactable = interactable; // Доступность.
-            if (interactable) b.onClick.AddListener(() => onClick?.Invoke()); // Подписка на клик.
+            b.onClick.AddListener(() => onClick?.Invoke()); // Подписка на клик (подписка всегда, даже если кнопка создана неактивной — её можно включить позже).
             Text t = RuntimeKit.UiText("Text", rt, label, RuntimeKit.UiFont(), fontSize, new Color(0.96f, 0.94f, 0.87f), TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(8f, 4f), new Vector2(-8f, -4f)); // Текст.
             t.raycastTarget = false; // Текст не должен перехватывать клик.
             if (!interactable) t.color = new Color(0.65f, 0.68f, 0.73f); // Серый текст у недоступной.

@@ -16,10 +16,19 @@ namespace LunarVan // Пространство имён игры.
         static readonly Color PanelSolid = new Color(0.05f, 0.09f, 0.15f, 0.97f); // Почти непрозрачная панель модалок.
         static readonly Color SlotBg = new Color(0.10f, 0.15f, 0.22f, 0.95f); // Фон ячейки инвентаря.
         static readonly Color SlotSel = new Color(0.20f, 0.28f, 0.38f, 1f); // Фон выбранной ячейки.
+        static readonly Color EquipSlotBg = new Color(0.09f, 0.13f, 0.20f, 0.95f); // Фон пустого слота экипировки.
+        static readonly Color EquipSlotOn = new Color(0.12f, 0.22f, 0.30f, 0.98f); // Фон слота с надетым предметом.
+        static readonly Color OxygenGood = new Color(0.38f, 0.90f, 0.96f, 1f); // Кислорода достаточно.
+        static readonly Color OxygenMid = new Color(1f, 0.72f, 0.30f, 1f); // Кислорода мало.
+        static readonly Color OxygenBad = new Color(1f, 0.42f, 0.38f, 1f); // Кислород на нуле / нет баллона.
         Font _font; // Шрифт для всех надписей.
 
         // --- Ссылки на HUD ---
         Text _objectiveTitle, _objectiveSub, _prompt, _status, _toast, _hint; // Текстовые поля HUD.
+        RectTransform _oxygenPanel; // Панель кислорода на HUD (слева снизу).
+        Image _oxygenFill; // Полоса заряда баллона на HUD.
+        Text _oxygenText; // Текст заряда баллона и фильтра на HUD.
+        public PlayerRig Player; // Ссылка на игрока (надевание/снятие экипировки, кислород, фильтр) — назначает WorldBootstrap.
         RectTransform _promptPanel, _toastPanel; // Подложки подсказки и всплывающего сообщения.
         RectTransform _stormPanel; // Панель предупреждения о планетарной буре и радиации.
         Text _stormText; // Текст состояния бури/радиации в салоне.
@@ -45,6 +54,15 @@ namespace LunarVan // Пространство имён игры.
         readonly Button[] _quickSlotButtons = new Button[Inventory.QuickCount]; // Кнопки быстрых слотов в окне рюкзака.
         Text _invInfo; // Строка с выбранным предметом и подсказкой.
         int _selectedSlot = -1; // Выбранная ячейка рюкзака (-1 — ничего не выбрано).
+        readonly Image[] _equipIcons = new Image[EquipmentRules.SlotCount]; // Иконки надетых предметов.
+        readonly Image[] _equipBgs = new Image[EquipmentRules.SlotCount]; // Фоны слотов экипировки.
+        readonly Text[] _equipNames = new Text[EquipmentRules.SlotCount]; // Названия надетых предметов.
+        readonly Text[] _equipExtras = new Text[EquipmentRules.SlotCount]; // Нижние строки слотов (O₂ / фильтр).
+        readonly Button[] _equipButtons = new Button[EquipmentRules.SlotCount]; // Кнопки слотов экипировки.
+        Image _o2BarFill; // Полоса кислорода на слоте рюкзака с баллоном.
+        Button _useButton; // Контекстная кнопка «Использовать / Надеть / Заправить баллон».
+        Text _useButtonLabel; // Подпись контекстной кнопки.
+        PlayerBody _previewBody; // Модель персонажа в превью рюкзака (обновляется по экипировке).
         Camera _previewCamera; // Камера предпросмотра персонажа в рюкзаке.
         RenderTexture _previewRT; // Текстура предпросмотра.
         Transform _previewModelRoot; // Контейнер модели персонажа для вращения в предпросмотре.
@@ -97,6 +115,14 @@ namespace LunarVan // Пространство имён игры.
             _prompt = RuntimeKit.UiText("Prompt", _promptPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 4f), new Vector2(-14f, -4f));
             // Статус здоровья/шлема слева снизу.
             _status = RuntimeKit.UiText("Status", root, "", _font, 18, Ink, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 30f), new Vector2(560f, 80f), true);
+            // Панель кислорода (баллон) и фильтра на HUD — слева снизу над статусом.
+            _oxygenPanel = RuntimeKit.UiPanel("OxygenPanel", root, PanelBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 92f), new Vector2(400f, 50f)); // Подложка.
+            _oxygenText = RuntimeKit.UiText("OxygenText", _oxygenPanel, "КИСЛОРОД · БАЛЛОН 100%", _font, 15, OxygenGood, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(14f, 22f), new Vector2(-12f, -6f)); // Текст.
+            RectTransform o2Bg = RuntimeKit.UiPanel("O2BarBg", _oxygenPanel, new Color(0.05f, 0.08f, 0.13f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 10f), new Vector2(372f, 12f)); // Фон полосы.
+            o2Bg.GetComponent<Image>().raycastTarget = false; // Не перехватывает клики.
+            RectTransform o2Fill = RuntimeKit.UiPanel("O2BarFill", o2Bg, OxygenGood, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Заполнение.
+            _oxygenFill = o2Fill.GetComponent<Image>(); _oxygenFill.raycastTarget = false; // Картинка заполнения.
+            _oxygenPanel.gameObject.SetActive(false); // Показывается, когда PlayerRig передаст данные о кислороде.
             // Быстрые слоты внизу по центру.
             for (int i = 0; i < Inventory.QuickCount; i++) // Пять слотов.
             {
@@ -116,45 +142,118 @@ namespace LunarVan // Пространство имён игры.
             _stormPanel.gameObject.SetActive(false); // Пока нет бури — скрыта.
         }
 
-        // Создаёт окно рюкзака: 20 кликабельных ячеек 5×4, 5 быстрых слотов и панель предпросмотра персонажа справа.
+        // Создаёт окно рюкзака: 20 кликабельных ячеек 5×4, 5 быстрых слотов, 5 слотов экипировки вертикально напротив превью персонажа.
         void BuildInventory(Transform root)
         {
             _inventoryRoot = RuntimeKit.UiPanel("InventoryRoot", root, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // На весь экран.
-            RectTransform panel = RuntimeKit.UiPanel("Panel", _inventoryRoot, PanelSolid, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1580f, 820f)); // Центральная панель (с колонкой персонажа).
-            _invTitle = RuntimeKit.UiText("Title", panel, "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ + 5 БЫСТРЫХ", _font, 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(34f, -62f), new Vector2(-360f, -20f)); // Заголовок.
-            _invSub = RuntimeKit.UiText("Sub", panel, "ЛКМ — выбрать предмет; клик по быстрому слоту — экипировать выбранное (или сделать слот активным).", _font, 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(34f, -96f), new Vector2(-360f, -62f)); // Пояснение.
+            RectTransform panel = RuntimeKit.UiPanel("Panel", _inventoryRoot, PanelSolid, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1580f, 820f)); // Центральная панель.
+            _invTitle = RuntimeKit.UiText("Title", panel, "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ + 5 БЫСТРЫХ · 5 СЛОТОВ ЭКИПИРОВКИ", _font, 27, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(30f, -58f), new Vector2(-360f, -14f)); // Заголовок.
+            _invSub = RuntimeKit.UiText("Sub", panel, "ЛКМ — выбрать предмет; клик по слоту экипировки — надеть/снять; ПКМ — надеть, использовать или заправить баллон.", _font, 15, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(30f, -90f), new Vector2(-360f, -58f)); // Пояснение.
+            // --- Основная сетка 5×4 (сжата по ширине, чтобы справа поместились слоты экипировки и превью) ---
             for (int i = 0; i < Inventory.SlotCount; i++) // Двадцать ячеек.
             {
                 int col = i % 5, row = i / 5; // Сетка 5 столбцов, 4 строки.
-                float x = 34f + col * 232f; // X ячейки.
-                float y = -132f - row * 128f; // Y ячейки (от верхнего края).
-                RectTransform cell = RuntimeKit.UiPanel($"Slot{i}", panel, SlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(218f, 112f)); // Ячейка.
+                float x = 30f + col * 212f; // X ячейки.
+                float y = 126f + row * 120f; // Y ячейки (от верхнего края).
+                RectTransform cell = RuntimeKit.UiPanel($"Slot{i}", panel, SlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, -y), new Vector2(198f, 106f)); // Ячейка.
                 _slotBgs[i] = cell.GetComponent<Image>(); // Запоминаем фон.
                 int idx = i; // Локальная копия индекса для замыкания.
                 _slotButtons[i] = MakeSlotButton(cell, _slotBgs[i], () => OnMainSlotClicked(idx)); // Делаем ячейку кликабельной.
+                UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnMainSlotRightClicked(idx); // ПКМ — использовать/заправить/надеть.
                 RuntimeKit.UiText("Num", cell, (i + 1).ToString(), _font, 13, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-8f, -6f)); // Номер.
-                _slotIcons[i] = MakeIcon(cell, 58f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -14f), new Vector2(58f, 58f)); // Иконка предмета слева вверху.
-                _slotNames[i] = RuntimeKit.UiText("Name", cell, "", _font, 16, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(78f, 22f), new Vector2(-8f, -18f)); // Название справа от иконки.
-                _slotCounts[i] = RuntimeKit.UiText("Count", cell, "", _font, 19, Accent, TextAnchor.LowerRight, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-10f, -68f)); // Количество.
+                _slotIcons[i] = MakeIcon(cell, 54f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(10f, -14f), new Vector2(54f, 54f)); // Иконка предмета слева вверху.
+                _slotNames[i] = RuntimeKit.UiText("Name", cell, "", _font, 15, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(70f, 26f), new Vector2(-8f, -14f)); // Название справа от иконки.
+                _slotCounts[i] = RuntimeKit.UiText("Count", cell, "", _font, 17, Accent, TextAnchor.LowerRight, Vector2.zero, Vector2.one, new Vector2(8f, 5f), new Vector2(-10f, -66f)); // Количество.
             }
             // Быстрые слоты внизу панели (тоже кликабельные).
             for (int i = 0; i < Inventory.QuickCount; i++) // Пять ячеек.
             {
-                RectTransform cell = RuntimeKit.UiPanel($"QuickSlot{i}", panel, SlotBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(34f + i * 232f, 74f), new Vector2(218f, 62f)); // Ячейка.
+                RectTransform cell = RuntimeKit.UiPanel($"QuickSlot{i}", panel, SlotBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f + i * 212f, 70f), new Vector2(198f, 62f)); // Ячейка.
                 _quickSlotBgs[i] = cell.GetComponent<Image>(); // Фон быстрого слота для подсветки активного.
                 int idx = i; // Локальная копия индекса.
                 _quickSlotButtons[i] = MakeSlotButton(cell, _quickSlotBgs[i], () => OnQuickSlotClicked(idx)); // Кнопка быстрого слота.
-                RuntimeKit.UiText("Num", cell, $"БЫСТРЫЙ {i + 1}", _font, 11, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(58f, 4f), new Vector2(-8f, -6f)); // Подпись.
-                Text quickName = RuntimeKit.UiText("Name", cell, "", _font, 16, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(58f, 6f), new Vector2(-8f, -28f)); // Название.
+                RuntimeKit.UiText("Num", cell, $"БЫСТРЫЙ {i + 1}", _font, 11, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(54f, 4f), new Vector2(-8f, -6f)); // Подпись.
+                Text quickName = RuntimeKit.UiText("Name", cell, "", _font, 15, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(54f, 6f), new Vector2(-8f, -28f)); // Название.
                 _quickSlotNames.Add(quickName); // Запоминаем для обновления.
-                _quickSlotIcons.Add(MakeIcon(cell, 46f, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(46f, 46f))); // Иконка слева.
+                _quickSlotIcons.Add(MakeIcon(cell, 44f, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(6f, 0f), new Vector2(44f, 44f))); // Иконка слева.
             }
-            _invInfo = RuntimeKit.UiText("Info", panel, "Выбрано: —", _font, 16, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(34f, 148f), new Vector2(-360f, 182f)); // Строка выбранного предмета.
-            _invFooter = RuntimeKit.UiText("Footer", panel, "Tab / I / Esc — закрыть · клик по выбранному быстрому слоту — снять в рюкзак", _font, 15, Muted, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(34f, 18f), new Vector2(-360f, 62f)); // Подсказка внизу.
+            // --- 5 слотов экипировки вертикально справа от рюкзака, напротив модели персонажа ---
+            for (int e = 0; e < EquipmentRules.SlotCount; e++) // Пять слотов: голова, куртка, штаны, обувь, рюкзак с баллоном.
+            {
+                int slot = e; // Локальная копия.
+                float ex = 1084f, ey = 128f + e * 112f; // Колонка 150×106 с шагом 112 (напротив превью 126…726).
+                RectTransform cell = RuntimeKit.UiPanel($"EquipSlot{e}", panel, EquipSlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(ex, -ey), new Vector2(150f, 106f)); // Ячейка слота.
+                _equipBgs[e] = cell.GetComponent<Image>(); // Фон.
+                _equipButtons[e] = MakeSlotButton(cell, _equipBgs[e], () => OnEquipSlotClicked(slot)); // Клик — надеть/снять/вставить фильтр/заправить.
+                UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnEquipSlotClicked(slot); // ПКМ — то же действие.
+                RuntimeKit.UiText("Label", cell, EquipmentRules.SlotLabel(e), _font, 11, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 4f), new Vector2(-6f, -18f)); // Название слота.
+                _equipIcons[e] = MakeIcon(cell, 44f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(8f, -20f), new Vector2(44f, 44f)); // Иконка предмета.
+                _equipNames[e] = RuntimeKit.UiText("Name", cell, "", _font, 12, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(56f, 34f), new Vector2(-6f, -20f)); // Название (до двух строк).
+                _equipNames[e].lineSpacing = 1.0f; // Плотнее.
+                _equipExtras[e] = RuntimeKit.UiText("Extra", cell, "", _font, 11, Muted, TextAnchor.LowerCenter, Vector2.zero, Vector2.one, new Vector2(4f, 3f), new Vector2(-4f, -84f)); // Нижняя строка (O₂ / фильтр).
+                if (e == (int)EquipmentSlot.Backpack) // Полоса кислорода на слоте рюкзака с баллоном (шкала заряда прямо на иконке слота).
+                {
+                    RectTransform barBg = RuntimeKit.UiPanel("O2BarBg", cell, new Color(0.05f, 0.08f, 0.13f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(8f, 20f), new Vector2(134f, 10f)); // Фон шкалы.
+                    barBg.GetComponent<Image>().raycastTarget = false; // Не мешает клику.
+                    RectTransform fill = RuntimeKit.UiPanel("O2BarFill", barBg, OxygenGood, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Заполнение шкалы.
+                    _o2BarFill = fill.GetComponent<Image>(); _o2BarFill.raycastTarget = false; // Запоминаем.
+                }
+            }
+            // --- Строка выбранного предмета и контекстная кнопка действия ---
+            _invInfo = RuntimeKit.UiText("Info", panel, "Выбрано: —", _font, 15, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(30f, -646f), new Vector2(1078f, -604f)); // Строка выбранного предмета.
+            _useButton = UiWidgets.MakeButton(panel, "ИСПОЛЬЗОВАТЬ", 30f, 648f, 330f, 34f, OnUseButtonClicked, 16, false); // Кнопка «Использовать / Надеть / Заправить баллон».
+            _useButtonLabel = _useButton != null ? _useButton.GetComponentInChildren<Text>() : null; // Подпись кнопки.
+            RuntimeKit.UiText("ActionHint", panel, "ЛКМ по слоту экипировки — надеть выбранное или снять надетое · ПКМ — использовать / заправить / надеть", _font, 13, Muted, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(372f, -648f), new Vector2(1078f, -682f)); // Подсказка.
+            _invFooter = RuntimeKit.UiText("Footer", panel, "Tab / I / Esc — закрыть · снаряжение снимается только в герметичной кабине броневика (дверь и все шторки закрыты)", _font, 14, Muted, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(30f, 14f), new Vector2(-30f, 48f)); // Подсказка внизу.
             _inventoryRoot.gameObject.SetActive(false); // Изначально рюкзак закрыт.
-            BuildCharacterPreview(panel); // Панель персонажа справа (типовая модель, кастомизация позже).
+            BuildCharacterPreview(panel); // Панель персонажа справа (обновляется по экипировке).
         }
         readonly List<Text> _quickSlotNames = new List<Text>(); // Названия в быстрых слотах внутри окна рюкзака.
+
+        // ПКМ по основной ячейке: использовать/заправить/надеть предмет (делегируем игроку).
+        void OnMainSlotRightClicked(int i)
+        {
+            if (_inventory == null || i < 0 || i >= Inventory.SlotCount) return; // Защита.
+            ItemStack s = _inventory.Slots[i]; if (s == null) return; // Пусто.
+            if (Player == null) { Toast("Игрок ещё не готов"); return; } // Нет игрока.
+            if (Player.UseInventoryItem(i, true)) _selectedSlot = -1; // Если предмет ушёл из рюкзака — сбрасываем выбор.
+            RefreshInventoryUI(); RefreshHotbar(); // Обновляем окно и HUD.
+        }
+
+        // Клик по слоту экипировки: надеть выбранное, вставить фильтр в шлем/рюкзак, заправить баллон кристаллом или снять надетое.
+        void OnEquipSlotClicked(int slot)
+        {
+            if (_inventory == null || Player == null) return; // Не готово.
+            ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный предмет в рюкзаке.
+            if (sel != null && sel.Id == "rad_filter" && (slot == (int)EquipmentSlot.Head || slot == (int)EquipmentSlot.Backpack)) // Вставка фильтра в связке со шлемом/рюкзаком.
+            {
+                if (Player.TryInsertFilterIntoSlot(slot)) _selectedSlot = -1; // Успех — предмет ушёл из рюкзака.
+                RefreshInventoryUI(); RefreshHotbar(); return; // Готово.
+            }
+            if (sel != null && sel.Id == "crystal" && slot == (int)EquipmentSlot.Backpack) // Заправка баллона перетаскиванием/кликом кристалла на слот рюкзака.
+            {
+                Player.TryRefuelFromCrystal(); RefreshInventoryUI(); RefreshHotbar(); return; // Готово.
+            }
+            if (sel != null) // Надеть выбранный предмет.
+            {
+                if (Player.TryEquipFromInventory(_selectedSlot, slot)) _selectedSlot = -1; // Успех — выбор сбрасываем.
+            }
+            else if (_inventory.Equipment[slot] != null) // Без выбора — снять надетое (если позволяют условия).
+            {
+                Player.TryUnequipEquipment(slot); // Снять (проверка герметичной кабины внутри PlayerRig).
+            }
+            else Toast("Выберите предмет в рюкзаке, чтобы надеть его"); // Пустой слот и ничего не выбрано.
+            RefreshInventoryUI(); RefreshHotbar(); // Обновляем окно и HUD.
+        }
+
+        // Нажатие контекстной кнопки «Использовать / Надеть / Заправить баллон» для выбранного предмета.
+        void OnUseButtonClicked()
+        {
+            if (_inventory == null || Player == null || _selectedSlot < 0 || _selectedSlot >= Inventory.SlotCount) return; // Нет выбора.
+            ItemStack s = _inventory.Slots[_selectedSlot]; if (s == null) return; // Пусто.
+            if (Player.UseInventoryItem(_selectedSlot, false)) _selectedSlot = -1; // Предмет использован/надет/перемещён.
+            RefreshInventoryUI(); RefreshHotbar(); // Обновляем окно и HUD.
+        }
 
         // Делает ячейку кнопкой: подсветка при наведении/нажатии и вызов onClick по клику мышью.
         static Button MakeSlotButton(RectTransform cell, Image bg, UnityEngine.Events.UnityAction onClick)
@@ -175,7 +274,7 @@ namespace LunarVan // Пространство имён игры.
         // Создаёт панель предпросмотра персонажа: RawImage с RenderTexture, отдельная камера и модель на слое Preview.
         void BuildCharacterPreview(RectTransform panel)
         {
-            RectTransform frame = RuntimeKit.UiPanel("CharacterFrame", panel, new Color(0.06f, 0.10f, 0.16f, 0.96f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-30f, -132f), new Vector2(310f, 600f)); // Рамка справа.
+            RectTransform frame = RuntimeKit.UiPanel("CharacterFrame", panel, new Color(0.06f, 0.10f, 0.16f, 0.96f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -126f), new Vector2(312f, 600f)); // Рамка справа, напротив слотов экипировки (x 1244…1556, y 126…726).
             RuntimeKit.UiText("Label", frame, "ПЕРСОНАЖ · ТИПОВОЙ", _font, 17, Accent, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(8f, -42f), new Vector2(-8f, -8f)); // Заголовок панели.
             // Область картинки (RawImage) — сюда выводится RenderTexture камеры предпросмотра.
             GameObject rawGo = new GameObject("PreviewImage", typeof(RectTransform), typeof(RawImage)); // Объект RawImage.
@@ -193,7 +292,7 @@ namespace LunarVan // Пространство имён игры.
             GameObject stage = new GameObject("CharacterPreviewStage"); // Отдельная сцена-контейнер.
             stage.transform.position = new Vector3(0f, -4000f, 0f); // Вдали от игрового мира.
             _previewModelRoot = RuntimeKit.Child("ModelRoot", stage.transform, Vector3.zero); // Контейнер для вращения модели.
-            PlayerBody.Create(_previewModelRoot, "PreviewBody", true, Layers.Preview); // Полная модель персонажа (со шлемом) на слое Preview.
+            _previewBody = PlayerBody.Create(_previewModelRoot, "PreviewBody", true, Layers.Preview); // Полная модель персонажа на слое Preview (экипировка обновляется в RefreshInventoryUI).
             // Подиум под ногами: тёмный цилиндр и бирюзовый ободок.
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "PreviewPedestal", stage.transform, new Vector3(0f, -0.10f, 0f), new Vector3(0.90f, 0.10f, 0.90f), RuntimeKit.Lit("PreviewPedestal", new Color(0.10f, 0.14f, 0.20f), 0.4f, 0.35f), Layers.Preview, false); // Подиум (верх на y=0).
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "PreviewPedestalRing", stage.transform, new Vector3(0f, -0.012f, 0f), new Vector3(0.96f, 0.012f, 0.96f), RuntimeKit.Lit("PreviewRing", new Color(0.08f, 0.58f, 0.74f), 0.35f, 0.42f, new Color(0.04f, 0.28f, 0.38f)), Layers.Preview, false); // Бирюзовый ободок.
@@ -391,31 +490,38 @@ namespace LunarVan // Пространство имён игры.
             _toastUntil = 0f; // Сбрасываем таймер.
         }
 
-        // Обновляет строку состояния (HP/шлем). По ТЗ статус показывается, только если HP < 100 или шлем снят.
-        public void SetStatus(float hp, bool helmetOn, bool inVan, bool doorClosed)
+        // Обновляет строку состояния (HP/шлем/куртка). Статус показывается, только если HP < 100, шлем или куртка сняты.
+        public void SetStatus(float hp, bool helmetOn, bool inVan, bool doorClosed, bool jacketOn = true)
         {
             if (_status == null) return; // UI не готов.
-            bool show = hp < 99.5f || !helmetOn; // Показывать ли статус.
+            bool show = hp < 99.5f || !helmetOn || !jacketOn; // Показывать ли статус.
             if (!show) { _status.text = ""; return; } // Если всё в порядке — не занимаем экран.
             string zone = !inVan ? "ВНЕ ФУРГОНА" : (doorClosed ? "САЛОН ГЕРМЕТИЧЕН" : "ДВЕРЬ ОТКРЫТА"); // Где мы и герметичен ли салон.
-            _status.text = (!helmetOn ? "⚠ БЕЗ ШЛЕМА · " : "") + $"HP {Mathf.CeilToInt(hp)} / 100 · {zone}"; // Формируем строку.
-            _status.color = (!helmetOn || hp < 50f) ? new Color(1f, 0.55f, 0.42f) : Ink; // Красноватый оттенок при опасности.
+            string warn = (!helmetOn ? "⚠ БЕЗ ШЛЕМА · " : "") + (!jacketOn ? "⚠ БЕЗ КУРТКИ · " : ""); // Предупреждения о снятом снаряжении.
+            _status.text = warn + $"HP {Mathf.CeilToInt(hp)} / 100 · {zone}"; // Формируем строку.
+            _status.color = (!helmetOn || !jacketOn || hp < 50f) ? new Color(1f, 0.55f, 0.42f) : Ink; // Красноватый оттенок при опасности.
         }
 
-        // Показывает состояние планетарной бури и радиации в салоне (0% при всех закрытых шторках).
-        public void SetStormStatus(bool active, float intensity, int openWindows, int totalWindows, float radInside, bool insideVan)
+        // Показывает состояние планетарной бури и радиации в салоне (0% при всех закрытых шторках; активный фильтр нейтрализует радиацию).
+        public void SetStormStatus(bool active, float intensity, int openWindows, int totalWindows, float radInside, bool insideVan, bool filterActive = false, float filterCharge = 0f)
         {
             if (_stormPanel == null || _stormText == null) return; // UI ещё не построен.
             bool show = active || intensity > 0.01f; // Показывать, пока буря идёт или затухает.
             if (!show) { if (_stormPanel.gameObject.activeSelf) _stormPanel.gameObject.SetActive(false); return; } // Скрываем в спокойное время.
             if (!_stormPanel.gameObject.activeSelf) _stormPanel.gameObject.SetActive(true); // Показываем панель.
             int percent = Mathf.RoundToInt(Mathf.Clamp01(radInside) * 100f); // Радиация в салоне в процентах.
+            bool filterWorks = filterActive && filterCharge > 0f; // Фильтр защищает, пока есть заряд.
             if (insideVan) // Игрок внутри бронекабины.
             {
                 if (openWindows <= 0) // Все шторки закрыты.
                 {
-                    _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · все бронешторки закрыты ({totalWindows}/{totalWindows}) · радиация в салоне: 0% · безопасно"; // Защита полная.
+                    _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · все бронешторки закрыты ({totalWindows}/{totalWindows}) · радиация в салоне: 0% · безопасно" + (filterWorks ? $" · фильтр: {Mathf.RoundToInt(filterCharge)}%" : ""); // Защита полная.
                     _stormText.color = new Color(0.55f, 0.95f, 0.75f); // Зелёный.
+                }
+                else if (filterWorks) // Открытые шторки, но фильтр от радиации активен и расходует заряд.
+                {
+                    _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · открыто шторок: {openWindows}/{totalWindows} · радиация {percent}% нейтрализуется фильтром · заряд фильтра: {Mathf.RoundToInt(filterCharge)}%"; // Фильтр защищает.
+                    _stormText.color = new Color(0.50f, 0.92f, 1f); // Бирюзовый.
                 }
                 else // Часть шторок открыта — радиация проникает пропорционально.
                 {
@@ -425,8 +531,30 @@ namespace LunarVan // Пространство имён игры.
             }
             else // Снаружи.
             {
-                _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · наденьте шлем, укройтесь в фургоне и закройте все бронешторки ({openWindows}/{totalWindows} открыто)"; // Совет.
+                _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · наденьте шлем, укройтесь в фургоне и закройте все бронешторки ({openWindows}/{totalWindows} открыто)" + (filterWorks ? $" · фильтр: {Mathf.RoundToInt(filterCharge)}%" : ""); // Совет.
                 _stormText.color = new Color(1f, 0.72f, 0.40f); // Янтарный.
+            }
+        }
+
+        // Обновляет панель кислорода на HUD: процент заряда баллона, расход, шкала и активный фильтр.
+        public void SetOxygen(float percent, bool hasBackpack, bool draining, bool filterActive, float filterCharge)
+        {
+            if (_oxygenPanel == null || _oxygenText == null) return; // UI не построен.
+            if (!_oxygenPanel.gameObject.activeSelf) _oxygenPanel.gameObject.SetActive(true); // Показываем панель.
+            float p01 = Mathf.Clamp01(percent); int p = Mathf.RoundToInt(p01 * 100f); // Процент 0..100.
+            Color c = !hasBackpack ? OxygenBad : (p > 30 ? OxygenGood : (p > 15 ? OxygenMid : OxygenBad)); // Цвет по остатку.
+            if (!hasBackpack) _oxygenText.text = "КИСЛОРОД · БАЛЛОН НЕ НАДЕТ (слот 5)"; // Нет рюкзака с баллоном.
+            else _oxygenText.text = $"КИСЛОРОД · БАЛЛОН {p}%" + (draining ? " · РАСХОД" : "") + (filterActive && filterCharge > 0f ? $" · ФИЛЬТР {Mathf.RoundToInt(Mathf.Clamp01(filterCharge / 100f) * 100f)}%" : ""); // Строка состояния.
+            _oxygenText.color = c; // Цвет текста.
+            if (_oxygenFill != null) // Полоса заряда.
+            {
+                _oxygenFill.enabled = hasBackpack; // Без баллона полосы нет.
+                if (hasBackpack)
+                {
+                    RectTransform frt = _oxygenFill.rectTransform; // RectTransform полосы.
+                    frt.anchorMin = Vector2.zero; frt.anchorMax = new Vector2(Mathf.Max(0.001f, p01), 1f); frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero; // Ширина = процент.
+                    _oxygenFill.color = c; // Цвет полосы.
+                }
             }
         }
 
@@ -455,11 +583,11 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        // Заполняет окно рюкзака текущим содержимым инвентаря.
+        // Заполняет окно рюкзака текущим содержимым инвентаря, слотами экипировки, превью и контекстной кнопкой действия.
         public void RefreshInventoryUI()
         {
             if (_inventory == null) return; // Нет данных.
-            if (_invTitle != null) _invTitle.text = "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ + 5 БЫСТРЫХ"; // Заголовок.
+            if (_invTitle != null) _invTitle.text = "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ + 5 БЫСТРЫХ · 5 СЛОТОВ ЭКИПИРОВКИ"; // Заголовок.
             for (int i = 0; i < Inventory.SlotCount; i++) // Основные ячейки.
             {
                 ItemStack s = _inventory.Slots[i]; // Предмет.
@@ -480,10 +608,82 @@ namespace LunarVan // Пространство имён игры.
                 if (i < _quickSlotIcons.Count) SetIcon(_quickSlotIcons[i], s); // Иконка.
                 if (i < _quickSlotBgs.Length && _quickSlotBgs[i] != null) _quickSlotBgs[i].color = i == _inventory.SelectedQuick ? new Color(0.24f, 0.44f, 0.60f, 1f) : SlotBg; // Активный быстрый слот подсвечен.
             }
-            if (_invInfo != null) // Строка выбранного предмета.
+            // --- 5 слотов экипировки: иконка, название, шкала кислорода и фильтр ---
+            float ox = Player != null ? Player.OxygenPercent : 1f; // Заряд баллона 0..1.
+            string packId = _inventory.EquippedId((int)EquipmentSlot.Backpack); // Что надето в слот рюкзака.
+            bool hasPack = EquipmentRules.IsBackpack(packId); // Есть ли баллон.
+            bool filterHead = Player != null && Player.FilterHost == 2 && Player.FilterCharge > 0f; // Фильтр в шлеме.
+            bool filterPack = Player != null && Player.FilterHost == 3 && Player.FilterCharge > 0f; // Фильтр в рюкзаке.
+            for (int e = 0; e < EquipmentRules.SlotCount; e++) // По слотам.
             {
-                ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный стак.
-                _invInfo.text = sel != null ? $"Выбрано: {sel.DisplayName} ×{sel.Count} — кликните по быстрому слоту внизу, чтобы экипировать" : "Выбрано: — (кликните по предмету в рюкзаке)"; // Текст подсказки.
+                ItemStack eq = _inventory.Equipment[e]; // Надетый предмет.
+                if (_equipNames[e] != null) // Название или прочерк (для рюкзака — компактно, чтобы не налезало на шкалу O₂).
+                {
+                    if (eq == null) _equipNames[e].text = "— пусто —"; // Пустой слот.
+                    else if (e == (int)EquipmentSlot.Backpack) _equipNames[e].text = eq.Id == "oxygen_tank" ? "Улучшенный баллон" : "Рюкзак с баллоном"; // Короткое имя рюкзака.
+                    else _equipNames[e].text = eq.DisplayName; // Обычное название.
+                }
+                SetIcon(_equipIcons[e], eq); // Иконка (или скрыта).
+                if (_equipBgs[e] != null) _equipBgs[e].color = eq != null ? EquipSlotOn : EquipSlotBg; // Фон слота.
+                if (_equipExtras[e] != null) // Нижняя строка слота.
+                {
+                    if (e == (int)EquipmentSlot.Backpack) // Рюкзак с баллоном: процент кислорода и, если вставлен, заряд фильтра.
+                    {
+                        if (hasPack) _equipExtras[e].text = $"O₂ {Mathf.RoundToInt(ox * 100f)}%" + (filterPack ? $" · Ф {Mathf.RoundToInt(Player.FilterCharge)}%" : ""); // Процент заряда прямо на слоте.
+                        else _equipExtras[e].text = "нет баллона"; // Пусто.
+                        _equipExtras[e].color = !hasPack ? OxygenBad : (ox > 0.3f ? OxygenGood : (ox > 0.15f ? OxygenMid : OxygenBad)); // Цвет по остатку.
+                    }
+                    else if (e == (int)EquipmentSlot.Head) // Шлем: показываем вставленный фильтр.
+                    {
+                        _equipExtras[e].text = filterHead ? $"ФИЛЬТР {Mathf.RoundToInt(Player.FilterCharge)}%" : ""; // Заряд фильтра в шлеме.
+                        _equipExtras[e].color = OxygenGood; // Бирюзовый.
+                    }
+                }
+            }
+            if (_o2BarFill != null) // Шкала кислорода на слоте рюкзака.
+            {
+                bool show = hasPack; _o2BarFill.enabled = show; // Только если надет рюкзак с баллоном.
+                if (show)
+                {
+                    RectTransform frt = _o2BarFill.rectTransform; // RectTransform шкалы.
+                    frt.anchorMin = Vector2.zero; frt.anchorMax = new Vector2(Mathf.Max(0.001f, Mathf.Clamp01(ox)), 1f); frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero; // Ширина = заряд.
+                    _o2BarFill.color = ox > 0.3f ? OxygenGood : (ox > 0.15f ? OxygenMid : OxygenBad); // Цвет.
+                }
+            }
+            // --- Превью персонажа: показываем ровно надетую экипировку ---
+            if (_previewBody != null) // Модель в рюкзаке.
+            {
+                _previewBody.SetEquipment(_inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"), _inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"),
+                    _inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"), _inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), hasPack); // Шлем, куртка, штаны, обувь, рюкзак.
+            }
+            // --- Выбранный предмет, контекстная кнопка и строка подсказки ---
+            ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный стак.
+            string label = "ИСПОЛЬЗОВАТЬ"; bool canUse = false; string info; // Параметры кнопки и текст.
+            if (sel == null) info = "Выбрано: — (кликните по предмету в рюкзаке; слоты экипировки справа — надеть/снять; ПКМ — быстрое действие)"; // Ничего не выбрано.
+            else if (sel.Id == "crystal") // Кристалл — заправка баллона.
+            {
+                label = "ЗАПРАВИТЬ БАЛЛОН"; canUse = hasPack && ox < 0.999f; // Доступно при надетом баллоне и неполном заряде.
+                if (!hasPack) info = $"Выбрано: {sel.DisplayName} ×{sel.Count} — наденьте рюкзак с баллоном (слот 5), чтобы заправлять кислород"; // Нет баллона.
+                else if (ox >= 0.999f) info = $"Выбрано: {sel.DisplayName} ×{sel.Count} — баллон уже полон ({Mathf.RoundToInt(ox * 100f)}%)"; // Полный.
+                else info = $"Выбрано: {sel.DisplayName} ×{sel.Count} — ПКМ / «Заправить баллон»: +45% кислорода (или кликните кристаллом по слоту рюкзака)"; // Подсказка.
+            }
+            else if (sel.Id == "rad_filter") // Фильтр от радиации.
+            {
+                label = "ИСПОЛЬЗОВАТЬ ФИЛЬТР"; bool active = Player != null && Player.FilterActive; canUse = !active; // Прямое использование, если фильтр ещё не активен.
+                info = active ? $"Выбрано: {sel.DisplayName} — фильтр уже активен (заряд {Mathf.RoundToInt(Player.FilterCharge)}%)" : $"Выбрано: {sel.DisplayName} — ПКМ / «Использовать фильтр»: активировать напрямую; или кликните по слоту Шлема/Рюкзака, чтобы вставить"; // Подсказка.
+            }
+            else if (EquipmentRules.SlotForItem(sel.Id) >= 0) // Съёмное снаряжение.
+            {
+                int sl = EquipmentRules.SlotForItem(sel.Id); label = "НАДЕТЬ"; canUse = true; // Можно надеть.
+                info = $"Выбрано: {sel.DisplayName} — ПКМ, «Надеть» или клик по слоту «{EquipmentRules.SlotName(sl)}» справа"; // Подсказка.
+            }
+            else info = $"Выбрано: {sel.DisplayName} ×{sel.Count} — кликните по быстрому слоту внизу, чтобы экипировать"; // Обычный предмет.
+            if (_invInfo != null) _invInfo.text = info; // Строка выбранного предмета.
+            if (_useButton != null) // Контекстная кнопка.
+            {
+                _useButton.interactable = canUse; // Доступность.
+                UiWidgets.SetButtonLabel(_useButton, label); // Подпись («Использовать», «Надеть», «Заправить баллон»...).
+                if (_useButtonLabel != null) _useButtonLabel.color = canUse ? new Color(0.96f, 0.94f, 0.87f) : new Color(0.62f, 0.65f, 0.70f); // Цвет текста.
             }
         }
 

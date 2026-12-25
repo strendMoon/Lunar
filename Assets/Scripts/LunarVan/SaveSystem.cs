@@ -33,6 +33,11 @@ namespace LunarVan // Пространство имён игры.
         public int selectedQuick; // Выбранный быстрый слот.
         public List<ItemSave> slots = new List<ItemSave>(); // Основные ячейки.
         public List<ItemSave> quick = new List<ItemSave>(); // Быстрые слоты.
+        public bool hasEquipment; // Есть ли сохранённая экипировка (новые сохранения v0.10.0+).
+        public List<ItemSave> equipment = new List<ItemSave>(); // 5 слотов экипировки (slot 0..4).
+        public float oxygen = 100f; // Заряд баллона кислорода 0..100.
+        public float filterCharge; // Ресурс активного фильтра от радиации 0..100.
+        public int filterHost; // Где активен фильтр: 0 — нет, 1 — прямо, 2 — шлем, 3 — рюкзак.
     }
 
     /// <summary>Снимок фургона.</summary>
@@ -139,6 +144,30 @@ namespace LunarVan // Пространство имён игры.
                 result.Add(new ItemSave { slot = i, id = s.Id, name = s.DisplayName, count = s.Count, maxStack = s.MaxStack, resource = s.IsResource }); // Добавляем.
             }
             return result; // Отдаём.
+        }
+
+        // Упаковывает 5 слотов экипировки.
+        public static List<ItemSave> PackEquipment(Inventory inv)
+        {
+            List<ItemSave> result = new List<ItemSave>(); // Результат.
+            for (int i = 0; i < inv.Equipment.Length; i++) // По слотам экипировки.
+            {
+                ItemStack s = inv.Equipment[i]; if (s == null) continue; // Пустые пропускаем.
+                result.Add(new ItemSave { slot = i, id = s.Id, name = s.DisplayName, count = s.Count, maxStack = s.MaxStack, resource = s.IsResource }); // Запись.
+            }
+            return result; // Готово.
+        }
+
+        // Восстанавливает 5 слотов экипировки из сохранения (сначала очищает текущие).
+        public static void UnpackEquipment(Inventory inv, PlayerSave ps)
+        {
+            for (int i = 0; i < inv.Equipment.Length; i++) inv.Equipment[i] = null; // Очищаем слоты.
+            if (ps == null || ps.equipment == null) return; // Нечего восстанавливать.
+            foreach (ItemSave s in ps.equipment) // По записям.
+            {
+                if (s == null || s.slot < 0 || s.slot >= inv.Equipment.Length || string.IsNullOrEmpty(s.id)) continue; // Защита.
+                inv.ForceEquip(s.slot, new ItemStack(s.id, s.name, Mathf.Max(1, s.count), Mathf.Max(1, s.maxStack), s.resource)); // Ставим предмет, если он подходит слоту.
+            }
         }
 
         // Восстанавливает инвентарь из сохранения (сначала очищает текущий).
