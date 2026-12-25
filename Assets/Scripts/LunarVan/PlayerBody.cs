@@ -25,9 +25,39 @@ namespace LunarVan // Пространство имён игры.
         float _lastVelocityX, _lastVelocityZ; // Последние переданные параметры скорости (для сети/тестов).
         Transform _legL, _legR, _kneeL, _kneeR; // Ноги: тазобедренные и коленные пивоты.
         Quaternion _armLBase, _armRBase, _legLBase, _legRBase; // Базовые позы конечностей (лёгкий разворот в стороны).
+        Vector3 _armLBasePos, _armRBasePos; // Базовые позиции плечевых пивотов (для масштаба телосложения).
         bool _firstPerson; // Текущий режим отображения (true — камера в голове, голову прячем).
         float _walkPhase; // Фаза шага для покачивания рук и ног.
         float _smoothedSpeed; // Сглаженная скорость для амплитуды шага.
+        // --- v0.26: кастомизация персонажа (профиль, гражданская одежда, причёска, лицо, никнейм) ---
+        struct ScalePart { public Transform T; public Vector3 Pos; public Vector3 Scale; } // Деталь торса/одежды для масштабирования телосложения.
+        readonly List<ScalePart> _torsoScaleParts = new List<ScalePart>(); // Торс, куртка, рюкзак, гражданские детали (масштаб X/Z по build).
+        readonly List<Renderer> _topClothRenderers = new List<Renderer>(); // Базовые рукава/торс (цвет ткани/скафандра).
+        readonly List<Renderer> _legClothRenderers = new List<Renderer>(); // Базовые бёдра/голени (цвет штанов).
+        readonly List<GameObject>[] _hairVariants = new List<GameObject>[CharacterProfile.HairstyleCount]; // 5 3D-причёсок.
+        readonly List<GameObject>[] _outfitDetails = new List<GameObject>[CharacterProfile.OutfitStyleCount]; // 4 комплекта гражданской одежды.
+        readonly List<GameObject> _beardParts = new List<GameObject>(); // Детали бороды/усов.
+        readonly List<GameObject> _visorParts = new List<GameObject>(); // Детали тактического визора.
+        Transform _hairRoot; // Контейнер причёсок внутри головы без шлема.
+        Material _skinMat, _hairMat, _clothTopMat, _legClothMat, _civilAccentMat; // Уникальные материалы персонажа (не трогают других).
+        CharacterProfile _profile; // Текущий применённый профиль.
+        public WorldBootstrap World; // Мир (для затухания ника в бурю); задаёт PlayerRig/сеть.
+
+        public CharacterProfile AppliedProfile => _profile != null ? _profile.Clone() : null; // Применённый профиль (копия).
+        public bool IsPreviewModel { get; private set; } // true — полная модель (превью/удалённый игрок), false — тело от первого лица.
+        public PlayerNicknameTag NicknameTag { get; private set; } // 3D-никнейм TextMeshPro (у удалённых игроков).
+        public float AppliedBuild { get; private set; } = 1f; // Применённый коэффициент телосложения 0.85..1.15.
+        public float TorsoWidthScale => AppliedBuild; // Ширина торса/плеч (для тестов).
+        public int AppliedHairstyle { get; private set; } // Активная причёска 0..4.
+        public int AppliedFaceStyle { get; private set; } // Активное лицо/детали 0..3.
+        public int AppliedOutfitStyle { get; private set; } // Активный гражданский комплект 0..3.
+        public Color CurrentSkinColor => _skinMat != null ? _skinMat.color : Color.white; // Текущий цвет кожи.
+        public Color CurrentHairColor => _hairMat != null ? _hairMat.color : Color.black; // Текущий цвет волос.
+        public Color CurrentClothColor => _clothTopMat != null ? _clothTopMat.color : Color.white; // Текущий цвет гражданской ткани.
+        public bool HairVisualActive { get { if (_hairRoot == null || _bareHeadRoot == null || !_bareHeadRoot.gameObject.activeSelf) return false; int i = Mathf.Clamp(AppliedHairstyle, 0, _hairVariants.Length - 1); for (int k = 0; k < _hairVariants[i].Count; k++) if (_hairVariants[i][k] != null && _hairVariants[i][k].activeSelf) return true; return false; } } // Видна ли выбранная причёска.
+        public bool BeardVisualActive { get { for (int i = 0; i < _beardParts.Count; i++) if (_beardParts[i] != null && _beardParts[i].activeSelf) return true; return false; } } // Видна ли борода.
+        public bool VisorVisualActive { get { for (int i = 0; i < _visorParts.Count; i++) if (_visorParts[i] != null && _visorParts[i].activeSelf) return true; return false; } } // Виден ли тактический визор.
+        public bool CivilianOutfitActive { get { if (_eqJacket) return false; int s = Mathf.Clamp(AppliedOutfitStyle, 0, _outfitDetails.Length - 1); for (int i = 0; i < _outfitDetails[s].Count; i++) if (_outfitDetails[s][i] != null && _outfitDetails[s][i].activeSelf) return true; return false; } } // Видны ли детали выбранной гражданской одежды.
 
         // Создаёт модель персонажа: parent — куда прицепить, name — имя объекта, preview — полная модель для рюкзака, layer — слой отрисовки.
         public static PlayerBody Create(Transform parent, string name, bool preview, int layer = 0)
@@ -43,6 +73,7 @@ namespace LunarVan // Пространство имён игры.
         // Строит типового космонавта: светлый комбинезон, тёмные вставки, бирюзовые и жёлтые акценты, шлем со стеклом.
         void Build(bool preview, int layer)
         {
+            IsPreviewModel = preview; // v0.26: полная модель (превью/удалённый игрок) или тело от первого лица.
             Material suit = RuntimeKit.Lit("CharSuit", new Color(0.62f, 0.68f, 0.72f), 0.15f, 0.32f); // Светлый серо-голубой комбинезон (базовый слой).
             Material suitDark = RuntimeKit.Lit("CharSuitDark", new Color(0.13f, 0.16f, 0.20f), 0.30f, 0.30f); // Графитовые вставки.
             Material accent = RuntimeKit.Lit("CharAccent", new Color(0.08f, 0.58f, 0.74f), 0.35f, 0.42f, new Color(0.04f, 0.28f, 0.38f)); // Бирюзовый акцент.
@@ -56,6 +87,7 @@ namespace LunarVan // Пространство имён игры.
             Material pantsMat = RuntimeKit.Lit("CharPants", new Color(0.17f, 0.23f, 0.34f), 0.20f, 0.32f); // Штаны скафандра.
             Material skin = RuntimeKit.Lit("CharSkin", new Color(0.86f, 0.68f, 0.56f), 0.0f, 0.30f); // Лицо без шлема (для превью).
             Material hair = RuntimeKit.Lit("CharHair", new Color(0.16f, 0.12f, 0.10f), 0.0f, 0.25f); // Волосы.
+            Material dark = RuntimeKit.Lit("CharDark", new Color(0.04f, 0.05f, 0.07f), 0.20f, 0.30f); // Тёмные детали лица/визора (v0.26).
 
             // --- Таз, пояс, корпус (базовый комбинезон) ---
             RuntimeKit.Primitive(PrimitiveType.Cube, "Pelvis", transform, new Vector3(0f, 0.98f, 0f), new Vector3(0.42f, 0.22f, 0.28f), suitDark, layer, false); // Таз.
@@ -110,6 +142,7 @@ namespace LunarVan // Пространство имён игры.
             _armRBase = Quaternion.Euler(0f, 0f, 6f); // Правая рука чуть отведена в сторону.
             _armL.localRotation = _armLBase; // Применяем базу.
             _armR.localRotation = _armRBase; // Применяем базу.
+            _armLBasePos = _armL.localPosition; _armRBasePos = _armR.localPosition; // Запоминаем позиции плеч для телосложения (v0.26).
 
             // --- Ноги: тазобедренный пивот, бедро, колено, голень и ботинок ---
             (_legL, _kneeL) = BuildLeg("LegL", -1f, suit, suitDark, accent, yellow, layer); // Левая нога.
@@ -121,6 +154,7 @@ namespace LunarVan // Пространство имён игры.
             // Штаны (съёмные накладки на бёдра и голени) и ботинки (съёмные детали) — крепятся к пивотам ног, чтобы двигаться при ходьбе.
             BuildLegEquipment(_legL, _kneeL, "L", pantsMat, jacketTrim, layer); // Штаны и ботинки левой ноги.
             BuildLegEquipment(_legR, _kneeR, "R", pantsMat, jacketTrim, layer); // Штаны и ботинки правой ноги.
+            BuildCustomization(suit, suitDark, accent, yellow, skin, hair, dark, layer); // v0.26: гражданская одежда, причёски, лицо, уникальные материалы.
             _rightHandSocket = RuntimeKit.Child("HandSocket", _elbowR, new Vector3(0f, -0.38f, 0.07f)); // Кость правой кисти для 3D-предмета в руке.
             _rightHandSocket.localRotation = Quaternion.Euler(-12f, -8f, 0f); // Предмет направлен вперёд/чуть вверх.
             _eqInit = false; // Экипировка применится при первом вызове SetEquipment (или сразу — все детали включены).
@@ -130,6 +164,204 @@ namespace LunarVan // Пространство имён игры.
             RuntimeAnimatorController ctrl = Resources.Load<RuntimeAnimatorController>("Prototype/Anim/PlayerLocomotion"); // Контроллер из Resources.
             if (ctrl != null) { _animator.runtimeAnimatorController = ctrl; _animator.applyRootMotion = false; _animator.updateMode = AnimatorUpdateMode.Normal; _animator.cullingMode = AnimatorCullingMode.AlwaysAnimate; } // Подключаем контроллер.
             else Debug.LogWarning("[LunarVan] Animator Controller Prototype/Anim/PlayerLocomotion не найден — используется процедурная анимация."); // Диагностика.
+        }
+
+        // v0.26: строит гражданскую одежду под скафандром, 5 причёсок, бороду/тактический визор и уникальные материалы персонажа.
+        void BuildCustomization(Material suit, Material suitDark, Material accent, Material yellow, Material skin, Material hair, Material dark, int layer)
+        {
+            _profile = new CharacterProfile { nickname = "Пилот_01", build = 1f, skinTone = 0.5f, hairstyle = 0, hairColor = 0.2f, faceStyle = 0, outfitStyle = 0, clothColor = 0.55f }; // Базовый профиль до ApplyProfile.
+            _skinMat = new Material(skin) { name = "CharSkinInstance" }; // Уникальный материал кожи (не влияет на других).
+            _hairMat = new Material(hair) { name = "CharHairInstance" }; // Уникальный материал волос/бороды.
+            _clothTopMat = new Material(suit) { name = "CharClothTopInstance" }; // Уникальный материал верха/рукавов.
+            _legClothMat = new Material(suit) { name = "CharClothLegsInstance" }; // Уникальный материал брюк/ног.
+            _civilAccentMat = new Material(accent) { name = "CharCivilAccentInstance" }; // Уникальный акцент гражданской одежды.
+            // --- Базовые детали торса/куртки/рюкзака для масштаба телосложения X/Z ---
+            void RegTorso(Transform t) { if (t != null) _torsoScaleParts.Add(new ScalePart { T = t, Pos = t.localPosition, Scale = t.localScale }); } // Регистрация детали.
+            RegTorso(transform.Find("Torso")); RegTorso(transform.Find("Pelvis")); RegTorso(transform.Find("Belt")); RegTorso(transform.Find("Buckle")); // Базовый торс/пояс.
+            for (int i = 0; i < _jacketParts.Count; i++) if (_jacketParts[i] != null) RegTorso(_jacketParts[i].transform); // Куртка-скафандр.
+            for (int i = 0; i < _backpackParts.Count; i++) if (_backpackParts[i] != null) RegTorso(_backpackParts[i].transform); // Рюкзак.
+            // --- Назначаем уникальные материалы базовым частям (торс/рукава/ноги/кожа) ---
+            Renderer torsoR = transform.Find("Torso") != null ? transform.Find("Torso").GetComponent<Renderer>() : null; if (torsoR != null) { torsoR.sharedMaterial = _clothTopMat; _topClothRenderers.Add(torsoR); } // Торс — гражданская кофта/комбинезон.
+            AssignLimbCloth(_armL, "ArmL", layer); AssignLimbCloth(_armR, "ArmR", layer); // Рукава/верх рук.
+            AssignLegCloth(_legL, "LegL"); AssignLegCloth(_legR, "LegR"); // Брюки на базовых ногах.
+            if (_bareHeadRoot != null) // Кожа головы/ушей.
+            {
+                foreach (Renderer r in _bareHeadRoot.GetComponentsInChildren<Renderer>(true)) if (r != null && (r.name == "HeadSkin" || r.name == "EarL" || r.name == "EarR")) r.sharedMaterial = _skinMat; // Уникальная кожа.
+            }
+            Transform oldHair = _bareHeadRoot != null ? _bareHeadRoot.Find("Hair") : null; if (oldHair != null) oldHair.gameObject.SetActive(false); // Старая общая причёска скрыта (используются 5 вариантов).
+            // --- 5 сменных 3D-причёсок ---
+            _hairRoot = RuntimeKit.Child("HairRoot", _bareHeadRoot, Vector3.zero); // Контейнер причёсок.
+            for (int i = 0; i < _hairVariants.Length; i++) _hairVariants[i] = new List<GameObject>(); // Списки вариантов.
+            GameObject H(int style, string name, PrimitiveType type, Vector3 pos, Vector3 scale, Vector3? euler = null) // Хелпер причёски.
+            {
+                GameObject g = RuntimeKit.Primitive(type, name, _hairRoot, pos, scale, _hairMat, layer, false, 0.25f, euler); // Примитив с материалом волос.
+                _hairVariants[style].Add(g); return g; // В вариант.
+            }
+            // 0 — Короткая стрижка.
+            H(0, "Hair0_Cap", PrimitiveType.Sphere, new Vector3(0f, 0.285f, -0.02f), new Vector3(0.278f, 0.17f, 0.278f));
+            H(0, "Hair0_Fringe", PrimitiveType.Cube, new Vector3(0f, 0.305f, 0.11f), new Vector3(0.21f, 0.055f, 0.07f), new Vector3(-10f, 0f, 0f));
+            H(0, "Hair0_SideL", PrimitiveType.Cube, new Vector3(-0.126f, 0.22f, 0.0f), new Vector3(0.04f, 0.13f, 0.15f));
+            H(0, "Hair0_SideR", PrimitiveType.Cube, new Vector3(0.126f, 0.22f, 0.0f), new Vector3(0.04f, 0.13f, 0.15f));
+            // 1 — Ирокез.
+            H(1, "Hair1_Base", PrimitiveType.Sphere, new Vector3(0f, 0.285f, -0.02f), new Vector3(0.27f, 0.085f, 0.27f));
+            H(1, "Hair1_CrestBack", PrimitiveType.Cube, new Vector3(0f, 0.35f, -0.09f), new Vector3(0.07f, 0.16f, 0.10f), new Vector3(-18f, 0f, 0f));
+            H(1, "Hair1_CrestMid", PrimitiveType.Cube, new Vector3(0f, 0.37f, -0.01f), new Vector3(0.075f, 0.19f, 0.10f));
+            H(1, "Hair1_CrestFront", PrimitiveType.Cube, new Vector3(0f, 0.35f, 0.08f), new Vector3(0.07f, 0.15f, 0.10f), new Vector3(16f, 0f, 0f));
+            // 2 — Пучок.
+            H(2, "Hair2_Cap", PrimitiveType.Sphere, new Vector3(0f, 0.28f, -0.02f), new Vector3(0.275f, 0.16f, 0.275f));
+            H(2, "Hair2_Bun", PrimitiveType.Sphere, new Vector3(0f, 0.27f, -0.155f), new Vector3(0.14f, 0.14f, 0.14f));
+            H(2, "Hair2_Fringe", PrimitiveType.Cube, new Vector3(0f, 0.295f, 0.11f), new Vector3(0.19f, 0.05f, 0.06f));
+            // 3 — Длинные волосы.
+            H(3, "Hair3_Cap", PrimitiveType.Sphere, new Vector3(0f, 0.285f, -0.02f), new Vector3(0.28f, 0.17f, 0.28f));
+            H(3, "Hair3_Back", PrimitiveType.Cube, new Vector3(0f, 0.15f, -0.115f), new Vector3(0.25f, 0.30f, 0.10f));
+            H(3, "Hair3_LockL", PrimitiveType.Cube, new Vector3(-0.13f, 0.15f, -0.02f), new Vector3(0.055f, 0.25f, 0.10f));
+            H(3, "Hair3_LockR", PrimitiveType.Cube, new Vector3(0.13f, 0.15f, -0.02f), new Vector3(0.055f, 0.25f, 0.10f));
+            H(3, "Hair3_Fringe", PrimitiveType.Cube, new Vector3(0f, 0.30f, 0.11f), new Vector3(0.22f, 0.055f, 0.07f));
+            // 4 — Бритый/короткая щетина.
+            H(4, "Hair4_Stubble", PrimitiveType.Sphere, new Vector3(0f, 0.288f, -0.015f), new Vector3(0.272f, 0.075f, 0.272f));
+            H(4, "Hair4_Front", PrimitiveType.Cube, new Vector3(0f, 0.297f, 0.105f), new Vector3(0.18f, 0.025f, 0.045f));
+            // --- Лицо/детали: глаза и брови всегда, борода и тактический визор переключаются ---
+            RuntimeKit.Primitive(PrimitiveType.Sphere, "EyeL", _bareHeadRoot, new Vector3(-0.055f, 0.215f, 0.135f), new Vector3(0.03f, 0.018f, 0.014f), dark, layer, false); // Левый глаз.
+            RuntimeKit.Primitive(PrimitiveType.Sphere, "EyeR", _bareHeadRoot, new Vector3(0.055f, 0.215f, 0.135f), new Vector3(0.03f, 0.018f, 0.014f), dark, layer, false); // Правый глаз.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BrowL", _bareHeadRoot, new Vector3(-0.055f, 0.248f, 0.136f), new Vector3(0.065f, 0.012f, 0.012f), _hairMat, layer, false, 0.2f, new Vector3(0f, 0f, 6f)); // Бровь слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BrowR", _bareHeadRoot, new Vector3(0.055f, 0.248f, 0.136f), new Vector3(0.065f, 0.012f, 0.012f), _hairMat, layer, false, 0.2f, new Vector3(0f, 0f, -6f)); // Бровь справа.
+            _beardParts.Add(RuntimeKit.Primitive(PrimitiveType.Sphere, "Beard", _bareHeadRoot, new Vector3(0f, 0.105f, 0.105f), new Vector3(0.21f, 0.115f, 0.12f), _hairMat, layer, false)); // Борода.
+            _beardParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "Mustache", _bareHeadRoot, new Vector3(0f, 0.162f, 0.142f), new Vector3(0.115f, 0.028f, 0.03f), _hairMat, layer, false)); // Усы.
+            _beardParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "BeardSideL", _bareHeadRoot, new Vector3(-0.105f, 0.14f, 0.07f), new Vector3(0.045f, 0.12f, 0.08f), _hairMat, layer, false)); // Бакенбарда слева.
+            _beardParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "BeardSideR", _bareHeadRoot, new Vector3(0.105f, 0.14f, 0.07f), new Vector3(0.045f, 0.12f, 0.08f), _hairMat, layer, false)); // Бакенбарда справа.
+            Material visorMat = RuntimeKit.Lit("CharTacticalVisor", new Color(0.05f, 0.25f, 0.38f), 0.65f, 0.88f, new Color(0.08f, 0.55f, 0.9f)); // Тактический визор (свечение).
+            _visorParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "TacticalVisor", _bareHeadRoot, new Vector3(0f, 0.228f, 0.146f), new Vector3(0.245f, 0.068f, 0.038f), visorMat, layer, false, 0.35f)); // Визорная лента.
+            _visorParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "VisorFrameTop", _bareHeadRoot, new Vector3(0f, 0.266f, 0.14f), new Vector3(0.255f, 0.012f, 0.045f), dark, layer, false)); // Верхняя рамка.
+            _visorParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "VisorFrameBottom", _bareHeadRoot, new Vector3(0f, 0.19f, 0.14f), new Vector3(0.255f, 0.012f, 0.045f), dark, layer, false)); // Нижняя рамка.
+            _visorParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "VisorStrapL", _bareHeadRoot, new Vector3(-0.132f, 0.228f, 0.02f), new Vector3(0.022f, 0.045f, 0.17f), dark, layer, false)); // Крепление слева.
+            _visorParts.Add(RuntimeKit.Primitive(PrimitiveType.Cube, "VisorStrapR", _bareHeadRoot, new Vector3(0.132f, 0.228f, 0.02f), new Vector3(0.022f, 0.045f, 0.17f), dark, layer, false)); // Крепление справа.
+            // --- 4 гражданских комплекта одежды (детали на торсе, видны под снятым скафандром) ---
+            for (int i = 0; i < _outfitDetails.Length; i++) _outfitDetails[i] = new List<GameObject>(); // Списки комплектов.
+            GameObject C(int style, string name, Vector3 pos, Vector3 scale, bool accentPart = false, Vector3? euler = null) // Хелпер детали одежды.
+            {
+                GameObject g = RuntimeKit.Primitive(PrimitiveType.Cube, name, transform, pos, scale, accentPart ? _civilAccentMat : _clothTopMat, layer, false, 0.3f, euler); // Примитив.
+                _outfitDetails[style].Add(g); _torsoScaleParts.Add(new ScalePart { T = g.transform, Pos = pos, Scale = scale }); return g; // В комплект и масштаб торса.
+            }
+            // 0 — Техник: бомбер с воротником, молнией и карманами.
+            C(0, "Civ0_Hem", new Vector3(0f, 1.08f, 0f), new Vector3(0.55f, 0.07f, 0.35f), true);
+            C(0, "Civ0_Collar", new Vector3(0f, 1.545f, 0f), new Vector3(0.37f, 0.075f, 0.31f), true);
+            C(0, "Civ0_Zip", new Vector3(0f, 1.30f, 0.166f), new Vector3(0.032f, 0.42f, 0.016f), true);
+            C(0, "Civ0_PocketL", new Vector3(-0.145f, 1.22f, 0.166f), new Vector3(0.12f, 0.085f, 0.02f));
+            C(0, "Civ0_PocketR", new Vector3(0.145f, 1.22f, 0.166f), new Vector3(0.12f, 0.085f, 0.02f));
+            C(0, "Civ0_SleevePatchL", new Vector3(-0.34f, 1.45f, 0.02f), new Vector3(0.06f, 0.08f, 0.20f), true);
+            // 1 — Пилот: лётный комбинезон с нашивкой, молнией и подсумками.
+            C(1, "Civ1_Collar", new Vector3(0f, 1.545f, 0f), new Vector3(0.36f, 0.065f, 0.30f), true);
+            C(1, "Civ1_Zip", new Vector3(0f, 1.30f, 0.166f), new Vector3(0.028f, 0.42f, 0.015f), true);
+            C(1, "Civ1_Badge", new Vector3(0.13f, 1.40f, 0.166f), new Vector3(0.12f, 0.075f, 0.018f), true);
+            C(1, "Civ1_PouchL", new Vector3(-0.18f, 1.06f, 0.15f), new Vector3(0.11f, 0.08f, 0.05f), true);
+            C(1, "Civ1_PouchR", new Vector3(0.18f, 1.06f, 0.15f), new Vector3(0.11f, 0.08f, 0.05f), true);
+            // 2 — Инженер: рабочий жилет поверх рубашки и петля для инструмента.
+            C(2, "Civ2_VestL", new Vector3(-0.155f, 1.30f, 0.158f), new Vector3(0.17f, 0.40f, 0.032f), true);
+            C(2, "Civ2_VestR", new Vector3(0.155f, 1.30f, 0.158f), new Vector3(0.17f, 0.40f, 0.032f), true);
+            C(2, "Civ2_VestBack", new Vector3(0f, 1.30f, -0.158f), new Vector3(0.36f, 0.40f, 0.03f), true);
+            C(2, "Civ2_Collar", new Vector3(0f, 1.545f, 0f), new Vector3(0.36f, 0.07f, 0.30f), true);
+            C(2, "Civ2_ToolLoop", new Vector3(-0.27f, 1.18f, 0.09f), new Vector3(0.036f, 0.15f, 0.06f), true);
+            // 3 — Исследователь: худи с капюшоном, карманом-кенгуру и шнурками.
+            C(3, "Civ3_Hood", new Vector3(0f, 1.50f, -0.16f), new Vector3(0.34f, 0.16f, 0.22f), true);
+            C(3, "Civ3_Pocket", new Vector3(0f, 1.15f, 0.166f), new Vector3(0.27f, 0.13f, 0.026f), true);
+            C(3, "Civ3_DrawL", new Vector3(-0.055f, 1.42f, 0.168f), new Vector3(0.016f, 0.13f, 0.016f), true);
+            C(3, "Civ3_DrawR", new Vector3(0.055f, 1.42f, 0.168f), new Vector3(0.016f, 0.13f, 0.016f), true);
+            C(3, "Civ3_CuffHem", new Vector3(0f, 1.08f, 0f), new Vector3(0.54f, 0.06f, 0.34f), true);
+        }
+
+        // Назначает рукавам (Upper/Forearm) уникальный материал верха и запоминает их.
+        void AssignLimbCloth(Transform pivot, string prefix, int layer)
+        {
+            if (pivot == null) return; // Нет руки.
+            Renderer[] rs = pivot.GetComponentsInChildren<Renderer>(true); // Все рендереры руки.
+            for (int i = 0; i < rs.Length; i++) if (rs[i] != null && (rs[i].name == prefix + "Upper" || rs[i].name == prefix + "Forearm")) { rs[i].sharedMaterial = _clothTopMat; _topClothRenderers.Add(rs[i]); } // Рукав = гражданская ткань/скафандр.
+        }
+
+        // Назначает базовым бёдрам/голеням уникальный материал брюк и запоминает их.
+        void AssignLegCloth(Transform leg, string prefix)
+        {
+            if (leg == null) return; // Нет ноги.
+            Renderer[] rs = leg.GetComponentsInChildren<Renderer>(true); // Все рендереры ноги.
+            for (int i = 0; i < rs.Length; i++) if (rs[i] != null && (rs[i].name == prefix + "Thigh" || rs[i].name == prefix + "Shin")) { rs[i].sharedMaterial = _legClothMat; _legClothRenderers.Add(rs[i]); } // Брюки.
+        }
+
+        // v0.26: применяет профиль персонажа (внешность, одежду, причёску, лицо) и при необходимости создаёт 3D-никнейм TextMeshPro.
+        public void ApplyProfile(CharacterProfile profile, bool showNickname = false)
+        {
+            if (profile == null) return; // Нет профиля.
+            _profile = profile.Clone(); _profile.Sanitize(); // Рабочая копия и нормализация.
+            RefreshCustomizationVisual(); // Материалы/причёска/лицо/одежда/телосложение.
+            if (showNickname && !string.IsNullOrEmpty(_profile.nickname)) // Нужен ник над головой (удалённый игрок).
+            {
+                if (NicknameTag == null) // Ещё не создан.
+                {
+                    GameObject tagGo = RuntimeKit.Child("NicknameTag", transform, new Vector3(0f, 2.12f, 0f)).gameObject; // Над головой.
+                    NicknameTag = tagGo.AddComponent<PlayerNicknameTag>(); // Компонент билборда/затухания.
+                }
+                NicknameTag.World = World; NicknameTag.gameObject.SetActive(true); NicknameTag.Initialize(_profile.nickname, World); // Текст и мир.
+            }
+            else if (NicknameTag != null) NicknameTag.gameObject.SetActive(false); // Локальный/без ника — скрыт.
+        }
+
+        // Публично задаёт мир для затухания ника в бурю (вызывается PlayerRig после создания тела).
+        public void SetWorld(WorldBootstrap world)
+        {
+            World = world; if (NicknameTag != null) NicknameTag.World = world; // Пробрасываем.
+        }
+
+        // Публично включает/выключает 3D-никнейм (например, при переключении вида/сети).
+        public void SetNicknameVisible(bool visible)
+        {
+            if (NicknameTag != null) NicknameTag.gameObject.SetActive(visible && !string.IsNullOrEmpty(NicknameTag.Nickname) && !_firstPerson); // Показ с учётом первого лица.
+        }
+
+        // Пересчитывает визуал кастомизации под текущий профиль и надетую экипировку.
+        void RefreshCustomizationVisual()
+        {
+            if (_profile == null) return; // Нет профиля.
+            int hs = Mathf.Clamp(_profile.hairstyle, 0, CharacterProfile.HairstyleCount - 1); // Причёска.
+            int fs = Mathf.Clamp(_profile.faceStyle, 0, CharacterProfile.FaceStyleCount - 1); // Лицо.
+            int os = Mathf.Clamp(_profile.outfitStyle, 0, CharacterProfile.OutfitStyleCount - 1); // Одежда.
+            AppliedHairstyle = hs; AppliedFaceStyle = fs; AppliedOutfitStyle = os; // Публично.
+            // --- Телосложение (X/Z торса и плеч, 0.85..1.15; не трогаем корень/анимации/коллайдеры) ---
+            float factor = Mathf.Clamp(_profile.build, CharacterProfile.BuildMin, CharacterProfile.BuildMax); AppliedBuild = factor; // Коэффициент.
+            for (int i = 0; i < _torsoScaleParts.Count; i++) // По деталям торса/куртки/рюкзака/одежды.
+            {
+                ScalePart sp = _torsoScaleParts[i]; if (sp.T == null) continue; // Пропуск.
+                sp.T.localPosition = new Vector3(sp.Pos.x * factor, sp.Pos.y, sp.Pos.z); // Раздвигаем плечи/торс по X.
+                sp.T.localScale = new Vector3(sp.Scale.x * factor, sp.Scale.y, sp.Scale.z * factor); // Ширина/плотность по X/Z.
+            }
+            if (_armL != null) _armL.localPosition = new Vector3(_armLBasePos.x * factor, _armLBasePos.y, _armLBasePos.z); // Плечевой пивот слева.
+            if (_armR != null) _armR.localPosition = new Vector3(_armRBasePos.x * factor, _armRBasePos.y, _armRBasePos.z); // Плечевой пивот справа.
+            // --- Цвета: кожа, волосы, гражданская ткань/скафандр ---
+            SetMatColor(_skinMat, _profile.SkinColor); // Оттенок кожи.
+            SetMatColor(_hairMat, _profile.HairToneColor); // Цвет волос/бороды/бровей.
+            SetMatColor(_clothTopMat, _eqJacket ? CharacterProfile.SuitSleeveColor : _profile.ClothTintColor); // Рукава: скафандр или гражданская кофта/комбинезон.
+            SetMatColor(_legClothMat, _eqPants ? CharacterProfile.SuitPantsColor : _profile.ClothPantsColor); // Ноги: штаны скафандра или гражданские брюки.
+            SetMatColor(_civilAccentMat, _profile.ClothAccentColor); // Акценты одежды.
+            // --- Причёска: видна только без шлема (bareHead) и в выбранном варианте ---
+            for (int i = 0; i < _hairVariants.Length; i++) // По вариантам.
+            {
+                bool on = !_eqHelmet && i == hs; // Выбранная и без шлема.
+                for (int k = 0; k < _hairVariants[i].Count; k++) if (_hairVariants[i][k] != null) _hairVariants[i][k].SetActive(on); // Вкл/выкл.
+            }
+            // --- Лицо/детали: борода и/или тактический визор; только без шлема ---
+            bool beard = !_eqHelmet && (fs == 1 || fs == 3); bool visor = !_eqHelmet && (fs == 2 || fs == 3); // Состав лица.
+            SetParts(_beardParts, beard); SetParts(_visorParts, visor); // Переключаем группы.
+            // --- Гражданская одежда (детали) видна только когда снят скафандр (jacket) ---
+            for (int s = 0; s < _outfitDetails.Length; s++) // По комплектам.
+            {
+                bool on = !_eqJacket && s == os; // Активный комплект под снятой курткой.
+                for (int k = 0; k < _outfitDetails[s].Count; k++) if (_outfitDetails[s][k] != null) _outfitDetails[s][k].SetActive(on); // Вкл/выкл.
+            }
+        }
+
+        // Безопасно задаёт цвет материала (URP _BaseColor и запасной _Color).
+        static void SetMatColor(Material m, Color c)
+        {
+            if (m == null) return; // Нет материала.
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c); // URP Lit.
+            if (m.HasProperty("_Color")) m.SetColor("_Color", c); // Запасной вариант.
         }
 
         // Добавляет съёмные детали штанов и запоминает ботинки для конкретной ноги (крепятся к пивотам, чтобы двигаться при ходьбе).
@@ -198,6 +430,8 @@ namespace LunarVan // Пространство имён игры.
             SetParts(_pantsParts, _eqPants); // Штаны.
             SetParts(_shoesParts, _eqShoes); // Обувь.
             SetParts(_backpackParts, _eqBackpack); // Рюкзак с баллонами.
+            RefreshCustomizationVisual(); // v0.26: гражданская одежда/причёска/лицо/цвета/телосложение под текущую экипировку.
+            if (NicknameTag != null && _firstPerson) NicknameTag.gameObject.SetActive(false); // В первом лице ник над головой не нужен.
         }
 
         // Включает/выключает список деталей экипировки.

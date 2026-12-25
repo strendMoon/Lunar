@@ -117,6 +117,8 @@ namespace LunarVan // Пространство имён игры.
             p._listener = camGo.AddComponent<AudioListener>(); // Слушатель звука.
             p._body = PlayerBody.Create(root.transform, "CharacterBody", false); // Типовое тело от первого лица (голова скрыта).
             p._body.SetFirstPerson(true); // Включаем режим первого лица.
+            p._body.SetWorld(world); // v0.26: мир для затухания ника в бурю.
+            p._body.ApplyProfile(CharacterProfile.Current, false); // v0.26: внешность/одежда из профиля игрока (без ника над головой).
             p.InitHealthAndAudio(); // Система здоровья (HealthSystem) и процедурные звуки удушья/радиации.
             p.Footsteps = root.AddComponent<FootstepSystem>(); // Система шагов: Raycast вниз, 3 типа поверхностей, разброс тона 0.92–1.08.
             p.Footsteps.Initialize(p); // Локальный 2D-источник шагов (группа SFX) + API для удалённых игроков (3D).
@@ -1324,7 +1326,8 @@ namespace LunarVan // Пространство имён игры.
                 sprint = IsSprinting, isGrounded = _grounded, // Спринт/опора.
                 jumpCounter = JumpCount, landCounter = LandCount, // Триггеры Jump/Land (по счётчикам).
                 handItemId = HandItems != null ? HandItems.CurrentItemId : "", // Активный предмет в руках (SyncVar/NetworkVariable).
-                handUseCounter = HandItems != null ? HandItems.UseCounter : 0 // Счётчик использования (анимация удара/работы).
+                handUseCounter = HandItems != null ? HandItems.UseCounter : 0, // Счётчик использования (анимация удара/работы).
+                profile = CharacterProfile.Current.Clone(), profileSynced = true // v0.26: никнейм, внешность и одежда (CharacterProfile).
             };
         }
 
@@ -1339,6 +1342,17 @@ namespace LunarVan // Пространство имён игры.
             if (HandItems != null) HandItems.ApplyNetworkItem(s.handItemId, s.handUseCounter); // Предмет в руке (мгновенно).
             if (jump) JumpCount = Mathf.Max(JumpCount, s.jumpCounter); // Счётчики для последующих снимков.
             if (land) { LandCount = Mathf.Max(LandCount, s.landCounter); if (Footsteps != null) FootstepSystem.PlayRemoteLanding(Body != null ? Body.transform : transform, LastLandingSurface); } // Звук приземления удалённого игрока.
+            if (s.profileSynced && s.profile != null && _body != null) // v0.26: профиль (никнейм, внешность, одежда) применяется к телу.
+            {
+                bool remoteProxy = World == null || World.Player != this; // Удалённый игрок/клиент показывает 3D-ник над головой; локальный — нет.
+                _body.ApplyProfile(s.profile, remoteProxy); // Применяем внешность/одежду/ник.
+            }
+        }
+
+        // v0.26: публично применяет профиль к телу (локальный игрок/удалённый напарник/сетевой клиент).
+        public void ApplyProfile(CharacterProfile profile, bool showNickname = false)
+        {
+            if (_body != null) _body.ApplyProfile(profile, showNickname); // Делегируем в PlayerBody.
         }
     }
 
@@ -1356,5 +1370,7 @@ namespace LunarVan // Пространство имён игры.
         public int landCounter; // Счётчик приземлений (триггер Land).
         public string handItemId; // Активный предмет в руках (ID для HandItemVisualizer).
         public int handUseCounter; // Счётчик использования предмета (анимация удара/работы).
+        public CharacterProfile profile; // v0.26: никнейм, внешность и одежда игрока (SyncVar/NetworkVariable).
+        public bool profileSynced; // v0.26: заполнено ли поле profile (совместимость со старыми снимками).
     }
 }

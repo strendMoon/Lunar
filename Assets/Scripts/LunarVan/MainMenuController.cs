@@ -15,6 +15,9 @@ namespace LunarVan // Пространство имён игры.
         RectTransform _mainPanel; // Основная колонка кнопок.
         RectTransform _roomPanel; // Панель «Создать игру».
         SettingsPanel _settings; // Панель настроек.
+        CharacterCustomizationPanel _character; // Экран «Персонаж» (v0.26): кастомизация и 3D-превью.
+        public CharacterCustomizationPanel CharacterPanel => _character; // Публичный доступ (тесты/интеграция).
+        public bool IsCharacterOpen => _character != null && _character.IsOpen; // Открыт ли экран персонажа.
         static readonly Color Ink = new Color(0.95f, 0.93f, 0.86f); // Светлый текст.
         static readonly Color Muted = new Color(0.72f, 0.77f, 0.84f); // Второстепенный.
         static readonly Color Accent = new Color(0.97f, 0.68f, 0.33f); // Оранжевый акцент.
@@ -24,6 +27,7 @@ namespace LunarVan // Пространство имён игры.
             Time.timeScale = 1f; // Снимаем возможную паузу.
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // В меню курсор виден.
             GameSettings.Load(); // Читаем настройки.
+            CharacterProfile.Load(); // v0.26: загружаем профиль персонажа (ник, внешность, одежда) из PlayerPrefs.
             GameSettings.ApplyAll(); // Применяем звук/графику/управление.
             BuildBackdrop(); // 3D-фон.
             BuildUi(); // Интерфейс.
@@ -108,10 +112,12 @@ namespace LunarVan // Пространство имён игры.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "СОЗДАТЬ ИГРУ  ·  ХОСТ", 0f, y, 460f, 60f, OpenRoom, 24); // Комната хоста (задел под мультиплеер).
             y += 74f;
+            UiWidgets.MakeButton(_mainPanel, "ПЕРСОНАЖ", 0f, y, 460f, 60f, OpenCharacter, 24); // v0.26: кастомизация внешности, одежды и ника с 3D-превью.
+            y += 74f;
             UiWidgets.MakeButton(_mainPanel, "НАСТРОЙКИ", 0f, y, 460f, 60f, OpenSettings, 24); // Настройки.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "ВЫЙТИ", 0f, y, 460f, 60f, () => Application.Quit(), 24); // Выход.
-            RuntimeKit.UiText("Footer", _mainPanel, "v0.25.0 · энергосистема: расход на движение, порог 20%, блокировка при 0%, заправка кристаллами (+22%) и энергоячейками (+65%) · 8 км, 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
+            RuntimeKit.UiText("Footer", _mainPanel, "v0.26.0 · персонаж: внешность, гражданская одежда под скафандром, 3D-превью, профиль в PlayerPrefs, сеть и 3D-ник · 8 км, 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
 
             // Панель «Создать игру».
             _roomPanel = RuntimeKit.UiPanel("RoomPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.
@@ -129,6 +135,12 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.UiText("RoomFooter", room, "Сетевая комната и приглашения появятся в следующем обновлении прототипа.", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 24f), new Vector2(-44f, 58f)); // Примечание.
             _roomPanel.gameObject.SetActive(false); // Скрыта.
 
+            // Экран «Персонаж» (v0.26): кастомизация внешности/одежды/ника с живым 3D-превью.
+            GameObject charGo = new GameObject("CharacterCustomization"); // Объект экрана.
+            charGo.transform.SetParent(canvasGo.transform, false); // В Canvas.
+            _character = charGo.AddComponent<CharacterCustomizationPanel>(); // Компонент.
+            _character.Build(canvasGo.transform, transform, null); // Строим UI + 3D-сцену превью.
+
             // Панель настроек (создаётся последней, чтобы быть поверх).
             GameObject sp = new GameObject("SettingsPanel"); // Объект панели.
             sp.transform.SetParent(canvasGo.transform, false); // В Canvas.
@@ -136,10 +148,19 @@ namespace LunarVan // Пространство имён игры.
             _settings.Build(canvasGo.transform, null); // Строим (закрытие обрабатывает MainMenuController).
         }
 
+        // Открывает экран «Персонаж» (v0.26).
+        public void OpenCharacter()
+        {
+            if (_roomPanel != null) _roomPanel.gameObject.SetActive(false); // Комнату прячем.
+            if (_settings != null && _settings.IsOpen) _settings.Close(); // Настройки прячем.
+            if (_character != null) _character.Open(); // Показываем кастомизацию с 3D-превью.
+        }
+
         // Открывает настройки.
         void OpenSettings()
         {
             _roomPanel.gameObject.SetActive(false); // Комнату прячем.
+            if (_character != null && _character.IsOpen) _character.Close(); // Экран персонажа прячем.
             _settings.Open(); // Настройки поверх.
         }
 
@@ -147,6 +168,7 @@ namespace LunarVan // Пространство имён игры.
         void OpenRoom()
         {
             _settings.Close(); // Настройки прячем, если были открыты.
+            if (_character != null && _character.IsOpen) _character.Close(); // Экран персонажа прячем.
             _roomPanel.gameObject.SetActive(true); // Показываем комнату.
             _roomPanel.SetAsLastSibling(); // Поверх меню (но под настройками, если их открыть).
         }
@@ -163,6 +185,7 @@ namespace LunarVan // Пространство имён игры.
             if (SettingsPanelEscapeConsumed()) return; // Esc только что отменил переназначение — не закрываем панель.
             bool esc = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame; // Нажат Esc.
             if (!esc) return; // Не нажат.
+            if (_character != null && _character.IsOpen) { _character.Close(); return; } // Закрываем экран персонажа.
             if (_settings != null && _settings.IsOpen) { _settings.Close(); return; } // Закрываем настройки.
             if (_roomPanel != null && _roomPanel.gameObject.activeSelf) { CloseRoom(); return; } // Закрываем комнату.
         }

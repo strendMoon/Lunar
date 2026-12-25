@@ -470,6 +470,7 @@ namespace LunarVan // Пространство имён игры.
             stage.transform.position = new Vector3(0f, -4000f, 0f); // Вдали от игрового мира.
             _previewModelRoot = RuntimeKit.Child("ModelRoot", stage.transform, Vector3.zero); // Контейнер для вращения модели.
             _previewBody = PlayerBody.Create(_previewModelRoot, "PreviewBody", true, Layers.Preview); // Полная модель персонажа на слое Preview (экипировка обновляется в RefreshInventoryUI).
+            _previewBody.ApplyProfile(CharacterProfile.Current, false); // v0.26: внешность/одежда из профиля игрока.
             // Подиум под ногами: тёмный цилиндр и бирюзовый ободок.
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "PreviewPedestal", stage.transform, new Vector3(0f, -0.10f, 0f), new Vector3(0.90f, 0.10f, 0.90f), RuntimeKit.Lit("PreviewPedestal", new Color(0.10f, 0.14f, 0.20f), 0.4f, 0.35f), Layers.Preview, false); // Подиум (верх на y=0).
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "PreviewPedestalRing", stage.transform, new Vector3(0f, -0.012f, 0f), new Vector3(0.96f, 0.012f, 0.96f), RuntimeKit.Lit("PreviewRing", new Color(0.08f, 0.58f, 0.74f), 0.35f, 0.42f, new Color(0.04f, 0.28f, 0.38f)), Layers.Preview, false); // Бирюзовый ободок.
@@ -918,6 +919,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 _previewBody.SetEquipment(_inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"), _inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"),
                     _inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"), _inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), hasPack); // Шлем, куртка, штаны, обувь, рюкзак.
+                _previewBody.ApplyProfile(CharacterProfile.Current, false); // v0.26: актуальный профиль (одежда/причёска/лицо) в превью рюкзака.
             }
             // --- Выбранный предмет, контекстная кнопка и строка подсказки ---
             ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный стак.

@@ -4134,6 +4134,122 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время сценария энергосистемы v0.25 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        [UnityTest]
+        public IEnumerator CharacterV026_MainMenuCustomization_Profile_Network_And_NicknameTag() // Проверка v0.26: экран «Персонаж» в главном меню, 3D-превью, ник/ползунки/причёска/лицо/одежда, PlayerPrefs-профиль, связка со скафандром, сеть и 3D-никнейм TextMeshPro.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            CharacterProfile original = CharacterProfile.Load().Clone(); // Сохраняем исходный профиль, чтобы не влиять на другие тесты.
+            // --- 0. Профиль по умолчанию: случайный позывной «Пилот_XX» и сохранение в PlayerPrefs ---
+            PlayerPrefs.DeleteKey(CharacterProfile.PrefKey); PlayerPrefs.DeleteKey("lv_char_nickname"); CharacterProfile.Current = null; // Чистое состояние первого запуска.
+            CharacterProfile fresh = CharacterProfile.Load(); // Загрузка без сохранённого профиля.
+            Assert.IsTrue(fresh.nickname.StartsWith("Пилот_"), "По умолчанию генерируется случайный позывной «Пилот_XX»: " + fresh.nickname); // Формат.
+            Assert.AreEqual(8, fresh.nickname.Length, "Позывной вида Пилот_01 (8 символов)"); // Длина.
+            Assert.IsTrue(PlayerPrefs.HasKey(CharacterProfile.PrefKey), "Профиль по умолчанию сразу сохраняется в PlayerPrefs"); // Сохранение.
+            Debug.Log($"[LunarVanTest] v0.26 default profile ok: nickname='{fresh.nickname}', saved={PlayerPrefs.HasKey(CharacterProfile.PrefKey)}"); // Лог.
+
+            // --- 1. Главное меню: кнопка «Персонаж», экран кастомизации и живое 3D-превью без шлема/скафандра ---
+            SceneManager.LoadScene("MainMenu"); yield return null; yield return new WaitForSecondsRealtime(0.9f); // Меню и 3D-фон готовы.
+            MainMenuController menu = UnityEngine.Object.FindFirstObjectByType<MainMenuController>(); Assert.IsNotNull(menu, "Главное меню не загрузилось"); // Меню.
+            Button charButton = null; foreach (Button b in menu.GetComponentsInChildren<Button>(true)) { Text t = b.GetComponentInChildren<Text>(true); if (t != null && t.text != null && t.text.Trim() == "ПЕРСОНАЖ") { charButton = b; break; } } // Ищем кнопку «ПЕРСОНАЖ».
+            Assert.IsNotNull(charButton, "В главном меню должна быть кнопка «Персонаж»"); charButton.onClick.Invoke(); yield return null; yield return null; // Открываем экран.
+            CharacterCustomizationPanel panel = menu.CharacterPanel; Assert.IsNotNull(panel, "Экран кастомизации не создан"); Assert.IsTrue(menu.IsCharacterOpen && panel.IsOpen, "Экран «Персонаж» должен открываться по кнопке"); // Открыт.
+            Assert.IsNotNull(panel.NicknameInput, "Нет поля ввода никнейма (InputField)"); Assert.IsNotNull(panel.BuildSlider); Assert.IsNotNull(panel.SkinSlider); Assert.IsNotNull(panel.HairColorSlider); Assert.IsNotNull(panel.ClothColorSlider); // Контролы.
+            Assert.IsNotNull(panel.PreviewBody, "Нет 3D-модели превью персонажа"); Assert.IsNotNull(panel.PreviewCamera); Assert.IsTrue(panel.PreviewCamera.enabled, "Камера 3D-превью должна быть включена при открытом экране"); // Превью.
+            Assert.AreEqual(580, panel.PreviewTexture.width); Assert.AreEqual(740, panel.PreviewTexture.height); // Размер RT превью.
+            PlayerBody pb = panel.PreviewBody; Assert.IsTrue(pb.IsPreviewModel); // Полная модель.
+            Assert.IsFalse(pb.HelmetVisualActive, "В превью персонаж без шлема"); Assert.IsTrue(pb.BareHeadVisualActive, "Видна голова без шлема"); // Без шлема.
+            Assert.IsFalse(pb.JacketVisualActive, "В превью снят скафандр (куртка)"); Assert.IsFalse(pb.PantsVisualActive, "Сняты штаны скафандра"); Assert.IsFalse(pb.ShoesVisualActive, "Снята обувь скафандра"); Assert.IsFalse(pb.BackpackVisualActive, "Снят рюкзак"); // Без скафандра.
+            Assert.IsTrue(pb.HairVisualActive, "В превью видна причёска"); Assert.IsTrue(pb.CivilianOutfitActive, "В превью видна гражданская одежда"); // Гражданский вид.
+            Assert.AreEqual(Vector3.one, pb.transform.localScale, "Корень модели не масштабируется (анимации/коллайдеры целы)"); // Корень.
+            CaptureCanvas(menu.GetComponentInChildren<Canvas>(true), "Logs/mainmenu_character.png"); // Скриншот экрана «Персонаж» v0.26.
+            panel.SetPreviewYaw(35f); yield return null; // Вращение модели мышью/методом.
+            Assert.AreEqual(35f, Mathf.Abs(Mathf.DeltaAngle(0f, panel.PreviewModelRoot.localRotation.eulerAngles.y)), 0.5f, "3D-превью вращается вокруг Y"); // Вращение.
+
+            // --- 2. Никнейм, ползунки телосложения/кожи/волос/ткани, причёска, лицо и комплект одежды ---
+            panel.NicknameInput.text = "Командир_Луны"; panel.SaveProfile(); // Ввод ника.
+            Assert.AreEqual("Командир_Луны", CharacterProfile.Current.nickname, "Никнейм сохраняется в профиль"); // Ник.
+            panel.BuildSlider.value = 1.15f; // Телосложение максимум.
+            Assert.AreEqual(1.15f, panel.Profile.build, 0.01f); Assert.AreEqual(1.15f, pb.AppliedBuild, 0.01f, "Телосложение применяется к модели"); // Ползунок.
+            Transform torso = pb.transform.Find("Torso"); Assert.IsNotNull(torso); Assert.AreEqual(0.52f * 1.15f, torso.localScale.x, 0.02f, "Торс расширяется по X (0.85–1.15)"); Assert.AreEqual(0.32f * 1.15f, torso.localScale.z, 0.02f, "Торс расширяется по Z (плотность/ширина)"); // Ширина/плотность.
+            Transform armL = pb.transform.Find("ArmL"); Transform armR = pb.transform.Find("ArmR"); Assert.AreEqual(0.35f * 1.15f, Mathf.Abs(armL.localPosition.x), 0.02f, "Плечи раздвигаются по X"); Assert.AreEqual(0.35f * 1.15f, Mathf.Abs(armR.localPosition.x), 0.02f); // Плечи.
+            panel.BuildSlider.value = 0.85f; Assert.AreEqual(0.85f, pb.AppliedBuild, 0.01f, "Минимальное телосложение 0.85"); Assert.AreEqual(0.52f * 0.85f, torso.localScale.x, 0.02f); // Минимум.
+            panel.BuildSlider.value = 1.10f; Assert.AreEqual(1.10f, pb.AppliedBuild, 0.01f); // Финальное значение для профиля.
+            panel.SkinSlider.value = 0.05f; Color skinDark = pb.CurrentSkinColor; panel.SkinSlider.value = 0.95f; Color skinLight = pb.CurrentSkinColor; // Кожа.
+            Assert.Greater(skinLight.r, skinDark.r + 0.10f, "Оттенок кожи плавно меняется ползунком"); Assert.AreEqual(panel.Profile.SkinColor.r, skinLight.r, 0.03f, "Цвет кожи модели соответствует профилю"); // Кожа.
+            // Причёски: 5 вариантов, переключение и цвет волос.
+            Assert.IsNotNull(pb.transform.Find("HeadRoot/BareHead/HairRoot"), "Нет контейнера 3D-причёсок"); // Контейнер.
+            Assert.IsNotNull(pb.transform.Find("HeadRoot/BareHead/HairRoot/Hair0_Cap")); Assert.IsNotNull(pb.transform.Find("HeadRoot/BareHead/HairRoot/Hair4_Stubble"), "Должно быть 5 вариантов причёски"); // Варианты.
+            for (int k = 0; k < CharacterProfile.HairstyleCount; k++) { panel.CycleHairstyle(1); Assert.AreEqual(pb.AppliedHairstyle, panel.Profile.hairstyle, "Причёска применена к модели"); } // Полный круг.
+            while (panel.Profile.hairstyle != 3) panel.CycleHairstyle(1); // Длинные волосы.
+            Assert.IsTrue(pb.HairVisualActive); Assert.IsTrue(pb.transform.Find("HeadRoot/BareHead/HairRoot/Hair3_Back").gameObject.activeSelf, "Видна выбранная причёска «Длинные»"); Assert.IsFalse(pb.transform.Find("HeadRoot/BareHead/HairRoot/Hair0_Cap").gameObject.activeSelf, "Другие причёски скрыты"); // Переключение.
+            panel.HairColorSlider.value = 0.65f; Color hairCol = pb.CurrentHairColor; Assert.Greater(hairCol.r + hairCol.g, 0.5f, "Цвет волос меняется ползунком"); Assert.Greater(Vector3.Distance(new Vector3(hairCol.r, hairCol.g, hairCol.b), Vector3.zero), 0.2f); // Цвет.
+            // Лицо/детали: 4 варианта (чистое, борода, визор, борода+визор).
+            while (panel.Profile.faceStyle != 1) panel.CycleFaceStyle(1); Assert.IsTrue(pb.BeardVisualActive, "Стиль 1 — борода видна"); Assert.IsFalse(pb.VisorVisualActive); // Борода.
+            panel.CycleFaceStyle(1); Assert.AreEqual(2, panel.Profile.faceStyle); Assert.IsFalse(pb.BeardVisualActive); Assert.IsTrue(pb.VisorVisualActive, "Стиль 2 — тактический визор виден"); // Визор.
+            panel.CycleFaceStyle(1); Assert.AreEqual(3, panel.Profile.faceStyle); Assert.IsTrue(pb.BeardVisualActive && pb.VisorVisualActive, "Стиль 3 — борода и визор"); // Оба.
+            panel.CycleFaceStyle(1); Assert.AreEqual(0, panel.Profile.faceStyle); Assert.IsFalse(pb.BeardVisualActive || pb.VisorVisualActive, "Стиль 0 — чистое лицо"); // Чистое.
+            panel.CycleFaceStyle(1); panel.CycleFaceStyle(1); Assert.AreEqual(2, panel.Profile.faceStyle); // Финальный стиль — визор.
+            // Гражданские комплекты: 4 стиля и цвет ткани.
+            Assert.IsNotNull(pb.transform.Find("Civ2_VestL"), "Нет деталей комплекта «Инженер»"); Assert.IsNotNull(pb.transform.Find("Civ0_Hem")); Assert.IsNotNull(pb.transform.Find("Civ1_Badge")); Assert.IsNotNull(pb.transform.Find("Civ3_Hood")); // Все 4 комплекта.
+            while (panel.Profile.outfitStyle != 2) panel.CycleOutfit(1); // Инженер.
+            Assert.IsTrue(pb.CivilianOutfitActive, "Гражданская одежда видна без скафандра"); Assert.IsTrue(pb.transform.Find("Civ2_VestL").gameObject.activeSelf, "Активен выбранный комплект «Инженер»"); Assert.IsFalse(pb.transform.Find("Civ0_Hem").gameObject.activeSelf, "Другие комплекты скрыты"); // Комплект.
+            panel.ClothColorSlider.value = 0.80f; Color clothCol = pb.CurrentClothColor; Assert.AreEqual(panel.Profile.ClothTintColor.r, clothCol.r, 0.03f, "Цвет ткани применяется к одежде"); // Цвет ткани.
+            Assert.AreEqual(1.10f, pb.AppliedBuild, 0.01f, "Телосложение сохраняется при смене одежды"); // Сборка.
+            panel.SaveProfile(); // Сохранение в PlayerPrefs.
+            Assert.IsTrue(PlayerPrefs.HasKey(CharacterProfile.PrefKey), "Профиль сохранён в PlayerPrefs"); // Ключ.
+            CharacterProfile.Current = null; CharacterProfile loaded = CharacterProfile.Load(); // Перезагрузка профиля.
+            Assert.AreEqual("Командир_Луны", loaded.nickname); Assert.AreEqual(1.10f, loaded.build, 0.01f); Assert.AreEqual(0.95f, loaded.skinTone, 0.01f); Assert.AreEqual(3, loaded.hairstyle); Assert.AreEqual(0.65f, loaded.hairColor, 0.01f); Assert.AreEqual(2, loaded.faceStyle); Assert.AreEqual(2, loaded.outfitStyle); Assert.AreEqual(0.80f, loaded.clothColor, 0.01f, "Все параметры профиля восстановлены из PlayerPrefs"); // Проверка.
+            int savedBuild = Mathf.RoundToInt(panel.Profile.build * 100f), savedSkin = Mathf.RoundToInt(panel.Profile.skinTone * 100f), savedCloth = Mathf.RoundToInt(panel.Profile.clothColor * 100f); // Для лога.
+            panel.Close(); yield return null; // Закрываем экран.
+            Assert.IsFalse(panel.IsOpen && menu.IsCharacterOpen, "Экран «Персонаж» закрывается"); Assert.IsFalse(panel.PreviewCamera.enabled, "Камера превью выключается при закрытии"); // Закрытие.
+            Debug.Log($"[LunarVanTest] v0.26 menu customization ok: nick='{loaded.nickname}', build={savedBuild}%, skin={savedSkin}%, hairstyle={loaded.hairstyle}, face={loaded.faceStyle}, outfit={loaded.outfitStyle}, cloth={savedCloth}%, saved=true"); // Лог.
+
+            // --- 3. В игре: профиль применяется к персонажу; скафандр/шлем перекрывают гражданскую одежду и причёску, снятие — показывают ---
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир и игрок.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; Inventory inv = world.Inventory; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(inv); // Проверка.
+            PlayerBody localBody = pl.Body; Assert.IsNotNull(localBody); Assert.IsNotNull(localBody.AppliedProfile, "К телу игрока применён профиль"); // Профиль.
+            Assert.AreEqual("Командир_Луны", localBody.AppliedProfile.nickname); Assert.AreEqual(1.10f, localBody.AppliedBuild, 0.01f); Assert.AreEqual(3, localBody.AppliedHairstyle); Assert.AreEqual(2, localBody.AppliedFaceStyle); Assert.AreEqual(2, localBody.AppliedOutfitStyle); // Параметры.
+            Assert.IsNotNull(localBody.AnimatorComponent, "Animator персонажа сохранён"); Assert.AreEqual(Vector3.one, localBody.transform.localScale, "Масштаб корня тела не изменён (анимации целы)"); // Анимации.
+            Assert.AreEqual(5, inv.Equipment.Length, "5 слотов экипировки сохранены"); Assert.AreEqual("helmet", inv.EquippedId(0), "Шлем остаётся в слоте экипировки"); Assert.AreEqual("jacket", inv.EquippedId(1), "Скафандр остаётся в слоте экипировки"); // Слоты.
+            PlayerBody cb = PlayerBody.Create(world.transform, "CharCouplingBody", true); cb.SetWorld(world); cb.ApplyProfile(CharacterProfile.Current, false); // Полная тестовая модель.
+            cb.SetEquipment(true, true, true, true, true); yield return null; // Надет весь скафандр и шлем.
+            Assert.IsTrue(cb.HelmetVisualActive, "Шлем надет"); Assert.IsFalse(cb.BareHeadVisualActive, "Голова под шлемом скрыта"); Assert.IsFalse(cb.HairVisualActive, "Причёска скрыта под шлемом"); Assert.IsFalse(cb.VisorVisualActive, "Детали лица скрыты под шлемом"); Assert.IsFalse(cb.CivilianOutfitActive, "Скафандр перекрывает гражданскую одежду"); // Скафандр.
+            cb.SetEquipment(false, true, true, false, true); yield return null; // Шлем снят, скафандр ещё надет.
+            Assert.IsTrue(cb.BareHeadVisualActive && cb.HairVisualActive, "Без шлема появляется причёска"); Assert.IsTrue(cb.VisorVisualActive, "Без шлема видны детали лица"); Assert.IsFalse(cb.CivilianOutfitActive, "Куртка скафандра всё ещё перекрывает гражданскую одежду"); // Шлем снят.
+            cb.SetEquipment(false, false, false, false, false); yield return null; // Снят весь скафандр (герметичная кабина).
+            Assert.IsTrue(cb.HairVisualActive, "В гражданской одежде видна выбранная причёска"); Assert.IsTrue(cb.VisorVisualActive, "Виден тактический визор"); Assert.IsTrue(cb.CivilianOutfitActive, "Видна выбранная гражданская одежда"); Assert.IsTrue(cb.transform.Find("Civ2_VestL").gameObject.activeSelf, "Активен комплект «Инженер»"); Assert.AreEqual(CharacterProfile.Current.ClothTintColor.r, cb.CurrentClothColor.r, 0.03f, "Цвет ткани — выбранный в меню"); Assert.AreEqual(1.10f, cb.AppliedBuild, 0.01f, "Телосложение сохранено"); // Гражданский вид.
+            cb.AnimateLocomotion(0f, 2f, 5.6f, true, true, false, false, 0.016f); yield return null; Assert.IsNotNull(cb.AnimatorComponent); // Анимации работают с новыми деталями.
+            Debug.Log($"[LunarVanTest] v0.26 equipment coupling ok: suit hides hair/clothes, removed suit shows hair={cb.HairVisualActive}, visor={cb.VisorVisualActive}, outfit={cb.CivilianOutfitActive}, build={cb.AppliedBuild:0.00}"); // Лог.
+
+            // --- 4. Сетевой профиль (PlayerNetworkState) и 3D-никнейм TextMeshPro над головой другого игрока ---
+            PlayerNetworkState net = pl.CaptureNetworkState(); // Снимок локального игрока.
+            Assert.IsTrue(net.profileSynced, "В сетевом снимке v0.26 есть профиль (profileSynced)"); Assert.IsNotNull(net.profile, "Профиль персонажа передаётся по сети"); // Сеть.
+            Assert.AreEqual("Командир_Луны", net.profile.nickname, "Никнейм в сетевом снимке"); Assert.AreEqual(1.10f, net.profile.build, 0.01f); Assert.AreEqual(3, net.profile.hairstyle); Assert.AreEqual(2, net.profile.faceStyle); Assert.AreEqual(2, net.profile.outfitStyle); Assert.AreEqual(0.80f, net.profile.clothColor, 0.01f); // Поля.
+            GameObject remoteRoot = new GameObject("RemotePlayerV026"); remoteRoot.transform.SetParent(world.transform, false); // Удалённый игрок.
+            PlayerBody remoteBody = PlayerBody.Create(remoteRoot.transform, "RemoteBody", true); remoteBody.SetWorld(world); // Модель напарника.
+            remoteBody.SetEquipment(false, false, false, false, false); remoteBody.ApplyProfile(net.profile, true); yield return null; // Применяем сетевой профиль + ник.
+            Assert.AreEqual("Командир_Луны", remoteBody.AppliedProfile.nickname); Assert.AreEqual(3, remoteBody.AppliedHairstyle); Assert.AreEqual(2, remoteBody.AppliedFaceStyle); Assert.AreEqual(2, remoteBody.AppliedOutfitStyle); Assert.IsTrue(remoteBody.HairVisualActive && remoteBody.CivilianOutfitActive, "Кастомизация напарника видна другим игрокам"); // Синхронизация.
+            PlayerNicknameTag tag = remoteBody.NicknameTag; Assert.IsNotNull(tag, "У удалённого игрока создан 3D-никнейм"); Assert.IsNotNull(tag.Label, "Текст никнейма TextMeshPro создан"); Assert.IsTrue(tag.Label is TMPro.TextMeshPro, "Никнейм использует TextMeshPro"); Assert.AreEqual("Командир_Луны", tag.Label.text, "Текст ника совпадает с профилем"); // TMP.
+            Camera cam = pl.PlayerCamera; Assert.IsNotNull(cam); // Камера игрока.
+            remoteBody.transform.position = cam.transform.position + cam.transform.forward * 3f - Vector3.up * 1.8f; yield return null; yield return null; yield return null; // Ставим напарника в 3 м перед камерой.
+            int facingBefore = PlayerNicknameTag.FacingUpdates; yield return null; // Кадр билборда.
+            Assert.Greater(PlayerNicknameTag.FacingUpdates, facingBefore, "Никнейм обновляет билборд к камере"); Assert.Less(Quaternion.Angle(tag.transform.rotation, cam.transform.rotation), 1f, "3D-никнейм всегда повёрнут к камере"); // Билборд.
+            Assert.Greater(tag.Alpha, 0.5f, "Вблизи никнейм хорошо виден"); float nearAlpha = tag.Alpha; // Вблизи.
+            remoteBody.transform.position = cam.transform.position + cam.transform.forward * 14f - Vector3.up * 1.8f; yield return new WaitForSecondsRealtime(0.8f); // Далеко (14 м).
+            Assert.Less(tag.Alpha, nearAlpha - 0.15f, "На большой дистанции никнейм плавно гаснет"); float farAlpha = tag.Alpha; // Вдали.
+            remoteBody.transform.position = cam.transform.position + cam.transform.forward * 3f - Vector3.up * 1.8f; yield return new WaitForSecondsRealtime(0.7f); Assert.Greater(tag.Alpha, 0.5f, "При приближении никнейм снова появляется"); // Возврат.
+            world.ForceStorm(10f); yield return new WaitForSecondsRealtime(0.9f); // Густой туман 20-минутной лунной бури.
+            Assert.Greater(RenderSettings.fogDensity, 0.2f, "Туман бури активен"); Assert.Less(tag.Alpha, 0.12f, "В густом тумане бури никнейм плавно скрывается"); // Туман.
+            Debug.Log($"[LunarVanTest] v0.26 network+nickname ok: profile '{net.profile.nickname}' build={net.profile.build:0.00}, TMP='{tag.Label.text}', nearAlpha={nearAlpha:0.00}, farAlpha={farAlpha:0.00}, stormAlpha={tag.Alpha:0.00}"); // Лог.
+
+            // Восстанавливаем исходный профиль и туман, чтобы не влиять на другие тесты.
+            RenderSettings.fog = false; RenderSettings.fogDensity = 0f; world.ForceStorm(0.1f); CharacterProfile.Save(original); CharacterProfile.Current = original; // Сброс.
+            yield return null; // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария кастомизации персонажа v0.26 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static void CaptureCamera(Camera cam, string relativePath)
         {
             try

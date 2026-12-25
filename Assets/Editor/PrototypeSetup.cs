@@ -20,6 +20,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AudioMixerSetup.EnsureMixer(); // MainAudioMixer (SFX / Music / VoiceChat) в Resources/Audio.
             LunarVan.EditorTools.AudioAssetSetup.EnsureLibrary(); // Привязка реальных CC0-аудиофайлов к AudioLibrary.
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Animator Controller персонажа (Blend Tree VelocityX/VelocityZ, Jump/Land, v0.22).
+            LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             CreateScene(); // Потом сцена.
             RunSelfTest(); // И быстрый самотест математики/чанков.
         }
@@ -33,6 +34,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AudioMixerSetup.EnsureMixer(); // Создаём/проверяем MainAudioMixer (Master → SFX, Music, VoiceChat).
             LunarVan.EditorTools.AudioAssetSetup.EnsureLibrary(); // Назначаем реальные CC0-аудиофайлы в AudioLibrary.
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Создаём/обновляем Animator Controller персонажа (v0.22).
+            LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             CreateScene(); // Создаём сцену.
             bool ok = RunSelfTest(); // Проверяем генерацию.
             Debug.Log(ok ? "[LunarVan] SETUP_AND_SELFTEST_OK" : "[LunarVan] SETUP_AND_SELFTEST_FAILED"); // Итог для парсера.
@@ -247,6 +249,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AudioMixerSetup.EnsureMixer(); // Гарантируем наличие MainAudioMixer в Resources/Audio.
             LunarVan.EditorTools.AudioAssetSetup.EnsureLibrary(); // Гарантируем наличие и привязку AudioLibrary в Resources/Audio.
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Гарантируем наличие Animator Controller и клипов в Resources/Prototype/Anim.
+            LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.
             System.IO.Directory.CreateDirectory(outDir); // Создаём папку.
