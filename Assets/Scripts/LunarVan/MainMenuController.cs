@@ -111,7 +111,7 @@ namespace LunarVan // Пространство имён игры.
             UiWidgets.MakeButton(_mainPanel, "НАСТРОЙКИ", 0f, y, 460f, 60f, OpenSettings, 24); // Настройки.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "ВЫЙТИ", 0f, y, 460f, 60f, () => Application.Quit(), 24); // Выход.
-            RuntimeKit.UiText("Footer", _mainPanel, "v0.14.0 · 8 км, 4 биома, боковые лут-зоны, мосты и LODGroup · звук: MainAudioMixer", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
+            RuntimeKit.UiText("Footer", _mainPanel, "v0.15.0 · LunarStormManager: буря каждые 20 минут, видимость 3 м, холодная сине-серая мгла · 8 км, 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
 
             // Панель «Создать игру».
             _roomPanel = RuntimeKit.UiPanel("RoomPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.

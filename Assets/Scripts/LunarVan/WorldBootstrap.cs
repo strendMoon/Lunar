@@ -77,24 +77,43 @@ namespace LunarVan // Пространство имён игры.
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
         float _groundScanTimer; // Таймер сканера (чтобы не запускать чаще раза в 5 с).
         bool _launching; // Идёт ли взлёт/полёт (ввод заблокирован).
-        // --- Планетарная буря и радиация ---
-        public bool StormActive; // Идёт ли буря сейчас.
-        public float StormIntensity; // 0..1 — плавная интенсивность бури (влияет на радиацию через открытые шторки).
-        public const float StormWarningLead = 45f; // За сколько секунд до бури включается фаза предупреждения (в диапазоне 30–60 с).
-        public const float StormDuration = 18f; // Длительность бури, сек.
-        public const float StormCalmAfter = 15f; // Спокойное окно после бури до начала предупреждения, сек.
-        float _expeditionTime; // Время с начала экспедиции (для расписания бурь).
-        float _nextStormAt = 55f; // Когда начнётся следующая буря (сек): 10 с покоя + 45 с предупреждения.
-        public float ExpeditionTime => _expeditionTime; // Время экспедиции (для датчика погоды/тестов).
-        public float SecondsUntilStorm => Mathf.Max(0f, _nextStormAt - _expeditionTime); // Секунд до начала бури.
-        public float StormTimeLeft => Mathf.Max(0f, _stormTimeLeft); // Секунд до конца активной бури.
-        public bool StormWarning => !StormActive && _nextStormAt > _expeditionTime && (_nextStormAt - _expeditionTime) <= StormWarningLead; // Идёт фаза предупреждения (за 30–60 с до бури).
-        public int StormPhase => StormActive ? 2 : (StormWarning ? 1 : 0); // 0 — ясно, 1 — предупреждение, 2 — буря.
-        float _stormTimeLeft; // Сколько секунд осталось текущей буре.
-        bool _stormWarned; // Предупреждение за 5 секунд уже показано.
-        Light _sunLight; // Солнце (меняем оттенок во время бури).
-        Color _baseSunColor = new Color(1f, 0.94f, 0.84f); // Базовый цвет солнца.
-        Color _baseAmbientColor = new Color(0.21f, 0.23f, 0.28f); // Базовый окружающий свет.
+        // --- Планетарная буря и радиация (расписание и атмосферу ведёт LunarStormManager) ---
+        public LunarStormManager StormManager { get; private set; } // Менеджер лунной радиационной бури: 20 минут, фазы, свет, ветер, сетевой таймер.
+        public bool StormActive => StormManager != null && StormManager.StormActive; // Идёт ли пик бури сейчас (радиация/шторки читают это).
+        public float StormIntensity { get => StormManager != null ? StormManager.StormIntensity : 0f; set { if (StormManager != null) StormManager.StormIntensity = value; } } // 0..1 — интенсивность радиации (совместимость с тестами).
+        public const float StormWarningLead = LunarStormManager.StormWarningLead; // Фаза приближения за 50 с до пика (45–60 с).
+        public const float StormDuration = 150f; // Длительность пика по умолчанию (2,5 минуты, в пределах 2–3 минут).
+        public float ExpeditionTime => StormManager != null ? StormManager.ExpeditionTime : 0f; // Время экспедиции (для датчика погоды/тестов).
+        public float SecondsUntilStorm => StormManager != null ? StormManager.SecondsUntilStorm : 0f; // Секунд до следующего пика.
+        public float StormTimeLeft => StormManager != null ? StormManager.StormTimeLeft : 0f; // Секунд до конца активного пика.
+        public bool StormWarning => StormManager != null && StormManager.StormWarning; // Идёт фаза приближения (за 45–60 с до пика).
+        public int StormPhase => StormManager != null ? StormManager.StormPhase : 0; // 0 — ясно, 1 — приближение, 2 — пик.
+        Light _sunLight, _fillLight; // Солнце и заполняющий свет (меняем оттенок/яркость во время бури).
+        Color _baseSunColor = new Color(1f, 0.90f, 0.86f); // Базовый цвет солнца (как в BuildSky).
+        float _baseSunIntensity = 1.95f; // Базовая яркость солнца.
+        float _baseFillIntensity = 0.36f; // Базовая яркость earthshine.
+        Color _baseAmbientColor = new Color(0.19f, 0.17f, 0.31f); // Базовый окружающий свет (как в BuildSky).
+        float _baseSkyExposure = 1.35f; // Базовая экспозиция скайбокса.
+        internal Color BaseSunColor => _baseSunColor; // Для LunarStormManager.
+        internal float BaseSunIntensity => _baseSunIntensity; // Для LunarStormManager.
+        internal Color BaseAmbientColor => _baseAmbientColor; // Для LunarStormManager.
+        internal float BaseFillIntensity => _baseFillIntensity; // Для LunarStormManager.
+        internal float BaseSkyExposure => _baseSkyExposure; // Для LunarStormManager.
+
+        // Применяет освещение бури (холодный рассеянный ambient/солнце) — вызывается из LunarStormManager.
+        internal void ApplyStormLighting(Color sunColor, float sunIntensity, Color ambient, float fillIntensity, float skyExposure)
+        {
+            if (_sunLight != null) { _sunLight.color = sunColor; _sunLight.intensity = sunIntensity; } // Солнце/лунный свет.
+            if (_fillLight != null) _fillLight.intensity = fillIntensity; // Заполняющий свет.
+            RenderSettings.ambientLight = ambient; // Ambient никогда не чёрный: холодная сине-серая серость.
+            if (RenderSettings.skybox != null && RenderSettings.skybox.HasProperty("_Exposure")) RenderSettings.skybox.SetFloat("_Exposure", skyExposure); // Небо темнеет.
+        }
+
+        // Возвращает базовое (спокойное) освещение сцены.
+        internal void RestoreBaseLighting()
+        {
+            ApplyStormLighting(_baseSunColor, _baseSunIntensity, _baseAmbientColor, _baseFillIntensity, _baseSkyExposure); // Исходная палитра.
+        }
 
         // Названия планет по экспедициям (первая — Луна, дальше — процедурные миры).
         static readonly string[] PlanetNames =
@@ -129,6 +148,8 @@ namespace LunarVan // Пространство имён игры.
             UiWidgets.EnsureEventSystem(); // EventSystem для кнопок паузы/настроек.
             _actorsRoot = new GameObject("Actors").transform; // Контейнер актёров.
             BuildSky(); // Небо, Земля, планеты, солнце.
+            StormManager = gameObject.AddComponent<LunarStormManager>(); // Менеджер лунной радиационной бури (20 минут, фазы, свет, ветер, молнии, сетевой таймер).
+            StormManager.Initialize(this); // Запоминает базовое освещение и запускает расписание (первый пик через 20 минут).
             BuildExpedition(startSeed, 1); // Первая экспедиция на Луну.
             Crafting = gameObject.AddComponent<CraftingSystem>(); // Система крафта: ScriptableObject-рецепты, окно верстака, звук сборки.
             Crafting.Initialize(this, Inventory, UI, Van); // Привязываем к инвентарю, UI и верстаку броневика (после создания фургона).
@@ -163,7 +184,7 @@ namespace LunarVan // Пространство имён игры.
                 sky.SetTexture("_MainTex", stars); // Текстура звёзд.
                 sky.SetFloat("_Mapping", 1f); // 1 = Latitude Longitude (панорама 2:1).
                 sky.SetFloat("_ImageType", 0f); // 0 = 360 градусов.
-                sky.SetFloat("_Exposure", 1.35f); // Яркость звёзд.
+                sky.SetFloat("_Exposure", _baseSkyExposure); // Яркость звёзд (запоминаем базу для затемнения неба в бурю).
                 RenderSettings.skybox = sky; // Назначаем скайбокс сцене.
             }
             RenderSettings.fog = false; // В вакууме тумана нет.
@@ -180,8 +201,8 @@ namespace LunarVan // Пространство имён игры.
             Light sun = sunGo.AddComponent<Light>(); // Компонент света.
             sun.type = LightType.Directional; // Направленный свет.
             sun.color = new Color(1f, 0.90f, 0.86f); // Тёплый розовато-белый солнечный свет.
-            _sunLight = sun; _baseSunColor = sun.color; // Запоминаем солнце и его базовый цвет.
-            sun.intensity = 1.95f; // Яркость для контрастных теней.
+            _sunLight = sun; _baseSunColor = sun.color; _baseSunIntensity = sun.intensity; // Запоминаем солнце, его цвет и базовую яркость.
+            sun.intensity = 1.95f; _baseSunIntensity = sun.intensity; // Яркость для контрастных теней.
             sun.shadows = LightShadows.Soft; // Мягкие тени.
             sun.shadowStrength = 0.85f; // Сила теней.
             Material sunMat = RuntimeKit.Lit("SunMat", new Color(1f, 0.9f, 0.65f), 0f, 0.1f, new Color(3f, 2.4f, 1.4f)); // Светящийся материал диска.
@@ -216,6 +237,7 @@ namespace LunarVan // Пространство имён игры.
             fill.color = new Color(0.55f, 0.45f, 1.0f); // Сиренево-синяя подсветка ночной стороны.
             fill.intensity = 0.36f; // Мягкое фантазийное заполнение.
             fill.shadows = LightShadows.None; // Без теней.
+            _fillLight = fill; _baseFillIntensity = fill.intensity; // Запоминаем заполняющий свет.
             // Направление взгляда игрока при старте будет вдоль дороги; Земля специально размещена в той же части неба.
         }
 
@@ -2031,54 +2053,23 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        // Сбрасывает состояние бури (новая экспедиция/загрузка).
+        // Сбрасывает состояние бури (новая экспедиция/загрузка): делегируем LunarStormManager.
         void ResetStorm()
         {
-            _expeditionTime = 0f; _nextStormAt = StormWarningLead + 10f; _stormTimeLeft = 0f; // Таймеры: 10 с покоя, затем 45 с предупреждения, первая буря через 55 с.
-            StormActive = false; StormIntensity = 0f; _stormWarned = false; // Спокойно.
-            if (_sunLight != null) _sunLight.color = _baseSunColor; // Возвращаем обычный цвет солнца.
-            RenderSettings.ambientLight = _baseAmbientColor; // И обычный окружающий свет.
+            if (StormManager != null) StormManager.ResetStorm(); // Расписание 20 минут, спокойное освещение.
         }
 
-        // Запускает планетарную бурю принудительно (для тестов/событий); seconds — длительность.
-        public void ForceStorm(float seconds = 18f)
+        // Запускает планетарную бурю принудительно (для тестов/событий/быстрого теста); seconds <= 0 — стандартный пик 2,5 минуты.
+        public void ForceStorm(float seconds = 0f)
         {
-            StormActive = true; _stormTimeLeft = Mathf.Max(1f, seconds); _stormWarned = true; // Буря активна.
-            StormIntensity = Mathf.Max(StormIntensity, 0.5f); // Быстрый вход.
-            if (UI != null) UI.Toast("ПЛАНЕТАРНАЯ БУРЯ! Открытые бронешторки пропускают радиацию в салон — закройте их (E).", 5f); // Предупреждение.
+            if (StormManager != null) StormManager.ForceStorm(seconds); // Через менеджер бури.
         }
 
-        // Каждый кадр ведёт цикл бури: спокойно 10 с → предупреждение 45 с (за 30–60 с до бури) → буря 18 с → снова спокойно.
+        // Каждый кадр: менеджер бури ведёт фазы/свет/ветер/молнии, HUD получает состояние датчика погоды.
         void UpdateStorm(float dt)
         {
-            if (!StormActive) // Спокойный период или фаза предупреждения.
-            {
-                _expeditionTime += dt; // Идёт время экспедиции.
-                float until = _nextStormAt - _expeditionTime; // Сколько до бури.
-                if (!_stormWarned && until <= StormWarningLead) // Пора предупредить (за 45 с до начала).
-                {
-                    _stormWarned = true; // Показываем один раз.
-                    if (UI != null) UI.Toast($"Приближается планетарная буря! До начала ~{Mathf.CeilToInt(Mathf.Max(0f, until))} с. Закройте все бронешторки окон (E) и дверь фургона.", 5f); // Тост.
-                }
-                if (until <= 0f) // Буря начинается.
-                {
-                    StormActive = true; _stormTimeLeft = StormDuration; // Активна 18 секунд.
-                    if (UI != null) UI.Toast("ПЛАНЕТАРНАЯ БУРЯ! Открытые бронешторки пропускают радиацию в салон. Закройте их (E).", 6f); // Тост.
-                }
-            }
-            else // Буря идёт.
-            {
-                _stormTimeLeft -= dt; // Тикает длительность.
-                if (_stormTimeLeft <= 0f) // Буря закончилась.
-                {
-                    StormActive = false; _nextStormAt = _expeditionTime + StormWarningLead + StormCalmAfter; _stormWarned = false; // После бури: 15 с покоя + 45 с предупреждения.
-                    if (UI != null) UI.Toast("Буря стихла. Можно открыть бронешторки для обзора.", 4f); // Тост.
-                }
-            }
-            StormIntensity = Mathf.MoveTowards(StormIntensity, StormActive ? 1f : 0f, dt / (StormActive ? 2.5f : 3.5f)); // Плавный вход/выход.
-            if (_sunLight != null) _sunLight.color = Color.Lerp(_baseSunColor, new Color(1f, 0.62f, 0.38f), StormIntensity * 0.65f); // Пыльно-оранжевый оттенок солнца.
-            RenderSettings.ambientLight = Color.Lerp(_baseAmbientColor, new Color(0.32f, 0.19f, 0.12f), StormIntensity * 0.70f); // Бурая дымка в освещении.
-            if (UI != null) UI.SetWeather(StormActive, StormWarning, SecondsUntilStorm, _stormTimeLeft, StormIntensity); // Датчик погоды/бури на HUD.
+            if (StormManager != null) StormManager.Tick(dt); // Расписание, фазы, освещение, порывы, тряска, сетевой таймер.
+            if (UI != null) UI.SetWeather(StormActive, StormWarning, SecondsUntilStorm, StormTimeLeft, StormIntensity); // Датчик погоды/бури на HUD.
         }
 
         // Проверяет следующий по порядку чекпоинт: активирует только его, когда игрок или фургон рядом (последовательный прогресс).

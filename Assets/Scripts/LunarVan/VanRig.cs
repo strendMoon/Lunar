@@ -21,6 +21,7 @@ namespace LunarVan // Пространство имён игры.
         public bool OrbitalModuleInstalled = true; // Модуль установлен (в прототипе сразу).
         public float SpeedMps => _rb != null ? _rb.linearVelocity.magnitude : 0f; // Скорость.
         public Camera CockpitCamera => _cockpitCamera; // Камера водителя.
+        public Light[] Headlights => _headlights; // Две мощные фары (Spot Light) — пробиваются сквозь пыльную бурю.
         public Vector3 PlanetUp => LunarMath.Up(transform.position, World.Planet.Center); // Нормаль планеты.
 
         // --- Физика ---
@@ -86,6 +87,7 @@ namespace LunarVan // Пространство имён игры.
         readonly Transform[] _shockRings = new Transform[12]; // Пружинные кольца на амортизаторах (по 3 на колесо).
         Mesh _shockRingMesh; // Общий меш кольца пружины.
         Camera _cockpitCamera; // Камера водителя.
+        readonly Light[] _headlights = new Light[2]; // Фары (Spot Lights) для лучей в пыльной буре.
         Camera[] _mirrorCameras = new Camera[3]; // Камеры зеркал.
         RenderTexture[] _mirrorTextures = new RenderTexture[3]; // Текстуры зеркал.
         Mesh[] _mirrorScreenMeshes = new Mesh[3]; // Меши экранов зеркал (с развёрнутыми по X UV).
@@ -306,6 +308,14 @@ namespace LunarVan // Пространство имён игры.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "HeadlightGuardV" + s, visual, new Vector3(hx - 0.09f, 1.74f, 4.47f), new Vector3(0.035f, 0.36f, 0.035f), armor, Layers.Van, false); // Вертикальный прут защиты.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "HeadlightGuardV2" + s, visual, new Vector3(hx + 0.09f, 1.74f, 4.47f), new Vector3(0.035f, 0.36f, 0.035f), armor, Layers.Van, false); // Второй прут.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "HeadlightGuardH" + s, visual, new Vector3(hx, 1.74f, 4.48f), new Vector3(0.38f, 0.035f, 0.035f), armor, Layers.Van, false); // Горизонтальный прут.
+                GameObject hlGo = new GameObject("HeadlightBeam" + s); // Настоящий источник света фары (для лучей в пыли и Bloom).
+                hlGo.transform.SetParent(visual, false); // Дочерний кузову.
+                hlGo.transform.localPosition = new Vector3(hx, 1.74f, 4.52f); // Чуть перед стеклом фары.
+                hlGo.transform.localRotation = Quaternion.Euler(3f, 0f, 0f); // Светит вперёд с лёгким наклоном вниз.
+                Light hl = hlGo.AddComponent<Light>(); // Компонент света.
+                hl.type = LightType.Spot; hl.color = new Color(1f, 0.93f, 0.80f); hl.intensity = 2.6f; // Тёплый белый свет.
+                hl.range = 30f; hl.spotAngle = 56f; hl.innerSpotAngle = 26f; hl.shadows = LightShadows.None; // Конус фары без теней.
+                _headlights[side < 0 ? 0 : 1] = hl; // Запоминаем.
             }
             RuntimeKit.Primitive(PrimitiveType.Cube, "FrontMarkerL", visual, new Vector3(-1.19f, 2.02f, 3.60f), new Vector3(0.14f, 0.06f, 0.05f), yellow, Layers.Van, false); // Жёлтый габарит слева.
             RuntimeKit.Primitive(PrimitiveType.Cube, "FrontMarkerR", visual, new Vector3(1.19f, 2.02f, 3.60f), new Vector3(0.14f, 0.06f, 0.05f), yellow, Layers.Van, false); // Жёлтый габарит справа.
@@ -1446,6 +1456,18 @@ namespace LunarVan // Пространство имён игры.
             _rb.AddTorque(tiltAxis * AlignTorque - tiltAngular * AlignDamping, ForceMode.Force); // Выравнивание + демпфер.
             Vector3 fwd = LunarMath.Tangent(transform.forward, up).normalized; // Вперёд.
             Vector3 right = Vector3.Cross(up, fwd).normalized; // Вправо.
+            // --- Порывы лунной бури: ветер сносит тяжёлый броневик и легко покачивает кузов на подвеске ---
+            if (World != null && World.StormManager != null) // Менеджер бури доступен.
+            {
+                float sv = World.StormManager.StormVisual; float gust = World.StormManager.Gust01; // Визуальная сила и порыв.
+                if (sv > 0.05f) // Буря ощутима.
+                {
+                    Vector3 wind = World.StormManager.WindDirection; // Горизонтальный ветер.
+                    _rb.AddForceAtPosition(wind * (sv * (800f + 2200f * gust)), transform.position + up * 2.0f, ForceMode.Force); // Боковой порыв в крышу — лёгкий крен.
+                    float roll = Mathf.Sin(Time.time * 1.35f + Mathf.Sin(Time.time * 0.41f) * 2f) * 620f * sv * (0.4f + 0.6f * gust); // Покачивание подвески.
+                    _rb.AddTorque(fwd * roll, ForceMode.Force); // Лёгкий крен вокруг продольной оси.
+                }
+            }
             float forwardSpeed = Vector3.Dot(_rb.linearVelocity, fwd); // Скорость вперёд.
             int groundedCount = 0; // Колёс на земле.
             _steerSmooth = Mathf.Lerp(_steerSmooth, _steer * 28f, 1f - Mathf.Exp(-8f * dt)); // Сглаживание угла.

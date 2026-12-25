@@ -226,8 +226,15 @@ namespace LunarVan // Пространство имён игры.
             if (wish.sqrMagnitude > 1f) wish.Normalize(); // Диагональ не быстрее.
             float speed = GameSettings.Held(GameAction.Sprint) ? SprintSpeed : WalkSpeed; // Бег по назначенной клавише.
             Vector3 targetVel = wish * speed; // Целевая скорость.
+            LunarStormManager storm = World != null ? World.StormManager : null; // Менеджер лунной бури.
+            float windStr = 0f; // Сила ветра в точке игрока (0..1).
+            if (storm != null) // Снаружи ветер заметно тормозит и сносит пешего игрока (у корпуса — ветровая тень).
+            {
+                windStr = storm.WindStrengthFor(transform.position); // Учитывает близость броневика.
+                if (windStr > 0.01f) targetVel = targetVel * Mathf.Lerp(1f, 0.60f, windStr) + storm.WindDirection * (windStr * 2.4f); // Замедление + снос.
+            }
             _velocity = LunarMath.Damp(_velocity, targetVel, _grounded ? 12f : 3f, dt); // На земле резче, в воздухе плавнее.
-            if (mv.sqrMagnitude < 0.0001f && _grounded) _velocity = Vector3.zero; // Без ввода игрок стоит на месте (не сползает).
+            if (mv.sqrMagnitude < 0.0001f && _grounded && windStr < 0.02f) _velocity = Vector3.zero; // Без ввода и без ветра игрок стоит на месте.
             _velocity = LunarMath.Tangent(_velocity, up); // Скорость всегда в касательной плоскости.
             Vector3 p = transform.position; // Текущая позиция (ноги).
             Vector3 oldP = p; // Запоминаем для отката, если впереди слишком крутой склон.
@@ -692,6 +699,14 @@ namespace LunarVan // Пространство имён игры.
             if (GameSettings.Pressed(GameAction.Map)) World.TryOpenMap(this); // Орбитальная карта.
             if (GameSettings.Pressed(GameAction.Interact)) ExitDriving(); // Выйти из-за руля в салон (в любой момент).
             if (!UI.MapOpen && !UI.InventoryOpen) UI.ShowPrompt(World.DrivingPrompt(this)); // Подсказка водителю.
+            // Лёгкая вибрация камеры водителя от порывов бури (аттенюирована в кабине) + базовые позиция/наклон.
+            if (cock != null) // Камера кабины существует.
+            {
+                Vector3 sp = Vector3.zero, se = Vector3.zero; // По умолчанию без тряски.
+                if (World != null && World.StormManager != null) { sp = World.StormManager.CameraShakePos; se = World.StormManager.CameraShakeEuler; } // Тряска от менеджера.
+                cock.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.12f) + new Vector3(sp.x, sp.y, 0f) * 0.6f; // Голова водителя + микротряска.
+                cock.transform.localRotation = Quaternion.Euler(7f - _drivePitch, _driveYaw, 0f) * Quaternion.Euler(se * 0.65f); // Взгляд + лёгкий доворот.
+            }
         }
 
         // Бесшовный выход из фургона: только через открытую дверь, сразу на площадку у порога; направление взгляда сохраняется.
@@ -879,6 +894,15 @@ namespace LunarVan // Пространство имён игры.
             float eye = Mode == PlayerMode.OnFoot ? EyeHeight : VanEyeHeight; // Высота глаз.
             _camera.transform.position = transform.position + up * eye; // Позиция камеры.
             _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
+            if (World != null && World.StormManager != null) // Лёгкая реалистичная тряска камеры от порывов бури.
+            {
+                Vector3 sp = World.StormManager.CameraShakePos; Vector3 se = World.StormManager.CameraShakeEuler; // Смещение и доворот.
+                if (sp.sqrMagnitude > 0.0000001f || se.sqrMagnitude > 0.0000001f)
+                {
+                    _camera.transform.position += _camera.transform.right * sp.x + _camera.transform.up * sp.y; // Микросмещение в плоскости кадра.
+                    _camera.transform.rotation *= Quaternion.Euler(se); // Микродоворот.
+                }
+            }
         }
 
         // Здоровье, кислород, радиация, фильтр и безопасная зона: делегируем в HealthSystem (он же обновляет HUD).

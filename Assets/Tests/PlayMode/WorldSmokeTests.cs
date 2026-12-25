@@ -1550,17 +1550,20 @@ namespace LunarVan.Tests
             Assert.IsTrue(weatherText.text.Contains("ЯСНО"), "В спокойную погоду датчик должен показывать «ЯСНО»: " + weatherText.text); // Погода.
             Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "В спокойную погоду датчик в нейтральном режиме"); // Нейтрально.
             Assert.Greater(weatherText.color.g, weatherText.color.r, "В спокойную погоду датчик нейтрального бирюзового цвета"); // Цвет.
-            Assert.That(WorldBootstrap.StormWarningLead, Is.InRange(30f, 60f), "Предупреждение о буре должно начинаться за 30–60 с до шторма"); // Требование 30–60 с.
+            Assert.That(WorldBootstrap.StormWarningLead, Is.InRange(45f, 60f), "Фаза приближения бури должна начинаться за 45–60 с до пика"); // Требование 45–60 с.
+            LunarStormManager sm = world.StormManager; Assert.IsNotNull(sm, "На мире должен быть LunarStormManager"); // Менеджер бури.
+            Assert.AreEqual(1200f, sm.stormIntervalSeconds, 0.01f, "Автоматический цикл бури — каждые 20 минут (1200 с)"); // Интервал.
+            Assert.That(sm.stormPeakSeconds, Is.InRange(120f, 180f), "Пик бури должен длиться 2–3 минуты"); // Пик.
             Assert.AreEqual(HealthSystem.MaxHp, 100f); // Константа.
             Debug.Log($"[LunarVanTest] HUD elements ok: HP/O₂/RAD/filter/weather/vignette; storm warning lead={WorldBootstrap.StormWarningLead} с"); // Лог.
 
             // --- 2. Датчик бури: спокойно → за 40 с до бури мигает тревогой → снова спокойно ---
-            float nextStorm = Field<float>(world, "_nextStormAt"); // Момент следующей бури.
-            SetField(world, "_expeditionTime", nextStorm - 46f); SetField(world, "_stormWarned", false); // До бури 46 с — ещё вне окна предупреждения (45 с).
+            float nextStorm = Field<float>(sm, "_nextStormAt"); // Момент следующей бури.
+            SetField(sm, "_expeditionTime", nextStorm - (WorldBootstrap.StormWarningLead + 6f)); SetField(sm, "_stormWarned", false); // Ещё вне окна предупреждения (50 с).
             yield return null; yield return null; // Кадры.
-            Assert.IsFalse(world.StormWarning, "За 46 с до бури фаза предупреждения ещё не началась"); // Ещё спокойно.
+            Assert.IsFalse(world.StormWarning, "Вне окна 45–60 с до пика фаза приближения ещё не началась"); // Ещё спокойно.
             Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "Датчик ещё в спокойном режиме"); // Спокойно.
-            SetField(world, "_expeditionTime", nextStorm - 40f); // До бури 40 с — попадает в диапазон 30–60 с.
+            SetField(sm, "_expeditionTime", nextStorm - 40f); // До пика 40 с — попадает в диапазон 45–60 с.
             yield return null; yield return null; // Кадры.
             Assert.IsTrue(world.StormWarning, "За 40 с до бури должна идти фаза предупреждения"); // Предупреждение.
             Assert.AreEqual(1, Field<int>(ui, "_weatherMode"), "Датчик погоды должен перейти в мигающий тревожный режим предупреждения"); // Режим 1.
@@ -1572,7 +1575,7 @@ namespace LunarVan.Tests
             CaptureCanvas(hudCanvas, "Logs/hud_storm_warning.png"); // Скриншот HUD с предупреждением о буре.
             Debug.Log($"[LunarVanTest] storm warning sensor ok: ' {weatherText.text} ', blink alpha {wa1:0.00}…{wa2:0.00}"); // Лог.
             // Возвращаем таймер далеко в спокойную зону, чтобы буря не началась сама во время теста.
-            SetField(world, "_expeditionTime", nextStorm - 300f); SetField(world, "_stormWarned", false); // До бури 300 с.
+            SetField(sm, "_expeditionTime", nextStorm - 300f); SetField(sm, "_stormWarned", false); // До бури 300 с.
             yield return null; yield return null; // Кадры.
             Assert.IsFalse(world.StormWarning); Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "После сброса таймера датчик снова спокойный"); // Спокойно.
 
@@ -1707,7 +1710,7 @@ namespace LunarVan.Tests
             // Завершаем бурю и убираем её из расписания на время проверки гибели/респауна.
             world.ForceStorm(0.1f); yield return new WaitForSecondsRealtime(1.35f); // Короткая буря (минимум 1 с) заканчивается.
             Assert.IsFalse(world.StormActive, "Короткая буря должна закончиться"); // Проверка.
-            world.StormIntensity = 0f; SetField(world, "_nextStormAt", world.ExpeditionTime + 500f); SetField(world, "_stormWarned", false); // Спокойно на время теста.
+            world.StormIntensity = 0f; SetField(sm, "_nextStormAt", world.ExpeditionTime + 500f); SetField(sm, "_stormWarned", false); // Спокойно на время теста.
             yield return null; yield return null; // Кадры.
             Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "После бури датчик снова в спокойном режиме"); // Режим 0.
             Assert.IsTrue(weatherText.text.Contains("ЯСНО"), "После бури датчик показывает «ЯСНО»: " + weatherText.text); // Текст.
@@ -1851,7 +1854,8 @@ namespace LunarVan.Tests
             Assert.LessOrEqual(q.StormMaxParticles, 100, "На «Низком» максимум частиц бури минимален"); // Частицы.
             Assert.Less(q.StormRateNow, 40f, "На «Низком» упрощённая плотность частиц бури"); // Плотность.
             Assert.IsTrue(q.FogActive, "Во время бури туман включён и на «Низком» (упрощённый)"); // Туман.
-            Assert.AreEqual(FogMode.Linear, q.FogModeNow, "На «Низком» — простой линейный туман"); // Режим тумана.
+            Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "На «Низком» туман тоже Exp2 — видимость 3 м одинакова на всех пресетах"); // Режим тумана.
+            Assert.That(q.StormVisibilityNow, Is.InRange(2.4f, 4.0f), $"На «Низком» видимость в пике бури должна быть около 3 м (сейчас {q.StormVisibilityNow:0.00} м)"); // Видимость 3 м.
             float lowRate = q.StormRateNow; // Запоминаем плотность Low.
             Debug.Log($"[LunarVanTest] quality Low ok: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, stormRate={lowRate:0}/s, maxParticles={q.StormMaxParticles}, fog={q.FogModeNow}, terrain={planet.Lod1RadiusNow:0}/{planet.ActiveRadiusNow:0}"); // Лог.
             // Коллайдеры и геймплей не изменились.
@@ -2173,6 +2177,190 @@ namespace LunarVan.Tests
         static float ColorDiff(Color a, Color b) => Mathf.Sqrt((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b)); // Расстояние.
 
         [UnityTest]
+        public IEnumerator StormV015_20MinCycle_Phases_3mFog_Palette_Fx_Wind_And_Quality() // Проверка v0.15: лунная буря каждые 20 минут, фазы приближения/пика, туман 3 м, холодная палитра, слои частиц, молнии, ветер, тряска, постобработка и пресеты.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир и менеджер качества готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            LunarStormManager sm = world.StormManager; WorldQualityManager q = world.Quality; // Менеджер бури и качества.
+            Assert.IsNotNull(sm, "На мире должен быть компонент LunarStormManager"); // Менеджер.
+            Assert.IsNotNull(q); // Качество.
+            PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); // Проверка.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); // Явно Высокое (как в меню).
+            yield return null; yield return new WaitForSecondsRealtime(0.35f); // Применяем пресет.
+
+            // --- 1. Таймер: 20 минут (1200 с), первый пик не раньше 20 минут, публичные поля и быстрый тест ---
+            Assert.AreEqual(1200f, sm.stormIntervalSeconds, 0.01f, "Интервал автоматического запуска бури — 20 минут (1200 с)"); // Интервал.
+            Assert.That(sm.stormPeakSeconds, Is.InRange(120f, 180f), "Пик бури длится 2–3 минуты (150 с)"); // Пик.
+            Assert.That(LunarStormManager.StormWarningLead, Is.InRange(45f, 60f), "Фаза приближения начинается за 45–60 с до пика"); // Лид.
+            Assert.That(sm.SecondsUntilStorm, Is.GreaterThan(1100f), "Первая буря ожидается примерно через 20 минут после старта"); // Первый пик.
+            Assert.AreEqual(0, world.StormPhase, "На старте спокойная фаза"); // Спокойно.
+            Assert.IsFalse(q.FogActive, "В спокойное время тумана нет (вакуум)"); // Туман выкл.
+            Assert.AreEqual(LunarStormManager.StormFogDensityPeak, EnvironmentQuality.Get(0).StormFogDensity, 0.001f, "Плотность тумана на пике одинакова на всех пресетах"); // Одинаковый туман.
+            Assert.AreEqual(EnvironmentQuality.Get(2).StormFogDensity, EnvironmentQuality.Get(1).StormFogDensity, 0.0001f); // Среднее = Высокое.
+            Assert.AreEqual(EnvironmentQuality.Get(2).StormFogDensity, EnvironmentQuality.Get(3).StormFogDensity, 0.0001f); // Ультра = Высокое.
+            Assert.IsNotNull(van.Headlights, "У броневика должны быть фары (Spot Lights)"); Assert.AreEqual(2, van.Headlights.Length); // Фары.
+            float baseHeadlight = van.Headlights[0] != null ? van.Headlights[0].intensity : 0f; // Базовая яркость фар.
+            Assert.That(baseHeadlight, Is.InRange(1.5f, 3.5f), "В спокойное время фары светят умеренно"); // База.
+
+            // --- 2. Спокойный ветер: пеший игрок в открытом поле не сносится ---
+            Vector3 testSpot = van.transform.position + van.transform.right * 24f; // В 24 м сбоку от броневика (открытое поле).
+            testSpot = new Vector3(testSpot.x, world.Planet.SurfaceHeight(testSpot.x, testSpot.z) + 0.04f, testSpot.z); // На грунт.
+            pl.transform.position = testSpot; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); SetHeld(); // Стоим без ввода.
+            yield return new WaitForSecondsRealtime(0.35f); // Успокаиваемся.
+            Vector3 calmP0 = pl.transform.position; yield return new WaitForSecondsRealtime(0.8f); Vector3 calmP1 = pl.transform.position; // Замер в покое.
+            float calmDrift = new Vector2(calmP1.x - calmP0.x, calmP1.z - calmP0.z).magnitude; // Снос в спокойную погоду (ветра нет).
+            Assert.Less(calmDrift, 0.08f, $"В спокойную погоду ветра нет (снос {calmDrift:0.00} м)"); // Нет ветра.
+
+            // --- 3. Фаза приближения (за 45–60 с до пика): позёмка/дымка, первые искры, предупреждение HUD, нарастающий ветер ---
+            float nextStorm = Field<float>(sm, "_nextStormAt"); // Момент следующего пика.
+            SetField(sm, "_expeditionTime", nextStorm - 30f); SetField(sm, "_stormWarned", false); // До пика 30 с — середина фазы приближения.
+            yield return new WaitForSecondsRealtime(1.0f); // Секунда в фазе приближения.
+            Assert.IsTrue(world.StormWarning, "За 30 с до пика должна идти фаза приближения"); // Фаза 1.
+            Assert.AreEqual(1, world.StormPhase); // Фаза 1.
+            Assert.IsFalse(world.StormActive, "До пика радиационная буря ещё не активна"); // Пик не начался.
+            Assert.IsTrue(q.FogActive, "В фазе приближения уже поднимается низовая позёмка/дымка"); // Туман есть.
+            Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "Туман Exp2 на всех фазах и пресетах"); // Режим.
+            Assert.Less(q.FogDensityNow, 0.30f, "В приближении плотность тумана ещё не пиковая"); // Плотность ниже.
+            Assert.That(sm.StormVisual, Is.InRange(0.08f, 0.55f), $"Визуал приближения нарастает плавно (сейчас {sm.StormVisual:0.00})"); // Плавный вход.
+            Assert.Greater(q.StormSparkRateNow, 0f, "На Высоком в фазе приближения уже появляются первые искры статики на корпусе"); // Искры.
+            Assert.AreEqual(1, Field<int>(ui, "_weatherMode"), "Датчик погоды переходит в режим предупреждения"); // HUD.
+            Assert.That(sm.CurrentSunIntensity, Is.GreaterThan(LunarStormManager.StormSunIntensityFactor * 1.95f * 1.5f), "В приближении солнце ещё не погашено до уровня пика"); // Свет.
+
+            // --- 4. Пик бури: туман ~3 м, холодная рассеянная палитра (не чёрная ночь), многослойные частицы ---
+            sm.ForceStorm(60f); world.StormIntensity = 1f; // Полноценный пик для замеров.
+            yield return new WaitForSecondsRealtime(1.0f); world.StormIntensity = 1f; yield return null; // Визуал выходит на 100%.
+            Assert.IsTrue(world.StormActive, "Пик бури активен"); Assert.AreEqual(2, world.StormPhase); // Фаза 2.
+            Assert.That(sm.StormVisual, Is.InRange(0.99f, 1.0f), "Визуал пика — 100%"); // Пик.
+            Assert.IsTrue(q.FogActive); Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "На пике — экспоненциальный квадратичный туман"); // Туман Exp2.
+            Assert.That(q.FogDensityNow, Is.InRange(0.54f, 0.62f), $"Плотность тумана на пике должна давать видимость ~3 м (сейчас {q.FogDensityNow:0.000})"); // Плотность.
+            Assert.That(q.StormVisibilityNow, Is.InRange(2.4f, 4.0f), $"Видимость на пике должна быть около 3 м (сейчас {q.StormVisibilityNow:0.00} м)"); // Видимость.
+            Color fogCol = q.FogColorNow; // Цвет тумана.
+            Assert.Greater(fogCol.b, fogCol.r + 0.07f, "Туман бури — сине-серый, а не чёрный/бурый"); // Холодный оттенок.
+            Assert.Greater(fogCol.b, 0.24f, "Синий канал тумана должен быть заметным (не чёрный экран)"); // Не чёрный.
+            Assert.Greater(fogCol.r, 0.11f, "Туман не проваливается в чёрный"); // Серость.
+            Color amb = sm.CurrentAmbient; // Ambient (рассеянный свет).
+            Assert.Greater(amb.b, 0.28f, "Ambient на пике — холодная тёмно-синяя серость, не ноль"); // Ambient.
+            Assert.Greater(amb.r, 0.13f, "Ambient не чёрный (читаемость салона/приборки/силуэтов)"); // Ambient.
+            Assert.Less(amb.r, 0.30f, "Ambient остаётся тёмным/приглушённым"); // Тёмный.
+            Assert.Greater(amb.b, amb.r + 0.08f, "Ambient холодный сине-стальной"); // Оттенок.
+            Assert.Greater(RenderSettings.ambientLight.b, 0.28f, "RenderSettings.ambientLight не выключен в ноль"); // Сцена.
+            Assert.That(sm.CurrentSunIntensity, Is.InRange(1.95f * 0.24f, 1.95f * 0.36f), $"Основной свет на пике приглушён до 25–35% (сейчас {sm.CurrentSunIntensity / 1.95f * 100f:0}%)"); // Солнце.
+            Assert.Greater(sm.CurrentSunColor.b, sm.CurrentSunColor.r, "Основной свет на пике — холодный бледно-голубой/серый"); // Оттенок солнца.
+            Assert.That(van.Headlights[0].intensity, Is.GreaterThan(4.5f), "На пике фары броневика усиливаются, пробивая пыль"); // Фары.
+            // Многослойные частицы.
+            Assert.GreaterOrEqual(q.StormActiveLayers, 5, $"На Высоком работают все 5 слоёв частиц бури (сейчас {q.StormActiveLayers})"); // Слои.
+            Assert.Greater(q.StormRateNow, 0f); Assert.Greater(q.StormCloudRateNow, 0f); Assert.Greater(q.StormStreakRateNow, 0f); Assert.Greater(q.StormHeadlightRateNow, 0f); Assert.Greater(q.StormSparkRateNow, 0f); // Все эмиссии.
+            Assert.Greater(q.StormCloudMaxParticles, 100, "Слой густых облаков должен иметь запас частиц"); // Облака.
+            // Материалы частиц — холодные сине-серые/светлые, не чёрные.
+            Material cloudMat = null, dustMat = null; ParticleSystem clouds = null, dust = null; // Найдём слои.
+            foreach (ParticleSystem ps in world.GetComponentsInChildren<ParticleSystem>(true)) // По всем системам частиц мира.
+            {
+                if (ps.name == "StormClouds") { clouds = ps; cloudMat = ps.GetComponent<ParticleSystemRenderer>().sharedMaterial; } // Облака.
+                else if (ps.name == "StormDust") { dust = ps; dustMat = ps.GetComponent<ParticleSystemRenderer>().sharedMaterial; } // Взвесь.
+            }
+            Assert.IsNotNull(clouds); Assert.IsNotNull(dust); Assert.IsNotNull(cloudMat); Assert.IsNotNull(dustMat); // Найдены.
+            Color cc = cloudMat.HasProperty("_BaseColor") ? cloudMat.GetColor("_BaseColor") : cloudMat.GetColor("_Color"); // Цвет облаков.
+            Assert.Greater(cc.b, 0.35f, "Материал облаков бури должен быть холодным сине-серым, а не чёрным"); // Не чёрный.
+            Assert.Greater(cc.b, cc.r, "Материал облаков имеет холодный сине-серый оттенок"); // Оттенок.
+            Assert.IsTrue(cloudMat.shader.name.Contains("Particles/Lit"), "Облака бури используют освещаемый шейдер Particles/Lit (подсвечиваются фарами/маячками и ambient)"); // Lit.
+            // Молнии и вспышка (только High/Ultra): принудительная вспышка видна и подсвечивает туман.
+            Assert.IsTrue(q.LightningSupported, "На Высоком динамические вспышки молний включены"); // Молнии.
+            int lcBefore = sm.LightningCount; Assert.IsTrue(sm.TriggerLightning(), "Вспышка молнии должна запускаться на Высоком"); // Триггер.
+            Priv(q, "UpdateStormFx", 0f); // Обновляем визуал без течения времени.
+            Assert.AreEqual(lcBefore + 1, sm.LightningCount); Assert.IsTrue(q.StormLightningVisible, "Молния должна быть видна в пылевых облаках"); // Видимость.
+            // Тряска камеры, тряска/порывы, ветер.
+            float maxShake = 0f; for (int i = 0; i < 5; i++) { maxShake = Mathf.Max(maxShake, sm.CameraShakeAmplitude); yield return null; } // Выборки амплитуды.
+            Assert.Greater(maxShake, 0.12f, "В пике бури камера должна ощутимо, но мягко вибрировать от порывов"); // Тряска.
+            Assert.Greater(sm.WindStrength01, 0.25f, "Ветер в пике бури должен быть ощутимым"); // Ветер.
+            // Постобработка на Высоком: Bloom от фар/маячков, виньетка и зернистость (усиливается радиацией).
+            Assert.IsTrue(q.PostFxAvailable && q.PostFxActive, "На Высоком постобработка бури активна"); // Пост.
+            Assert.IsNotNull(Field<object>(q, "_postGrain"), "В URP Volume должна быть добавлена зернистость FilmGrain"); // Grain.
+            Assert.Greater(q.PostBloomNow, q.CurrentProfile.BloomIntensity + 0.25f, "Bloom на пике усиливается (фары/маячки сквозь пыль)"); // Bloom.
+            Assert.Greater(q.PostVignetteNow, q.CurrentProfile.VignetteIntensity + 0.08f, "Виньетка на пике усиливается"); // Виньетка.
+            SetField(pl.Health, "_radSmooth", 0.85f); yield return null; yield return null; // Имитируем высокий уровень радиации (игрок снаружи).
+            Assert.Greater(q.PostGrainNow, 0.30f, $"Зернистость/помехи усиливаются при росте радиации (сейчас {q.PostGrainNow:0.00})"); // Grain.
+            Debug.Log($"[LunarVanTest] v0.15 storm peak ok: fogDensity={q.FogDensityNow:0.000}, visibility={q.StormVisibilityNow:0.00} m, fogColor={fogCol}, ambient={amb}, sun={sm.CurrentSunIntensity:0.00} ({sm.CurrentSunIntensity / 1.95f * 100f:0}%), layers={q.StormActiveLayers}, grain={q.PostGrainNow:0.00}"); // Лог.
+
+            // --- 5. Ветер снаружи заметно сносит пешего игрока (в открытом поле) ---
+            pl.transform.position = testSpot; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); SetHeld(); // То же открытое место.
+            yield return new WaitForSecondsRealtime(0.25f); // Успокаиваемся.
+            Vector3 stormP0 = pl.transform.position; yield return new WaitForSecondsRealtime(0.9f); Vector3 stormP1 = pl.transform.position; // Замер в бурю.
+            float stormDrift = new Vector2(stormP1.x - stormP0.x, stormP1.z - stormP0.z).magnitude; // Снос ветром.
+            Assert.Greater(stormDrift, 0.25f, $"Снаружи ветер должен заметно сносить пешего игрока (снос {stormDrift:0.00} м за 0.9 с)"); // Снос.
+            Assert.Greater(stormDrift, calmDrift + 0.2f, "В бурю снос заметно сильнее, чем в спокойную погоду"); // Сравнение.
+
+            // --- 6. Пресеты качества: туман/видимость 3 м одинаковы, частицы уменьшаются, молнии/искры/постобработка отключаются на Low/Medium ---
+            float highDensity = q.FogDensityNow; float highVisibility = q.StormVisibilityNow; float highCloudRate = q.StormCloudRateNow; // Показатели High.
+            GameSettings.QualityIndex = 0; GameSettings.ApplyQuality(); // Низкое.
+            world.StormIntensity = 1f; yield return null; yield return new WaitForSecondsRealtime(0.35f); world.StormIntensity = 1f; yield return null; // Применяем.
+            Assert.AreEqual(0, q.CurrentTier); // Низкое.
+            Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "На Низком туман тоже Exp2"); // Режим.
+            Assert.AreEqual(highDensity, q.FogDensityNow, 0.002f, "Плотность тумана на Низком такая же, как на Высоком (равные условия видимости)"); // Одинаково.
+            Assert.AreEqual(highVisibility, q.StormVisibilityNow, 0.02f, "Видимость 3 м одинакова на всех настройках графики"); // Видимость.
+            Assert.Less(q.StormCloudMaxParticles, 60, "На Низком частиц облаков значительно меньше"); // Меньше частиц.
+            Assert.Less(q.StormCloudRateNow, highCloudRate, "Плотность облаков на Низком ниже"); // Меньше плотность.
+            Assert.IsFalse(q.LightningSupported, "На Низком динамические молнии отключены"); // Молнии выкл.
+            Assert.IsFalse(q.StormLightningVisible, "Молния не отображается на Низком"); // Не видна.
+            Assert.IsFalse(sm.TriggerLightning(), "На Низком вспышка молнии не запускается"); // Триггер false.
+            Assert.AreEqual(0f, q.StormSparkRateNow, 0.001f, "На Низком искры статики на корпусе отключены"); // Искры.
+            Assert.IsFalse(q.PostFxActive, "На Низком постобработка выключена"); // Пост выкл.
+            Assert.AreEqual(0f, q.PostBloomNow, 0.001f); Assert.AreEqual(0f, q.PostGrainNow, 0.001f); // Пост-параметры.
+            GameSettings.QualityIndex = 1; GameSettings.ApplyQuality(); // Среднее.
+            world.StormIntensity = 1f; yield return null; yield return new WaitForSecondsRealtime(0.35f); world.StormIntensity = 1f; yield return null; // Применяем.
+            Assert.AreEqual(1, q.CurrentTier); // Среднее.
+            Assert.AreEqual(highDensity, q.FogDensityNow, 0.002f, "Плотность тумана на Среднем такая же, как на Высоком"); // Одинаково.
+            Assert.AreEqual(highVisibility, q.StormVisibilityNow, 0.02f, "Видимость на Среднем тоже ~3 м"); // Видимость.
+            Assert.IsFalse(q.LightningSupported, "На Среднем динамические молнии отключены"); // Молнии выкл.
+            Assert.IsFalse(sm.TriggerLightning(), "На Среднем вспышка молнии не запускается"); // Триггер false.
+            Assert.Greater(q.StormSparkRateNow, 0f, "На Среднем остаются редкие искры статики"); // Искры.
+            Assert.Less(q.StormCloudRateNow, highCloudRate, "На Среднем облаков меньше, чем на Высоком"); // Меньше.
+            Assert.IsFalse(q.PostFxActive, "На Среднем постобработка выключена"); // Пост выкл.
+            GameSettings.QualityIndex = 3; GameSettings.ApplyQuality(); // Ультра.
+            world.StormIntensity = 1f; yield return null; yield return new WaitForSecondsRealtime(0.35f); world.StormIntensity = 1f; yield return null; // Применяем.
+            Assert.AreEqual(3, q.CurrentTier); // Ультра.
+            Assert.AreEqual(highDensity, q.FogDensityNow, 0.002f, "Плотность тумана на Ультра такая же — равные условия видимости"); // Одинаково.
+            Assert.IsTrue(q.LightningSupported, "На Ультра молнии включены"); // Молнии вкл.
+            Assert.Greater(q.StormCloudMaxParticles, q.CurrentProfile.StormCloudMax - 1); // Лимит.
+            Assert.Greater(q.StormCloudMaxParticles, 200, "На Ультра максимум частиц облаков — максимальный"); // Больше частиц.
+            Assert.IsTrue(q.PostFxActive, "На Ультра постобработка включена"); // Пост вкл.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); // Возвращаем Высокое.
+            world.StormIntensity = 1f; yield return null; yield return new WaitForSecondsRealtime(0.35f); world.StormIntensity = 1f; yield return null; // Применяем.
+            Debug.Log($"[LunarVanTest] v0.15 storm quality ok: visibility Low/Med/High/Ultra = {highVisibility:0.00} m, clouds High={q.StormCloudMaxParticles}, lightning High={q.LightningSupported}, Low={EnvironmentQuality.Get(0).StormLightning}"); // Лог.
+
+            // --- 7. Сетевая синхронизация времени бури: снимок состояния и сдвиг времени хоста ---
+            LunarStormManager.StormNetworkState snap = sm.CaptureNetworkState(); // Снимок хоста.
+            float expT = sm.ExpeditionTime, nextT = sm.NextStormAt, leftT = sm.StormTimeLeft; bool activeT = sm.StormActive; // Эталон.
+            SetField(sm, "_expeditionTime", expT + 77f); SetField(sm, "_nextStormAt", nextT + 333f); // Искажаем локальные часы клиента.
+            sm.ApplyNetworkState(snap); // Применяем состояние хоста.
+            Assert.AreEqual(expT, sm.ExpeditionTime, 0.01f, "Время экспедиции синхронизируется с хостом"); // Время.
+            Assert.AreEqual(nextT, sm.NextStormAt, 0.01f, "Расписание следующего пика синхронизируется"); // Расписание.
+            Assert.AreEqual(activeT, sm.StormActive, "Фаза пика синхронизируется"); // Фаза.
+            Assert.That(sm.StormTimeLeft, Is.EqualTo(leftT).Within(0.05f), "Остаток пика синхронизируется"); // Остаток.
+            sm.SyncStormTimeFromHost(expT + 100f); // Сдвиг времени от хоста.
+            Assert.AreEqual(expT + 100f, sm.ExpeditionTime, 0.01f, "SyncStormTimeFromHost устанавливает время хоста"); // Сдвиг.
+            Assert.AreEqual(nextT + 100f, sm.NextStormAt, 0.05f, "Расписание сдвигается детерминированно вместе со временем"); // Сдвиг расписания.
+            sm.ApplyNetworkState(snap); // Возвращаем снимок для чистого завершения.
+
+            // --- 8. Быстрый тест (кнопка/клавиша F9): запускает полный пик на стандартную длительность ---
+            sm.QuickTestStorm(); yield return null; // Быстрый запуск.
+            Assert.IsTrue(sm.StormActive, "Быстрый тест запускает бурю"); // Активна.
+            Assert.That(sm.StormTimeLeft, Is.InRange(sm.stormPeakSeconds - 3f, sm.stormPeakSeconds), "Быстрый тест запускает полный пик 2–3 минуты"); // Длительность.
+
+            // Завершаем бури и уводим расписание, чтобы не влиять на следующие тесты.
+            sm.ForceStorm(0.1f); yield return new WaitForSecondsRealtime(1.3f); // Короткая буря заканчивается.
+            Assert.IsFalse(world.StormActive, "Короткая буря должна завершиться"); // Завершена.
+            world.StormIntensity = 0f; SetField(sm, "_nextStormAt", sm.ExpeditionTime + 500f); SetField(sm, "_stormWarned", false); // Спокойно.
+            yield return new WaitForSecondsRealtime(0.25f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария бури v0.15 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
         public IEnumerator Audio_Mixer_UI_Footsteps_StormIsolation() // Проверка v0.13: MainAudioMixer (SFX/Music/VoiceChat), ползунки в дБ + PlayerPrefs, UI-звуки, шаги по 3 поверхностям, 3D-шаги других игроков, слои бури и LowPass в кабине.
         {
             Application.logMessageReceived += OnLog; // Ошибки.
@@ -2367,22 +2555,23 @@ namespace LunarVan.Tests
             world.ForceStorm(0.1f); yield return new WaitForSecondsRealtime(1.35f); // Завершаем текущую бурю.
             Assert.IsFalse(world.StormActive, "Буря завершена"); // Проверка.
             world.StormIntensity = 0f; // Гасим остаточную интенсивность.
-            float nextStorm = Field<float>(world, "_nextStormAt"); // Момент следующей бури.
-            SetField(world, "_expeditionTime", nextStorm - 40f); SetField(world, "_stormWarned", false); // До бури 40 с — фаза предупреждения.
+            LunarStormManager sm = world.StormManager; Assert.IsNotNull(sm, "LunarStormManager должен быть на мире"); // Менеджер бури.
+            float nextStorm = Field<float>(sm, "_nextStormAt"); // Момент следующей бури.
+            SetField(sm, "_expeditionTime", nextStorm - 40f); SetField(sm, "_stormWarned", false); // До пика 40 с — фаза приближения (лид 50 с).
             yield return null; yield return new WaitForSecondsRealtime(0.25f); // Кадры.
             Assert.IsTrue(world.StormWarning, "Должна идти фаза предупреждения"); // Предупреждение.
             float warnGain1 = storm.WarningGain; float windVol1 = storm.WindSource.volume; // Ранняя фаза.
             Assert.Greater(warnGain1, 0.05f, "В фазе предупреждения должен появляться нарастающий гул ветра"); // Ветер.
             Assert.Greater(windVol1, 0.01f, "Слой ветра должен быть слышен в предупреждении"); // Слышен.
             Assert.Less(storm.RoarSource.volume, 0.1f, "Основной рёв бури до начала шторма ещё тихий"); // Рёв тихий.
-            SetField(world, "_expeditionTime", nextStorm - 5f); // До бури 5 с — ветер усиливается.
+            SetField(sm, "_expeditionTime", nextStorm - 5f); // До пика 5 с — ветер усиливается.
             yield return null; yield return new WaitForSecondsRealtime(0.25f); // Кадры.
             float warnGain2 = storm.WarningGain; float windVol2 = storm.WindSource.volume; // Поздняя фаза.
             Assert.Greater(warnGain2, warnGain1 + 0.2f, $"Гул ветра должен нарастать по мере приближения бури ({warnGain1:0.00} → {warnGain2:0.00})"); // Нарастание.
             Assert.Greater(windVol2, windVol1 * 1.3f, "Громкость слоя ветра должна расти в фазе предупреждения"); // Громче.
             Assert.AreEqual(AudioManager.SfxGroup, storm.WindSource.outputAudioMixerGroup, "Слой ветра предупреждения → SFX"); // SFX.
             // Уводим таймер далеко в спокойную зону.
-            SetField(world, "_expeditionTime", nextStorm - 500f); SetField(world, "_stormWarned", false); world.StormIntensity = 0f; // Спокойно.
+            SetField(sm, "_expeditionTime", nextStorm - 500f); SetField(sm, "_stormWarned", false); world.StormIntensity = 0f; // Спокойно.
             yield return null; yield return new WaitForSecondsRealtime(0.4f); // Кадры.
             Assert.IsFalse(world.StormWarning, "Спокойная фаза"); Assert.Less(storm.WindSource.volume, 0.03f, "В спокойную погоду ветер предупреждения стихает"); // Стих.
             Debug.Log($"[LunarVanTest] storm warning wind ok: gain {warnGain1:0.00}→{warnGain2:0.00}, windVol {windVol1:0.000}→{windVol2:0.000}, SFX group"); // Лог.
