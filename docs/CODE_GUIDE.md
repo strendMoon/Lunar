@@ -796,3 +796,45 @@
 - `PrototypeSetup.CreateRecipeAssets` / `CraftingSystem` fallback: `rad_filter` — `resultMaxStack = 5`, описание «нейтрализует радиацию в бурю, расходуя ресурс».
 - Иконки: `helmet`, `jacket`, `pants`, `shoes`, `o2_pack` (128×128 PNG, сгенерированы процедурно).
 - Тест: `Survival_Equipment_Oxygen_Filter_And_Crystals` (PlayMode, 8/8 всего).
+
+
+---
+
+## 25. v0.11.0 — HUD жизнеобеспечения, `HealthSystem`, датчик бури и респаун
+
+### `HealthSystem` (`Assets/Scripts/LunarVan/HealthSystem.cs`)
+- Класс `HealthSystem` (не MonoBehaviour) создаётся в `PlayerRig.InitHealthAndAudio()`: `Health = new HealthSystem(this)`, `Health.OnDied` пробрасывается в `PlayerRig.OnPlayerDied` (+ `LastDeathCause`). Основные поля игрока `_hp`, `_oxygen`, `_filterHost`, `_filterCharge`, `_helmetOn` объявлены `internal` и являются хранилищем; `internal`-поля по-прежнему видны тестам через рефлексию (`BindingFlags.NonPublic`).
+- Константы: `MaxHp=100`, `CriticalRadiationThreshold=0.25`, `RadiationTickInterval=1.0`, `O2DrainPerSecond=0.60`, `O2DrainPerSecondImproved=0.45`, `SuffocationDamagePerSecond=6`, `VacuumDamagePerSecond=4`, `RegenPerSecond=1.5`, `OutdoorRadiationFactor=0.55`, `FilterDrainPerSecond=10`, `LowHpThreshold=0.25`.
+- `Tick(dt)` (вызывается из `PlayerRig.UpdateHealthAndStatus`):
+  1. **Радиация:** `radInside = inVan ? StormIntensity × WindowRadiationFraction : 0` (в спокойную погоду 0); `radOutside = !inVan ? StormIntensity × 0.55 : 0`; `radRaw = inVan ? radInside : radOutside`. `safe = inVan && doorClosed && (openWindows == 0 || (!StormActive && StormIntensity <= 0.001))`. `RadiationLevel` — сглаженный RAD для HUD: растёт к `safe ? 0 : radRaw` со скоростью 0.9/с, спадает 0.18/с (+0.06/с в safe), т.е. в безопасной зоне плавно уходит в 0; `RadiationRaw = radRaw`.
+  2. **Фильтр:** `filterWorks = _filterHost != 0 && _filterCharge > 0`; при `radRaw > 0.001` — `radEffective = 0`, `_filterCharge -= 10 × radRaw × dt`; при нуле `_filterHost = 0`, тост, `RefreshEquipmentUI()`.
+  3. **Кислород:** `stormLeak = StormActive && openWindows > 0`; `cabinSealedForO2 = inVan && doorClosed && !stormLeak`; `draining = _helmetOn && !cabinSealedForO2`; при надетом рюкзаке `_oxygen -= (improved ? 0.45 : 0.60) × dt`. `noO2 = draining && (!hasBackpack || _oxygen <= 0)`; `suitSealed = _helmetOn && hasJacket`; `vacuum = !suitSealed && !safe`.
+  4. **Удушье/вакуум:** `suffDps = (noO2 ? 6 : 0) + (vacuum ? 4 : 0)`; `_hp -= suffDps × dt`; `LastDamageCause = noO2 ? Suffocation : Vacuum`; раз в 0.9 с — `RegisterDamage(...)` (вспышка/событие), `SuffocationTicks++`, `PlayerRig.PlaySuffocationCue(noO2)`.
+  5. **Радиационный урон:** `radHazard = radEffective > 0.25`; при опасности `_radTickTimer += dt`, каждые 1.0 с — `dmg = (helmet ? 7 : 11) × (hasJacket ? 1 : 1.35) × radEffective`, `_hp -= dmg`, `RadiationTicks++`, `RegisterDamage(Radiation, dmg)`, `PlayerRig.PlayRadiationTick()`.
+  6. **Безопасная зона:** если `safe` и `0 < _hp < 100` — `_hp += 1.5 × dt`; таймеры урона сбрасываются.
+  7. **Эффекты/события:** `DamageFlash` затухает (`-2.2/с`), `SuffocationPulse = 0.5 + 0.5·sin(unscaledTime·7)` при удушье, `OnEnteredSafeZone`/`OnLeftSafeZone` при смене `safe`.
+  8. **HUD:** `UI.SetHealth(_hp)`, `UI.SetStatus(...)`, `UI.SetOxygen(...)`, `UI.SetRadiation(RadiationLevel, radHazard, filterWorks, _filterCharge, _filterHost, 0.25)`, `UI.SetHudEffects(DamageFlash, Suffocating ? 1 : 0, noO2)`, `UI.SetStormStatus(...)`.
+  9. **Гибель:** при `_hp <= 0 && !_player.IsRespawning` — `DeathCount++`, `LastDeathCause`, `OnDied?.Invoke(cause)`, `_player.OnHealthDepleted(cause)` → `StartCoroutine(RespawnRoutine(cause))`.
+- `ResetState()` / `NotifyRespawn()` сбрасывают RAD, таймеры, флаги и эффекты (история смертей сохраняется).
+- События: `OnDamaged(DamageCause, float)`, `OnDied(DamageCause)`, `OnEnteredSafeZone`, `OnLeftSafeZone`. Публичное состояние: `RadiationLevel`, `RadiationRaw`, `RadiationHazard`, `FilterWorking`, `InSafeZone`, `Suffocating`, `VacuumExposed`, `DrainingOxygen`, `StormLeak`, `DamageFlash`, `SuffocationPulse`, `LastDamageCause`, `LastDeathCause`, `SuffocationTicks`, `RadiationTicks`, `DeathCount`.
+
+### `PlayerRig`
+- `Health`, `OnPlayerDied`, `IsRespawning`, `LastDeathCause`, `DeathCount`; `InitHealthAndAudio()` создаёт `HealthSystem`, `AudioSource _sfx` (2D) и процедурные клипы `_suffClip` (`BuildSuffocationClip`, 0.9 с: шумовые вдохи, пульс 62 Гц, зуммер 620 Гц) и `_radClip` (`BuildRadiationClip`, 0.3 с: щелчки Гейгера). `PlaySuffocationCue(noO2)`, `PlayRadiationTick()`.
+- `UpdateHealthAndStatus(dt)` → `Health.Tick(dt)`. `SpawnAt` и `RestoreEquipmentAndSurvival` вызывают `Health.ResetState()`.
+- `RespawnRoutine(DamageCause cause)`: `_respawning = true`, тост по причине, `FadeTo(1, 0.9)`, пауза 0.8, `_hp = 50`, `_oxygen = 100`, фильтр сброшен, `EnsureSuitOn()`, `_helmetOn = HelmetEquipped`; точка — `World.TryGetCheckpointRespawn(out pos, out fwd)` (последний активный чекпоинт, центр дороги у него), иначе справа от фургона (`+right·2.8 м`, высота рельефа), иначе `_spawnPos`; `Planet.Refresh(pos)`, `Health.NotifyRespawn()`, `FadeTo(0, 1.0)`, `_respawning = false`.
+- `RefreshEquipmentUI()` стал `public` (вызывается из HealthSystem при исчерпании фильтра).
+
+### `WorldBootstrap`
+- Буря: `StormWarningLead = 45f`, `StormDuration = 18f`, `StormCalmAfter = 15f`; `ResetStorm`: `_nextStormAt = 55f` (10 с покоя + 45 с предупреждения). `UpdateStorm`: тост-предупреждение при `until <= 45`, буря при `until <= 0` (`_stormTimeLeft = 18`), после бури `_nextStormAt = _expeditionTime + 45 + 15`. В конце `UpdateStorm` — `UI.SetWeather(StormActive, StormWarning, SecondsUntilStorm, _stormTimeLeft, StormIntensity)`.
+- Свойства: `ExpeditionTime`, `SecondsUntilStorm`, `StormTimeLeft`, `StormWarning`, `StormPhase` (0/1/2). `ForceStorm(seconds)` без изменений (минимум 1 с).
+- `TryGetCheckpointRespawn(out pos, out forward)`: последний индекс с `_checkpointOn[i] == true`; `s = _checkpointArc[idx]`; `pos = RouteOffsetDir(s, 0) + SurfaceHeight + 0.08`, `forward = RoadForwardAt(s + 6)`.
+
+### `GameUI` — HUD
+- `BuildHud`: первыми создаются полноэкранные `LowHealthVignette` (процедурный спрайт `BuildVignetteSprite`: 128×128, прозрачный центр, нарастание к краям с 0.64 радиуса) и `DamageFlash` (`MakeFullscreenOverlay`, `raycastTarget=false`). Затем objective, crosshair, hint, prompt (поднят на y=252, чтобы не перекрывать панель жизнеобеспечения).
+- Панель жизнеобеспечения: `_oxygenPanel = UiPanel("VitalsPanel", … 620×214, pos (28,26))` (имя поля сохранено для совместимости). Внутри снизу вверх: статус `_status` (y 6..30), строка фильтра `_hudFilterRoot` (y 34..66; скрыта, пока фильтр не активен), RAD-строка (y 74..100: label, `_hudRadFill` с отметкой 25% `RadCriticalMark`, `_hudRadText`), O₂-строка (y 114..150: `_hudO2Icon`, `_oxygenText`, `_oxygenFill`), HP-строка (y 150..184: label, `_hudHpValue`, `_hudHpFill`, `_hudHpPercent`), заголовок (y 190..208), бирюзовая линия + оранжевый акцент + боковая линия. Хелперы: `HudRect`, `HudText`, `HudIcon`, `HudBar`, `SetBarFill` (ширина через `anchorMax.x`), `TransparentHit`.
+- Датчик погоды: `WeatherPanel` (top-right, (-28,-112), 440×60): `_weatherBg`, `_weatherDot`, `_weatherTitle` «АТМОСФЕРА · ДАТЧИК БУРИ», `_weatherText`. `SetWeather(stormActive, warning, secondsUntilStorm, stormTimeLeft, intensity)`: режим 0 — «ЯСНО · до бури N с» (бирюзовый, ровный), 1 — «⚠ ШТОРМ ЧЕРЕЗ N с · ЗАКРОЙТЕ ШТОРКИ» (янтарный), 2 — «⚠ ПЛАНЕТАРНАЯ БУРЯ · осталось N с» (красный).
+- Методы: `SetHealth(hp)` (полоса/число/процент, цвет по уровню), `SetStatus(…, jacketOn)` (строка статуса/предупреждения, в норме — «✓ СКАФАНДР ГЕРМЕТИЧЕН · зона»), `SetOxygen(…)` (текст без фильтра, мигание при ≤15%, `_hudO2Low`, `_hudNoO2` из `SetHudEffects`), `SetRadiation(level, hazard, filterActive, filterCharge, filterHost, threshold)` (полоса RAD, подпись «норма/внимание/ОПАСНО», показ и заполнение строки фильтра с подписью хоста), `SetHudEffects(damageFlash, suffocation, noO2)`.
+- `Update()` → `UpdateHudAnimations()` (unscaled-время): при HP<25% — пульс красной шкалы/числа/процента и красная виньетка `0.12 + 0.12·pulse`; при удушье — сиренево-фиолетовая виньетка `(0.08 + 0.12·pulse)·suffocation`; `_damageFlash` — красная вспышка `alpha = damageFlash·0.20`; мигание O₂ при низком остатке/нуле; мигание датчика погоды в режимах 1/2 (`_hudWarnAlpha = 0.42 + 0.58·blink`, меняет alpha текста/светодиода и яркость фона). Состояние для тестов: `_hudHp01`, `_hudSuffocation`, `_hudFilterRoot/_hudFilterText/_hudFilterFill`, `_weatherMode`, `_weatherText`, `_vignette`, `_damageFlash`.
+
+### Тесты
+- Новый PlayMode-тест `Hud_Health_Oxygen_Radiation_StormTimer_And_Respawn`; в `Survival_Equipment_Oxygen_Filter_And_Crystals` проверка HUD фильтра переведена на `_hudFilterRoot/_hudFilterText`. Всего **9/9**.

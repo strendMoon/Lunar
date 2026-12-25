@@ -1460,7 +1460,8 @@ namespace LunarVan.Tests
             Assert.Less(pl.FilterCharge, 99.7f, "Ресурс фильтра должен расходоваться при защите от радиации"); // Расход.
             Assert.Less(pl.Oxygen, o2BeforeStormLeak - 0.1f, "При открытых шторках во время бури кабина разгерметизируется — кислород расходуется"); // Кислород в бурю.
             Text stormText = Field<Text>(ui, "_stormText"); Assert.IsTrue(stormText.text.Contains("фильтр") || stormText.text.Contains("ФИЛЬТР"), "Строка бури должна сообщать о работе фильтра: " + stormText.text); // HUD бури.
-            Assert.IsTrue(o2Text.text.Contains("ФИЛЬТР"), "HUD кислорода должен показывать активный фильтр: " + o2Text.text); // HUD кислорода.
+            Assert.IsTrue(Field<RectTransform>(ui, "_hudFilterRoot").gameObject.activeSelf, "На HUD должна отображаться строка активного фильтра"); // HUD фильтра.
+            Assert.IsTrue(Field<Text>(ui, "_hudFilterText").text.Contains("ФИЛЬТР") && Field<Text>(ui, "_hudFilterText").text.Contains("%"), "HUD фильтра должен показывать ресурс: " + Field<Text>(ui, "_hudFilterText").text); // Текст фильтра.
             Debug.Log($"[LunarVanTest] direct filter ok: HP={hpFiltered:0.00} (no rad damage), charge={pl.FilterCharge:0.0}%, storm='{stormText.text}'"); // Лог.
             // Истощаем ресурс фильтра: заряд → 0, защита прекращается, здоровье снова падает.
             SetField(pl, "_filterCharge", 0.4f); // Почти исчерпан.
@@ -1496,6 +1497,237 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.2f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария экипировки/кислорода/фильтра были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator Hud_Health_Oxygen_Radiation_StormTimer_And_Respawn() // Проверка HUD v0.11: HP/виньетка/пульс <25%, O₂, RAD+фильтр, датчик бури за 45 с, удушье/вакуум, радиация, безопасная зона и респаун на чекпоинте.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.6f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; Inventory inv = world.Inventory; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); Assert.IsNotNull(inv); // Проверка.
+            HealthSystem hs = pl.Health; // Система здоровья.
+            Assert.IsNotNull(hs, "У игрока должна быть система здоровья HealthSystem"); // Проверка.
+            Canvas hudCanvas = ui.GetComponentInChildren<Canvas>(true); // Canvas HUD.
+
+            // --- 1. Элементы HUD присутствуют и инициализированы ---
+            Image vignette = Field<Image>(ui, "_vignette"); Image dmgFlash = Field<Image>(ui, "_damageFlash"); // Виньетка и вспышка.
+            Image hpFill = Field<Image>(ui, "_hudHpFill"); Text hpValue = Field<Text>(ui, "_hudHpValue"); Text hpPercent = Field<Text>(ui, "_hudHpPercent"); // HP.
+            Image radFill = Field<Image>(ui, "_hudRadFill"); Text radText = Field<Text>(ui, "_hudRadText"); // RAD.
+            RectTransform filterRoot = Field<RectTransform>(ui, "_hudFilterRoot"); Text filterText = Field<Text>(ui, "_hudFilterText"); Image filterFill = Field<Image>(ui, "_hudFilterFill"); // Фильтр.
+            RectTransform weatherPanel = Field<RectTransform>(ui, "_weatherPanel"); Text weatherText = Field<Text>(ui, "_weatherText"); Image weatherBg = Field<Image>(ui, "_weatherBg"); // Погода.
+            Image o2Fill = Field<Image>(ui, "_oxygenFill"); Text o2Text = Field<Text>(ui, "_oxygenText"); RectTransform o2Panel = Field<RectTransform>(ui, "_oxygenPanel"); // Кислород.
+            Assert.IsNotNull(vignette); Assert.IsNotNull(dmgFlash); Assert.IsNotNull(hpFill); Assert.IsNotNull(hpValue); Assert.IsNotNull(hpPercent); // Виньетка/HP.
+            Assert.IsNotNull(radFill); Assert.IsNotNull(radText); Assert.IsNotNull(filterRoot); Assert.IsNotNull(filterText); Assert.IsNotNull(filterFill); // RAD/фильтр.
+            Assert.IsNotNull(weatherPanel); Assert.IsNotNull(weatherText); Assert.IsNotNull(weatherBg); // Погода.
+            Assert.IsNotNull(o2Fill); Assert.IsNotNull(o2Text); Assert.IsNotNull(o2Panel); // Кислород.
+            Assert.IsTrue(weatherPanel.gameObject.activeSelf, "Датчик погоды/бури должен быть виден на HUD"); // Видим.
+            Assert.IsFalse(filterRoot.gameObject.activeSelf, "Строка фильтра скрыта, пока фильтр не активирован"); // Скрыт.
+            Assert.IsFalse(vignette.enabled, "Виньетка скрыта при полном здоровье"); // Скрыта.
+            yield return null; yield return null; // Даём HUD обновиться.
+            Assert.IsTrue(hpValue.text.Contains("100") && hpPercent.text.Contains("100"), "HUD должен показывать 100 HP: " + hpValue.text + " / " + hpPercent.text); // HP 100.
+            Assert.IsTrue(o2Text.text.Contains("КИСЛОРОД") && o2Text.text.Contains("БАЛЛОН"), "Индикатор кислорода должен показывать баллон: " + o2Text.text); // O2.
+            Assert.IsTrue(radText.text.Contains("RAD") && radText.text.Contains("норма"), "Шкала RAD в спокойной обстановке должна быть в норме: " + radText.text); // RAD.
+            Assert.IsTrue(weatherText.text.Contains("ЯСНО"), "В спокойную погоду датчик должен показывать «ЯСНО»: " + weatherText.text); // Погода.
+            Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "В спокойную погоду датчик в нейтральном режиме"); // Нейтрально.
+            Assert.Greater(weatherText.color.g, weatherText.color.r, "В спокойную погоду датчик нейтрального бирюзового цвета"); // Цвет.
+            Assert.That(WorldBootstrap.StormWarningLead, Is.InRange(30f, 60f), "Предупреждение о буре должно начинаться за 30–60 с до шторма"); // Требование 30–60 с.
+            Assert.AreEqual(HealthSystem.MaxHp, 100f); // Константа.
+            Debug.Log($"[LunarVanTest] HUD elements ok: HP/O₂/RAD/filter/weather/vignette; storm warning lead={WorldBootstrap.StormWarningLead} с"); // Лог.
+
+            // --- 2. Датчик бури: спокойно → за 40 с до бури мигает тревогой → снова спокойно ---
+            float nextStorm = Field<float>(world, "_nextStormAt"); // Момент следующей бури.
+            SetField(world, "_expeditionTime", nextStorm - 46f); SetField(world, "_stormWarned", false); // До бури 46 с — ещё вне окна предупреждения (45 с).
+            yield return null; yield return null; // Кадры.
+            Assert.IsFalse(world.StormWarning, "За 46 с до бури фаза предупреждения ещё не началась"); // Ещё спокойно.
+            Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "Датчик ещё в спокойном режиме"); // Спокойно.
+            SetField(world, "_expeditionTime", nextStorm - 40f); // До бури 40 с — попадает в диапазон 30–60 с.
+            yield return null; yield return null; // Кадры.
+            Assert.IsTrue(world.StormWarning, "За 40 с до бури должна идти фаза предупреждения"); // Предупреждение.
+            Assert.AreEqual(1, Field<int>(ui, "_weatherMode"), "Датчик погоды должен перейти в мигающий тревожный режим предупреждения"); // Режим 1.
+            Assert.IsTrue(weatherText.text.Contains("ШТОРМ ЧЕРЕЗ") && weatherText.text.Contains("ЗАКРОЙТЕ"), "Датчик должен предупреждать о приближении шторма: " + weatherText.text); // Текст.
+            Assert.Greater(weatherText.color.r, weatherText.color.g, "Предупреждение должно быть тревожного янтарно-красного цвета"); // Цвет.
+            float wa1 = 1f, wa2 = 0f; // Мин/макс яркости за несколько кадров (мигание).
+            for (int i = 0; i < 6; i++) { yield return new WaitForSecondsRealtime(0.12f); wa1 = Mathf.Min(wa1, weatherText.color.a); wa2 = Mathf.Max(wa2, weatherText.color.a); } // Выборки по кадрам.
+            Assert.Greater(wa2 - wa1, 0.1f, $"В фазе предупреждения датчик должен мигать (яркость {wa1:0.00}…{wa2:0.00})"); // Мигание.
+            CaptureCanvas(hudCanvas, "Logs/hud_storm_warning.png"); // Скриншот HUD с предупреждением о буре.
+            Debug.Log($"[LunarVanTest] storm warning sensor ok: ' {weatherText.text} ', blink alpha {wa1:0.00}…{wa2:0.00}"); // Лог.
+            // Возвращаем таймер далеко в спокойную зону, чтобы буря не началась сама во время теста.
+            SetField(world, "_expeditionTime", nextStorm - 300f); SetField(world, "_stormWarned", false); // До бури 300 с.
+            yield return null; yield return null; // Кадры.
+            Assert.IsFalse(world.StormWarning); Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "После сброса таймера датчик снова спокойный"); // Спокойно.
+
+            // --- 3. Заходим в герметичную кабину, проверяем безопасную зону, HUD и регенерацию ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Снаружи у трапа.
+            pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К ступеням.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап раскладывается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап должен быть готов для входа"); // Проверка.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен войти в салон"); // В салоне.
+            van.TrySetSideDoor(true); // Закрываем дверь.
+            yield return new WaitForSecondsRealtime(0.9f); // Кабина герметична.
+            Assert.IsTrue(van.SideDoorClosed, "Дверь закрыта"); // Проверка.
+            Assert.IsTrue(hs.InSafeZone, "В герметичной кабине HealthSystem должна включать безопасную зону"); // Bезопасная зона.
+            yield return new WaitForSecondsRealtime(0.3f); // Титр экспедиции уже погас.
+            CaptureCanvas(hudCanvas, "Logs/hud_calm.png"); // Скриншот обычного HUD в герметичной кабине.
+            // HP < 25%: красная пульсирующая шкала и лёгкая виньетка по краям.
+            SetField(pl, "_hp", 20f); // Опасное здоровье.
+            yield return null; yield return null; // Кадры (HealthSystem обновляет HUD и регенерирует по 1.5 HP/с).
+            Assert.Less(Field<float>(pl, "_hp"), 25f, "Здоровье должно быть ниже 25% для проверки пульсации"); // Проверка.
+            Assert.Less(Field<float>(ui, "_hudHp01"), 0.25f, "HUD должен знать, что HP < 25%"); // Флаг.
+            Assert.IsTrue(hpFill.color.r > 0.62f && hpFill.color.g < 0.60f, $"Шкала HP при <25% должна быть красной: {hpFill.color}"); // Красная шкала.
+            Assert.IsTrue(vignette.enabled && vignette.color.a > 0.07f, $"При HP < 25% по краям экрана должна появляться лёгкая виньетка (alpha={vignette.color.a:0.00})"); // Виньетка.
+            Assert.LessOrEqual(vignette.color.a, 0.34f, "Виньетка должна быть лёгкой, не перекрывать обзор"); // Лёгкая.
+            float va1 = 1f, va2 = 0f; // Мин/макс прозрачности виньетки за несколько кадров.
+            for (int i = 0; i < 6; i++) { SetField(pl, "_hp", 20f); yield return new WaitForSecondsRealtime(0.11f); va1 = Mathf.Min(va1, vignette.color.a); va2 = Mathf.Max(va2, vignette.color.a); } // Держим HP<25% и снимаем пульс.
+            Assert.Greater(va2 - va1, 0.06f, $"Виньетка должна пульсировать при HP < 25% ({va1:0.00}…{va2:0.00})"); // Пульс.
+            CaptureCanvas(hudCanvas, "Logs/hud_low_hp.png"); // Скриншот HUD с низким здоровьем.
+            float hpBeforeRegen = Field<float>(pl, "_hp"); // До регенерации.
+            yield return new WaitForSecondsRealtime(0.8f); // Секунда в безопасной зоне.
+            float hpAfterRegen = Field<float>(pl, "_hp"); // После.
+            Assert.Greater(hpAfterRegen, hpBeforeRegen + 0.4f, $"В безопасной зоне здоровье должно медленно регенерировать ({hpBeforeRegen:0.0} → {hpAfterRegen:0.0})"); // Регенерация.
+            SetField(pl, "_hp", 100f); yield return null; yield return null; // Возвращаем здоровье.
+            Assert.IsFalse(vignette.enabled, "При полном здоровье виньетка должна исчезать"); // Виньетка скрыта.
+            Debug.Log($"[LunarVanTest] low HP pulse + vignette + safe-zone regen ok: HP {hpBeforeRegen:0.0}→{hpAfterRegen:0.0}, vignette alpha {va1:0.00}→{va2:0.00}"); // Лог.
+
+            // --- 4. Урон от нехватки кислорода: выходим на поверхность, кислород = 0 → плавное падение HP, визуал/звук удушья ---
+            van.ToggleDoorFromInside(); // Открываем дверь изнутри.
+            yield return new WaitForSecondsRealtime(1.35f); // Дверь и ступени раскрыты.
+            Assert.IsTrue(van.DoorOpenForEntry, "Дверь и ступени раскрыты для выхода"); // Проверка.
+            SetField(pl, "_vanLocal", new Vector3(1.30f, 0.95f, 1.0f)); // Идём к выходу.
+            yield return new WaitForSecondsRealtime(0.35f); // Выход.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок должен выйти на поверхность"); // Снаружи.
+            SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 0f); // Здоровье 100, баллон пуст.
+            yield return new WaitForSecondsRealtime(1.3f); // Секунда с пустым баллоном на поверхности.
+            float hpSuff = Field<float>(pl, "_hp"); // Здоровье.
+            Assert.Less(hpSuff, 96.0f, $"При нулевом кислороде здоровье должно плавно уменьшаться (HP={hpSuff:0.0})"); // Урон от удушья.
+            Assert.IsTrue(hs.Suffocating, "HealthSystem должен фиксировать удушье"); // Флаг.
+            Assert.AreEqual(DamageCause.Suffocation, hs.LastDamageCause, "Причина урона — нехватка кислорода"); // Причина.
+            Assert.GreaterOrEqual(hs.SuffocationTicks, 1, "Должен сработать тик удушья (событие/звук)"); // Тик.
+            AudioSource sfx = Field<AudioSource>(pl, "_sfx"); AudioClip suffClip = Field<AudioClip>(pl, "_suffClip"); AudioClip radClip = Field<AudioClip>(pl, "_radClip"); // Звуки.
+            Assert.IsNotNull(sfx, "У игрока должен быть источник звуков удушья/радиации"); // Источник.
+            Assert.IsNotNull(suffClip); Assert.Greater(suffClip.length, 0.5f, "Процедурный клип удушья должен быть создан"); // Клип удушья.
+            Assert.IsNotNull(radClip); Assert.Greater(radClip.length, 0.1f, "Процедурный клип щелчков Гейгера должен быть создан"); // Клип радиации.
+            Assert.Greater(Field<float>(ui, "_hudSuffocation"), 0.5f, "HUD должен получить сигнал удушья для виньетки"); // Эффект.
+            Assert.IsTrue(vignette.enabled && vignette.color.a > 0.05f, "При удушье должна появляться лёгкая виньетка"); // Визуал.
+            Assert.IsTrue(o2Text.text.Contains("0%"), "Индикатор кислорода на HUD должен показывать 0%: " + o2Text.text); // HUD O2.
+            Debug.Log($"[LunarVanTest] oxygen suffocation ok: HP={hpSuff:0.0}, ticks={hs.SuffocationTicks}, clip={suffClip.length:0.00}s, O2='{o2Text.text}'"); // Лог.
+            // Вакуум без шлема вне кабины: урон идёт даже при полном баллоне.
+            SetField(pl, "_oxygen", 100f); SetField(pl, "_hp", 100f); SetField(pl, "_helmetOn", false); // Снят шлем (тест логики).
+            yield return new WaitForSecondsRealtime(1.1f); // Секунда в вакууме.
+            float hpVac = Field<float>(pl, "_hp"); // Здоровье.
+            Assert.Less(hpVac, 97.0f, $"Без шлема вне герметичной кабины здоровье должно падать (HP={hpVac:0.0})"); // Вакуумный урон.
+            Assert.IsTrue(hs.VacuumExposed, "HealthSystem должен фиксировать вакуум без шлема"); // Флаг.
+            Assert.AreEqual(DamageCause.Vacuum, hs.LastDamageCause, "Причина урона — вакуум (снят шлем)"); // Причина.
+            SetField(pl, "_helmetOn", true); SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); // Возвращаем шлем и полный баллон (шлем всё ещё в слоте головы).
+            yield return null; // Кадр.
+            Debug.Log($"[LunarVanTest] vacuum without helmet ok: HP={hpVac:0.0} (jacket+helmet required outside sealed cabin)"); // Лог.
+
+            // --- 5. Радиация на улице в бурю: периодический урон, шкала RAD, затем фильтр от радиации ---
+            world.ForceStorm(40f); // Буря на 40 с.
+            yield return new WaitForSecondsRealtime(0.3f); // Кадры бури.
+            Assert.IsTrue(world.StormActive, "Буря должна быть активна"); // Проверка.
+            Assert.AreEqual(2, Field<int>(ui, "_weatherMode"), "Датчик погоды должен показывать активную бурю (мигающий тревожный режим)"); // Режим 2.
+            Assert.IsTrue(weatherText.text.Contains("БУРЯ") && weatherText.text.Contains("осталось"), "Датчик должен показывать остаток бури: " + weatherText.text); // Текст бури.
+            Assert.IsFalse(hs.InSafeZone, "На улице во время бури безопасной зоны нет"); // Не safe.
+            SetField(pl, "_hp", 100f); // Здоровье для замера.
+            int radTicksBefore = hs.RadiationTicks; // Тиков до.
+            yield return new WaitForSecondsRealtime(1.4f); // Секунда под радиацией на улице.
+            Assert.Greater(hs.RadiationLevel, 0.2f, $"Шкала RAD на улице в бурю должна расти (RAD={hs.RadiationLevel * 100f:0}%)"); // RAD растёт.
+            Assert.IsTrue(hs.RadiationHazard, "На улице в бурю радиация должна превышать критический порог"); // Опасность.
+            Assert.GreaterOrEqual(hs.RadiationTicks, radTicksBefore + 1, "Должен сработать периодический радиационный урон"); // Периодический урон.
+            float hpRad = Field<float>(pl, "_hp"); // Здоровье.
+            Assert.Less(hpRad, 99.0f, $"Сильная радиация должна периодически отнимать здоровье (HP={hpRad:0.0})"); // Урон.
+            Assert.AreEqual(DamageCause.Radiation, hs.LastDamageCause, "Причина урона — радиация"); // Причина.
+            Assert.IsTrue(radText.text.Contains("ОПАСНО"), "Шкала RAD должна показывать опасный уровень: " + radText.text); // HUD RAD.
+            Assert.Greater(radFill.color.r, 0.7f, "Полоса RAD при опасности должна быть красной"); // Цвет RAD.
+            Debug.Log($"[LunarVanTest] outdoor storm radiation ok: RAD={hs.RadiationLevel * 100f:0}%, HP={hpRad:0.0}, ticks={hs.RadiationTicks}"); // Лог.
+            // Активируем фильтр от радиации напрямую — урон прекращается, ресурс фильтра расходуется, HUD показывает фильтр.
+            inv.Add("rad_filter", "Фильтр от радиации", 1, 5, false); // Фильтр в рюкзак.
+            Assert.IsTrue(pl.TryUseFilterDirect(), "Фильтр от радиации должен активироваться из инвентаря"); // Активация.
+            yield return null; yield return null; // Кадры HUD.
+            float hpFilteredStart = Field<float>(pl, "_hp"); float chargeStart = pl.FilterCharge; int radTicksFiltered = hs.RadiationTicks; // До.
+            yield return new WaitForSecondsRealtime(1.3f); // Секунда под фильтром.
+            float hpFiltered = Field<float>(pl, "_hp"); // Здоровье после.
+            Assert.GreaterOrEqual(hpFiltered, hpFilteredStart - 0.02f, $"Активный фильтр должен нейтрализовать радиацию (HP {hpFilteredStart:0.0} → {hpFiltered:0.0})"); // Защита.
+            Assert.AreEqual(radTicksFiltered, hs.RadiationTicks, "Под защитой фильтра радиационных тиков быть не должно"); // Тиков нет.
+            Assert.Less(pl.FilterCharge, chargeStart - 0.5f, "Ресурс фильтра должен расходоваться при защите от радиации"); // Расход.
+            Assert.IsTrue(filterRoot.gameObject.activeSelf, "На HUD должна отображаться строка активного фильтра"); // Видимость.
+            Assert.IsTrue(filterText.text.Contains("ФИЛЬТР") && filterText.text.Contains("%") && filterText.text.Contains("ПРЯМОЙ"), "HUD фильтра должен показывать ресурс и способ: " + filterText.text); // Текст.
+            Assert.That(filterFill.rectTransform.anchorMax.x, Is.InRange(0.3f, 1.0f), "Прогресс-бар фильтра должен показывать оставшийся ресурс"); // Прогресс-бар.
+            CaptureCanvas(hudCanvas, "Logs/hud_storm_filter.png"); // Скриншот HUD: буря, RAD, активный фильтр, расход O₂.
+            Debug.Log($"[LunarVanTest] filter HUD ok: '{filterText.text}', charge {chargeStart:0.0}%→{pl.FilterCharge:0.0}%, HP stable at {hpFiltered:0.0}"); // Лог.
+
+            // --- 6. Безопасная зона: заходим в броневик, закрываем дверь и шторки → RAD спадает, HP регенерирует, фильтр не тратится ---
+            Vector3 nearSteps2 = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Снаружи у трапа.
+            pl.transform.position = new Vector3(nearSteps2.x, world.Planet.SurfaceHeight(nearSteps2.x, nearSteps2.z) + 0.04f, nearSteps2.z); // К ступеням.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап раскладывается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап должен быть готов для входа в бурю"); // Проверка.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен войти в салон во время бури"); // В салоне.
+            van.TrySetSideDoor(true); // Закрываем дверь.
+            yield return new WaitForSecondsRealtime(0.9f); // Кабина герметична (все шторки закрыты по умолчанию).
+            Assert.IsTrue(van.SideDoorClosed && van.OpenWindowCount == 0, "Дверь и все бронешторки закрыты"); // Герметично.
+            Assert.IsTrue(hs.InSafeZone, "В герметичной кабине во время бури должна быть безопасная зона"); // Safe.
+            float radBeforeSafe = hs.RadiationLevel; float chargeBeforeSafe = pl.FilterCharge; int radTicksBeforeSafe = hs.RadiationTicks; // До.
+            SetField(pl, "_hp", 60f); // Здоровье для проверки регенерации.
+            yield return new WaitForSecondsRealtime(1.5f); // Полторы секунды в безопасной зоне.
+            float radAfterSafe = hs.RadiationLevel; float hpAfterSafe = Field<float>(pl, "_hp"); // После.
+            Assert.Less(radAfterSafe, radBeforeSafe - 0.05f, $"В безопасной зоне уровень радиации должен постепенно спадать (RAD {radBeforeSafe * 100f:0}% → {radAfterSafe * 100f:0}%)"); // RAD спадает.
+            Assert.Greater(hpAfterSafe, 60.5f, $"В безопасной зоне здоровье должно регенерировать (HP 60 → {hpAfterSafe:0.0})"); // Регенерация.
+            Assert.AreEqual(radTicksBeforeSafe, hs.RadiationTicks, "В безопасной зоне радиационный урон не наносится"); // Нет урона.
+            Assert.That(pl.FilterCharge, Is.InRange(chargeBeforeSafe - 0.01f, chargeBeforeSafe + 0.01f), "В безопасной зоне (радиации нет) ресурс фильтра не расходуется"); // Фильтр не тратится.
+            Assert.IsTrue(radText.text.Contains("RAD") || radText.text.Contains("RAD"), "Шкала RAD продолжает отображаться"); // HUD.
+            Debug.Log($"[LunarVanTest] safe zone ok: RAD {radBeforeSafe * 100f:0}%→{radAfterSafe * 100f:0}%, HP 60→{hpAfterSafe:0.0}, filter charge {chargeBeforeSafe:0.0}→{pl.FilterCharge:0.0}"); // Лог.
+            // Завершаем бурю и убираем её из расписания на время проверки гибели/респауна.
+            world.ForceStorm(0.1f); yield return new WaitForSecondsRealtime(1.35f); // Короткая буря (минимум 1 с) заканчивается.
+            Assert.IsFalse(world.StormActive, "Короткая буря должна закончиться"); // Проверка.
+            world.StormIntensity = 0f; SetField(world, "_nextStormAt", world.ExpeditionTime + 500f); SetField(world, "_stormWarned", false); // Спокойно на время теста.
+            yield return null; yield return null; // Кадры.
+            Assert.AreEqual(0, Field<int>(ui, "_weatherMode"), "После бури датчик снова в спокойном режиме"); // Режим 0.
+            Assert.IsTrue(weatherText.text.Contains("ЯСНО"), "После бури датчик показывает «ЯСНО»: " + weatherText.text); // Текст.
+
+            // --- 7. Гибель при HP = 0 и возрождение на последнем активированном чекпоинте ---
+            van.ToggleDoorFromInside(); // Открываем дверь, чтобы выйти.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап.
+            SetField(pl, "_vanLocal", new Vector3(1.30f, 0.95f, 1.0f)); // К выходу.
+            yield return new WaitForSecondsRealtime(0.35f); // Выходим.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок должен выйти из фургона для проверки гибели"); // Снаружи.
+            Priv(world, "ActivateCheckpoint", 1, true); // Активируем следующий чекпоинт (индекс 1) — он станет последним активированным.
+            Vector3 cpPos; Vector3 cpFwd; Assert.IsTrue(world.TryGetCheckpointRespawn(out cpPos, out cpFwd), "Должна быть точка возрождения на последнем чекпоинте"); // Точка.
+            int deathsBefore = pl.DeathCount; int diedEvents = 0; DamageCause diedCause = DamageCause.None; // Счётчики события.
+            pl.OnPlayerDied += c => { diedEvents++; diedCause = c; }; // Подписка на событие гибели.
+            SetField(pl, "_hp", 3f); SetField(pl, "_oxygen", 0f); // Здоровье на исходе, кислород 0.
+            yield return new WaitForSecondsRealtime(0.8f); // Здоровье падает до 0 → смерть/респаун.
+            Assert.IsTrue(pl.IsRespawning, "При HP = 0 должна запускаться процедура гибели/респауна"); // Респаун запущен.
+            Assert.AreEqual(deathsBefore + 1, pl.DeathCount, "Счётчик смертей HealthSystem должен увеличиться"); // Счётчик.
+            Assert.AreEqual(1, diedEvents, "Событие гибели OnPlayerDied должно сработать один раз"); // Событие.
+            Assert.AreEqual(DamageCause.Suffocation, diedCause, "Причина гибели — нехватка кислорода"); // Причина.
+            Assert.AreEqual(DamageCause.Suffocation, hs.LastDeathCause, "HealthSystem.LastDeathCause должен сохранить причину"); // Причина.
+            yield return new WaitForSecondsRealtime(3.1f); // Ждём завершения возрождения (fade 0.9 + пауза 0.8 + fade 1.0).
+            Assert.IsFalse(pl.IsRespawning, "Респаун должен завершиться"); // Завершён.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "После возрождения игрок снова на поверхности"); // Пешком.
+            Assert.That(Field<float>(pl, "_hp"), Is.InRange(48f, 52f), "После возрождения HP = 50"); // HP 50.
+            Assert.Greater(pl.OxygenPercent, 0.9f, "После возрождения баллон заправлен"); // Кислород.
+            Assert.IsTrue(pl.HelmetEquipped && Field<bool>(pl, "_helmetOn"), "После возрождения шлем и скафандр снова надеты"); // Скафандр.
+            Vector3 rp = pl.transform.position; float dCp = new Vector2(rp.x - cpPos.x, rp.z - cpPos.z).magnitude; // Где оказались.
+            Assert.Less(dCp, 0.8f, $"Возрождение должно произойти на последнем активированном чекпоинте (смещение {dCp:0.00} м)"); // На чекпоинте.
+            Assert.Greater(hs.RadiationLevel, -0.001f); Assert.IsFalse(hs.Suffocating, "После возрождения удушье прекращено"); // Состояние сброшено.
+            Debug.Log($"[LunarVanTest] death + checkpoint respawn ok: deaths={pl.DeathCount}, cause={diedCause}, HP={Field<float>(pl, "_hp"):0.0}, pos dist to checkpoint={dCp:0.00} m, O₂={pl.OxygenPercent * 100f:0}%"); // Лог.
+
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария HUD/здоровья/респауна были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureCamera(Camera cam, string relativePath)

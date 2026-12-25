@@ -75,8 +75,16 @@ namespace LunarVan // Пространство имён игры.
         // --- Планетарная буря и радиация ---
         public bool StormActive; // Идёт ли буря сейчас.
         public float StormIntensity; // 0..1 — плавная интенсивность бури (влияет на радиацию через открытые шторки).
+        public const float StormWarningLead = 45f; // За сколько секунд до бури включается фаза предупреждения (в диапазоне 30–60 с).
+        public const float StormDuration = 18f; // Длительность бури, сек.
+        public const float StormCalmAfter = 15f; // Спокойное окно после бури до начала предупреждения, сек.
         float _expeditionTime; // Время с начала экспедиции (для расписания бурь).
-        float _nextStormAt = 35f; // Когда начнётся следующая буря (сек).
+        float _nextStormAt = 55f; // Когда начнётся следующая буря (сек): 10 с покоя + 45 с предупреждения.
+        public float ExpeditionTime => _expeditionTime; // Время экспедиции (для датчика погоды/тестов).
+        public float SecondsUntilStorm => Mathf.Max(0f, _nextStormAt - _expeditionTime); // Секунд до начала бури.
+        public float StormTimeLeft => Mathf.Max(0f, _stormTimeLeft); // Секунд до конца активной бури.
+        public bool StormWarning => !StormActive && _nextStormAt > _expeditionTime && (_nextStormAt - _expeditionTime) <= StormWarningLead; // Идёт фаза предупреждения (за 30–60 с до бури).
+        public int StormPhase => StormActive ? 2 : (StormWarning ? 1 : 0); // 0 — ясно, 1 — предупреждение, 2 — буря.
         float _stormTimeLeft; // Сколько секунд осталось текущей буре.
         bool _stormWarned; // Предупреждение за 5 секунд уже показано.
         Light _sunLight; // Солнце (меняем оттенок во время бури).
@@ -1072,6 +1080,21 @@ namespace LunarVan // Пространство имён игры.
                    Van.SideDoorClosed && Van.SpeedMps < 1.2f && Vector3.Distance(Van.transform.position, _padCenter) <= 20f && _checkpointOn.Count > 0 && _checkpointOn[_checkpointOn.Count - 1]; // Все условия из ТЗ.
         }
 
+        // Возвращает точку возрождения на последнем активированном чекпоинте (на дороге рядом с ним) и направление взгляда.
+        public bool TryGetCheckpointRespawn(out Vector3 pos, out Vector3 forward)
+        {
+            pos = Vector3.zero; forward = Vector3.forward; // Запасные значения.
+            if (Planet == null) return false; // Мир не готов.
+            int idx = -1; // Последний активированный чекпоинт.
+            for (int i = 0; i < _checkpointOn.Count; i++) if (_checkpointOn[i]) idx = i; // Ищем максимальный активный.
+            if (idx < 0 || idx >= _checkpointArc.Count) return false; // Нет активных чекпоинтов.
+            float s = Mathf.Clamp(_checkpointArc[idx], 0f, Planet.RouteActualLength - 2f); // Расстояние вдоль трассы.
+            Vector3 p = RouteOffsetDir(s, 0f); // Точка на дороге у чекпоинта.
+            pos = new Vector3(p.x, Planet.SurfaceHeight(p.x, p.z) + 0.08f, p.z); // Ноги чуть выше полотна.
+            forward = RoadForwardAt(Mathf.Min(Planet.RouteActualLength, s + 6f)); // Смотрим вдоль дороги.
+            return true; // Есть точка возрождения.
+        }
+
         // Вспомогательная проверка нажатия Enter/Esc через новый Input System.
         static bool Pressed(UnityEngine.InputSystem.Controls.KeyControl key)
         {
@@ -1109,7 +1132,7 @@ namespace LunarVan // Пространство имён игры.
         // Сбрасывает состояние бури (новая экспедиция/загрузка).
         void ResetStorm()
         {
-            _expeditionTime = 0f; _nextStormAt = 35f; _stormTimeLeft = 0f; // Таймеры: первая буря через 35 с, длительность 18 с.
+            _expeditionTime = 0f; _nextStormAt = StormWarningLead + 10f; _stormTimeLeft = 0f; // Таймеры: 10 с покоя, затем 45 с предупреждения, первая буря через 55 с.
             StormActive = false; StormIntensity = 0f; _stormWarned = false; // Спокойно.
             if (_sunLight != null) _sunLight.color = _baseSunColor; // Возвращаем обычный цвет солнца.
             RenderSettings.ambientLight = _baseAmbientColor; // И обычный окружающий свет.
@@ -1123,21 +1146,21 @@ namespace LunarVan // Пространство имён игры.
             if (UI != null) UI.Toast("ПЛАНЕТАРНАЯ БУРЯ! Открытые бронешторки пропускают радиацию в салон — закройте их (E).", 5f); // Предупреждение.
         }
 
-        // Каждый кадр ведёт цикл бури: спокойно 40 с → предупреждение за 5 с → буря 18 с → снова спокойно.
+        // Каждый кадр ведёт цикл бури: спокойно 10 с → предупреждение 45 с (за 30–60 с до бури) → буря 18 с → снова спокойно.
         void UpdateStorm(float dt)
         {
-            if (!StormActive) // Спокойный период.
+            if (!StormActive) // Спокойный период или фаза предупреждения.
             {
                 _expeditionTime += dt; // Идёт время экспедиции.
                 float until = _nextStormAt - _expeditionTime; // Сколько до бури.
-                if (!_stormWarned && until <= 5f) // Пора предупредить.
+                if (!_stormWarned && until <= StormWarningLead) // Пора предупредить (за 45 с до начала).
                 {
                     _stormWarned = true; // Показываем один раз.
-                    if (UI != null) UI.Toast("Приближается планетарная буря! Закройте все бронешторки окон (E) и дверь фургона.", 5f); // Тост.
+                    if (UI != null) UI.Toast($"Приближается планетарная буря! До начала ~{Mathf.CeilToInt(Mathf.Max(0f, until))} с. Закройте все бронешторки окон (E) и дверь фургона.", 5f); // Тост.
                 }
                 if (until <= 0f) // Буря начинается.
                 {
-                    StormActive = true; _stormTimeLeft = 18f; // Активна 18 секунд.
+                    StormActive = true; _stormTimeLeft = StormDuration; // Активна 18 секунд.
                     if (UI != null) UI.Toast("ПЛАНЕТАРНАЯ БУРЯ! Открытые бронешторки пропускают радиацию в салон. Закройте их (E).", 6f); // Тост.
                 }
             }
@@ -1146,13 +1169,14 @@ namespace LunarVan // Пространство имён игры.
                 _stormTimeLeft -= dt; // Тикает длительность.
                 if (_stormTimeLeft <= 0f) // Буря закончилась.
                 {
-                    StormActive = false; _nextStormAt = _expeditionTime + 40f; _stormWarned = false; // Следующая через 40 с.
+                    StormActive = false; _nextStormAt = _expeditionTime + StormWarningLead + StormCalmAfter; _stormWarned = false; // После бури: 15 с покоя + 45 с предупреждения.
                     if (UI != null) UI.Toast("Буря стихла. Можно открыть бронешторки для обзора.", 4f); // Тост.
                 }
             }
             StormIntensity = Mathf.MoveTowards(StormIntensity, StormActive ? 1f : 0f, dt / (StormActive ? 2.5f : 3.5f)); // Плавный вход/выход.
             if (_sunLight != null) _sunLight.color = Color.Lerp(_baseSunColor, new Color(1f, 0.62f, 0.38f), StormIntensity * 0.65f); // Пыльно-оранжевый оттенок солнца.
             RenderSettings.ambientLight = Color.Lerp(_baseAmbientColor, new Color(0.32f, 0.19f, 0.12f), StormIntensity * 0.70f); // Бурая дымка в освещении.
+            if (UI != null) UI.SetWeather(StormActive, StormWarning, SecondsUntilStorm, _stormTimeLeft, StormIntensity); // Датчик погоды/бури на HUD.
         }
 
         // Проверяет следующий по порядку чекпоинт: активирует только его, когда игрок или фургон рядом (последовательный прогресс).

@@ -1,0 +1,252 @@
+using System; // Action, события.
+using UnityEngine; // Mathf, Time.
+
+namespace LunarVan // Пространство имён игры.
+{
+    /// <summary>Причина урона/гибели игрока.</summary>
+    public enum DamageCause
+    {
+        None = 0, // Нет причины.
+        Suffocation = 1, // Нехватка кислорода (пустой баллон / нет баллона).
+        Vacuum = 2, // Вакуум: снят шлем или куртка вне герметичной кабины.
+        Radiation = 3 // Сильная радиация (буря снаружи или в салоне с открытыми шторками без фильтра).
+    }
+
+    /// <summary>
+    /// Система здоровья и выживания игрока: кислород, радиация вокруг/в кабине, фильтр от радиации,
+    /// безопасная зона броневика с регенерацией, периодический радиационный урон, удушье/вакуум и событие гибели.
+    /// Работает с полями PlayerRig (_hp, _oxygen, _filterHost, _filterCharge, _helmetOn) и обновляет HUD через GameUI.
+    /// </summary>
+    public class HealthSystem
+    {
+        // --- Пороговые значения и скорости (публичные, чтобы их можно было видеть в тестах/документации) ---
+        public const float MaxHp = 100f; // Максимум здоровья.
+        public const float CriticalRadiationThreshold = 0.25f; // Критический порог RAD (25%): выше — периодический урон.
+        public const float RadiationTickInterval = 1.0f; // Период радиационного урона, сек.
+        public const float O2DrainPerSecond = 0.60f; // Расход кислорода на улице/при разгерметизации, %/с (базовый баллон).
+        public const float O2DrainPerSecondImproved = 0.45f; // Расход с улучшенным баллоном oxygen_tank, %/с.
+        public const float SuffocationDamagePerSecond = 6f; // Урон при пустом баллоне/без баллона, HP/с.
+        public const float VacuumDamagePerSecond = 4f; // Урон от вакуума без шлема или без куртки, HP/с.
+        public const float RegenPerSecond = 1.5f; // Медленная регенерация в безопасной зоне, HP/с.
+        public const float OutdoorRadiationFactor = 0.55f; // Радиация на улице во время бури (доля от интенсивности).
+        public const float FilterDrainPerSecond = 10f; // Расход ресурса фильтра при 100% радиации, %/с.
+        public const float LowHpThreshold = 0.25f; // Порог пульсации HUD (25% здоровья).
+
+        readonly PlayerRig _player; // Владелец (игрок).
+        float _radSmooth; // Сглаженный уровень радиации для HUD (быстро растёт, плавно спадает в безопасной зоне).
+        float _radTickTimer; // Таймер периодического радиационного урона.
+        float _suffTickTimer; // Таймер тиков удушья (визуал/звук/события).
+        float _timeSinceDamage; // Время с последнего урона (для тестов/HUD).
+        bool _prevSafe; // Были ли в безопасной зоне в прошлом кадре.
+
+        // --- Публичное состояние (для HUD, PlayerRig и тестов) ---
+        public float RadiationLevel { get; private set; } // 0..1 — уровень радиации для шкалы RAD (сглаженный).
+        public float RadiationRaw { get; private set; } // 0..1 — мгновенная радиация вокруг/в кабине (до фильтра).
+        public bool RadiationHazard { get; private set; } // Радиация выше критического порога и наносит урон.
+        public bool FilterWorking { get; private set; } // Фильтр активирован и защищает (нейтрализует радиацию).
+        public bool InSafeZone { get; private set; } // Игрок в безопасной зоне (герметичная кабина и т.п.).
+        public bool Suffocating { get; private set; } // Идёт урон от удушья/вакуума.
+        public bool VacuumExposed { get; private set; } // Нет шлема/куртки вне герметичной кабины.
+        public bool DrainingOxygen { get; private set; } // Кислород расходуется из баллона.
+        public bool HasBackpack { get; private set; } // Надет рюкзак с баллоном.
+        public bool HasJacket { get; private set; } // Надета куртка скафандра.
+        public bool InVan { get; private set; } // Игрок внутри броневика.
+        public bool DoorClosed { get; private set; } // Боковая дверь закрыта.
+        public bool StormLeak { get; private set; } // Разгерметизация из-за открытых шторок в бурю.
+        public float DamageFlash { get; private set; } // 0..1 — импульс вспышки урона (затухает).
+        public float SuffocationPulse { get; private set; } // 0..1 — пульс удушья для виньетки.
+        public float TimeSinceDamage => _timeSinceDamage; // Секунд с последнего урона.
+        public DamageCause LastDamageCause { get; private set; } // Последняя причина урона.
+        public float LastDamageAmount { get; private set; } // Последний нанесённый урон.
+        public int SuffocationTicks { get; private set; } // Сколько раз сработал тик удушья/вакуума (звук/событие).
+        public int RadiationTicks { get; private set; } // Сколько раз сработал периодический радиационный урон.
+        public int DeathCount { get; private set; } // Сколько раз игрок погиб.
+        public DamageCause LastDeathCause { get; private set; } // Причина последней гибели.
+        public bool Dead => _player != null && _player.IsRespawning; // Идёт ли смерть/респаун.
+
+        // --- События ---
+        public event Action<DamageCause, float> OnDamaged; // Нанесён урон (причина, количество).
+        public event Action<DamageCause> OnDied; // Здоровье упало до 0 (событие гибели).
+        public event Action OnEnteredSafeZone; // Вход в безопасную зону.
+        public event Action OnLeftSafeZone; // Выход из безопасной зоны.
+
+        public HealthSystem(PlayerRig player)
+        {
+            _player = player; // Запоминаем игрока.
+            LastDamageCause = DamageCause.None; // По умолчанию причины нет.
+        }
+
+        // Сбрасывает накопленное состояние (новый спавн, загрузка, респаун).
+        public void ResetState()
+        {
+            _radSmooth = 0f; RadiationLevel = 0f; RadiationRaw = 0f; _radTickTimer = 0f; _suffTickTimer = 0f; // Таймеры и радиация.
+            RadiationHazard = false; FilterWorking = false; InSafeZone = false; _prevSafe = false; Suffocating = false; VacuumExposed = false; DrainingOxygen = false; // Флаги.
+            DamageFlash = 0f; SuffocationPulse = 0f; _timeSinceDamage = 100f; // Эффекты.
+            StormLeak = false; // Разгерметизация.
+        }
+
+        // Сброс после возрождения (история смертей и счётчики сохраняются).
+        public void NotifyRespawn()
+        {
+            ResetState(); // Полный сброс текущего состояния.
+            LastDamageCause = DamageCause.None; // После возрождения причина урона не активна.
+        }
+
+        // Регистрирует факт урона: вспышка, причина, событие.
+        void RegisterDamage(DamageCause cause, float amount)
+        {
+            LastDamageCause = cause; LastDamageAmount = amount; _timeSinceDamage = 0f; // Запоминаем.
+            DamageFlash = Mathf.Clamp01(DamageFlash + Mathf.Clamp(amount / 12f, 0.2f, 0.8f)); // Импульс для виньетки/вспышки.
+            OnDamaged?.Invoke(cause, amount); // Внешние подписчики.
+        }
+
+        // Главный тик системы (вызывается из PlayerRig.UpdateHealthAndStatus каждый кадр).
+        public void Tick(float dt)
+        {
+            if (_player == null || _player.UI == null || _player.World == null || _player.World.Planet == null) return; // Мир не готов.
+            if (dt <= 0f) return; // Пауза/нулевой шаг.
+            GameUI ui = _player.UI; WorldBootstrap world = _player.World; VanRig van = _player.Van; Inventory inv = _player.Inventory; // Ссылки.
+            bool inVan = _player.Mode == PlayerMode.InVan || _player.Mode == PlayerMode.Driving; // Внутри броневика.
+            bool doorClosed = van != null && van.SideDoorClosed; // Дверь закрыта.
+            int totalWindows = van != null ? van.WindowCount : 0; // Всего бронеокон.
+            int openWindows = van != null ? van.OpenWindowCount : 0; // Открытых шторок.
+            bool stormActive = world.StormActive; // Идёт ли буря.
+            float stormIntensity = world.StormIntensity; // Интенсивность бури 0..1.
+            bool hasJacket = inv == null || inv.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Куртка надета (нет инвентаря — считаем надетой).
+            bool hasBackpack = inv != null && EquipmentRules.IsBackpack(inv.EquippedId((int)EquipmentSlot.Backpack)); // Рюкзак с баллоном.
+            bool helmet = _player._helmetOn; // Шлем надет.
+            InVan = inVan; DoorClosed = doorClosed; HasJacket = hasJacket; HasBackpack = hasBackpack; // Состояние для HUD/тестов.
+
+            // --- 1. Радиация вокруг/в кабине ---
+            float radInside = inVan && van != null ? Mathf.Clamp01(stormIntensity * van.WindowRadiationFraction) : 0f; // В салоне: доля открытых шторок × интенсивность.
+            if (inVan && !stormActive && stormIntensity <= 0.001f) radInside = 0f; // В спокойную погоду радиации в салоне нет даже с открытыми шторками.
+            float radOutside = !inVan ? Mathf.Clamp01(stormIntensity * OutdoorRadiationFactor) : 0f; // На улице во время бури.
+            float radRaw = inVan ? radInside : radOutside; // Мгновенная радиация вокруг игрока.
+            // Безопасная зона: в кабине, дверь закрыта, и либо все шторки закрыты, либо погода спокойная.
+            bool allClosed = openWindows == 0; // Все бронешторки закрыты.
+            bool calmWeather = !stormActive && stormIntensity <= 0.001f; // Спокойная погода (нет активной бури и остаточной радиации).
+            bool safe = inVan && doorClosed && (allClosed || calmWeather); // Герметичная кабина.
+            // Сглаженный RAD для HUD: быстро растёт при опасности и постепенно спадает в безопасной зоне.
+            float radDelta = radRaw > _radSmooth ? 0.9f : 0.18f; // Быстрый рост при опасности и медленное спадание, ед/с.
+            _radSmooth = Mathf.MoveTowards(_radSmooth, safe ? 0f : radRaw, dt * radDelta); // В безопасной зоне цель 0 (постепенно спадает).
+            RadiationRaw = radRaw; RadiationLevel = Mathf.Clamp01(_radSmooth); // Сохраняем.
+            if (safe) _radSmooth = Mathf.MoveTowards(_radSmooth, 0f, dt * 0.06f); // В безопасной зоне — гарантированное плавное затухание до нуля.
+
+            // --- 2. Фильтр от радиации: нейтрализует радиацию, расходуя ресурс ---
+            bool filterWorks = _player._filterHost != 0 && _player._filterCharge > 0f; // Активен ли фильтр.
+            FilterWorking = filterWorks; // Для HUD.
+            float radEffective = radRaw; // Радиация, которая реально воздействует на игрока.
+            if (filterWorks) // Фильтр работает.
+            {
+                if (radRaw > 0.001f) // Радиация есть — фильтр расходует ресурс.
+                {
+                    radEffective = 0f; // Полностью нейтрализуем урон.
+                    _player._filterCharge = Mathf.Max(0f, _player._filterCharge - FilterDrainPerSecond * radRaw * dt); // Расход ресурса.
+                    if (_player._filterCharge <= 0f) // Ресурс исчерпан.
+                    {
+                        _player._filterHost = 0; _player._filterCharge = 0f; // Отключаем фильтр.
+                        ui.Toast("Фильтр от радиации выработал ресурс — вставьте или активируйте новый фильтр", 5f); // Сообщение.
+                        _player.RefreshEquipmentUI(); // Обновляем слоты/шкалу.
+                        filterWorks = false; FilterWorking = false; // Фильтра больше нет.
+                        radEffective = radRaw; // Радиация снова действует.
+                    }
+                }
+                else radEffective = 0f; // Радиации нет — фильтр защищает, ресурс не тратится.
+            }
+
+            // --- 3. Кислород: расходуется вне герметичной кабины (снаружи или при разгерметизации), если надет шлем ---
+            bool stormLeak = stormActive && openWindows > 0; // Открытые шторки в бурю разгерметизируют кабину.
+            StormLeak = stormLeak; // Для HUD/тестов.
+            bool cabinSealedForO2 = inVan && doorClosed && !stormLeak; // Кабина герметична для дыхания.
+            bool draining = helmet && !cabinSealedForO2; // Расход кислорода из баллона.
+            DrainingOxygen = draining; // Для HUD.
+            if (draining) // Дышим из баллона.
+            {
+                if (hasBackpack && _player._oxygen > 0f) // Баллон надет и не пуст.
+                {
+                    bool improved = inv != null && inv.EquippedId((int)EquipmentSlot.Backpack) == "oxygen_tank"; // Улучшенный баллон.
+                    float rate = improved ? O2DrainPerSecondImproved : O2DrainPerSecond; // Экономичнее с улучшенным.
+                    _player._oxygen = Mathf.Max(0f, _player._oxygen - rate * dt); // Расход.
+                }
+            }
+            bool noO2 = draining && (!hasBackpack || _player._oxygen <= 0f); // Кислорода нет (пустой баллон или его нет).
+            bool suitSealed = helmet && hasJacket; // Шлем + куртка = скафандр герметичен.
+            bool vacuum = !suitSealed && !safe; // Вакуум вне герметичной кабины без шлема или куртки.
+
+            // --- 4. Урон от удушья/вакуума: плавно каждый кадр с визуальным/звуковым эффектом ---
+            float suffDps = 0f; // Суммарный урон в секунду.
+            if (noO2) suffDps += SuffocationDamagePerSecond; // Пустой баллон / нет баллона.
+            if (vacuum) suffDps += VacuumDamagePerSecond; // Снят шлем или куртка вне кабины.
+            Suffocating = noO2 || vacuum; VacuumExposed = vacuum; // Флаги для HUD/тестов.
+            if (suffDps > 0f) // Удушье/вакуум.
+            {
+                _player._hp = Mathf.Max(0f, _player._hp - suffDps * dt); // Плавное уменьшение здоровья каждую секунду.
+                _timeSinceDamage = 0f; LastDamageCause = noO2 ? DamageCause.Suffocation : DamageCause.Vacuum; // Причина.
+                _suffTickTimer += dt; // Тик визуала/звука.
+                if (_suffTickTimer >= 0.9f) // Раз в ~0.9 с — звук удушья и событие урона.
+                {
+                    _suffTickTimer -= 0.9f; SuffocationTicks++; // Счётчики.
+                    RegisterDamage(LastDamageCause, suffDps * 0.9f); // Вспышка/событие.
+                    _player.PlaySuffocationCue(noO2); // Процедурный звук удушья.
+                }
+            }
+            else _suffTickTimer = 0f; // Нет удушья — таймер сброшен.
+
+            // --- 5. Периодический урон от сильной радиации (выше критического порога 25%) ---
+            bool radHazard = radEffective > CriticalRadiationThreshold; // Превышен критический порог.
+            RadiationHazard = radHazard; // Для HUD/тестов.
+            if (radHazard) // Радиация опасна.
+            {
+                _radTickTimer += dt; // Копим время до следующего тика.
+                if (_radTickTimer >= RadiationTickInterval) // Раз в секунду — периодический урон.
+                {
+                    _radTickTimer -= RadiationTickInterval; // Оставляем остаток.
+                    float dmg = (helmet ? 7f : 11f) * (hasJacket ? 1f : 1.35f) * radEffective; // Урон зависит от шлема/куртки и уровня RAD.
+                    _player._hp = Mathf.Max(0f, _player._hp - dmg); // Наносим урон.
+                    RadiationTicks++; // Счётчик.
+                    RegisterDamage(DamageCause.Radiation, dmg); // Вспышка/событие.
+                    _player.PlayRadiationTick(); // Звук счётчика Гейгера.
+                }
+            }
+            else _radTickTimer = 0f; // Ниже порога/фильтр защищает — таймер сброшен.
+
+            // --- 6. Безопасная зона: урон прекращён, здоровье медленно регенерирует, RAD спадает ---
+            if (safe) // Герметичная кабина.
+            {
+                if (_player._hp > 0f && _player._hp < MaxHp) _player._hp = Mathf.Min(MaxHp, _player._hp + RegenPerSecond * dt); // Медленная регенерация.
+                _radTickTimer = 0f; _suffTickTimer = 0f; // Никакого периодического урона.
+            }
+            _player._hp = Mathf.Clamp(_player._hp, 0f, MaxHp); // HP всегда в [0..100].
+
+            // --- 7. Эффекты и переходы безопасной зоны ---
+            DamageFlash = Mathf.Max(0f, DamageFlash - dt * 2.2f); // Вспышка урона затухает.
+            SuffocationPulse = Suffocating ? 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 7f) : 0f; // Пульс удушья.
+            _timeSinceDamage += dt; // Время с последнего урона.
+            if (_prevSafe != safe) // Смена режима безопасной зоны.
+            {
+                _prevSafe = safe; // Запоминаем.
+                if (safe) OnEnteredSafeZone?.Invoke(); else OnLeftSafeZone?.Invoke(); // События.
+            }
+            InSafeZone = safe; // Для HUD/тестов.
+
+            // --- 8. Обновление HUD ---
+            ui.SetHealth(_player._hp); // Шкала HP (пульсация <25% и виньетка — в GameUI.Update).
+            ui.SetStatus(_player._hp, helmet, inVan, doorClosed, hasJacket); // Строка статуса/предупреждения.
+            ui.SetOxygen(_player.OxygenPercent, hasBackpack, draining, filterWorks, _player._filterCharge); // Полоса O₂.
+            ui.SetRadiation(RadiationLevel, radHazard, filterWorks, _player._filterCharge, _player._filterHost, CriticalRadiationThreshold); // Шкала RAD + фильтр.
+            ui.SetHudEffects(DamageFlash, Suffocating ? 1f : 0f, noO2); // Виньетка/вспышка/удушье.
+            // Подробная строка бури/радиации в салоне (существующая панель) — обновляем и её.
+            ui.SetStormStatus(stormActive, stormIntensity, openWindows, totalWindows, radInside, inVan, filterWorks, _player._filterCharge);
+
+            // --- 9. Гибель при HP = 0 ---
+            if (_player._hp <= 0f && !_player.IsRespawning) // Здоровье кончилось.
+            {
+                DamageCause cause = LastDamageCause != DamageCause.None ? LastDamageCause : DamageCause.Suffocation; // Причина гибели.
+                LastDeathCause = cause; // Запоминаем.
+                DeathCount++; // Счётчик смертей.
+                OnDied?.Invoke(cause); // Событие гибели (для внешних систем).
+                _player.OnHealthDepleted(cause); // PlayerRig запускает респаун и своё событие.
+            }
+        }
+    }
+}

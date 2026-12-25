@@ -1,3 +1,4 @@
+using System; // Action, события.
 using System.Collections; // IEnumerator для возрождения и затемнения.
 using UnityEngine; // Unity API.
 using UnityEngine.InputSystem; // Новый Input System.
@@ -41,11 +42,18 @@ namespace LunarVan // Пространство имён игры.
         Vector3 _vanLocal; // Локальная позиция ног внутри фургона.
         float _vanMoveSpeed; // Скорость шага в салоне (для анимации рук/ног тела).
         PlayerBody _body; // Видимое тело персонажа (руки, ноги, корпус при взгляде вниз; в рюкзаке — отдельная копия).
-        float _hp = 100f; // Здоровье.
-        bool _helmetOn = true; // Надет ли шлем (синхронизируется со слотом экипировки «Голова»).
-        float _oxygen = 100f; // Заряд баллона кислорода (0..100%).
-        int _filterHost; // Где активен фильтр от радиации: 0 — нет, 1 — прямое использование, 2 — в шлеме, 3 — в рюкзаке.
-        float _filterCharge; // Остаток ресурса защиты фильтра (0..100%).
+        public HealthSystem Health { get; private set; } // Система здоровья: кислород, радиация, фильтр, безопасная зона, гибель.
+        public event Action<DamageCause> OnPlayerDied; // Событие гибели игрока (причина) — для внешних систем/тестов.
+        public bool IsRespawning => _respawning; // Идёт ли сейчас смерть/возрождение.
+        public DamageCause LastDeathCause { get; private set; } // Причина последней гибели.
+        public int DeathCount => Health != null ? Health.DeathCount : 0; // Сколько раз игрок погиб.
+        AudioSource _sfx; // Источник процедурных звуков игрока (удушье, радиация).
+        AudioClip _suffClip, _radClip; // Клипы: удушье/вахум и щелчки Гейгера.
+        internal float _hp = 100f; // Здоровье (основное хранилище для HealthSystem; internal — для тестов через рефлексию).
+        internal bool _helmetOn = true; // Надет ли шлем (синхронизируется со слотом экипировки «Голова»).
+        internal float _oxygen = 100f; // Заряд баллона кислорода (0..100%).
+        internal int _filterHost; // Где активен фильтр от радиации: 0 — нет, 1 — прямое использование, 2 — в шлеме, 3 — в рюкзаке.
+        internal float _filterCharge; // Остаток ресурса защиты фильтра (0..100%).
         bool _warnedOxygenLow, _warnedOxygenEmpty; // Предупреждения о низком/пустом кислороде (чтобы не спамить).
         public const float OxygenPerCrystal = 45f; // Сколько процентов кислорода даёт один кристалл при заправке.
         public float Oxygen => _oxygen; // Абсолютный заряд баллона 0..100.
@@ -87,6 +95,7 @@ namespace LunarVan // Пространство имён игры.
             p._listener = camGo.AddComponent<AudioListener>(); // Слушатель звука.
             p._body = PlayerBody.Create(root.transform, "CharacterBody", false); // Типовое тело от первого лица (голова скрыта).
             p._body.SetFirstPerson(true); // Включаем режим первого лица.
+            p.InitHealthAndAudio(); // Система здоровья (HealthSystem) и процедурные звуки удушья/радиации.
             Cursor.lockState = CursorLockMode.Locked; // Прячем курсор и фиксируем его в центре.
             Cursor.visible = false; // Курсор не виден (UI управляется клавиатурой).
             return p; // Возвращаем игрока.
@@ -106,6 +115,7 @@ namespace LunarVan // Пространство имён игры.
             _grounded = true; // Считаем, что стоим на земле; первый кадр притянет к поверхности.
             if (Physics.Raycast(pos + up * 2f, -up, out RaycastHit snapHit, 4f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) transform.position = snapHit.point + up * 0.03f; // Сразу ставим ноги на реальный меш рельефа (зазор строго по вертикали).
             if (Van != null) { Van.SetDrivingView(false); Van.InputEnabled = false; Van.SetParked(true); } // Выключаем вид из кабины, фургон на стоянке.
+            if (Health != null) Health.ResetState(); // Сбрасываем радиацию/удушье/эффекты (новая экспедиция/старт).
             _camera.enabled = true; _listener.enabled = true; // Включаем камеру игрока.
             Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; // Курсор снова захвачен.
             UpdateCameraTransform(); // Ставим камеру.
@@ -489,7 +499,7 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Обновляет окно рюкзака (если открыто) и HUD после смены экипировки/кислорода/фильтра.
-        void RefreshEquipmentUI()
+        public void RefreshEquipmentUI()
         {
             if (_body != null && Inventory != null) _body.SetEquipment(_helmetOn, Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
                 Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), BackpackEquipped); // Сразу обновляем визуал тела (куртка/штаны/обувь/рюкзак), даже пока открыт рюкзак.
@@ -829,6 +839,7 @@ namespace LunarVan // Пространство имён игры.
                 _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; // Чистый баллон.
             }
             _warnedOxygenLow = false; _warnedOxygenEmpty = false; // Предупреждения.
+            if (Health != null) Health.ResetState(); // Сбрасываем радиацию/эффекты/таймеры.
             RefreshEquipmentUI(); // Обновляем HUD/окно.
         }
 
@@ -866,88 +877,120 @@ namespace LunarVan // Пространство имён игры.
             _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
         }
 
-        // Здоровье, кислород, радиация/фильтр, урон от вакуума, реген в безопасной зоне, HUD.
+        // Здоровье, кислород, радиация, фильтр и безопасная зона: делегируем в HealthSystem (он же обновляет HUD).
         void UpdateHealthAndStatus(float dt)
         {
-            if (UI == null || World == null || World.Planet == null) return; // Не готово.
-            bool inVan = Mode == PlayerMode.InVan || Mode == PlayerMode.Driving; // Внутри фургона?
-            bool doorClosed = Van != null && Van.SideDoorClosed; // Закрыта ли боковая дверь.
-            int totalWindows = Van != null ? Van.WindowCount : 0; // Всего бронеокон.
-            int openWindows = Van != null ? Van.OpenWindowCount : 0; // Сколько шторок открыто (у каждого окна своё состояние).
-            bool hasJacket = Inventory == null || Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Надета ли куртка скафандра (если инвентаря нет — считаем надетой).
-            bool hasBackpack = BackpackEquipped; // Надет ли рюкзак с баллоном.
-            // Радиация в салоне: только внутри, только во время бури и пропорционально доле открытых шторок.
-            // Все шторки закрыты → доля 0 → радиация в салон не поступает (0%).
-            float radInside = inVan && Van != null ? Mathf.Clamp01(World.StormIntensity * Van.WindowRadiationFraction) : 0f; // 0..1.
-            bool radiationSafe = radInside <= 0.001f; // Радиация не проникает.
-            bool sealedInside = inVan && doorClosed && radiationSafe; // Полная безопасная зона: дверь закрыта и все шторки закрыты (или нет бури).
-            // --- Кислород: расходуется вне герметичной кабины (снаружи или при открытой двери / открытых шторках в бурю), если надет шлем ---
-            bool stormLeak = World.StormActive && openWindows > 0; // Разгерметизация из-за открытых шторок в бурю.
-            bool cabinSealedForO2 = inVan && doorClosed && !stormLeak; // Кабина герметична для дыхания.
-            bool o2Draining = _helmetOn && !cabinSealedForO2; // Кислород расходуется из баллона.
-            if (o2Draining) // Дышим из баллона.
-            {
-                if (hasBackpack && _oxygen > 0f) // Баллон надет и не пуст.
-                {
-                    bool improved = Inventory != null && Inventory.EquippedId((int)EquipmentSlot.Backpack) == "oxygen_tank"; // Улучшенный баллон.
-                    float rate = improved ? 0.45f : 0.60f; // Процентов в секунду (улучшенный — экономичнее).
-                    _oxygen = Mathf.Max(0f, _oxygen - rate * dt); // Расход.
-                }
-                if (!hasBackpack || _oxygen <= 0f) _hp -= 3f * dt; // Нет баллона или кислород кончился — удушье.
-            }
-            if (hasBackpack && o2Draining && _oxygen > 0f && _oxygen < 15f && !_warnedOxygenLow) { _warnedOxygenLow = true; UI.Toast("Кислород на исходе! Заправьте баллон кристаллом: ПКМ по кристаллу или кнопка «Заправить баллон»", 5f); } // Предупреждение.
-            if (hasBackpack && o2Draining && _oxygen <= 0f && !_warnedOxygenEmpty) { _warnedOxygenEmpty = true; UI.Toast("Кислород закончился! Заправьте баллон кристаллом или укройтесь в герметичной кабине", 5f); } // Предупреждение.
-            // --- Защита скафандра: без шлема или без куртки вне герметичной кабины — вакуум ---
-            bool suitSealed = _helmetOn && hasJacket; // Шлем + куртка = скафандр герметичен.
-            bool exposed = !suitSealed && !sealedInside; // Нет полной защиты → вакуум.
-            if (exposed) _hp -= 2f * dt; // Урон 2 HP/сек.
-            else if (sealedInside && _hp < 100f) _hp = Mathf.Min(100f, _hp + 2f * dt); // В безопасной зоне +2 HP/сек.
-            // --- Фильтр от радиации: пока есть ресурс, нейтрализует радиацию в салоне, расходуя заряд ---
-            bool filterWorks = _filterHost != 0 && _filterCharge > 0f; // Фильтр активен.
-            float radEffective = radInside; // Какая радиация реально действует на игрока.
-            if (filterWorks && radInside > 0.001f) // Радиация есть — фильтр работает.
-            {
-                radEffective = 0f; // Нейтрализуем урон.
-                _filterCharge = Mathf.Max(0f, _filterCharge - 10f * radInside * dt); // Расход ресурса защиты (10%/с при 100% радиации).
-                if (_filterCharge <= 0f) { _filterHost = 0; _filterCharge = 0f; UI.Toast("Фильтр от радиации выработал ресурс — вставьте или активируйте новый фильтр", 5f); RefreshEquipmentUI(); } // Ресурс закончился.
-            }
-            if (radEffective > 0.001f) _hp -= (_helmetOn ? 4.5f : 7.5f) * (hasJacket ? 1f : 1.35f) * radEffective * dt; // Открытые шторки пропускают радиацию бури (без куртки — сильнее).
-            _hp = Mathf.Clamp(_hp, 0f, 100f); // HP всегда в [0..100].
-            UI.SetStatus(_hp, _helmetOn, inVan, doorClosed, hasJacket); // Строка статуса (HP/шлем/куртка/зона).
-            UI.SetStormStatus(World.StormActive, World.StormIntensity, openWindows, totalWindows, radInside, inVan, filterWorks, _filterCharge); // Строка бури/радиации/фильтра.
-            UI.SetOxygen(OxygenPercent, hasBackpack, o2Draining, filterWorks, _filterCharge); // Панель кислорода на HUD.
-            if (_hp <= 0f && !_respawning) StartCoroutine(RespawnRoutine()); // Если здоровье кончилось — возрождение.
+            if (Health != null) Health.Tick(dt); // Вся логика выживания и HUD — в HealthSystem.
         }
 
-        // Возрождение: затемнение, перенос в фургон, 50 HP, шлем надет, затемнение убирается.
-        IEnumerator RespawnRoutine()
+        // Инициализация HealthSystem, событий гибели и процедурных звуков (удушье, счётчик Гейгера).
+        void InitHealthAndAudio()
+        {
+            Health = new HealthSystem(this); // Система здоровья.
+            Health.OnDied += cause => { LastDeathCause = cause; OnPlayerDied?.Invoke(cause); }; // Пробрасываем событие гибели.
+            GameObject sfxGo = new GameObject("PlayerSfx"); // Объект звуков игрока.
+            sfxGo.transform.SetParent(transform, false); // Дочерний игроку.
+            _sfx = sfxGo.AddComponent<AudioSource>(); // Источник.
+            _sfx.playOnAwake = false; _sfx.loop = false; _sfx.spatialBlend = 0f; _sfx.volume = 1f; // Двухмерный, слышен всегда.
+            _suffClip = BuildSuffocationClip(); _radClip = BuildRadiationClip(); // Процедурные клипы.
+        }
+
+        // Звук удушья/вакуума: тяжёлые вдохи-выдохи, низкий гул и тревожный зуммер (без внешних файлов).
+        public void PlaySuffocationCue(bool noO2)
+        {
+            if (_sfx == null || _suffClip == null) return; // Звук не готов.
+            _sfx.PlayOneShot(_suffClip, Mathf.Clamp01(GameSettings.SfxVolume) * (noO2 ? 0.95f : 0.75f)); // Громкость из настроек.
+        }
+
+        // Звук радиационного тика: короткие щелчки счётчика Гейгера.
+        public void PlayRadiationTick()
+        {
+            if (_sfx == null || _radClip == null) return; // Звук не готов.
+            _sfx.PlayOneShot(_radClip, Mathf.Clamp01(GameSettings.SfxVolume) * 0.8f); // Тише удушья.
+        }
+
+        // Процедурный клип удушья (0.9 с): два шумовых «вдоха», низкий пульс и двойной зуммер.
+        static AudioClip BuildSuffocationClip()
+        {
+            const int rate = 22050; float dur = 0.9f; int n = Mathf.RoundToInt(rate * dur); float[] data = new float[n]; // Буфер.
+            uint noise = 987654321u; float lp = 0f; // Детерминированный шум и сглаживание.
+            for (int i = 0; i < n; i++) // По сэмплам.
+            {
+                float t = (float)i / rate; // Время.
+                noise = noise * 1664525u + 1013904223u; float nz = ((noise >> 9) & 0xFFFF) / 32767.5f - 1f; // Белый шум.
+                lp += (nz - lp) * 0.12f; // Низкочастотный «дыхательный» шум.
+                float breath1 = Mathf.Exp(-Mathf.Pow((t - 0.16f) / 0.10f, 2f)); // Вдох 1.
+                float breath2 = Mathf.Exp(-Mathf.Pow((t - 0.50f) / 0.12f, 2f)); // Выдох 2.
+                float breath = lp * (breath1 * 0.9f + breath2 * 0.75f); // Дыхание.
+                float pulse = Mathf.Sin(2f * Mathf.PI * 62f * t) * 0.22f * Mathf.Exp(-t * 2.5f); // Низкий пульс.
+                float beep = (t > 0.66f && t < 0.74f) || (t > 0.78f && t < 0.86f) ? Mathf.Sin(2f * Mathf.PI * 620f * t) * 0.16f : 0f; // Тревожный зуммер.
+                data[i] = Mathf.Clamp((breath * 1.5f + pulse + beep) * 0.8f, -0.95f, 0.95f); // Сводим.
+            }
+            AudioClip clip = AudioClip.Create("SuffocationCue", n, 1, rate, false); clip.SetData(data, 0); return clip; // Готово.
+        }
+
+        // Процедурный клип радиационного тика (0.3 с): несколько коротких щелчков Гейгера.
+        static AudioClip BuildRadiationClip()
+        {
+            const int rate = 22050; float dur = 0.3f; int n = Mathf.RoundToInt(rate * dur); float[] data = new float[n]; // Буфер.
+            float[] clicks = { 0.02f, 0.09f, 0.14f, 0.23f }; // Моменты щелчков.
+            uint noise = 424242u; // Шум.
+            for (int i = 0; i < n; i++) // По сэмплам.
+            {
+                float t = (float)i / rate; float s = 0f; // Сигнал.
+                for (int c = 0; c < clicks.Length; c++) // По щелчкам.
+                {
+                    float dt = t - clicks[c]; if (dt < 0f || dt > 0.05f) continue; // Окно щелчка.
+                    noise = noise * 1664525u + 1013904223u; float nz = ((noise >> 9) & 0xFFFF) / 32767.5f - 1f; // Шум.
+                    s += Mathf.Exp(-dt * 170f) * (nz * 0.8f + Mathf.Sin(2f * Mathf.PI * 1850f * dt) * 0.4f); // Резкий щелчок.
+                }
+                data[i] = Mathf.Clamp(s * 0.55f, -0.95f, 0.95f); // Ограничитель.
+            }
+            AudioClip clip = AudioClip.Create("GeigerTick", n, 1, rate, false); clip.SetData(data, 0); return clip; // Готово.
+        }
+
+        // Вызывается HealthSystem при падении HP до 0: запускает респаун (один раз).
+        public void OnHealthDepleted(DamageCause cause)
+        {
+            if (_respawning) return; // Уже идёт смерть/респаун.
+            StartCoroutine(RespawnRoutine(cause)); // Затемнение, возрождение на чекпоинте/у фургона, проявление.
+        }
+
+        // Возрождение после гибели: затемнение, 50 HP, полный баллон, скафандр надет; точка — последний активированный чекпоинт,
+        // а если его нет — рядом с броневиком (запасной вариант — стартовая точка).
+        IEnumerator RespawnRoutine(DamageCause cause)
         {
             _respawning = true; // Блокируем ввод.
-            UI.Toast("Вы потеряли сознание…"); // Сообщение.
+            LastDeathCause = cause; // Причина гибели.
+            string deathText = cause == DamageCause.Radiation ? "Вы погибли от радиации…" : (cause == DamageCause.Vacuum ? "Скафандр разгерметизирован…" : "Вы потеряли сознание от нехватки кислорода…"); // Текст по причине.
+            if (UI != null) UI.Toast(deathText, 4f); // Сообщение о гибели.
             yield return UI.FadeTo(1f, 0.9f); // Плавно затемняем экран.
             yield return new WaitForSecondsRealtime(0.8f); // Небольшая пауза.
-            _hp = 50f; _oxygen = Mathf.Max(_oxygen, 50f); _filterHost = 0; _filterCharge = 0f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; EnsureSuitOn(); _helmetOn = HelmetEquipped || _helmetOn; // 50 HP, запас кислорода, шлем и скафандр снова на месте.
-            if (Van != null) // Если фургон есть — приходим в себя в салоне.
+            _hp = 50f; _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; // 50 HP, полный баллон, фильтр сброшен.
+            EnsureSuitOn(); // Надеваем шлем/куртку/штаны/обувь/рюкзак из рюкзака.
+            _helmetOn = HelmetEquipped; // Шлем надет, если он в слоте.
+            Mode = PlayerMode.OnFoot; // Возрождаемся пешком.
+            if (Van != null) { Van.SetDrivingView(false); Van.InputEnabled = false; Van.SetParked(true); } // Фургон остаётся на стоянке.
+            _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _pitch = 0f; _grounded = true; // Гасим скорости.
+            Vector3 pos = _spawnPos, fwd = _spawnFwd; // Точка и направление взгляда (запасной вариант — старт).
+            bool atCheckpoint = World != null && World.TryGetCheckpointRespawn(out pos, out fwd); // Последний активированный чекпоинт.
+            if (!atCheckpoint && Van != null) // Нет чекпоинта — возрождаемся рядом с броневиком справа.
             {
-                Mode = PlayerMode.InVan; // Режим салона.
-                Van.SetDrivingView(false); Van.InputEnabled = false; Van.SetParked(true); // Не за рулём, фургон на стоянке.
-                _vanLocal = new Vector3(0.75f, VanFloor, 0.8f); // Около двери, но внутри.
-                _lookForward = LunarMath.Tangent(Van.transform.forward, Van.transform.up).normalized; // Смотрим вперёд.
-                _pitch = 0f; // Горизонт.
-                _camera.enabled = true; _listener.enabled = true; // Камера игрока.
-                transform.position = Van.transform.TransformPoint(_vanLocal); // Корень в салоне.
-                UpdateCameraTransform(); // Камера.
+                Vector3 right = LunarMath.Tangent(Van.transform.right, Vector3.up).normalized; // Вправо от фургона.
+                Vector3 wp = Van.transform.position + right * 2.8f; // Точка рядом с фургоном.
+                float wy = World != null && World.Planet != null ? World.Planet.SurfaceHeight(wp.x, wp.z) : wp.y; // Высота рельефа.
+                pos = new Vector3(wp.x, wy + 0.08f, wp.z); fwd = LunarMath.Tangent(Van.transform.forward, Vector3.up).normalized; atCheckpoint = false; // Данные для спавна.
             }
-            else // Если фургона почему-то нет — на точку старта.
-            {
-                Mode = PlayerMode.OnFoot; // Пешком.
-                transform.position = _spawnPos; // Стартовая точка.
-                _lookForward = _spawnFwd; // Стартовый взгляд.
-                _camera.enabled = true; // Камера.
-            }
+            else if (!atCheckpoint) { pos = _spawnPos; fwd = _spawnFwd; } // Запасной вариант — стартовая точка.
+            transform.position = pos; // Ставим игрока.
+            _lookForward = fwd.sqrMagnitude > 0.001f ? fwd.normalized : Vector3.forward; // Взгляд вдоль дороги/от фургона.
+            _camera.enabled = true; _listener.enabled = true; // Камера игрока.
+            if (World != null && World.Planet != null) { World.Planet.Refresh(transform.position); UpdateCameraTransform(); } // Чанки вокруг новой точки и камера.
+            if (Health != null) Health.NotifyRespawn(); // Сброс радиации/удушья/эффектов (счётчик смертей сохраняется).
+            _helmetOn = HelmetEquipped || _helmetOn; // Шлем снова надет.
             yield return UI.FadeTo(0f, 1.0f); // Плавно проявляем экран.
             _respawning = false; // Разрешаем ввод.
-            UI.Toast("Вы пришли в себя в фургоне. HP 50. В салоне с закрытой дверью здоровье восстанавливается."); // Пояснение.
+            UI.Toast(atCheckpoint ? "Возрождение на последнем чекпоинте. HP 50, баллон заправлен." : "Возрождение рядом с фургоном. HP 50, баллон заправлен.", 4f); // Пояснение.
         }
     }
 }

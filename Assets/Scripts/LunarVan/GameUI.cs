@@ -75,6 +75,24 @@ namespace LunarVan // Пространство имён игры.
         public bool NoteOpen { get; private set; } // Открыта ли записка.
         public bool MapOpen { get; private set; } // Открыта ли орбитальная карта.
         public CraftingPanel Crafting; // Окно верстака (создаётся CraftingSystem в том же Canvas-дереве).
+        // --- HUD витальных показателей (v0.11.0) ---
+        Image _hudHpFill, _hudO2Icon; // Полоса HP и иконка кислорода.
+        Text _hudHpValue, _hudHpPercent; // Числовое значение и процент HP.
+        float _hudHp01 = 1f; // Текущее здоровье 0..1 (для пульсации <25% и виньетки).
+        Image _hudRadFill; // Полоса RAD.
+        Text _hudRadText; // Подпись RAD (процент/статус).
+        RectTransform _hudFilterRoot; // Строка активного фильтра (видна только при активированном фильтре).
+        Image _hudFilterFill; // Полоса оставшегося ресурса фильтра.
+        Text _hudFilterText; // Текст фильтра («ФИЛЬТР · 96% · В РЮКЗАКЕ»).
+        bool _hudFilterOn; float _hudFilter01 = 1f; // Состояние фильтра для плавной анимации.
+        RectTransform _weatherPanel; // Датчик погоды/бури (справа сверху).
+        Image _weatherBg, _weatherDot; // Фон и светодиод датчика.
+        Text _weatherTitle, _weatherText; // Заголовок и состояние погоды.
+        int _weatherMode; // 0 — ясно, 1 — предупреждение (мигает), 2 — буря (мигает).
+        Image _vignette, _damageFlash; // Виньетка по краям (HP<25% / удушье) и вспышка урона.
+        float _hudDamageFlash, _hudSuffocation; // Значения эффектов от HealthSystem.
+        bool _hudNoO2, _hudO2Low; // Нет кислорода / низкий остаток (для мигания индикатора O₂).
+        float _hudWarnAlpha = 1f; // Текущая прозрачность тревожных элементов (для тестов/отладки).
         public bool CraftOpen => Crafting != null && Crafting.IsOpen; // Открыто ли окно крафта (блокирует обзор/движение игрока).
 
         // Инициализация: создаём Canvas и все элементы. Вызывается из WorldBootstrap после создания UI-объекта.
@@ -99,9 +117,13 @@ namespace LunarVan // Пространство имён игры.
             HideToast(); // Изначально сообщение скрыто.
         }
 
-        // Создаёт HUD: цель экспедиции, прицел, подсказка, статус, быстрые слоты, подсказки управления.
+        // Создаёт HUD в стиле научно-фантастической лунной экспедиции: виньетка/вспышка урона, цель, прицел, подсказка,
+        // панель жизнеобеспечения (HP, O₂, RAD + фильтр, статус), датчик погоды/бури, быстрые слоты, тост и строка бури.
         void BuildHud(Transform root)
         {
+            // Виньетка (пульсирует при HP<25% и удушье) и вспышка урона — позади панелей HUD, клики не перехватывают.
+            _vignette = MakeFullscreenOverlay("LowHealthVignette", root, BuildVignetteSprite(), new Color(0.9f, 0.08f, 0.06f, 0f)); // Лёгкая виньетка по краям экрана.
+            _damageFlash = MakeFullscreenOverlay("DamageFlash", root, null, new Color(0.95f, 0.08f, 0.05f, 0f)); // Красная вспышка при уроне.
             // Левая верхняя панель с целью экспедиции.
             RectTransform obj = RuntimeKit.UiPanel("Objective", root, PanelBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -24f), new Vector2(660f, 92f));
             _objectiveTitle = RuntimeKit.UiText("Title", obj, "ЭКСПЕДИЦИЯ", _font, 24, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(18f, 42f), new Vector2(-18f, -12f), true); // Заголовок.
@@ -111,18 +133,53 @@ namespace LunarVan // Пространство имён игры.
             // Подсказка управления справа сверху.
             _hint = RuntimeKit.UiText("Hint", root, "WASD — идти · Shift — бег · E — действие · в фургон — по ступеням\nTab/I — рюкзак · 1–5 — слоты · H — шлем · M — карта · Esc — пауза", _font, 15, Muted, TextAnchor.UpperRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-680f, -104f), new Vector2(-28f, -24f), true);
             // Панель контекстной подсказки внизу по центру.
-            _promptPanel = RuntimeKit.UiPanel("PromptPanel", root, PanelBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 148f), new Vector2(980f, 46f));
+            _promptPanel = RuntimeKit.UiPanel("PromptPanel", root, PanelBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 252f), new Vector2(980f, 46f)); // Над панелью жизнеобеспечения (не перекрывает её).
             _prompt = RuntimeKit.UiText("Prompt", _promptPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 4f), new Vector2(-14f, -4f));
-            // Статус здоровья/шлема слева снизу.
-            _status = RuntimeKit.UiText("Status", root, "", _font, 18, Ink, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 30f), new Vector2(560f, 80f), true);
-            // Панель кислорода (баллон) и фильтра на HUD — слева снизу над статусом.
-            _oxygenPanel = RuntimeKit.UiPanel("OxygenPanel", root, PanelBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 92f), new Vector2(400f, 50f)); // Подложка.
-            _oxygenText = RuntimeKit.UiText("OxygenText", _oxygenPanel, "КИСЛОРОД · БАЛЛОН 100%", _font, 15, OxygenGood, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(14f, 22f), new Vector2(-12f, -6f)); // Текст.
-            RectTransform o2Bg = RuntimeKit.UiPanel("O2BarBg", _oxygenPanel, new Color(0.05f, 0.08f, 0.13f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(14f, 10f), new Vector2(372f, 12f)); // Фон полосы.
-            o2Bg.GetComponent<Image>().raycastTarget = false; // Не перехватывает клики.
-            RectTransform o2Fill = RuntimeKit.UiPanel("O2BarFill", o2Bg, OxygenGood, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Заполнение.
-            _oxygenFill = o2Fill.GetComponent<Image>(); _oxygenFill.raycastTarget = false; // Картинка заполнения.
-            _oxygenPanel.gameObject.SetActive(false); // Показывается, когда PlayerRig передаст данные о кислороде.
+
+            // ================= ПАНЕЛЬ ЖИЗНЕОБЕСПЕЧЕНИЯ (слева снизу): HP, O₂, RAD, фильтр, статус =================
+            _oxygenPanel = RuntimeKit.UiPanel("VitalsPanel", root, PanelBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(28f, 26f), new Vector2(620f, 214f)); // Корень панели (имя _oxygenPanel сохранено для совместимости).
+            TransparentHit(_oxygenPanel); // Панель не перехватывает клики.
+            RectTransform vit = _oxygenPanel; // Ссылка для раскладки.
+            HudRect("VitalsLine", vit, new Color(0.30f, 0.80f, 0.95f, 0.85f), 0f, 211f, 620f, 3f); // Бирюзовая линия сверху.
+            HudRect("VitalsAccent", vit, Accent, 0f, 211f, 120f, 3f); // Оранжевый акцент.
+            HudRect("VitalsCorner", vit, new Color(0.30f, 0.80f, 0.95f, 0.55f), 0f, 0f, 3f, 211f); // Боковая линия.
+            HudText("VitalsHeader", vit, "СИСТЕМЫ ЖИЗНЕОБЕСПЕЧЕНИЯ · ЛУННАЯ ЭКСПЕДИЦИЯ", 12, new Color(0.45f, 0.80f, 0.94f, 1f), TextAnchor.UpperLeft, 16f, 190f, 588f, 18f); // Заголовок панели.
+            // --- HP: полоса + число + процент ---
+            HudText("HpLabel", vit, "HP", 20, new Color(0.40f, 0.86f, 1f, 1f), TextAnchor.MiddleLeft, 16f, 150f, 42f, 32f, true); // Метка HP.
+            _hudHpValue = HudText("HpValue", vit, "100 / 100", 18, Ink, TextAnchor.MiddleLeft, 58f, 150f, 152f, 32f, true); // Здоровье числом.
+            _hudHpFill = HudBar("HpBar", vit, 212f, 160f, 320f, 14f, new Color(0.30f, 0.86f, 0.98f, 1f)); // Полоса здоровья.
+            _hudHpPercent = HudText("HpPercent", vit, "100%", 17, Ink, TextAnchor.MiddleRight, 540f, 150f, 64f, 32f, true); // Процент HP.
+            // --- O₂: иконка баллона, подпись, полоса ---
+            _hudO2Icon = HudIcon("O2Icon", vit, "o2_pack", 14f, 110f, 30f); // Иконка баллона.
+            _oxygenText = HudText("OxygenText", vit, "КИСЛОРОД · БАЛЛОН 100%", 14, OxygenGood, TextAnchor.MiddleLeft, 52f, 128f, 552f, 20f, true); // Текст кислорода.
+            _oxygenFill = HudBar("O2Bar", vit, 52f, 114f, 552f, 12f, OxygenGood); // Полоса кислорода.
+            // --- RAD: полоса с отметкой критического порога 25% и подпись ---
+            HudText("RadLabel", vit, "RAD", 16, new Color(1f, 0.72f, 0.30f, 1f), TextAnchor.MiddleLeft, 14f, 74f, 52f, 26f, true); // Метка RAD.
+            _hudRadFill = HudBar("RadBar", vit, 70f, 82f, 352f, 12f, OxygenGood); // Полоса радиации.
+            RectTransform radBg = _hudRadFill.transform.parent as RectTransform; // Фон полосы RAD.
+            if (radBg != null) // Отметка критического порога (25%) поверх полосы.
+            {
+                RectTransform mark = RuntimeKit.UiPanel("RadCriticalMark", radBg, new Color(1f, 0.42f, 0.36f, 0.95f), new Vector2(HealthSystem.CriticalRadiationThreshold, 0f), new Vector2(HealthSystem.CriticalRadiationThreshold, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(2f, 18f));
+                mark.GetComponent<Image>().raycastTarget = false; // Не кликабельна.
+            }
+            _hudRadText = HudText("RadText", vit, "RAD 0% · норма", 14, Ink, TextAnchor.MiddleRight, 428f, 74f, 176f, 26f, true); // Текст RAD.
+            // --- Активный фильтр от радиации (строка видна только когда фильтр активирован) ---
+            _hudFilterRoot = HudRect("FilterRow", vit, new Color(0.08f, 0.16f, 0.22f, 0.60f), 12f, 34f, 596f, 32f); // Подложка строки фильтра.
+            HudIcon("FilterIcon", _hudFilterRoot, "rad_filter", 4f, 3f, 26f); // Компактная иконка фильтра.
+            _hudFilterText = HudText("FilterText", _hudFilterRoot, "ФИЛЬТР · 100%", 13, OxygenGood, TextAnchor.MiddleLeft, 36f, 2f, 318f, 28f, true); // Текст и ресурс фильтра.
+            _hudFilterFill = HudBar("FilterBar", _hudFilterRoot, 360f, 11f, 228f, 10f, OxygenGood); // Прогресс-бар оставшегося ресурса фильтра.
+            _hudFilterRoot.gameObject.SetActive(false); // Скрыта, пока фильтр не активирован.
+            // --- Строка статуса/предупреждений (БЕЗ ШЛЕМА, БЕЗ КУРТКИ, зона) ---
+            _status = HudText("Status", vit, "", 14, Ink, TextAnchor.MiddleLeft, 16f, 6f, 588f, 24f, true); // Статус внизу панели.
+
+            // ================= ДАТЧИК ПОГОДЫ / БУРИ (справа сверху) =================
+            _weatherPanel = RuntimeKit.UiPanel("WeatherPanel", root, PanelBg, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -112f), new Vector2(440f, 60f)); // Компактный индикатор атмосферы.
+            _weatherBg = _weatherPanel.GetComponent<Image>(); _weatherBg.raycastTarget = false; // Фон датчика.
+            HudRect("WeatherLine", _weatherPanel, new Color(0.30f, 0.80f, 0.95f, 0.80f), 0f, 0f, 440f, 2f); // Линия снизу.
+            _weatherDot = HudRect("WeatherDot", _weatherPanel, OxygenGood, 14f, 24f, 12f, 12f).GetComponent<Image>(); // Светодиод состояния.
+            _weatherTitle = HudText("WeatherTitle", _weatherPanel, "АТМОСФЕРА · ДАТЧИК БУРИ", 11, new Color(0.45f, 0.80f, 0.94f, 1f), TextAnchor.UpperLeft, 36f, 36f, 392f, 16f); // Заголовок датчика.
+            _weatherText = HudText("WeatherText", _weatherPanel, "ЯСНО", 17, OxygenGood, TextAnchor.MiddleLeft, 36f, 8f, 392f, 26f, true); // Состояние погоды.
+
             // Быстрые слоты внизу по центру.
             for (int i = 0; i < Inventory.QuickCount; i++) // Пять слотов.
             {
@@ -140,6 +197,89 @@ namespace LunarVan // Пространство имён игры.
             _stormPanel = RuntimeKit.UiPanel("StormPanel", root, new Color(0.12f, 0.06f, 0.03f, 0.90f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -196f), new Vector2(1220f, 44f)); // Тёмно-янтарная подложка.
             _stormText = RuntimeKit.UiText("StormText", _stormPanel, "", _font, 18, new Color(1f, 0.78f, 0.42f), TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 3f), new Vector2(-14f, -3f)); // Текст.
             _stormPanel.gameObject.SetActive(false); // Пока нет бури — скрыта.
+            // Начальные значения HUD.
+            SetHealth(100f); SetWeather(false, false, 60f, 0f, 0f); // HP 100%, штиль.
+            if (_hudFilterRoot != null) _hudFilterRoot.gameObject.SetActive(false); // Фильтр не активен.
+        }
+
+        // Панель HUD в координатах от левого нижнего угла родителя (не перехватывает клики).
+        RectTransform HudRect(string name, Transform parent, Color color, float x, float y, float w, float h)
+        {
+            RectTransform rt = RuntimeKit.UiPanel(name, parent, color, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(x, y), new Vector2(w, h)); // Панель.
+            rt.GetComponent<Image>().raycastTarget = false; // HUD не ловит клики.
+            return rt; // Готово.
+        }
+
+        // Текст HUD в координатах от левого нижнего угла родителя.
+        Text HudText(string name, Transform parent, string content, int size, Color color, TextAnchor anchor, float x, float y, float w, float h, bool shadow = false)
+        {
+            return RuntimeKit.UiText(name, parent, content, _font, size, color, anchor, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(x, y), new Vector2(x + w, y + h), shadow); // Текст.
+        }
+
+        // Иконка предмета в HUD (без фона) от левого нижнего угла родителя.
+        Image HudIcon(string name, Transform parent, string iconId, float x, float y, float size)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image)); // Объект иконки.
+            go.transform.SetParent(parent, false); // В родителя.
+            RectTransform rt = go.GetComponent<RectTransform>(); // RectTransform.
+            rt.anchorMin = rt.anchorMax = new Vector2(0f, 0f); rt.pivot = new Vector2(0f, 0f); rt.anchoredPosition = new Vector2(x, y); rt.sizeDelta = new Vector2(size, size); // Позиция и размер.
+            Image img = go.GetComponent<Image>(); img.sprite = RuntimeKit.IconSprite(iconId); img.preserveAspect = true; img.raycastTarget = false; // Спрайт и настройки.
+            return img; // Готово.
+        }
+
+        // Полоса HUD: фон + заполнение (ширина заполнения задаётся через SetBarFill).
+        Image HudBar(string name, Transform parent, float x, float y, float w, float h, Color fillColor)
+        {
+            RectTransform bg = HudRect(name + "Bg", parent, new Color(0.05f, 0.08f, 0.13f, 0.96f), x, y, w, h); // Фон полосы.
+            RectTransform fillRt = RuntimeKit.UiPanel(name + "Fill", bg, fillColor, Vector2.zero, Vector2.one, new Vector2(0f, 0.5f), Vector2.zero, Vector2.zero); // Заполнение.
+            Image fill = fillRt.GetComponent<Image>(); fill.raycastTarget = false; // Картинка заполнения.
+            SetBarFill(fill, 1f); // Изначально полная.
+            return fill; // Возвращаем заполнение.
+        }
+
+        // Устанавливает ширину заполнения полосы (0..1) через якоря (Image без спрайта не поддерживает Filled).
+        static void SetBarFill(Image fill, float value01)
+        {
+            if (fill == null) return; // Нет полосы.
+            RectTransform rt = fill.rectTransform; // RectTransform заполнения.
+            rt.anchorMin = new Vector2(0f, 0f); rt.anchorMax = new Vector2(Mathf.Clamp01(value01), 1f); rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero; // Ширина = доля.
+        }
+
+        // Отключает перехват кликов у фоновой панели HUD.
+        static void TransparentHit(RectTransform panel)
+        {
+            if (panel == null) return; // Нет панели.
+            Image img = panel.GetComponent<Image>(); if (img != null) img.raycastTarget = false; // Клики проходят сквозь HUD.
+        }
+
+        // Создаёт полноэкранный оверлей (виньетка/вспышка) первым слоем HUD, не перехватывающий клики.
+        static Image MakeFullscreenOverlay(string name, Transform parent, Sprite sprite, Color color)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image)); // Объект.
+            go.transform.SetParent(parent, false); // В Canvas (перед остальными панелями).
+            RectTransform rt = go.GetComponent<RectTransform>(); rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero; // На весь экран.
+            Image img = go.GetComponent<Image>(); img.sprite = sprite; img.color = color; img.raycastTarget = false; img.enabled = false; // Не кликабельно, изначально скрыто.
+            return img; // Готово.
+        }
+
+        // Процедурная текстура виньетки (прозрачный центр, плавное затемнение к краям).
+        static Sprite BuildVignetteSprite()
+        {
+            const int n = 128; // Размер текстуры.
+            Texture2D tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = "HudVignette", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear }; // Текстура.
+            Color[] px = new Color[n * n]; // Пиксели.
+            for (int y = 0; y < n; y++) // По Y.
+            {
+                for (int x = 0; x < n; x++) // По X.
+                {
+                    float u = (x + 0.5f) / n * 2f - 1f, v = (y + 0.5f) / n * 2f - 1f; // Координаты -1..1.
+                    float r = Mathf.Sqrt(u * u * 0.92f + v * v * 0.92f); // Радиус от центра.
+                    float a = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.64f, 1.05f, r)); // Нарастание только у самых краёв.
+                    px[y * n + x] = new Color(1f, 1f, 1f, Mathf.Pow(a, 1.8f)); // Белый с альфой (цвет задаёт Image.color).
+                }
+            }
+            tex.SetPixels(px); tex.Apply(); // Применяем.
+            Sprite sp = Sprite.Create(tex, new Rect(0f, 0f, n, n), new Vector2(0.5f, 0.5f), 100f); sp.name = "HudVignetteSprite"; return sp; // Спрайт.
         }
 
         // Создаёт окно рюкзака: 20 кликабельных ячеек 5×4, 5 быстрых слотов, 5 слотов экипировки вертикально напротив превью персонажа.
@@ -490,16 +630,116 @@ namespace LunarVan // Пространство имён игры.
             _toastUntil = 0f; // Сбрасываем таймер.
         }
 
+        // Обновляет шкалу здоровья HP (полоса, число, процент). Пульсация при HP<25% и виньетка — в Update.
+        public void SetHealth(float hp)
+        {
+            float v = Mathf.Clamp(hp, 0f, 100f); // Здоровье 0..100.
+            _hudHp01 = v / 100f; // Доля для пульсации/виньетки.
+            if (_hudHpValue != null) _hudHpValue.text = $"{Mathf.CeilToInt(v)} / 100"; // Числовое значение.
+            if (_hudHpPercent != null) _hudHpPercent.text = $"{Mathf.RoundToInt(v)}%"; // Процент.
+            if (_hudHpFill != null) // Полоса.
+            {
+                SetBarFill(_hudHpFill, Mathf.Max(0.0001f, _hudHp01)); // Ширина = доля здоровья.
+                Color c = _hudHp01 > 0.5f ? new Color(0.30f, 0.86f, 0.98f, 1f) : (_hudHp01 > HealthSystem.LowHpThreshold ? new Color(1f, 0.72f, 0.30f, 1f) : new Color(1f, 0.25f, 0.22f, 1f)); // Бирюзовый → янтарный → красный.
+                _hudHpFill.color = c; // Цвет (при HP<25% пульсирует в Update).
+                if (_hudHp01 > HealthSystem.LowHpThreshold) { if (_hudHpValue != null) _hudHpValue.color = Ink; if (_hudHpPercent != null) _hudHpPercent.color = Ink; } // Обычный цвет текста.
+            }
+        }
+
         // Обновляет строку состояния (HP/шлем/куртка). Статус показывается, только если HP < 100, шлем или куртка сняты.
         public void SetStatus(float hp, bool helmetOn, bool inVan, bool doorClosed, bool jacketOn = true)
         {
             if (_status == null) return; // UI не готов.
             bool show = hp < 99.5f || !helmetOn || !jacketOn; // Показывать ли статус.
-            if (!show) { _status.text = ""; return; } // Если всё в порядке — не занимаем экран.
+            if (!show) { _status.text = "✓ СКАФАНДР ГЕРМЕТИЧЕН · " + (!inVan ? "ВНЕ ФУРГОНА" : (doorClosed ? "САЛОН ГЕРМЕТИЧЕН" : "ДВЕРЬ ОТКРЫТА")); _status.color = Muted; return; } // Всё в порядке — нейтральная строка зоны.
             string zone = !inVan ? "ВНЕ ФУРГОНА" : (doorClosed ? "САЛОН ГЕРМЕТИЧЕН" : "ДВЕРЬ ОТКРЫТА"); // Где мы и герметичен ли салон.
             string warn = (!helmetOn ? "⚠ БЕЗ ШЛЕМА · " : "") + (!jacketOn ? "⚠ БЕЗ КУРТКИ · " : ""); // Предупреждения о снятом снаряжении.
             _status.text = warn + $"HP {Mathf.CeilToInt(hp)} / 100 · {zone}"; // Формируем строку.
             _status.color = (!helmetOn || !jacketOn || hp < 50f) ? new Color(1f, 0.55f, 0.42f) : Ink; // Красноватый оттенок при опасности.
+        }
+
+        // Обновляет индикатор кислорода на панели жизнеобеспечения (иконка, подпись, полоса).
+        public void SetOxygen(float percent, bool hasBackpack, bool draining, bool filterActive, float filterCharge)
+        {
+            if (_oxygenText == null) return; // HUD не построен.
+            if (_oxygenPanel != null && !_oxygenPanel.gameObject.activeSelf) _oxygenPanel.gameObject.SetActive(true); // Панель всегда видна.
+            float p01 = Mathf.Clamp01(percent); int p = Mathf.RoundToInt(p01 * 100f); // Процент 0..100.
+            Color c = !hasBackpack ? OxygenBad : (p > 30 ? OxygenGood : (p > 15 ? OxygenMid : OxygenBad)); // Цвет по остатку.
+            _oxygenText.text = !hasBackpack ? "КИСЛОРОД · БАЛЛОН НЕ НАДЕТ (слот 5)" : $"КИСЛОРОД · БАЛЛОН {p}%" + (draining ? " · РАСХОД" : ""); // Текст строки O₂.
+            _oxygenText.color = c; // Цвет текста.
+            _hudO2Low = hasBackpack && p <= 15; // Низкий остаток — мигание в Update.
+            if (_hudO2Icon != null) _hudO2Icon.color = hasBackpack ? Color.white : new Color(1f, 1f, 1f, 0.3f); // Иконка баллона.
+            if (_oxygenFill != null) // Полоса кислорода.
+            {
+                _oxygenFill.enabled = hasBackpack; // Без баллона полосы нет.
+                if (hasBackpack) { SetBarFill(_oxygenFill, Mathf.Max(0.001f, p01)); _oxygenFill.color = c; } // Ширина и цвет.
+            }
+        }
+
+        // Обновляет шкалу RAD, подпись и компактный индикатор активного фильтра (иконка + ресурс + прогресс-бар).
+        public void SetRadiation(float level01, bool hazard, bool filterActive, float filterCharge, int filterHost, float criticalThreshold)
+        {
+            float l = Mathf.Clamp01(level01); int p = Mathf.RoundToInt(l * 100f); // RAD 0..100%.
+            if (_hudRadFill != null) // Полоса RAD.
+            {
+                SetBarFill(_hudRadFill, Mathf.Max(0.0001f, l)); // Ширина = уровень.
+                _hudRadFill.color = hazard ? new Color(1f, 0.26f, 0.22f, 1f) : (l > criticalThreshold * 0.55f ? OxygenMid : OxygenGood); // Красный при опасности, янтарный при росте, бирюзовый в норме.
+            }
+            if (_hudRadText != null) // Подпись RAD.
+            {
+                _hudRadText.text = $"RAD {p}% · " + (hazard ? "ОПАСНО" : (l > 0.02f ? "внимание" : "норма")); // Текст.
+                _hudRadText.color = hazard ? new Color(1f, 0.45f, 0.40f, 1f) : Ink; // Цвет.
+            }
+            _hudFilterOn = filterActive; _hudFilter01 = Mathf.Clamp01(filterCharge / 100f); // Состояние фильтра для анимации.
+            if (_hudFilterRoot != null) // Строка фильтра отображается только когда фильтр активирован.
+            {
+                if (_hudFilterRoot.gameObject.activeSelf != filterActive) _hudFilterRoot.gameObject.SetActive(filterActive); // Показ/скрытие.
+                if (filterActive) // Заполняем данные.
+                {
+                    string host = filterHost == 2 ? "В ШЛЕМЕ" : (filterHost == 3 ? "В РЮКЗАКЕ" : "ПРЯМОЙ"); // Где установлен.
+                    Color fc = filterCharge > 30f ? OxygenGood : (filterCharge > 10f ? OxygenMid : OxygenBad); // Цвет по остатку ресурса.
+                    if (_hudFilterText != null) { _hudFilterText.text = $"ФИЛЬТР · {Mathf.RoundToInt(filterCharge)}% · {host}"; _hudFilterText.color = fc; } // Текст ресурса.
+                    if (_hudFilterFill != null) { SetBarFill(_hudFilterFill, Mathf.Max(0.001f, filterCharge / 100f)); _hudFilterFill.color = fc; } // Прогресс-бар ресурса.
+                }
+            }
+        }
+
+        // Обновляет датчик погоды/бури: 0 — ясно (нейтральный цвет), 1 — предупреждение (мигает), 2 — буря (мигает).
+        public void SetWeather(bool stormActive, bool warning, float secondsUntilStorm, float stormTimeLeft, float stormIntensity)
+        {
+            if (_weatherText == null || _weatherPanel == null) return; // HUD не построен.
+            if (!_weatherPanel.gameObject.activeSelf) _weatherPanel.gameObject.SetActive(true); // Датчик всегда виден.
+            if (stormActive) // Активная буря.
+            {
+                _weatherMode = 2; // Тревожный режим.
+                _weatherText.text = $"⚠ ПЛАНЕТАРНАЯ БУРЯ · осталось {Mathf.CeilToInt(Mathf.Max(0f, stormTimeLeft))} с"; // Текст.
+                _weatherText.color = new Color(1f, 0.38f, 0.32f, 1f); _weatherDot.color = new Color(1f, 0.38f, 0.32f, 1f); // Красный.
+                _weatherBg.color = new Color(0.16f, 0.05f, 0.04f, 0.92f); // Тёмно-красный фон.
+            }
+            else if (warning) // Фаза предупреждения (за 45 с до бури).
+            {
+                _weatherMode = 1; // Мигающий тревожный режим.
+                _weatherText.text = $"⚠ ШТОРМ ЧЕРЕЗ {Mathf.CeilToInt(Mathf.Max(0f, secondsUntilStorm))} с · ЗАКРОЙТЕ ШТОРКИ"; // Текст предупреждения.
+                _weatherText.color = new Color(1f, 0.72f, 0.26f, 1f); _weatherDot.color = new Color(1f, 0.72f, 0.26f, 1f); // Янтарный.
+                _weatherBg.color = new Color(0.14f, 0.09f, 0.03f, 0.92f); // Тёмно-янтарный фон.
+            }
+            else // Спокойная погода.
+            {
+                _weatherMode = 0; // Нейтральный режим.
+                _weatherText.text = $"ЯСНО · до бури {Mathf.CeilToInt(Mathf.Max(0f, secondsUntilStorm))} с"; // Нейтральный текст.
+                _weatherText.color = OxygenGood; _weatherDot.color = OxygenGood; // Спокойный бирюзовый.
+                _weatherBg.color = PanelBg; // Обычный фон.
+                _hudWarnAlpha = 1f; // Без мигания.
+                _weatherText.color = new Color(_weatherText.color.r, _weatherText.color.g, _weatherText.color.b, 1f); _weatherDot.color = new Color(_weatherDot.color.r, _weatherDot.color.g, _weatherDot.color.b, 1f); // Полная непрозрачность.
+            }
+        }
+
+        // Передаёт эффекты от HealthSystem: импульс урона (вспышка), сила удушья (виньетка/пульс O₂), пустой ли кислород.
+        public void SetHudEffects(float damageFlash01, float suffocation01, bool noO2)
+        {
+            _hudDamageFlash = Mathf.Clamp01(damageFlash01); // Вспышка урона.
+            _hudSuffocation = Mathf.Clamp01(suffocation01); // Удушье/вакуум.
+            _hudNoO2 = noO2; // Кислорода нет — мигает индикатор O₂.
         }
 
         // Показывает состояние планетарной бури и радиации в салоне (0% при всех закрытых шторках; активный фильтр нейтрализует радиацию).
@@ -533,28 +773,6 @@ namespace LunarVan // Пространство имён игры.
             {
                 _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · наденьте шлем, укройтесь в фургоне и закройте все бронешторки ({openWindows}/{totalWindows} открыто)" + (filterWorks ? $" · фильтр: {Mathf.RoundToInt(filterCharge)}%" : ""); // Совет.
                 _stormText.color = new Color(1f, 0.72f, 0.40f); // Янтарный.
-            }
-        }
-
-        // Обновляет панель кислорода на HUD: процент заряда баллона, расход, шкала и активный фильтр.
-        public void SetOxygen(float percent, bool hasBackpack, bool draining, bool filterActive, float filterCharge)
-        {
-            if (_oxygenPanel == null || _oxygenText == null) return; // UI не построен.
-            if (!_oxygenPanel.gameObject.activeSelf) _oxygenPanel.gameObject.SetActive(true); // Показываем панель.
-            float p01 = Mathf.Clamp01(percent); int p = Mathf.RoundToInt(p01 * 100f); // Процент 0..100.
-            Color c = !hasBackpack ? OxygenBad : (p > 30 ? OxygenGood : (p > 15 ? OxygenMid : OxygenBad)); // Цвет по остатку.
-            if (!hasBackpack) _oxygenText.text = "КИСЛОРОД · БАЛЛОН НЕ НАДЕТ (слот 5)"; // Нет рюкзака с баллоном.
-            else _oxygenText.text = $"КИСЛОРОД · БАЛЛОН {p}%" + (draining ? " · РАСХОД" : "") + (filterActive && filterCharge > 0f ? $" · ФИЛЬТР {Mathf.RoundToInt(Mathf.Clamp01(filterCharge / 100f) * 100f)}%" : ""); // Строка состояния.
-            _oxygenText.color = c; // Цвет текста.
-            if (_oxygenFill != null) // Полоса заряда.
-            {
-                _oxygenFill.enabled = hasBackpack; // Без баллона полосы нет.
-                if (hasBackpack)
-                {
-                    RectTransform frt = _oxygenFill.rectTransform; // RectTransform полосы.
-                    frt.anchorMin = Vector2.zero; frt.anchorMax = new Vector2(Mathf.Max(0.001f, p01), 1f); frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero; // Ширина = процент.
-                    _oxygenFill.color = c; // Цвет полосы.
-                }
             }
         }
 
@@ -771,6 +989,49 @@ namespace LunarVan // Пространство имён игры.
             {
                 float remain = _titleUntil - Time.unscaledTime; // Сколько осталось.
                 _titleGroup.alpha = Mathf.Clamp01(remain / 0.8f); // Плавно исчезает за последние 0,8 с.
+            }
+            UpdateHudAnimations(); // Пульсация HP<25%, виньетка, вспышка урона, мигание O₂ и датчика бури.
+        }
+
+        // Анимация HUD (unscaled-время): пульс красной шкалы HP и виньетки при HP<25%, виньетка/вспышка урона при удушье,
+        // мигание индикатора кислорода при низком остатке и мигание датчика погоды в фазе предупреждения/бури.
+        void UpdateHudAnimations()
+        {
+            float now = Time.unscaledTime; // Реальное время (работает и при открытых модалках).
+            float hpPulse = 0.5f + 0.5f * Mathf.Sin(now * 7.5f); // Пульс 0..1.
+            bool lowHp = _hudHp01 < HealthSystem.LowHpThreshold; // Здоровье ниже 25%.
+            if (_hudHpFill != null && lowHp) _hudHpFill.color = Color.Lerp(new Color(0.70f, 0.08f, 0.07f, 1f), new Color(1f, 0.38f, 0.30f, 1f), hpPulse); // Красная пульсирующая шкала.
+            if (_hudHpValue != null) _hudHpValue.color = lowHp ? Color.Lerp(new Color(1f, 0.55f, 0.50f, 1f), new Color(1f, 0.96f, 0.90f, 1f), hpPulse) : Ink; // Число HP пульсирует.
+            if (_hudHpPercent != null) _hudHpPercent.color = lowHp ? Color.Lerp(new Color(1f, 0.30f, 0.24f, 1f), new Color(1f, 0.78f, 0.68f, 1f), hpPulse) : Ink; // Процент пульсирует.
+            // Виньетка: красная при HP<25%, сиренево-фиолетовая при удушье/вакууме (лёгкая, по краям экрана).
+            float vigA = 0f; Color vigC = new Color(0.90f, 0.08f, 0.06f, 1f); // Цвет и прозрачность.
+            if (lowHp) vigA = 0.12f + 0.12f * hpPulse; // Лёгкая пульсирующая красная виньетка (0.12…0.24).
+            if (_hudSuffocation > 0.01f) // Удушье/вакуум.
+            {
+                float sp = 0.5f + 0.5f * Mathf.Sin(now * 6.2f); float a = (0.08f + 0.12f * sp) * _hudSuffocation; // Лёгкий пульс удушья (0.08…0.20).
+                if (a > vigA || !lowHp) { vigA = a; vigC = new Color(0.55f, 0.16f, 0.82f, 1f); } // Фиолетово-сиреневый оттенок.
+            }
+            if (_vignette != null) { bool on = vigA > 0.01f; if (_vignette.enabled != on) _vignette.enabled = on; _vignette.color = new Color(vigC.r, vigC.g, vigC.b, Mathf.Clamp01(vigA)); } // Применяем виньетку.
+            if (_damageFlash != null) { float fa = Mathf.Clamp01(_hudDamageFlash) * 0.20f; bool on = fa > 0.005f; if (_damageFlash.enabled != on) _damageFlash.enabled = on; _damageFlash.color = new Color(0.95f, 0.10f, 0.06f, fa); } // Вспышка урона.
+            // Мигание индикатора кислорода при низком остатке (<15%) или нуле.
+            if (_oxygenText != null) // Текст кислорода.
+            {
+                Color c = _oxygenText.color; // Текущий цвет.
+                float a = (_hudNoO2 || _hudO2Low) && !lowHp ? 0.45f + 0.55f * Mathf.Abs(Mathf.Sin(now * 6f)) : 1f; // Прозрачность.
+                _oxygenText.color = new Color(c.r, c.g, c.b, a); // Применяем.
+            }
+            // Датчик погоды: в спокойную погоду горит ровно, в предупреждении/бурю — мигает тревожным сигналом.
+            if (_weatherPanel != null && _weatherPanel.gameObject.activeSelf) // Датчик виден.
+            {
+                if (_weatherMode == 0) _hudWarnAlpha = 1f; // Спокойно — без мигания.
+                else // Тревожный режим.
+                {
+                    float blink = 0.5f + 0.5f * Mathf.Sin(now * 8f); // Мигание 0..1.
+                    _hudWarnAlpha = 0.42f + 0.58f * blink; // Прозрачность света/текста.
+                    if (_weatherText != null) { Color c = _weatherText.color; _weatherText.color = new Color(c.r, c.g, c.b, _hudWarnAlpha); } // Мигает текст.
+                    if (_weatherDot != null) { Color d = _weatherDot.color; _weatherDot.color = new Color(d.r, d.g, d.b, _hudWarnAlpha); } // Мигает светодиод.
+                    if (_weatherBg != null) { Color b = _weatherBg.color; float k = 0.75f + 0.25f * blink; _weatherBg.color = new Color(b.r * k, b.g * k, b.b * k, b.a); } // Пульсирует фон.
+                }
             }
         }
     }
