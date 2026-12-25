@@ -17,6 +17,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
         {
             SetupLayers(); // Сначала слои.
             CreateRecipeAssets(); // ScriptableObject-рецепты крафта (готовый набор в Resources/Prototype/Recipes).
+            LunarVan.EditorTools.AudioMixerSetup.EnsureMixer(); // MainAudioMixer (SFX / Music / VoiceChat) в Resources/Audio.
             CreateScene(); // Потом сцена.
             RunSelfTest(); // И быстрый самотест математики/чанков.
         }
@@ -27,6 +28,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             Debug.Log("[LunarVan] SetupAndTest: start"); // Метка старта в логе.
             SetupLayers(); // Настраиваем слои.
             CreateRecipeAssets(); // Создаём/обновляем ScriptableObject-рецепты крафта.
+            LunarVan.EditorTools.AudioMixerSetup.EnsureMixer(); // Создаём/проверяем MainAudioMixer (Master → SFX, Music, VoiceChat).
             CreateScene(); // Создаём сцену.
             bool ok = RunSelfTest(); // Проверяем генерацию.
             Debug.Log(ok ? "[LunarVan] SETUP_AND_SELFTEST_OK" : "[LunarVan] SETUP_AND_SELFTEST_FAILED"); // Итог для парсера.
@@ -230,6 +232,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
         public static void BuildWindows()
         {
             CreateRecipeAssets(); // Гарантируем наличие ScriptableObject-рецептов в сборке.
+            LunarVan.EditorTools.AudioMixerSetup.EnsureMixer(); // Гарантируем наличие MainAudioMixer в Resources/Audio.
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.
             System.IO.Directory.CreateDirectory(outDir); // Создаём папку.

@@ -45,6 +45,8 @@ namespace LunarVan // Пространство имён игры.
         public HealthSystem Health { get; private set; } // Система здоровья: кислород, радиация, фильтр, безопасная зона, гибель.
         public event Action<DamageCause> OnPlayerDied; // Событие гибели игрока (причина) — для внешних систем/тестов.
         public bool IsRespawning => _respawning; // Идёт ли сейчас смерть/возрождение.
+        public bool IsGrounded => _grounded; // Стоит ли игрок на поверхности (для FootstepSystem).
+        public FootstepSystem Footsteps { get; private set; } // Система шагов по поверхностям (реголит/металл/кабина).
         public DamageCause LastDeathCause { get; private set; } // Причина последней гибели.
         public int DeathCount => Health != null ? Health.DeathCount : 0; // Сколько раз игрок погиб.
         AudioSource _sfx; // Источник процедурных звуков игрока (удушье, радиация).
@@ -96,6 +98,8 @@ namespace LunarVan // Пространство имён игры.
             p._body = PlayerBody.Create(root.transform, "CharacterBody", false); // Типовое тело от первого лица (голова скрыта).
             p._body.SetFirstPerson(true); // Включаем режим первого лица.
             p.InitHealthAndAudio(); // Система здоровья (HealthSystem) и процедурные звуки удушья/радиации.
+            p.Footsteps = root.AddComponent<FootstepSystem>(); // Система шагов: Raycast вниз, 3 типа поверхностей, разброс тона 0.92–1.08.
+            p.Footsteps.Initialize(p); // Локальный 2D-источник шагов (группа SFX) + API для удалённых игроков (3D).
             Cursor.lockState = CursorLockMode.Locked; // Прячем курсор и фиксируем его в центре.
             Cursor.visible = false; // Курсор не виден (UI управляется клавиатурой).
             return p; // Возвращаем игрока.
@@ -892,6 +896,7 @@ namespace LunarVan // Пространство имён игры.
             sfxGo.transform.SetParent(transform, false); // Дочерний игроку.
             _sfx = sfxGo.AddComponent<AudioSource>(); // Источник.
             _sfx.playOnAwake = false; _sfx.loop = false; _sfx.spatialBlend = 0f; _sfx.volume = 1f; // Двухмерный, слышен всегда.
+            AudioManager.Route(_sfx, AudioChannel.Sfx); // Группа SFX (громкость — ползунком «Звуки и эффекты»).
             _suffClip = BuildSuffocationClip(); _radClip = BuildRadiationClip(); // Процедурные клипы.
         }
 
@@ -899,14 +904,14 @@ namespace LunarVan // Пространство имён игры.
         public void PlaySuffocationCue(bool noO2)
         {
             if (_sfx == null || _suffClip == null) return; // Звук не готов.
-            _sfx.PlayOneShot(_suffClip, Mathf.Clamp01(GameSettings.SfxVolume) * (noO2 ? 0.95f : 0.75f)); // Громкость из настроек.
+            _sfx.PlayOneShot(_suffClip, noO2 ? 0.95f : 0.75f); // Громкость группы SFX задаёт микшер.
         }
 
         // Звук радиационного тика: короткие щелчки счётчика Гейгера.
         public void PlayRadiationTick()
         {
             if (_sfx == null || _radClip == null) return; // Звук не готов.
-            _sfx.PlayOneShot(_radClip, Mathf.Clamp01(GameSettings.SfxVolume) * 0.8f); // Тише удушья.
+            _sfx.PlayOneShot(_radClip, 0.8f); // Тише удушья; громкость группы SFX — из микшера.
         }
 
         // Процедурный клип удушья (0.9 с): два шумовых «вдоха», низкий пульс и двойной зуммер.

@@ -872,3 +872,45 @@
 - `BuildAlienFlora`: 66 кустов (s от 26 м шагом 26 м, |lat| 5,8–13,5 м, обход чекпоинтов), в каждом 6 примитивов без коллайдеров (`StalkA/B`, `LeafA/B`, `BulbA/B`, emission-фонарики трёх цветов), `DecorTag` Kind=0, `DensityRank = ((fi*37)%100)/100`.
 - `RuntimeKit.ReplaceMeshCollidersWithPrimitives(root)`: для каждого `MeshCollider` берёт локальные габариты меша, удаляет его и добавляет `SphereCollider`/`CapsuleCollider`/`BoxCollider` по имени/форме; возвращает число замен. `RuntimeKit.MarkStaticTree(root)` — `isStatic = true` всему поддереву.
 - Тест: `GraphicsQuality_EnvironmentLod_Culling_Colliders_And_StormFx` (+ `CollidersFingerprint`, `AssertGameplayIntact`); всего **10/10**.
+
+
+---
+
+## 27. v0.13.0 — SFX, FootstepSystem, StormAudio и MainAudioMixer
+
+### Редакторный `AudioMixerSetup` (`Assets/Editor/AudioMixerSetup.cs`)
+- `EnsureMixer()`: создаёт `Assets/Resources/Audio/MainAudioMixer.mixer` через рефлексию по внутренним типам `UnityEditor.Audio.AudioMixerController` / `AudioMixerGroupController` / `ExposedAudioParameter`: `CreateMixerControllerAtPath`, `CreateNewGroup`, `AddChildToParent`, `SetValueForVolume` (0 дБ), `exposedParameters` = массив `{ MasterVolume, SFXVolume, MusicVolume, VoiceChatVolume }` с GUID громкостей групп. `IsMixerReady` проверяет `FindMatchingGroups` для `Master/SFX/Music/VoiceChat` и `GetFloat` по открытым параметрам (в редакторе `SetFloat` может возвращать false, поэтому используется `GetFloat`). Вызывается в `SetupAndTest`, `CreateSceneMenu`, `BuildWindows`.
+
+### `AudioManager` (static)
+- `MixerResourcePath = "Audio/MainAudioMixer"`; `EnsureInitialized()` грузит микшер из Resources и находит группы `MasterGroup`, `SfxGroup`, `MusicGroup`, `VoiceChatGroup` (по точному имени через `FindMatchingGroups`).
+- `LinearToDecibels(v)`: `v <= 0.0001 → -80 дБ`, иначе `Mathf.Clamp(Mathf.Log10(Mathf.Clamp(v, 0.0001f, 1f)) * 20f, -80f, 0f)`.
+- `ApplyVolumes()`: пишет `MasterDecibels/SfxDecibels/MusicDecibels/VoiceChatDecibels` в `Mixer.SetFloat("MasterVolume"/"SFXVolume"/"MusicVolume"/"VoiceChatVolume")`, ставит `AudioListener.volume = 1f` (мастер-громкость через группу Master); без микшера — fallback `AudioListener.volume = MasterVolume`.
+- `Route(AudioSource, AudioChannel)` — назначение группы SFX/Music/VoiceChat; `SfxOutput/MusicOutput/VoiceChatOutput`.
+- API войс-чата: `VoiceChatOutput`, `ApplyVoiceChatSource(source)` (ставит `outputAudioMixerGroup = VoiceChatGroup`), `SetVoiceChatVolume(linear01)` (обновляет `GameSettings.VoiceVolume` и параметр `VoiceChatVolume` в дБ), `VoiceChatDecibels`, `VoiceChatVolumeLinear`.
+
+### `Sfx` / `SfxSynth` (`Assets/Scripts/LunarVan/SfxSynth.cs`)
+- `SfxId`: `UiOpen, UiClose, UiClick, CraftOpen, CraftClose, FootstepRegolith, FootstepMetal, FootstepVan, EngineLoop, SuspensionLoop, StairsServo, Shutter, StormWarningWind, StormRoar, StormDust, StormSand`. `SurfaceType { Regolith, Metal, VanInterior }`.
+- Синтез 22 050 Гц моно через `Build(name, seconds, Func<float,float> sample, loop)`: для петель — кроссфейд хвоста 0.5 с в начало; для одноразовых — микро-фейды 5 мс. Клипы: UI (пневмо-клик + низкий сервопривод, мягкий щелчок), шаги (4 вариации на поверхность: реголит — хруст+галёжка; металл — партиалы 430–2480 Гц + щелчок; кабина — низкий глухой удар), двигатель (петля 2.4 с, 24/48/96/144 Гц), подвеска (петля 2 с), трап (мотор 185→310→220 Гц + пневматика + стоп), шторка (скольжение + лязг 690/1320/2050 Гц), 4 слоя бури (ветер-предупреждение, рёв, свист пыли, скрежет песка).
+- `Sfx.PlayUi(id, volume, pitch)` — глобальный 2D-источник `GlobalSfx` (`DontDestroyOnLoad`, `spatialBlend=0`, группа SFX), `PlayOneShot`, счётчики `UiPlayCount`, `LastUiId`. `Sfx.PlaySpatial(id, pos, volume, pitch, minDist, maxDist, parent, pitchJitter)` — одноразовый 3D `AudioSource` (spatialBlend=1, логарифмический rolloff, группа SFX) + `SfxAutoDestroy` по длине клипа; счётчики `SpatialPlayCount`, `LastSpatialId`. `GetFootsteps(surface)`, `RandomFootstep(surface, out variant)`, `GetOne(id)`. `UiAudioSource` — публичный доступ к UI-источнику.
+
+### `FootstepSystem` (компонент на игроке, создаётся в `PlayerRig.Create`)
+- `Initialize(player)`: дочерний `FootstepAudio` c `AudioSource` (2D, `spatialBlend=0`, группа SFX), `AudioLowPassFilter` (выкл, 22 000 Гц) и `AudioReverbFilter` (выкл, Room, dry −2 дБ, room −1400, decay 0.45 с, reverb −8 дБ).
+- `Update`: считает реальное горизонтальное перемещение `pos - _lastPos`; телепорт (> 2.2 м), смена режима, прыжок (`!IsGrounded`), Driving, пауза и респаун сбрасывают/не копят шаг. Длина шага: пешком 1.5 м, бег (скорость > 4.5 м/с) 1.9 м, в салоне 1.05 м. При пересечении порога — `DoStep(DetectSurface(), mode, sprint)`.
+- `DetectSurface()`: `Physics.RaycastAll(origin = feet + up*0.35, down, 1.4, Van|Step|Terrain|Prop, QueryTriggerInteraction.Collide)`, сортировка по дистанции: слой `Step` → `Metal`; слой `Van` с именем `VanInteriorTrigger` (или режим InVan/Driving) → `VanInterior`; `Prop` с именем Metal/Bridge/Pad/Stairs/Landing → `Metal`; `Terrain` с таким именем → `Metal`, иначе `Regolith`.
+- `DoStep`: случайная вариация, `pitch = Random.Range(0.92f, 1.08f)`, `volume = base (кабина 0.42 / металл 0.62 / реголит 0.52) × Random.Range(0.9,1) × (sprint ? 1.12 : 1)`; для `VanInterior` включает LowPass (1500 Гц) и реверберацию Room, для остальных выключает. Счётчики `StepCount`, `LastSurface`, `LastStepPitch`, `LastStepVolume`, `LocalLowPassActive`, `LocalReverbActive`.
+- Мультиплеер: `static PlayRemoteFootstep(Transform remotePlayerModel, SurfaceType, bool sprint)` и `PlayRemoteFootstep(Vector3 pos, SurfaceType, bool sprint)` — создают одноразовый `RemoteFootstep` в точке модели удалённого игрока: `spatialBlend = 1.0`, логарифмический rolloff (min 1.4 / max 28 м), spread 30, doppler 0, группа SFX, pitch 0.92–1.08; для `VanInterior` добавляется LowPass 1500 Гц; автоудаление через `SfxAutoDestroy`. Локальные шаги (2D) не реплицируются.
+
+### `StormAudio` (компонент на `WorldBootstrap`, создаётся в `Start` после `Quality`)
+- `Initialize(world)`: 4 дочерних 2D-источника (loop, `spatialBlend=0`, группа SFX) с клипами `StormWarningWind/Roar/Dust/Sand`, у каждого `AudioLowPassFilter` (выкл, 22 000 Гц, Q 1.1); все играют с громкостью 0.
+- `Update`: `inVan = Mode InVan/Driving`, `sealedCabin = inVan && Van.OpenWindowCount == 0 && Van.SideDoorClosed`; `Isolation01 = MoveTowards(..., sealedCabin ? 1 : 0, dt / 1.1f)`; `cabinMult = Lerp(1, 0.30, SmoothStep(0,1,Isolation01))`. Громкости: ветер `0.55 × WarningGain` (`warning ? Lerp(0.12,1, 1 - until/45) : active ? 0.35×intensity : 0`), рёв `0.62 × intensity`, свист `0.22 × intensity × (0.7+0.3·|sin(t·0.9)|)`, песок `0.34 × intensity × Lerp(0.3,1,nearVan)` (nearVan по дистанции до фургона), все × `cabinMult`. LowPass включается при `Isolation01 > 0.02 && (active || intensity > 0.01 || warning)`, `cutoff = Lerp(22000, 620, SmoothStep(0,1,Isolation01))`. Публично: `Isolation01`, `IsCabinSealed`, `IsCabinIsolated`, `WarningGain/RoarGain/DustGain/SandGain`, `EffectiveCutoffHz`, `LowPassEnabled`, `TotalVolumeNow`, `WindSource/RoarSource/DustSource/SandSource/Sources/Filters`.
+
+### Изменения существующих файлов
+- `GameSettings.ApplyAudioAndControls()` → `AudioManager.ApplyVolumes()`; `PlayerPrefs` уже хранит `lv_vol_*` (`Load/Save`).
+- `SettingsPanel.BuildAudio`: все четыре ползунка вызывают `GameSettings.ApplyAudioAndControls()` и `Save()`; обновлён поясняющий текст.
+- `GameUI`: `SetInventoryOpen` (звук `UiOpen/UiClose` только при реальной смене состояния), `OnMainSlotClicked`, `OnQuickSlotClicked`, `OnMainSlotRightClicked`, `OnEquipSlotClicked`, `OnUseButtonClicked` → `Sfx.PlayUi(SfxId.UiClick)`.
+- `CraftingSystem`: `_audio` → группа SFX, громкость 1; `Open/Close` → `CraftOpen/CraftClose`; `StartCraftSelected` → щелчок. `CraftingPanel`: клик по карточке → `UiClick`.
+- `PlayerRig`: `Footsteps` (компонент + инициализация), `IsGrounded`; `_sfx` → группа SFX, убрано двойное умножение на `SfxVolume`.
+- `VanRig`: `RadioSource` → группа Music, убрано умножение на `MusicVolume`; `BuildVehicleAudio` (`EngineAudio`, `SuspensionAudio`, `StairsAudio` 3D в SFX), `UpdateVehicleAudio` (громкость/тон от газа/скорости/руля; запуск `StairsServo` при начале движения ступеней), `BuildInteriorTrigger` (`VanInteriorTrigger` — триггер-коробка 2.3×0.08×5.4 на y=1.0, слой Van).
+- `ArmorWindow`: `Toggle/SetOpen` → `Sfx.PlaySpatial(SfxId.Shutter, ...)`.
+- `WorldBootstrap`: `Storm` (StormAudio) и инициализация; `AddMetalPlatformTrigger` на стартовой (15 м) и финишной (20 м) площадках — триггеры Layer.Step для металлических шагов.
+- Тест: `Audio_Mixer_UI_Footsteps_StormIsolation`; всего **11/11**.

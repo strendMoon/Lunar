@@ -354,6 +354,7 @@ namespace LunarVan // Пространство имён игры.
         void OnMainSlotRightClicked(int i)
         {
             if (_inventory == null || i < 0 || i >= Inventory.SlotCount) return; // Защита.
+            Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок использования предмета.
             ItemStack s = _inventory.Slots[i]; if (s == null) return; // Пусто.
             if (Player == null) { Toast("Игрок ещё не готов"); return; } // Нет игрока.
             if (Player.UseInventoryItem(i, true)) _selectedSlot = -1; // Если предмет ушёл из рюкзака — сбрасываем выбор.
@@ -364,6 +365,7 @@ namespace LunarVan // Пространство имён игры.
         void OnEquipSlotClicked(int slot)
         {
             if (_inventory == null || Player == null) return; // Не готово.
+            Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок слота экипировки.
             ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный предмет в рюкзаке.
             if (sel != null && sel.Id == "rad_filter" && (slot == (int)EquipmentSlot.Head || slot == (int)EquipmentSlot.Backpack)) // Вставка фильтра в связке со шлемом/рюкзаком.
             {
@@ -390,6 +392,7 @@ namespace LunarVan // Пространство имён игры.
         void OnUseButtonClicked()
         {
             if (_inventory == null || Player == null || _selectedSlot < 0 || _selectedSlot >= Inventory.SlotCount) return; // Нет выбора.
+            Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок контекстной кнопки.
             ItemStack s = _inventory.Slots[_selectedSlot]; if (s == null) return; // Пусто.
             if (Player.UseInventoryItem(_selectedSlot, false)) _selectedSlot = -1; // Предмет использован/надет/перемещён.
             RefreshInventoryUI(); RefreshHotbar(); // Обновляем окно и HUD.
@@ -464,6 +467,7 @@ namespace LunarVan // Пространство имён игры.
         void OnMainSlotClicked(int i)
         {
             if (_inventory == null || i < 0 || i >= Inventory.SlotCount) return; // Защита.
+            Sfx.PlayUi(SfxId.UiClick, 0.5f); // Тихий щелчок слота (локально, группа SFX).
             if (_inventory.Slots[i] == null) { _selectedSlot = -1; RefreshInventoryUI(); return; } // Пустая — сбрасываем выбор.
             _selectedSlot = _selectedSlot == i ? -1 : i; // Переключаем выбор.
             RefreshInventoryUI(); // Обновляем подсветку и строку информации.
@@ -473,6 +477,7 @@ namespace LunarVan // Пространство имён игры.
         void OnQuickSlotClicked(int i)
         {
             if (_inventory == null || i < 0 || i >= Inventory.QuickCount) return; // Защита.
+            Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок быстрого слота.
             if (_selectedSlot >= 0 && _inventory.Slots[_selectedSlot] != null) // В рюкзаке выбран предмет — переносим его в этот быстрый слот.
             {
                 ItemStack main = _inventory.Slots[_selectedSlot]; // Что переносим.
@@ -780,8 +785,10 @@ namespace LunarVan // Пространство имён игры.
         public void SetInventoryOpen(bool open)
         {
             if (open && (NoteOpen || MapOpen || CraftOpen)) return; // Не открываем рюкзак поверх записки/карты/верстака.
+            bool changed = InventoryOpen != open; // Реально ли меняется состояние (не играем звук при повторном вызове).
             if (open && !InventoryOpen) _selectedSlot = -1; // При новом открытии сбрасываем выбор предмета.
             InventoryOpen = open; // Состояние.
+            if (changed) Sfx.PlayUi(open ? SfxId.UiOpen : SfxId.UiClose, open ? 0.55f : 0.48f); // Мягкий звук открытия/закрытия рюкзака (локально).
             if (_inventoryRoot != null) _inventoryRoot.gameObject.SetActive(open); // Показ/скрытие.
             if (_previewCamera != null) _previewCamera.enabled = open; // Камера предпросмотра персонажа работает только в рюкзаке.
             if (open) // Открыли рюкзак.

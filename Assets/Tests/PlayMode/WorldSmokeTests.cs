@@ -1936,6 +1936,226 @@ namespace LunarVan.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator Audio_Mixer_UI_Footsteps_StormIsolation() // Проверка v0.13: MainAudioMixer (SFX/Music/VoiceChat), ползунки в дБ + PlayerPrefs, UI-звуки, шаги по 3 поверхностям, 3D-шаги других игроков, слои бури и LowPass в кабине.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.8f); // Мир и аудио готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; CraftingSystem craft = world.Crafting; // Ссылки.
+            PlanetTerrain planet = world.Planet; // Рельеф.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); Assert.IsNotNull(craft); // Проверка.
+
+            // --- 1. MainAudioMixer и три дочерние группы (SFX, Music, VoiceChat) ---
+            AudioManager.EnsureInitialized(); // Загружаем микшер.
+            Assert.IsTrue(AudioManager.MixerReady, "MainAudioMixer с группами SFX/Music/VoiceChat должен быть готов"); // Готовность.
+            Assert.IsNotNull(AudioManager.Mixer); Assert.IsNotNull(AudioManager.MasterGroup); // Мастер.
+            Assert.IsNotNull(AudioManager.SfxGroup); Assert.IsNotNull(AudioManager.MusicGroup); Assert.IsNotNull(AudioManager.VoiceChatGroup); // Три группы.
+            Assert.AreEqual("SFX", AudioManager.SfxGroup.name); Assert.AreEqual("Music", AudioManager.MusicGroup.name); Assert.AreEqual("VoiceChat", AudioManager.VoiceChatGroup.name); // Имена групп.
+            Assert.AreNotEqual(AudioManager.SfxGroup, AudioManager.MusicGroup); Assert.AreNotEqual(AudioManager.SfxGroup, AudioManager.VoiceChatGroup); Assert.AreNotEqual(AudioManager.MusicGroup, AudioManager.VoiceChatGroup); // Три отдельные группы.
+            Assert.AreEqual(AudioManager.Mixer, AudioManager.SfxGroup.audioMixer); Assert.AreEqual(AudioManager.Mixer, AudioManager.MusicGroup.audioMixer); Assert.AreEqual(AudioManager.Mixer, AudioManager.VoiceChatGroup.audioMixer); // Один микшер MainAudioMixer.
+            Debug.Log($"[LunarVanTest] mixer ok: {AudioManager.Mixer.name}; groups Master/SFX/Music/VoiceChat; params exposed"); // Лог.
+
+            // --- 2. Ползунки «Настройки -> Аудио»: логарифмический пересчёт в дБ, микшер, сохранение/загрузка PlayerPrefs ---
+            float origMaster = GameSettings.MasterVolume, origMusic = GameSettings.MusicVolume, origSfx = GameSettings.SfxVolume, origVoice = GameSettings.VoiceVolume; // Запоминаем исходные.
+            Assert.AreEqual(-80f, AudioManager.LinearToDecibels(0f), 0.001f, "0 → -80 дБ (полная тишина)"); // Тишина.
+            Assert.AreEqual(-80f, AudioManager.LinearToDecibels(0.0001f), 0.001f, "0.0001 → -80 дБ"); // Порог.
+            Assert.AreEqual(-6.0206f, AudioManager.LinearToDecibels(0.5f), 0.01f, "0.5 → -6.02 дБ"); // Половина.
+            Assert.AreEqual(0f, AudioManager.LinearToDecibels(1f), 0.001f, "1.0 → 0 дБ"); // Максимум.
+            GameSettings.MasterVolume = 1f; GameSettings.MusicVolume = 0.5f; GameSettings.SfxVolume = 0.25f; GameSettings.VoiceVolume = 0.0001f; // Значения ползунков.
+            GameSettings.ApplyAudioAndControls(); // Как при движении ползунков.
+            yield return null; // Кадр.
+            float dbMaster, dbMusic, dbSfx, dbVoice; // Считанные дБ.
+            Assert.IsTrue(AudioManager.Mixer.GetFloat("MasterVolume", out dbMaster), "Параметр MasterVolume должен быть открыт"); // Открыт.
+            Assert.IsTrue(AudioManager.Mixer.GetFloat("MusicVolume", out dbMusic)); Assert.IsTrue(AudioManager.Mixer.GetFloat("SFXVolume", out dbSfx)); Assert.IsTrue(AudioManager.Mixer.GetFloat("VoiceChatVolume", out dbVoice)); // Остальные.
+            Assert.AreEqual(0f, dbMaster, 0.05f, "Master 1.0 → 0 дБ в микшере"); // Мастер.
+            Assert.AreEqual(-6.0206f, dbMusic, 0.05f, "Music 0.5 → -6.02 дБ в группе Music"); // Музыка.
+            Assert.AreEqual(-12.0412f, dbSfx, 0.05f, "SFX 0.25 → -12.04 дБ в группе SFX"); // SFX.
+            Assert.AreEqual(-80f, dbVoice, 0.05f, "VoiceChat 0.0001 → -80 дБ (полная тишина)"); // Голос.
+            Assert.AreEqual(1f, AudioListener.volume, 0.001f, "Общая громкость идёт через мастер-группу микшера"); // Мастер-группа.
+            // Сохранение и загрузка через PlayerPrefs.
+            GameSettings.MasterVolume = 0.8f; GameSettings.MusicVolume = 0.42f; GameSettings.SfxVolume = 0.35f; GameSettings.VoiceVolume = 0.7f; GameSettings.Save(); // Сохраняем.
+            GameSettings.MasterVolume = 0.1f; GameSettings.MusicVolume = 0.1f; GameSettings.SfxVolume = 0.1f; GameSettings.VoiceVolume = 0.1f; // Порти́м значения.
+            GameSettings.Load(); // Загружаем из PlayerPrefs.
+            Assert.AreEqual(0.8f, GameSettings.MasterVolume, 0.001f); Assert.AreEqual(0.42f, GameSettings.MusicVolume, 0.001f); Assert.AreEqual(0.35f, GameSettings.SfxVolume, 0.001f); Assert.AreEqual(0.7f, GameSettings.VoiceVolume, 0.001f, "Значения аудио должны сохраняться/загружаться через PlayerPrefs"); // Проверка.
+            // Публичный API войс-чата мультиплеера: отдельная группа VoiceChat и параметр громкости входящего голоса.
+            GameObject voiceGo = new GameObject("VoiceChatProbe"); AudioSource voiceSrc = voiceGo.AddComponent<AudioSource>(); // Тестовый источник голоса.
+            AudioManager.ApplyVoiceChatSource(voiceSrc); // Направляем в группу VoiceChat.
+            Assert.AreEqual(AudioManager.VoiceChatGroup, voiceSrc.outputAudioMixerGroup, "Входящий голос мультиплеера должен идти в группу VoiceChat"); // Группа.
+            AudioManager.SetVoiceChatVolume(0.5f); // Публичный параметр громкости голоса.
+            Assert.AreEqual(0.5f, GameSettings.VoiceVolume, 0.001f); // Линейное значение.
+            Assert.IsTrue(AudioManager.Mixer.GetFloat("VoiceChatVolume", out dbVoice)); Assert.AreEqual(-6.0206f, dbVoice, 0.05f, "SetVoiceChatVolume(0.5) → -6.02 дБ"); // дБ.
+            UnityEngine.Object.Destroy(voiceGo); // Убираем тестовый объект.
+            // Восстанавливаем исходные настройки и применяем.
+            GameSettings.MasterVolume = origMaster; GameSettings.MusicVolume = origMusic; GameSettings.SfxVolume = origSfx; GameSettings.VoiceVolume = origVoice; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); // Назад.
+            Debug.Log($"[LunarVanTest] audio settings ↔ mixer ok: Music 0.5→{dbMusic:0.00} dB, SFX 0.25→{dbSfx:0.00} dB, Voice 0.0001→{dbVoice:0.00} dB, PlayerPrefs ok"); // Лог.
+
+            // --- 3. UI-звуки: открытие/закрытие инвентаря, крафта, щелчки слотов (локально, 2D, группа SFX) ---
+            foreach (SfxId id in new[] { SfxId.UiOpen, SfxId.UiClose, SfxId.UiClick, SfxId.CraftOpen, SfxId.CraftClose }) { AudioClip c = Sfx.GetOne(id); Assert.IsNotNull(c, "Не сгенерирован UI-клип " + id); Assert.Greater(c.length, 0.04f); Assert.Less(c.length, 0.6f, "UI-звук должен быть коротким и ненавязчивым"); } // Клипы.
+            AudioSource uiSrc = Sfx.UiAudioSource; Assert.IsNotNull(uiSrc); Assert.AreEqual(0f, uiSrc.spatialBlend, 0.001f, "UI-звуки — 2D, чётко от локального игрока"); Assert.AreEqual(AudioManager.SfxGroup, uiSrc.outputAudioMixerGroup, "UI-звуки идут в группу SFX"); // Источник.
+            int ui0 = Sfx.UiPlayCount; // Счётчик.
+            ui.SetInventoryOpen(true); Assert.AreEqual(SfxId.UiOpen, Sfx.LastUiId, "Открытие инвентаря должно играть звук UiOpen"); Assert.AreEqual(ui0 + 1, Sfx.UiPlayCount); yield return null; // Открытие.
+            Button[] slotButtons = Field<Button[]>(ui, "_slotButtons"); slotButtons[0].onClick.Invoke(); Assert.AreEqual(SfxId.UiClick, Sfx.LastUiId, "Клик по слоту должен играть тихий щелчок"); yield return null; // Клик по слоту.
+            ui.SetInventoryOpen(false); Assert.AreEqual(SfxId.UiClose, Sfx.LastUiId, "Закрытие инвентаря должно играть звук UiClose"); yield return null; // Закрытие.
+            int countClosed = Sfx.UiPlayCount; ui.SetInventoryOpen(false); Assert.AreEqual(countClosed, Sfx.UiPlayCount, "Повторный вызов закрытого инвентаря не должен дублировать звук"); // Без лишнего звука.
+            craft.Open(); Assert.AreEqual(SfxId.CraftOpen, Sfx.LastUiId, "Открытие окна крафта должно играть звук CraftOpen"); yield return null; // Крафт открыт.
+            craft.Close(); Assert.AreEqual(SfxId.CraftClose, Sfx.LastUiId, "Закрытие окна крафта должно играть звук CraftClose"); yield return null; // Крафт закрыт.
+            Assert.GreaterOrEqual(Sfx.UiPlayCount, ui0 + 5); // Все звуки сыграны.
+            Debug.Log($"[LunarVanTest] UI sfx ok: open/close/click/craft open/craft close, 2D SFX, plays={Sfx.UiPlayCount - ui0}"); // Лог.
+
+            // --- 4. Система шагов: локальный источник (2D, SFX), Raycast-поверхности (реголит / металл / кабина), тон 0.92–1.08 ---
+            FootstepSystem fs = pl.Footsteps; Assert.IsNotNull(fs, "У игрока должна быть система шагов FootstepSystem"); // Система.
+            Assert.IsNotNull(fs.LocalSource); Assert.AreEqual(0f, fs.LocalSource.spatialBlend, 0.001f, "Шаги локального игрока — 2D, чётко от себя"); Assert.AreEqual(AudioManager.SfxGroup, fs.LocalSource.outputAudioMixerGroup, "Шаги локального игрока — группа SFX"); // Локальный источник.
+            for (int st = 0; st < 3; st++) { AudioClip[] bank = Sfx.GetFootsteps((SurfaceType)st); Assert.AreEqual(4, bank.Length, "У каждой поверхности 4 вариации шага"); foreach (AudioClip c in bank) Assert.IsNotNull(c); } // Клипы шагов.
+            // 4.1 Лунный реголит (поверхность Terrain).
+            Vector3 roadPos = planet.RouteWorldAt(20f, 0.15f); pl.transform.position = new Vector3(roadPos.x, planet.SurfaceHeight(roadPos.x, roadPos.z) + 0.04f, roadPos.z); // На дорогу (Terrain).
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Стабилизируем.
+            yield return null; yield return null; // Кадры (сброс накопленного шага после телепорта).
+            int stepsBefore = fs.StepCount; // До.
+            SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(1.15f); SetHeld(); yield return null; // Идём ~1.15 с (шаг 1.5 м, ~4 м/с).
+            Assert.Greater(fs.StepCount, stepsBefore, "При ходьбе по реголиту должны срабатывать шаги"); // Шаги есть.
+            Assert.AreEqual(SurfaceType.Regolith, fs.LastSurface, "На поверхности Луны шаги должны определяться как реголит"); // Реголит.
+            Assert.That(fs.LastStepPitch, Is.InRange(0.92f, 1.08f), "Тон шага должен быть в пределах 0.92–1.08"); // Тон.
+            Assert.Greater(fs.LastStepVolume, 0.2f, "Шаг должен быть слышен"); Assert.LessOrEqual(fs.LastStepVolume, 0.8f); // Громкость.
+            Assert.IsFalse(fs.LocalLowPassActive, "На реголите LowPass шагов выключен"); Assert.IsFalse(fs.LocalReverbActive, "На реголите реверберация шагов выключена"); // Фильтры.
+            int stepsRegolith = fs.StepCount - stepsBefore; // Запоминаем.
+            // 4.2 Металлическая площадка (триггер MetalPlatformTrigger на стартовом пэде, слой Step).
+            Vector3 padPos = planet.RouteWorldAt(0f, 0.2f); pl.transform.position = new Vector3(padPos.x, planet.SurfaceHeight(padPos.x, padPos.z) + 0.04f, padPos.z); // На стартовую площадку.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Стабилизируем.
+            yield return null; yield return null; // Сброс шага.
+            stepsBefore = fs.StepCount; SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(0.95f); SetHeld(); yield return null; // Идём по площадке.
+            Assert.Greater(fs.StepCount, stepsBefore, "На металлической площадке шаги должны срабатывать"); // Шаги.
+            Assert.AreEqual(SurfaceType.Metal, fs.LastSurface, "Триггер металлической площадки (слой Step) должен давать металлический шаг"); // Металл.
+            Assert.IsFalse(fs.LocalLowPassActive, "На металле LowPass шагов выключен"); // Без LowPass.
+            Debug.Log($"[LunarVanTest] footsteps regolith/metal ok: regolithSteps={stepsRegolith}, metalSteps={fs.StepCount - stepsBefore}, lastPitch={fs.LastStepPitch:0.000}, lastVol={fs.LastStepVolume:0.00}, surface={fs.LastSurface}"); // Лог.
+
+            // --- 5. Входим в броневик: шаги по настилу кабины (глухо, LowPass + реверберация), изоляция бури ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Снаружи у трапа.
+            pl.transform.position = new Vector3(nearSteps.x, planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К ступеням.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап раскладывается (звук сервопривода StairsSource).
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап должен быть готов для входа"); // Проверка.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен войти в салон"); // В салоне.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.85f); // Дверь закрыта, все шторки закрыты.
+            Assert.IsTrue(van.SideDoorClosed && van.OpenWindowCount == 0, "Дверь и все бронешторки закрыты"); // Герметично.
+            // Идём по салону: поверхность — кабина (резиновый настил), шаги глухие (LowPass + реверберация).
+            SetField(pl, "_vanLocal", new Vector3(0.7f, 0.95f, 0.2f)); // Встаём у двери.
+            SetField(pl, "_lookForward", LunarMath.Tangent(-van.transform.right, van.transform.up).normalized); // Смотрим влево (вдоль салона).
+            SetField(pl, "_pitch", 0f); yield return null; yield return null; // Кадры.
+            stepsBefore = fs.StepCount; SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(1.05f); SetHeld(); yield return null; // Идём по кабине.
+            Assert.Greater(fs.StepCount, stepsBefore, "В салоне шаги должны срабатывать при ходьбе"); // Шаги.
+            Assert.AreEqual(SurfaceType.VanInterior, fs.LastSurface, "Внутри броневика Raycast должен определять поверхность «кабина» (VanInteriorTrigger)"); // Кабина.
+            Assert.IsTrue(fs.LocalLowPassActive, "Шаги по настилу кабины должны проходить через LowPass (глухо)"); // LowPass.
+            Assert.IsTrue(fs.LocalReverbActive, "Шаги по настилу кабины должны иметь лёгкую реверберацию закрытого пространства"); // Реверберация.
+            Assert.That(fs.LastStepPitch, Is.InRange(0.92f, 1.08f)); // Тон.
+            Debug.Log($"[LunarVanTest] footsteps cabin ok: steps={fs.StepCount - stepsBefore}, surface={fs.LastSurface}, lowpass={fs.LocalLowPassActive}, reverb={fs.LocalReverbActive}, pitch={fs.LastStepPitch:0.000}"); // Лог.
+
+            // --- 6. Шаги других игроков в мультиплеере — 3D (spatialBlend = 1.0) от их модели, группа SFX ---
+            Vector3 remotePos = pl.transform.position + new Vector3(4f, 0f, 2f); // Точка удалённого игрока.
+            AudioSource remote = FootstepSystem.PlayRemoteFootstep(remotePos, SurfaceType.Metal, true); // 3D-шаг удалённого игрока.
+            Assert.IsNotNull(remote, "PlayRemoteFootstep должен создавать 3D-источник шага"); // Создан.
+            Assert.AreEqual(1f, remote.spatialBlend, 0.001f, "Шаги других игроков должны быть Spatial Blend = 1.0"); // 3D.
+            Assert.AreEqual(AudioManager.SfxGroup, remote.outputAudioMixerGroup, "3D-шаги других игроков идут в группу SFX"); // SFX.
+            Assert.Less(Vector3.Distance(remote.transform.position, remotePos), 0.01f, "Источник должен стоять в точке модели удалённого игрока"); // Позиция.
+            Assert.That(remote.pitch, Is.InRange(0.92f, 1.08f), "Тон шага удалённого игрока тоже 0.92–1.08"); // Тон.
+            Assert.Greater(remote.maxDistance, remote.minDistance, "3D-источник должен иметь пространственное затухание"); // Затухание.
+            Assert.IsNotNull(remote.clip); // Клип.
+            GameObject remoteModel = new GameObject("RemotePlayerModel"); remoteModel.transform.position = remotePos + Vector3.forward * 2f; // Модель удалённого игрока.
+            AudioSource remote2 = FootstepSystem.PlayRemoteFootstep(remoteModel.transform, SurfaceType.Regolith, false); // Перегрузка с Transform.
+            Assert.IsNotNull(remote2); Assert.AreEqual(1f, remote2.spatialBlend, 0.001f); Assert.Less(Vector3.Distance(remote2.transform.position, remoteModel.transform.position), 0.01f, "Шаг должен звучать от модели удалённого игрока"); // От модели.
+            UnityEngine.Object.Destroy(remoteModel); // Убираем модель.
+            Debug.Log($"[LunarVanTest] multiplayer footstep spatial ok: localBlend={fs.LocalSource.spatialBlend:0.0}, remoteBlend={remote.spatialBlend:0.0}, remotePos={remote.transform.position}, pitch={remote.pitch:0.000}"); // Лог.
+
+            // --- 7. Привязка источников к группам: двигатель/подвеска/трап/верстак/удушье → SFX, радио → Music ---
+            Assert.IsNotNull(van.EngineSource); Assert.IsNotNull(van.SuspensionSource); Assert.IsNotNull(van.StairsSource); Assert.IsNotNull(van.RadioSource); // Источники броневика.
+            Assert.AreEqual(AudioManager.SfxGroup, van.EngineSource.outputAudioMixerGroup, "Двигатель → SFX"); // Двигатель.
+            Assert.AreEqual(AudioManager.SfxGroup, van.SuspensionSource.outputAudioMixerGroup, "Подвеска → SFX"); // Подвеска.
+            Assert.AreEqual(AudioManager.SfxGroup, van.StairsSource.outputAudioMixerGroup, "Сервопривод трапа → SFX"); // Трап.
+            Assert.AreEqual(1f, van.EngineSource.spatialBlend, 0.001f, "Двигатель — 3D от броневика"); Assert.Greater(van.EngineSource.volume, 0.01f, "Двигатель должен звучать (холостой ход)"); // Двигатель.
+            Assert.AreEqual(AudioManager.MusicGroup, van.RadioSource.outputAudioMixerGroup, "Радио/эмбиент → Music"); // Музыка.
+            AudioSource benchSrc = Field<AudioSource>(craft, "_audio"); Assert.IsNotNull(benchSrc); Assert.AreEqual(AudioManager.SfxGroup, benchSrc.outputAudioMixerGroup, "Верстак/сборка → SFX"); // Верстак.
+            AudioSource plSfx = Field<AudioSource>(pl, "_sfx"); Assert.IsNotNull(plSfx); Assert.AreEqual(AudioManager.SfxGroup, plSfx.outputAudioMixerGroup, "Звуки удушья/радиации игрока → SFX"); // Игрок.
+            // Бронешторка: звук в группе SFX, 3D (spatialBlend = 1.0).
+            int spBefore = Sfx.SpatialPlayCount; van.ArmorWindows[0].Toggle(); yield return null; Assert.AreEqual(SfxId.Shutter, Sfx.LastSpatialId, "Переключение бронешторки должно играть звук Shutter"); Assert.AreEqual(spBefore + 1, Sfx.SpatialPlayCount); // Шторка.
+            GameObject shutterObj = GameObject.Find("Sfx_Shutter"); Assert.IsNotNull(shutterObj, "Должен быть создан пространственный источник шторки"); AudioSource shutterSrc = shutterObj.GetComponent<AudioSource>(); Assert.AreEqual(AudioManager.SfxGroup, shutterSrc.outputAudioMixerGroup, "Шторка → SFX"); Assert.AreEqual(1f, shutterSrc.spatialBlend, 0.01f, "Шторка — 3D"); // Параметры.
+            van.ArmorWindows[0].Toggle(); yield return new WaitForSecondsRealtime(0.3f); // Возвращаем шторку (закрыта).
+
+            // --- 8. Слои лунной бури: 4 петли в SFX; снаружи/при открытых шторках — полная громкость, в герметичной кабине — приглушение + LowPass ---
+            StormAudio storm = world.Storm; Assert.IsNotNull(storm, "На мире должен быть компонент StormAudio"); // Компонент.
+            Assert.AreEqual(4, storm.Sources.Length, "Четыре слоя бури: ветер предупреждения, рёв, свист пыли, скрежет песка"); // Слои.
+            foreach (AudioSource s in storm.Sources) { Assert.IsNotNull(s); Assert.IsNotNull(s.clip); Assert.IsTrue(s.loop, "Слои бури — зацикленные"); Assert.AreEqual(AudioManager.SfxGroup, s.outputAudioMixerGroup, "Слой бури " + s.name + " должен идти в группу SFX"); Assert.AreEqual(0f, s.spatialBlend, 0.001f); } // Все в SFX.
+            foreach (AudioLowPassFilter lp in storm.Filters) { Assert.IsNotNull(lp); Assert.IsFalse(lp.enabled, "Снаружи/в покое LowPass бури выключен"); } // Фильтры.
+            // В герметичной кабине запускаем бурю: изоляция плавно нарастает, громкость падает, LowPass включается.
+            world.ForceStorm(40f); world.StormIntensity = 1f; yield return null; yield return new WaitForSecondsRealtime(0.3f); world.StormIntensity = 1f; yield return null; // Буря 100%.
+            Assert.IsTrue(storm.IsCabinSealed, "Игрок в кабине с закрытой дверью и шторками — кабина герметична"); // Условие.
+            yield return new WaitForSecondsRealtime(1.5f); // Плавное приглушение (1.1 с).
+            world.StormIntensity = 1f; yield return null; // Держим интенсивность.
+            Assert.IsTrue(storm.IsCabinIsolated, "В герметичной кабине буря должна быть изолирована"); // Изоляция.
+            Assert.Greater(storm.Isolation01, 0.9f, "Изоляция должна плавно дойти до 1"); // 1.
+            Assert.IsTrue(storm.LowPassEnabled, "В кабине LowPass бурь должен быть включён"); // LowPass.
+            Assert.Less(storm.EffectiveCutoffHz, 1000f, $"Частота среза в кабине должна быть низкой (~620 Гц), сейчас {storm.EffectiveCutoffHz:0} Гц"); // Срез.
+            foreach (AudioLowPassFilter lp in storm.Filters) { Assert.IsTrue(lp.enabled); Assert.Less(lp.cutoffFrequency, 1000f); } // Все слои через LowPass.
+            float isolatedRoar = storm.RoarSource.volume; float isolatedTotal = storm.TotalVolumeNow; // Запоминаем приглушённые громкости.
+            Assert.Less(isolatedRoar, 0.25f, "Рёв бури в герметичной кабине должен быть приглушён (≈0.62 × 0.30)"); // Приглушение.
+            Assert.Greater(isolatedRoar, 0.05f, "Буря в кабине должна быть слышна тихо, а не исчезать полностью"); // Слышно.
+            Debug.Log($"[LunarVanTest] storm cabin isolated ok: iso={storm.Isolation01:0.00}, cutoff={storm.EffectiveCutoffHz:0} Hz, roarVol={isolatedRoar:0.000}, totalVol={isolatedTotal:0.000}"); // Лог.
+            // Открываем одну бронешторку в кабине — акустическая изоляция снимается, звук бури снова полный и чистый.
+            van.ArmorWindows[0].SetOpen(true); world.StormIntensity = 1f; yield return new WaitForSecondsRealtime(1.5f); // Ждём плавного восстановления.
+            world.StormIntensity = 1f; yield return null; // Интенсивность 100%.
+            Assert.IsFalse(storm.IsCabinSealed, "С открытой шторкой кабина не герметична"); // Не герметична.
+            Assert.Less(storm.Isolation01, 0.1f, "Изоляция должна плавно спасть до 0 при открытой шторке"); // 0.
+            Assert.IsFalse(storm.LowPassEnabled, "При открытой шторке LowPass бури выключен"); // Выкл.
+            Assert.Greater(storm.EffectiveCutoffHz, 15000f, "Частота среза снова высокая (полный спектр)"); // Высокая.
+            Assert.Greater(storm.RoarSource.volume, isolatedRoar * 2.5f, "С открытой шторкой рёв бури звучит значительно громче"); // Полная громкость.
+            Assert.Greater(storm.TotalVolumeNow, isolatedTotal * 2.5f, "Суммарная громкость бури при открытой шторке — полная"); // Полная.
+            float openRoar = storm.RoarSource.volume; float openTotal = storm.TotalVolumeNow;
+            van.ArmorWindows[0].SetOpen(false); world.StormIntensity = 1f; yield return new WaitForSecondsRealtime(1.5f); world.StormIntensity = 1f; yield return null; // Закрываем шторку — снова изолировано.
+            Assert.IsTrue(storm.IsCabinIsolated && storm.LowPassEnabled, "После закрытия шторки кабина снова изолирует бурю"); // Изоляция.
+            // Выходим наружу во время бури: изоляции нет, буря на полной громкости.
+            van.ToggleDoorFromInside(); yield return new WaitForSecondsRealtime(1.4f); // Открываем дверь изнутри.
+            SetField(pl, "_vanLocal", new Vector3(1.30f, 0.95f, 1.0f)); yield return new WaitForSecondsRealtime(0.4f); // Выходим.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок должен выйти на поверхность"); // Снаружи.
+            world.StormIntensity = 1f; yield return new WaitForSecondsRealtime(1.4f); world.StormIntensity = 1f; yield return null; // Плавное восстановление.
+            Assert.IsFalse(storm.IsCabinSealed); Assert.IsFalse(storm.IsCabinIsolated, "Снаружи изоляции кабины нет"); // Снаружи.
+            Assert.Less(storm.Isolation01, 0.1f); Assert.IsFalse(storm.LowPassEnabled, "Снаружи LowPass бури выключен"); // Нет фильтра.
+            Assert.Greater(storm.RoarSource.volume, openRoar * 0.8f, "Снаружи рёв бури на полной громкости"); // Громко.
+            Debug.Log($"[LunarVanTest] storm open/outside ok: openRoar={openRoar:0.00}, outsideRoar={storm.RoarSource.volume:0.00}, cutoff={storm.EffectiveCutoffHz:0} Hz, layers(sfx)={storm.Sources.Length}"); // Лог.
+
+            // --- 9. Фаза предупреждения: нарастающий гул ветра (слой StormWarningWind) в группе SFX ---
+            world.ForceStorm(0.1f); yield return new WaitForSecondsRealtime(1.35f); // Завершаем текущую бурю.
+            Assert.IsFalse(world.StormActive, "Буря завершена"); // Проверка.
+            world.StormIntensity = 0f; // Гасим остаточную интенсивность.
+            float nextStorm = Field<float>(world, "_nextStormAt"); // Момент следующей бури.
+            SetField(world, "_expeditionTime", nextStorm - 40f); SetField(world, "_stormWarned", false); // До бури 40 с — фаза предупреждения.
+            yield return null; yield return new WaitForSecondsRealtime(0.25f); // Кадры.
+            Assert.IsTrue(world.StormWarning, "Должна идти фаза предупреждения"); // Предупреждение.
+            float warnGain1 = storm.WarningGain; float windVol1 = storm.WindSource.volume; // Ранняя фаза.
+            Assert.Greater(warnGain1, 0.05f, "В фазе предупреждения должен появляться нарастающий гул ветра"); // Ветер.
+            Assert.Greater(windVol1, 0.01f, "Слой ветра должен быть слышен в предупреждении"); // Слышен.
+            Assert.Less(storm.RoarSource.volume, 0.1f, "Основной рёв бури до начала шторма ещё тихий"); // Рёв тихий.
+            SetField(world, "_expeditionTime", nextStorm - 5f); // До бури 5 с — ветер усиливается.
+            yield return null; yield return new WaitForSecondsRealtime(0.25f); // Кадры.
+            float warnGain2 = storm.WarningGain; float windVol2 = storm.WindSource.volume; // Поздняя фаза.
+            Assert.Greater(warnGain2, warnGain1 + 0.2f, $"Гул ветра должен нарастать по мере приближения бури ({warnGain1:0.00} → {warnGain2:0.00})"); // Нарастание.
+            Assert.Greater(windVol2, windVol1 * 1.3f, "Громкость слоя ветра должна расти в фазе предупреждения"); // Громче.
+            Assert.AreEqual(AudioManager.SfxGroup, storm.WindSource.outputAudioMixerGroup, "Слой ветра предупреждения → SFX"); // SFX.
+            // Уводим таймер далеко в спокойную зону.
+            SetField(world, "_expeditionTime", nextStorm - 500f); SetField(world, "_stormWarned", false); world.StormIntensity = 0f; // Спокойно.
+            yield return null; yield return new WaitForSecondsRealtime(0.4f); // Кадры.
+            Assert.IsFalse(world.StormWarning, "Спокойная фаза"); Assert.Less(storm.WindSource.volume, 0.03f, "В спокойную погоду ветер предупреждения стихает"); // Стих.
+            Debug.Log($"[LunarVanTest] storm warning wind ok: gain {warnGain1:0.00}→{warnGain2:0.00}, windVol {windVol1:0.000}→{windVol2:0.000}, SFX group"); // Лог.
+
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время аудио-сценария были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static void CaptureCamera(Camera cam, string relativePath)
         {
             try

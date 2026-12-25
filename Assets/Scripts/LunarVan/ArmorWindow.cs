@@ -36,14 +36,17 @@ namespace LunarVan // Пространство имён игры.
         {
             IsOpen = !IsOpen; // Открыто ↔ закрыто.
             RefreshLamp(); // Меняем цвет индикатора.
+            Sfx.PlaySpatial(SfxId.Shutter, transform.position, 0.65f, IsOpen ? 1.03f : 0.96f, 1.5f, 24f); // Звук бронешторки (3D, группа SFX).
         }
 
         // Принудительно задаёт состояние (для загрузки/тестов); анимация плавно догонит цель.
         public void SetOpen(bool open)
         {
+            bool changed = IsOpen != open; // Изменилось ли состояние.
             IsOpen = open; // Состояние.
             RefreshLamp(); // Индикатор.
             if (!open) _anim = Mathf.Min(_anim, 1f); // При закрытии просто анимируем вниз.
+            if (changed) Sfx.PlaySpatial(SfxId.Shutter, transform.position, 0.65f, open ? 1.03f : 0.96f, 1.5f, 24f); // Звук бронешторки (3D, SFX).
         }
 
         // Обновляет цвет индикатора на корпусе окна.

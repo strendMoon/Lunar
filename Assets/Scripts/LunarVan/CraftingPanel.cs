@@ -257,7 +257,7 @@ namespace LunarVan // Пространство имён игры.
             Button btn = c.Root.gameObject.AddComponent<Button>(); // Кнопка выбора рецепта.
             btn.targetGraphic = c.Bg; // Подсветка фона.
             ColorBlock cb = btn.colors; cb.normalColor = Color.white; cb.highlightedColor = new Color(1.22f, 1.26f, 1.32f, 1f); cb.pressedColor = new Color(0.82f, 0.88f, 0.96f, 1f); cb.selectedColor = Color.white; cb.fadeDuration = 0.06f; btn.colors = cb; // Цветовые состояния.
-            btn.onClick.AddListener(() => _system.Select(r)); // Клик — выбрать рецепт.
+            btn.onClick.AddListener(() => { Sfx.PlayUi(SfxId.UiClick, 0.45f); _system.Select(r); }); // Клик — тихий щелчок и выбор рецепта.
             c.Icon = Icon("Icon", c.Root, 12f, 16f, 66f); // Иконка результата.
             c.Name = T("Name", c.Root, r.displayName, 17, Ink, TextAnchor.UpperLeft, 88f, 8f, 300f, 24f, true); // Название.
             c.Owned = T("Owned", c.Root, "", 13, Cyan, TextAnchor.UpperRight, 340f, 10f, 148f, 20f); // «в рюкзаке: N».
@@ -277,7 +277,7 @@ namespace LunarVan // Пространство имён игры.
         // Клик по кнопке «СКРАФТИТЬ».
         void OnCraftClicked()
         {
-            if (_system != null) _system.StartCraftSelected(); // Запускаем сборку выбранного рецепта.
+            if (_system != null) _system.StartCraftSelected(); // Запускаем сборку выбранного рецепта (щелчок и звук сборки — внутри CraftingSystem).
         }
 
         // Обновляет всё окно: вкладки, запасы, карточки, правую панель, прогресс и доступность кнопки.

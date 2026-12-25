@@ -54,6 +54,7 @@ namespace LunarVan // Пространство имён игры.
                 audioGo.transform.SetParent(_van.WorkbenchTransform, false); // На верстак.
                 _audio = audioGo.AddComponent<AudioSource>(); // Источник.
                 _audio.playOnAwake = false; _audio.loop = false; _audio.spatialBlend = 0f; _audio.volume = 1f; // Двухмерный, слышен в салоне.
+                AudioManager.Route(_audio, AudioChannel.Sfx); // Группа SFX (верстак/сборка).
                 _craftClip = BuildCraftClip(); // Процедурный звук.
                 _audio.clip = _craftClip; // Клип по умолчанию.
             }
@@ -122,6 +123,7 @@ namespace LunarVan // Пространство имён игры.
                 if (_world.UI.MapOpen) _world.UI.CloseMap(); // Карта.
             }
             _openedFrame = Time.frameCount; // Запоминаем кадр открытия.
+            Sfx.PlayUi(SfxId.CraftOpen, 0.5f); // Мягкий звук открытия терминала (локально, группа SFX).
             _panel.Show(); // Показываем окно и обновляем данные.
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Курсор свободен для кликов по рецептам.
             _dirty = false; // Окно уже свежее.
@@ -132,6 +134,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_panel == null || !IsOpen) return; // Не открыто.
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) EscConsumedFrame = Time.frameCount; // Esc обработан здесь — пауза не откроется.
+            Sfx.PlayUi(SfxId.CraftClose, 0.45f); // Звук закрытия терминала.
             _panel.Hide(); // Прячем окно.
             if (PauseMenu.Instance == null || !PauseMenu.Instance.IsOpen) // Если пауза не открыта поверх.
             {
@@ -164,6 +167,7 @@ namespace LunarVan // Пространство имён игры.
         // Запускает сборку выбранного рецепта (кнопка «СКРАФТИТЬ»).
         public bool StartCraftSelected()
         {
+            Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок кнопки «Скрафтить».
             if (Selected == null) { if (_world != null && _world.UI != null) _world.UI.Toast("Выберите рецепт в каталоге"); return false; } // Нет рецепта.
             return StartCraft(Selected); // Собираем.
         }
@@ -190,7 +194,7 @@ namespace LunarVan // Пространство имён игры.
             }
             _crafting = true; _craftTimer = 0f; _craftDuration = 0.9f; ActiveRecipe = recipe; // Запускаем сборку на 0.9 с.
             if (_van != null) _van.SetWorkbenchCrafting(true); // Анимация верстака (свечение/искры на панели).
-            if (_audio != null && _craftClip != null) { _audio.volume = Mathf.Clamp01(GameSettings.SfxVolume); _audio.PlayOneShot(_craftClip); } // Звук сборки.
+            if (_audio != null && _craftClip != null) { _audio.volume = 1f; _audio.PlayOneShot(_craftClip); } // Звук сборки (громкость — группа SFX микшера).
             Selected = recipe; // Выбранный = собираемый.
             _dirty = true; // Обновить окно.
             if (_world != null && _world.UI != null) _world.UI.RefreshHotbar(); // Индикаторы HUD.

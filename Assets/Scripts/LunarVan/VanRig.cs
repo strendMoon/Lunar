@@ -113,6 +113,15 @@ namespace LunarVan // Пространство имён игры.
         public Transform WorkbenchTransform => _workbenchRoot; // Корень верстака (для звука и тестов).
         public Workbench Workbench => _workbench; // Маркер верстака.
 
+        // --- Звук броневика (группа SFX, кроме радио — группа Music) ---
+        AudioSource _engineSource, _suspensionSource, _stairsSource; // Двигатель, подвеска, сервопривод трапа.
+        AudioClip _engineClip, _suspensionClip, _stairsClip; // Процедурные клипы.
+        float _prevStepsExtend; bool _stairsWasMoving; // Для запуска звука сервопривода при начале движения ступеней.
+        public AudioSource EngineSource => _engineSource; // Двигатель (SFX, 3D).
+        public AudioSource SuspensionSource => _suspensionSource; // Подвеска (SFX, 3D).
+        public AudioSource StairsSource => _stairsSource; // Сервопривод трапа (SFX, 3D).
+        public AudioSource RadioSource => _radioSource; // Радио (Music).
+
         // --- Радио ---
         AudioSource _radioSource; // Источник.
         readonly AudioClip[] _radioClips = new AudioClip[2]; // Тишина FM, Волна 666.
@@ -132,7 +141,9 @@ namespace LunarVan // Пространство имён игры.
             van.BuildPhysics(); // Rigidbody + коллайдер.
             van.BuildStairs(); // Ступени (отдельный объект, слой Step).
             van.BuildMirrors(); // Зеркала.
-            van.BuildRadio(); // Радио.
+            van.BuildRadio(); // Радио (группа Music).
+            van.BuildVehicleAudio(); // Двигатель, подвеска и сервопривод трапа (группа SFX).
+            van.BuildInteriorTrigger(); // Триггер «внутри кабины» для определения поверхности шагов (Raycast вниз).
             van.SyncStairs(); // Ступени на место.
             van.SetParked(true); // Сразу паркуем: без водителя фургон стоит как вкопанный.
             return van; // Готово.
@@ -1220,8 +1231,50 @@ namespace LunarVan // Пространство имён игры.
             _radioSource.loop = true; // Зациклено.
             _radioSource.playOnAwake = false; // Не играть сразу.
             _radioSource.volume = 0f; // Тихо.
+            AudioManager.Route(_radioSource, AudioChannel.Music); // Радио/эмбиент — группа Music (ползунок «Музыка / радио»).
             _radioClips[0] = RadioSynth.BuildTishinaFm(); // Тишина FM.
             _radioClips[1] = RadioSynth.BuildWave666(); // Волна 666.
+        }
+
+        // Создаёт 3D-источники звука броневика (группа SFX): двигатель, подвеска, сервопривод трапа.
+        void BuildVehicleAudio()
+        {
+            _engineClip = Sfx.GetOne(SfxId.EngineLoop); _suspensionClip = Sfx.GetOne(SfxId.SuspensionLoop); _stairsClip = Sfx.GetOne(SfxId.StairsServo); // Процедурные клипы.
+            _engineSource = MakeVehicleLoop("EngineAudio", new Vector3(0f, 0.8f, 2.2f), _engineClip, 4f, 45f); // Двигатель спереди.
+            _suspensionSource = MakeVehicleLoop("SuspensionAudio", new Vector3(0f, 0.7f, -1.6f), _suspensionClip, 2.5f, 28f); // Подвеска/задняя тележка.
+            GameObject stairsGo = new GameObject("StairsAudio"); // Источник сервопривода трапа.
+            stairsGo.transform.SetParent(transform, false); // Дочерний корпусу (едет вместе с фургоном).
+            stairsGo.transform.localPosition = new Vector3(1.45f, 1.45f, 1.0f); // У двери/трапа.
+            _stairsSource = stairsGo.AddComponent<AudioSource>(); // Источник.
+            _stairsSource.playOnAwake = false; _stairsSource.loop = false; _stairsSource.spatialBlend = 1f; _stairsSource.rolloffMode = AudioRolloffMode.Logarithmic; _stairsSource.minDistance = 1.5f; _stairsSource.maxDistance = 26f; _stairsSource.dopplerLevel = 0f; // 3D.
+            _stairsSource.clip = _stairsClip; _stairsSource.volume = 0.55f; // Клип и громкость.
+            AudioManager.Route(_stairsSource, AudioChannel.Sfx); // Группа SFX.
+            _prevStepsExtend = _stepsExtend; _stairsWasMoving = false; // Начальное состояние ступеней.
+        }
+
+        // Создаёт зацикленный 3D-источник звука броневика (группа SFX).
+        AudioSource MakeVehicleLoop(string name, Vector3 localPos, AudioClip clip, float minDist, float maxDist)
+        {
+            GameObject go = new GameObject(name); // Объект.
+            go.transform.SetParent(transform, false); // Дочерний корпусу.
+            go.transform.localPosition = localPos; // Локальная позиция.
+            AudioSource s = go.AddComponent<AudioSource>(); // Источник.
+            s.playOnAwake = false; s.loop = true; s.spatialBlend = 1f; s.rolloffMode = AudioRolloffMode.Logarithmic; s.minDistance = minDist; s.maxDistance = maxDist; s.dopplerLevel = 0f; // 3D вокруг машины.
+            s.clip = clip; s.volume = 0f; // Громкость задаётся в Update.
+            AudioManager.Route(s, AudioChannel.Sfx); // Группа SFX.
+            if (clip != null) s.Play(); // Запускаем петлю (громкость 0 в покое).
+            return s; // Готово.
+        }
+
+        // Триггер внутри кабины (тонкая коробка чуть выше пола): Raycast вниз из FootstepSystem попадает в него первым → поверхность «кабина».
+        void BuildInteriorTrigger()
+        {
+            GameObject go = new GameObject("VanInteriorTrigger"); // Объект-триггер.
+            go.transform.SetParent(transform, false); // Дочерний корпусу (движется с фургоном).
+            go.transform.localPosition = new Vector3(0f, 1.0f, -0.5f); // Чуть выше пола салона (пол 0.95).
+            go.layer = Layers.Van; // Слой фургона (Raycast шагов с QueryTriggerInteraction.Collide).
+            BoxCollider bc = go.AddComponent<BoxCollider>(); // Триггер-коробка.
+            bc.isTrigger = true; bc.center = Vector3.zero; bc.size = new Vector3(2.3f, 0.08f, 5.4f); // Габариты салона.
         }
 
         // Переключает станцию: Выкл → Тишина FM → Волна 666 → Выкл.
@@ -1235,7 +1288,7 @@ namespace LunarVan // Пространство имён игры.
                 return; // Выход.
             }
             _radioSource.clip = _radioClips[_radioStation - 1]; // Клип.
-            _radioSource.volume = (_radioStation == 1 ? 0.32f : 0.42f) * Mathf.Clamp01(GameSettings.MusicVolume); // Громкость из настроек.
+            _radioSource.volume = _radioStation == 1 ? 0.32f : 0.42f; // Базовая громкость; ползунок «Музыка / радио» управляет группой Music в микшере.
             _radioSource.Play(); // Играем.
             if (World != null && World.UI != null) World.UI.Toast(_radioStation == 1 ? "Тишина FM · ночная дорога, термос, ещё немного проедем" : "Волна 666 · глубина, киты, давление…"); // Текст.
         }
@@ -1347,9 +1400,37 @@ namespace LunarVan // Пространство имён игры.
             if (_radioSource != null && _radioSource.isPlaying && World.Player != null) // Играет.
             {
                 bool near = Vector3.Distance(World.Player.transform.position, transform.position) < 18f; // Рядом?
-                float targetVol = (!near ? 0.06f : (_radioStation == 1 ? 0.32f : 0.42f)) * Mathf.Clamp01(GameSettings.MusicVolume); // Громкость.
+                float targetVol = !near ? 0.06f : (_radioStation == 1 ? 0.32f : 0.42f); // Базовая громкость (музыка регулируется группой Music).
                 _radioSource.volume = LunarMath.Damp(_radioSource.volume, targetVol, 4f, dt); // Плавно.
             }
+            UpdateVehicleAudio(dt); // Двигатель, подвеска и сервопривод трапа (группа SFX).
+        }
+
+        // Звук двигателя/подвески (3D, SFX): громкость и тон зависят от газа, скорости и руля; сервопривод — при движении ступеней.
+        void UpdateVehicleAudio(float dt)
+        {
+            float speedN = Mathf.Clamp01(Mathf.Abs(SpeedMps) / 12f); // Нормированная скорость.
+            float throttleN = Mathf.Clamp01(Mathf.Abs(_throttle)); // Газ.
+            bool driving = InputEnabled && !_parked && !LaunchLocked; // Машина едет.
+            if (_engineSource != null) // Двигатель.
+            {
+                float target = driving ? 0.26f + 0.30f * throttleN + 0.16f * speedN : 0.09f; // В движении громче, на стоянке тихий холостой гул.
+                _engineSource.volume = Mathf.MoveTowards(_engineSource.volume, target, dt * 1.4f); // Плавно.
+                float targetPitch = 0.82f + 0.28f * speedN + 0.22f * throttleN; // Тон растёт с оборотами.
+                _engineSource.pitch = Mathf.MoveTowards(_engineSource.pitch, Mathf.Clamp(targetPitch, 0.75f, 1.5f), dt * 1.2f);
+            }
+            if (_suspensionSource != null) // Подвеска/скрипы.
+            {
+                float steerN = Mathf.Abs(_steer); // Руль.
+                float target = driving ? (0.06f + 0.30f * speedN + 0.18f * steerN * speedN) : 0f; // На скорости и в поворотах слышнее.
+                _suspensionSource.volume = Mathf.MoveTowards(_suspensionSource.volume, target, dt * 1.6f);
+                _suspensionSource.pitch = Mathf.Lerp(0.9f, 1.15f, speedN); // Чуть выше на скорости.
+            }
+            float steps = _stepsExtend; // Текущее выдвижение трапа.
+            bool moving = Mathf.Abs(steps - _prevStepsExtend) > 0.0004f; // Ступени/дверь в движении.
+            if (moving && !_stairsWasMoving && _stairsSource != null && _stairsClip != null) // Начало движения — запускаем сервопривод.
+                _stairsSource.PlayOneShot(_stairsClip, 0.55f); // Звук выдвижения/складывания трапа (3D, SFX).
+            _stairsWasMoving = moving; _prevStepsExtend = steps; // Запоминаем.
         }
 
         // Физика: гравитация, подвеска, тяга, сцепление, стабилизация.

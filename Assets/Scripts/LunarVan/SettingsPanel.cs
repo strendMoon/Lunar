@@ -92,10 +92,10 @@ namespace LunarVan // Пространство имён игры.
         void BuildAudio()
         {
             AudioRow(0, "Общая громкость", GameSettings.MasterVolume, v => { GameSettings.MasterVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }); // Мастер-громкость.
-            AudioRow(1, "Музыка / радио", GameSettings.MusicVolume, v => { GameSettings.MusicVolume = v; GameSettings.Save(); }); // Радио.
-            AudioRow(2, "Звуки и эффекты", GameSettings.SfxVolume, v => { GameSettings.SfxVolume = v; GameSettings.Save(); }); // Эффекты.
-            AudioRow(3, "Голосовой чат", GameSettings.VoiceVolume, v => { GameSettings.VoiceVolume = v; GameSettings.Save(); }); // Голос.
-            AddLabel(_content, "Громкость радио в фургоне = общая громкость × музыка/радио. Голосовой чат появится вместе с мультиплеером.", 0f, 370f, 1000f, 60f, 16, Muted, TextAnchor.UpperLeft); // Пояснение.
+            AudioRow(1, "Музыка / радио", GameSettings.MusicVolume, v => { GameSettings.MusicVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }); // Музыка (группа Music).
+            AudioRow(2, "Звуки и эффекты", GameSettings.SfxVolume, v => { GameSettings.SfxVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }); // SFX (шаги, буря, верстак, броневик, интерфейс).
+            AudioRow(3, "Голосовой чат", GameSettings.VoiceVolume, v => { GameSettings.VoiceVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }); // Голос (группа VoiceChat/мультиплеер).
+            AddLabel(_content, "Все ползунки идут в MainAudioMixer: SFX (шаги, буря, верстак, броневик, интерфейс), Music (радио/эмбиент), VoiceChat (голос игроков в мультиплеере). Громкость пересчитывается в дБ (20·log10); 0% = полная тишина.", 0f, 370f, 1000f, 70f, 16, Muted, TextAnchor.UpperLeft); // Пояснение.
         }
 
         // Одна строка аудио: подпись, слайдер, числовое значение.

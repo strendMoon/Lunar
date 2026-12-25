@@ -190,10 +190,11 @@ namespace LunarVan // Пространство имён игры.
             return k.ToString();
         }
 
-        // Применяет звук и управление (вызывается при загрузке и изменении).
+        // Применяет звук и управление (вызывается при загрузке и изменении ползунков «Настройки -> Аудио»).
+        // Громкости Master / Music / SFX / VoiceChat пересчитываются в дБ (20·log10) и идут в группы MainAudioMixer.
         public static void ApplyAudioAndControls()
         {
-            AudioListener.volume = Mathf.Clamp01(MasterVolume); // Общая громкость всех источников.
+            AudioManager.ApplyVolumes(); // Микшер: Master, SFX, Music, VoiceChat (логарифмический пересчёт в децибелы; 0.0001 → -80 дБ).
         }
 
         // Применяет лимит FPS.

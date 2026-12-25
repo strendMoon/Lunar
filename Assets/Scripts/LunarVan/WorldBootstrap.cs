@@ -70,6 +70,7 @@ namespace LunarVan // Пространство имён игры.
         readonly List<WorldMailbox> _mailboxes = new List<WorldMailbox>(); // Почтоматы с письмами вдоль маршрута (на чекпоинтах/стоянках).
         public IReadOnlyList<WorldMailbox> Mailboxes => _mailboxes; // Публичный доступ (тесты/подсказки).
         public WorldQualityManager Quality { get; private set; } // Менеджер качества окружения (LOD/декор/свет/частицы/туман/постобработка).
+        public StormAudio Storm { get; private set; } // Звуковые слои лунной бури и акустическая изоляция кабины (группа SFX).
         public Transform GeneratedRoot => _worldRoot; // Корень сгенерированного мира (для менеджера качества/тестов).
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
         float _groundScanTimer; // Таймер сканера (чтобы не запускать чаще раза в 5 с).
@@ -131,6 +132,8 @@ namespace LunarVan // Пространство имён игры.
             Crafting.Initialize(this, Inventory, UI, Van); // Привязываем к инвентарю, UI и верстаку броневика (после создания фургона).
             Quality = gameObject.AddComponent<WorldQualityManager>(); // Менеджер качества окружения: LOD рельефа/декора, окклюзия, огни, частицы, туман, постобработка.
             Quality.Initialize(this); // Подключаем к настройкам графики (Ультра/Высокие/Средние/Низкие) и текущему миру.
+            Storm = gameObject.AddComponent<StormAudio>(); // Звук лунной бури: ветер предупреждения, рёв, свист пыли, песок по обшивке + LowPass в кабине.
+            Storm.Initialize(this); // Создаёт 4 слоя (группа SFX) с фильтрами низких частот.
             PauseMenu.Create(this); // Меню паузы по Esc.
             // Если пришли из главного меню кнопкой «Продолжить» — загружаем сохранение хоста.
             if (GameSession.LoadOnStart) // Флаг выставлен в GameSession.ContinueGame().
@@ -474,6 +477,7 @@ namespace LunarVan // Пространство имён игры.
             Transform startPad = RuntimeKit.Child("StartPad", _worldRoot, startPos, Quaternion.LookRotation(RoadForwardAt(1f), startUp)); // Фрейм площадки.
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "PadBase", startPad, Vector3.zero, new Vector3(16f, 0.05f, 16f), RuntimeKit.Lit("PadMat", new Color(0.13f, 0.15f, 0.19f), 0.25f, 0.32f), Layers.Terrain, false); // Тёмный базальт (радиус 8 м).
             BuildPadRing(startPad, 5.8f, 20, 0.065f); // Ледяная пунктирная кольцевая разметка.
+            AddMetalPlatformTrigger(startPad, 15f, 0.08f); // Металлическая площадка: шаги по ней звучат как по металлу.
             // --- Финальная площадка ---
             int last = n - 1; // Последняя точка.
             Vector3 endUp = Vector3.up; // Нормаль финала.
@@ -486,8 +490,20 @@ namespace LunarVan // Пространство имён игры.
             Material padMarker = RuntimeKit.Lit("PadMarker", new Color(0.80f, 0.92f, 1f), 0f, 0.2f, new Color(0.25f, 0.45f, 0.55f)); // Светлая холодная разметка.
             RuntimeKit.Primitive(PrimitiveType.Cube, "PadArrowStem", endPad, new Vector3(0f, 0.095f, 1.4f), new Vector3(0.42f, 0.025f, 2.0f), padMarker, Layers.Terrain, false); // Стержень стрелки взлёта.
             RuntimeKit.Primitive(PrimitiveType.Cube, "PadArrowL", endPad, new Vector3(-0.42f, 0.095f, 2.45f), new Vector3(0.42f, 0.025f, 1.1f), padMarker, Layers.Terrain, false, 0.2f, new Vector3(0f, 42f, 0f)); // Левая часть острия.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PadArrowR", endPad, new Vector3(0.42f, 0.095f, 2.45f), new Vector3(0.42f, 0.025f, 1.1f), padMarker, Layers.Terrain, false, 0.2f, new Vector3(0f, -42f, 0f)); // Правая часть острия.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "PadArrowR", endPad, new Vector3(0.42f, 0.095f, 2.45f), new Vector3(0.42f, 0.025f, 1.1f), padMarker, Layers.Terrain, false, 0.2f, new Vector3(0f, -42f, 0f)); // Правая часть острия
+            AddMetalPlatformTrigger(endPad, 20f, 0.10f); // Финальная площадка — металлическая поверхность для шагов..
             _padCenter = endPos; _padUp = endUp; // Запоминаем центр и нормаль для проверок запуска.
+        }
+
+        // Добавляет на промышленную площадку тонкий триггер (слой Step), чтобы FootstepSystem определял металлическую поверхность.
+        void AddMetalPlatformTrigger(Transform pad, float size, float y)
+        {
+            GameObject go = new GameObject("MetalPlatformTrigger"); // Объект-триггер.
+            go.transform.SetParent(pad, false); // Дочерний площадке.
+            go.transform.localPosition = new Vector3(0f, y, 0f); // Чуть выше поверхности площадки.
+            go.layer = Layers.Step; // Слой металлических поверхностей/ступеней.
+            BoxCollider bc = go.AddComponent<BoxCollider>(); // Коробка-триггер.
+            bc.isTrigger = true; bc.center = Vector3.zero; bc.size = new Vector3(size, 0.06f, size); // Габариты площадки.
         }
 
         // Рисует пунктирное кольцо из оранжевых сегментов на площадке (разметка, не залитая оранжевым кругом).
