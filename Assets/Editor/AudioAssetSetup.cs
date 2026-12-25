@@ -51,7 +51,8 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
                 Entry(SfxId.Horn, "Vehicle/horn.wav"), // Гудок броневика (v0.21).
                 Entry(SfxId.MiningLaserLoop, "Mining/mining_laser.wav"), Entry(SfxId.MiningLaserImpact, "Mining/mining_laser_hit.wav"), Entry(SfxId.PickaxeHit, "Mining/pickaxe_hit.wav"), // Добыча: резак/кирка (v0.23).
                 Entry(SfxId.CrystalClink, "Mining/crystal_clink.wav"), Entry(SfxId.CrystalBreak, "Mining/crystal_break.wav"), Entry(SfxId.DrillLoop, "Mining/drill_loop.wav"), // Осколки/мини-буровая (v0.23).
-                Entry(SfxId.FrontShutter, "Vehicle/front_shutter.wav") // Тяжёлый механизм лобовых бронешторок (v0.24).
+                Entry(SfxId.FrontShutter, "Vehicle/front_shutter.wav"), // Тяжёлый механизм лобовых бронешторок (v0.24).
+                Entry(SfxId.LowBatteryWarning, "Vehicle/low_battery_beep.wav") // Предупреждение низкого заряда батареи (v0.25).
             };
             lib.sfx = entries.ToArray(); // Записываем таблицу.
             lib.footstepsRegolith = Bank("Footsteps/regolith_", 4); // 4 вариации реголита.

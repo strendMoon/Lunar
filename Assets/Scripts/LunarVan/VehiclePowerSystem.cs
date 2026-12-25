@@ -13,10 +13,10 @@ namespace LunarVan // Пространство имён игры.
     }
 
     /// <summary>
-    /// Энергосистема лунного броневика: заряд батареи 0–100%, расход на фары/свет салона/герметизацию в бурю,
-    /// зарядка от лунных кристаллов через энергоприёмник, защита салона от радиации (при нуле заряда пропадает)
-    /// и система настраиваемых мелких сбоев электроники (мерцание света, приоткрытая шторка, просадка фар).
-    /// Все звуки новых устройств идут через Sfx в группу SFX; состояние сохраняется и синхронизируется по сети.
+    /// Энергосистема лунного броневика (v0.25): заряд батареи 0–100%, расход на движение двигателя (зависит от газа/скорости/подъёма),
+    /// фары/свет салона/герметизацию/радар, плавная заправка лунными кристаллами (+22% за 1.2 с) и мгновенная энергоячейками (+65%),
+    /// предупреждение при 20%, блокировка двигателя при 0%, защита салона от радиации и сбои электроники.
+    /// Все звуки идут через Sfx в группу SFX; состояние сохраняется и синхронизируется по сети.
     /// </summary>
     public class VehiclePowerSystem : MonoBehaviour
     {
@@ -31,8 +31,22 @@ namespace LunarVan // Пространство имён игры.
         public float sealingDrainPerSecond = 0.25f;
         [Tooltip("Расход на ретро-экран «Радар / Ночное видение» при работе, %/с (v0.24).")]
         public float radarDrainPerSecond = 0.04f;
-        [Tooltip("Сколько процентов заряда даёт один лунный кристалл.")]
-        public float crystalChargePercent = 35f;
+        [Tooltip("Минимальный расход работающего двигателя на холостом ходу (машина стоит, фары выключены), %/с (v0.25).")]
+        public float engineIdleDrainPerSecond = 0.006f;
+        [Tooltip("Максимальная добавка расхода двигателя при полном газе и максимальной скорости, %/с (v0.25).")]
+        public float engineDriveDrainPerSecond = 0.026f;
+        [Tooltip("Насколько увеличивается расход двигателя на крутом подъёме (доля от 0..1, v0.25).")]
+        public float uphillDrainBonus = 0.30f;
+        [Tooltip("Сколько процентов заряда даёт один лунный кристалл (20–25%, v0.25).")]
+        public float crystalChargePercent = 22f;
+        [Tooltip("Сколько процентов заряда даёт одна скрафченная энергоячейка (60–75%, v0.25).")]
+        public float energyCellChargePercent = 65f;
+        [Tooltip("За сколько секунд кристалл плавно отдаёт свой заряд (v0.25).")]
+        public float crystalRechargeSeconds = 1.2f;
+        [Tooltip("Порог предупреждения о низком заряде, % (v0.25).")]
+        public float lowBatteryWarningPercent = 20f;
+        [Tooltip("Интервал повторного короткого звукового сигнала низкого заряда, сек (v0.25).")]
+        public float lowBatteryBeepInterval = 3.5f;
         [Tooltip("Порог низкого заряда: ниже него фары тускнеют, а при нуле защита салона пропадает.")]
         public float lowPowerThreshold = 15f;
 
@@ -54,6 +68,7 @@ namespace LunarVan // Пространство имён игры.
         public bool InteriorLightsOn = true; // Внутреннее освещение включено (тумблер на приборке).
         public bool SealingActive { get; private set; } // Работает ли система фильтрации/герметизации в бурю.
         public bool HasPower => chargePercent > 0.01f; // Есть ли заряд.
+        public bool EngineLocked => !HasPower; // v0.25: при 0% двигатель заглушен и заблокирован до первой заправки.
         public float PowerFactor => Mathf.Clamp01(chargePercent / Mathf.Max(1f, lowPowerThreshold)); // 0 при нуле, 1 при заряде >= порога.
         public float HeadlightFactor => HeadlightsOn ? PowerFactor * (ActiveQuirk == VehicleQuirk.HeadlightDrop ? 0.32f : 1f) : 0f; // Множитель яркости фар с учётом сбоя.
         public float InteriorFactor => InteriorLightsOn ? Mathf.Clamp01(chargePercent / Mathf.Max(1f, lowPowerThreshold * 0.5f)) : 0f; // Множитель яркости света салона.
@@ -63,20 +78,41 @@ namespace LunarVan // Пространство имён игры.
         public int QuirkCount { get; private set; } // Сколько сбоев случилось (для тестов/статистики).
         public bool QuirkActive => ActiveQuirk != VehicleQuirk.None && QuirkTimeLeft > 0f; // Идёт ли сбой.
         public float Quirk01 => QuirkActive ? Mathf.Clamp01(QuirkTimeLeft / Mathf.Max(0.01f, quirkDurationSeconds)) : 0f; // Доля оставшегося времени.
-        public float GeneratorGlow { get; private set; } // 0..1 — подсветка энергоприёмника после зарядки.
+        public float GeneratorGlow { get; private set; } // 0..1 — подсветка/свечение энергоприёмника после заправки.
         public float ImmunityLeft => _immunity; // Остаток иммунитета после сброса.
         public float ConnectionSpark { get; private set; } // Короткая вспышка/искра при сбое (для визуала).
-        public float LastDrainPerSecond { get; private set; } // Текущий расход, %/с (для тестов/отладки).
+        public float LastDrainPerSecond { get; private set; } // Текущий суммарный расход, %/с (для тестов/отладки).
+        // --- v0.25: двигатель, низкий заряд, плавная заправка ---
+        public bool EngineOn { get; private set; } // Работает ли двигатель (водитель за рулём и есть заряд).
+        public float Throttle01 { get; private set; } // Нормализованный газ 0..1.
+        public float DriveSpeed01 { get; private set; } // Нормализованная скорость 0..1.
+        public float Uphill01 { get; private set; } // Крутизна подъёма 0..1 (вдоль направления движения).
+        public float EngineLoad01 { get; private set; } // Нагрузка двигателя 0..1 (газ/скорость без учёта подъёма).
+        public float EngineDrainPerSecond { get; private set; } // Расход двигателя, %/с (с учётом подъёма).
+        public bool LowBatteryWarning { get; private set; } // Активно ли предупреждение <=20%.
+        public int LowBatteryBeepCount { get; private set; } // Сколько раз пискнул сигнал низкого заряда.
+        public float PendingCharge { get; private set; } // Остаток плавной зарядки от кристаллов, %.
+        public bool IsRechargeActive => PendingCharge > 0.001f; // Идёт ли плавная заправка кристаллом.
+        public float RechargeRatePerSecond => _rechargeRatePerSecond; // Текущая скорость плавной заправки, %/с.
+        public int RechargeCounter { get; private set; } // Счётчик заправок (синхронизируется по сети для звука/свечения).
+        public int LastRechargeType { get; private set; } // 0 — нет, 1 — кристалл, 2 — энергоячейка.
 
         // --- События ---
         public event Action<VehicleQuirk> OnQuirkStarted; // Начался сбой (VanRig применяет визуал/шторки).
         public event Action OnQuirkCleared; // Сбой снят/прошёл (VanRig возвращает шторки/свет).
-        public event Action OnCrystalCharged; // Кристалл зарядил батарею.
+        public event Action OnCrystalCharged; // Кристалл/энергоячейка зарядили батарею (локально или по сети).
         public event Action OnQuirkRefreshed; // Сброс на щитке (звук/подсветка).
+        public event Action OnLowBatteryWarning; // Заряд впервые опустился до 20% и ниже (v0.25).
+        public event Action OnBatteryDepleted; // Батарея села в ноль, двигатель заглушен (v0.25).
 
         float _immunity; // Иммунитет к сбоям после сброса.
         bool _stormActivePrev; // Пик бури в прошлом кадре (для одноразового броска шанса).
         bool _stormQuirkRolled; // Бросок шанса сбоя на текущую бурю уже сделан.
+        float _pendingCharge; // Остаток плавной зарядки, %.
+        float _rechargeRatePerSecond; // Скорость плавной зарядки, %/с.
+        float _lowBeepTimer; // Таймер периодического писка низкого заряда.
+        bool _engineWasDead; // В прошлом кадре не было заряда (для одноразового события).
+        bool _initializedOnce; // Чтобы не сбрасывать сохранённый заряд при повторной инициализации.
 
         // Создаёт/инициализирует систему (вызывается из VanRig после сборки визуала).
         public void Initialize(VanRig van)
@@ -86,22 +122,50 @@ namespace LunarVan // Пространство имён игры.
             if (chargePercent <= 0f && !_initializedOnce) chargePercent = 100f; // Первый запуск — полный бак.
             _initializedOnce = true; // Инициализировано.
             ActiveQuirk = VehicleQuirk.None; QuirkTimeLeft = 0f; QuirkCount = 0; _immunity = 0f; GeneratorGlow = 0f; // Сброс.
+            EngineOn = false; Throttle01 = 0f; DriveSpeed01 = 0f; Uphill01 = 0f; EngineLoad01 = 0f; EngineDrainPerSecond = 0f; // Двигатель.
+            LowBatteryWarning = chargePercent <= lowBatteryWarningPercent + 0.001f; LowBatteryBeepCount = 0; _lowBeepTimer = 0f; // Предупреждение.
+            PendingCharge = 0f; _pendingCharge = 0f; _rechargeRatePerSecond = 0f; RechargeCounter = 0; LastRechargeType = 0; // Заправка.
+            _engineWasDead = !HasPower; // Стартовое состояние блокировки.
         }
-        bool _initializedOnce; // Чтобы не сбрасывать сохранённый заряд при повторной инициализации.
+
+        // v0.25: задаёт нагрузку двигателя на текущем кадре (вызывается VanRig перед Tick).
+        // throttleInput — газ -1..1; forwardSpeed — скорость вперёд, м/с; maxSpeed — максимальная скорость; uphill01 — 0..1 крутизна подъёма; engineOn — зажигание/водитель за рулём.
+        public void SetDriveState(float throttleInput, float forwardSpeed, float maxSpeed, float uphill01, bool engineOn = true)
+        {
+            Throttle01 = Mathf.Clamp01(Mathf.Abs(throttleInput)); // Газ.
+            DriveSpeed01 = maxSpeed > 0.1f ? Mathf.Clamp01(Mathf.Abs(forwardSpeed) / maxSpeed) : 0f; // Скорость.
+            Uphill01 = Mathf.Clamp01(uphill01); // Подъём.
+            EngineOn = engineOn && HasPower; // Двигатель работает только при заряде и включённом зажигании.
+            float baseLoad = Mathf.Clamp01(0.55f * Throttle01 + 0.45f * DriveSpeed01); // Обороты/нагрузка от газа и скорости.
+            EngineLoad01 = baseLoad; // Публично (0..1).
+            EngineDrainPerSecond = EngineOn // Если двигатель работает.
+                ? engineIdleDrainPerSecond + engineDriveDrainPerSecond * baseLoad * (1f + uphillDrainBonus * Uphill01) // Холостой ход + динамическая часть + надбавка за подъём.
+                : 0f; // Иначе двигатель не тратит энергию.
+        }
 
         // Главный тик энергосистемы и сбоев (вызывается из VanRig.Update каждый кадр).
         public void Tick(float dt, bool stormActive, float stormVisual)
         {
             if (dt <= 0f) return; // Пауза.
-            GeneratorGlow = Mathf.MoveTowards(GeneratorGlow, 0f, dt / 1.8f); // Плавно гаснет подсветка приёмника.
             ConnectionSpark = Mathf.MoveTowards(ConnectionSpark, 0f, dt / 0.35f); // Искра сбоя гаснет.
             if (_immunity > 0f) _immunity = Mathf.Max(0f, _immunity - dt); // Иммунитет после сброса.
-            // --- Расход заряда: фары + свет салона + фильтрация/герметизация в бурю ---
+            // --- v0.25: плавная докрутка заряда от кристалла (GeneratorGlow держится, пока идёт заправка) ---
+            if (_pendingCharge > 0.0001f) // Есть отложенный заряд.
+            {
+                float add = Mathf.Min(_pendingCharge, _rechargeRatePerSecond * dt); // Порция за кадр.
+                _pendingCharge = Mathf.Max(0f, _pendingCharge - add); PendingCharge = _pendingCharge; // Остаток.
+                chargePercent = Mathf.Min(100f, chargePercent + add); // Плавно пополняем батарею.
+                if (_pendingCharge <= 0.0001f) { _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; } // Завершили.
+                GeneratorGlow = 1f; // Реактор светится всё время заправки.
+            }
+            else GeneratorGlow = Mathf.MoveTowards(GeneratorGlow, 0f, dt / 1.8f); // Плавно гаснет после зарядки.
+            // --- Расход заряда: двигатель + фары + свет салона + фильтрация/герметизация в бурю + радар ---
             float stormLoad = Mathf.Max(stormActive ? 1f : 0f, Mathf.Clamp01(stormVisual)); // Нагрузка от бури (подход/пик).
             SealingActive = stormLoad > 0.05f && HasPower; // Фильтрация/герметизация работает только при заряде.
             float drain = 0f; // Суммарный расход.
             if (HasPower) // Пока есть заряд.
             {
+                if (EngineDrainPerSecond > 0f) drain += EngineDrainPerSecond; // v0.25: расход двигателя на движение/холостой ход.
                 if (HeadlightsOn) drain += Mathf.Max(0f, headlightsDrainPerSecond); // Фары.
                 if (InteriorLightsOn) drain += Mathf.Max(0f, interiorLightsDrainPerSecond); // Свет салона.
                 if (stormLoad > 0.05f) drain += Mathf.Max(0f, sealingDrainPerSecond) * stormLoad; // Герметизация в бурю.
@@ -109,6 +173,27 @@ namespace LunarVan // Пространство имён игры.
                 chargePercent = Mathf.Clamp(chargePercent - drain * dt, 0f, 100f); // Списываем.
             }
             LastDrainPerSecond = drain; // Для тестов/отладки.
+            // --- v0.25: предупреждение о низком заряде (<=20%): короткий сигнал в SFX + событие для мигания индикатора ---
+            bool lowNow = chargePercent <= lowBatteryWarningPercent + 0.001f; // Порог 20% (включая 0).
+            if (lowNow && !LowBatteryWarning) // Пересекли порог сверху вниз.
+            {
+                LowBatteryWarning = true; _lowBeepTimer = 0f; LowBatteryBeepCount++; PlayLowBatteryBeep(); OnLowBatteryWarning?.Invoke(); // Сигнал и событие.
+                if (Van != null && Van.World != null && Van.World.UI != null) Van.World.UI.Toast($"Заряд батареи ниже {Mathf.RoundToInt(lowBatteryWarningPercent)}% — заправьтесь у энергоприёмника кристаллом (+{Mathf.RoundToInt(crystalChargePercent)}%) или энергоячейкой (+{Mathf.RoundToInt(energyCellChargePercent)}%)", 4f); // Подсказка.
+            }
+            else if (!lowNow) { LowBatteryWarning = false; _lowBeepTimer = 0f; } // Заряд восстановлен.
+            if (LowBatteryWarning && HasPower && dt > 0f) // Периодический короткий сигнал, пока заряд низкий.
+            {
+                _lowBeepTimer += dt; // Копим.
+                if (_lowBeepTimer >= Mathf.Max(0.5f, lowBatteryBeepInterval)) { _lowBeepTimer = 0f; LowBatteryBeepCount++; PlayLowBatteryBeep(); } // Повторный сигнал.
+            }
+            // --- v0.25: полная разрядка (0%) — двигатель заглушен, одноразовое событие/сообщение ---
+            bool deadNow = !HasPower; // Заряд 0.
+            if (deadNow && !_engineWasDead) // Только что села батарея.
+            {
+                OnBatteryDepleted?.Invoke(); // Событие (визуал/тест).
+                if (Van != null && Van.World != null && Van.World.UI != null) Van.World.UI.Toast("Батарея разряжена: двигатель заглушен, фары и свет погасли. Зарядите у энергоприёмника кристаллом или энергоячейкой.", 5f); // Сообщение.
+            }
+            _engineWasDead = deadNow; // Запоминаем.
             // --- Таймер активного сбоя ---
             if (ActiveQuirk != VehicleQuirk.None) // Сбой идёт.
             {
@@ -125,6 +210,14 @@ namespace LunarVan // Пространство имён игры.
             _stormActivePrev = stormActive; // Запоминаем фазу.
         }
 
+        // Короткий предупреждающий сигнал низкого заряда через 3D SFX у приборки.
+        void PlayLowBatteryBeep()
+        {
+            if (Van == null) return; // Нет броневика.
+            Vector3 pos = Van.DashboardRoot != null ? Van.DashboardRoot.position : Van.transform.position + Vector3.up * 2f; // Источник у приборной панели.
+            Sfx.PlaySpatial(SfxId.LowBatteryWarning, pos, 0.65f, 1f, 0.8f, 14f, Van.transform, 0.01f); // Группа SFX.
+        }
+
         // Пытается запустить случайный сбой (или принудительно заданный тип). Возвращает true, если сбой начался.
         public bool TryTriggerQuirk(VehicleQuirk forced = VehicleQuirk.None, string reason = "")
         {
@@ -136,7 +229,7 @@ namespace LunarVan // Пространство имён игры.
             OnQuirkStarted?.Invoke(q); // Визуал/шторки применяет VanRig.
             if (Van != null && Van.World != null && Van.World.UI != null) // Сообщение игроку.
             {
-                string text = q == VehicleQuirk.InteriorFlicker ? "Сбой электроники: мерцает свет в салоне" : (q == VehicleQuirk.ShutterOpen ? "Сбой электроники: приоткрылась бронешторка окна" : "Сбой электроники: упала мощность фар");
+                string text = q == VehicleQuirk.InteriorFlicker ? "Сбой электроники: мерцает свет в салоне" : (q == VehicleQuirk.ShutterOpen ? "Сбой электроники: приоткрылась бронешторка окна" : "Сбой электроники: упала мощность фар"); // Текст.
                 Van.World.UI.Toast(text + (string.IsNullOrEmpty(reason) ? " — сбросьте на щитке предохранителей (E)" : " (" + reason + ") — сбросьте на щитке предохранителей (E)"), 5f); // Тост.
             }
             return true; // Сбой начался.
@@ -169,19 +262,43 @@ namespace LunarVan // Пространство имён игры.
             return false; // Не сработало.
         }
 
-        // Зарядка от лунного кристалла (E у энергоприёмника). Возвращает true, если кристалл потрачен и заряд вырос.
+        // Зарядка от лунного кристалла (E у энергоприёмника): кристалл расходуется, заряд плавно растёт на +22% за ~1.2 с.
         public bool TryChargeFromCrystal(Inventory inventory, out float added)
+        {
+            added = 0f; // Прирост (целевой, с учётом плавности).
+            if (inventory == null) return false; // Нет инвентаря.
+            float room = 100f - chargePercent - _pendingCharge; // Сколько ещё влезет с учётом уже запланированного заряда.
+            if (room <= 0.5f) return false; // Батарея уже полна/заряд в процессе.
+            if (inventory.Count("crystal") <= 0 || !inventory.Remove("crystal", 1)) return false; // Нужен добытый кристалл.
+            float amount = Mathf.Min(Mathf.Max(1f, crystalChargePercent), room); // +22% (в пределах 100%).
+            float starter = Mathf.Min(amount * 0.08f, room); // Небольшая стартовая порция сразу (чтобы заряд начал расти в тот же кадр).
+            chargePercent = Mathf.Min(100f, chargePercent + starter); // Стартовая порция.
+            float rest = amount - starter; // Остаток отдаётся плавно.
+            _pendingCharge += rest; PendingCharge = _pendingCharge; // Плавный запас.
+            _rechargeRatePerSecond = Mathf.Max(_rechargeRatePerSecond, crystalChargePercent / Mathf.Max(0.05f, crystalRechargeSeconds)); // Скорость ~22%/1.2 с.
+            added = amount; // Целевой прирост.
+            RechargeCounter++; LastRechargeType = 1; // Счётчик для сети (звук/свечение у клиентов).
+            GeneratorGlow = 1f; // Яркая подсветка приёмника.
+            OnCrystalCharged?.Invoke(); // Событие (визуальный импульс).
+            if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.85f, 1f, 1.5f, 22f, Van.transform); // Звук энергетической подпитки (SFX, 3D).
+            return true; // Успех.
+        }
+
+        // Зарядка от скрафченной энергоячейки (E у энергоприёмника): мгновенно +65%.
+        public bool TryChargeFromEnergyCell(Inventory inventory, out float added)
         {
             added = 0f; // Прирост.
             if (inventory == null) return false; // Нет инвентаря.
-            if (chargePercent >= 99.9f) return false; // Батарея уже полна.
-            if (inventory.Count("crystal") <= 0 || !inventory.Remove("crystal", 1)) return false; // Нужен собранный на планете кристалл.
+            if (chargePercent >= 99.5f) return false; // Батарея уже полна.
+            if (inventory.Count("energy_cell") <= 0 || !inventory.Remove("energy_cell", 1)) return false; // Нужна энергоячейка.
             float before = chargePercent; // До.
-            chargePercent = Mathf.Min(100f, chargePercent + Mathf.Max(1f, crystalChargePercent)); // Заряжаем.
+            chargePercent = Mathf.Min(100f, chargePercent + Mathf.Max(1f, energyCellChargePercent)); // Мгновенно +65%.
             added = chargePercent - before; // Прирост.
-            GeneratorGlow = 1f; // Яркая подсветка приёмника.
-            OnCrystalCharged?.Invoke(); // Событие (звук/эффект в VanRig).
-            if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.85f, 1f, 1.5f, 22f, Van.transform); // Звук энергетической подпитки (SFX, 3D).
+            if (chargePercent >= 99.5f) { _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; } // Полный бак — остаток плавной зарядки не нужен.
+            RechargeCounter++; LastRechargeType = 2; // Счётчик для сети.
+            GeneratorGlow = 1f; // Яркий импульс реактора.
+            OnCrystalCharged?.Invoke(); // Событие (визуальный импульс).
+            if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.95f, 1.22f, 1.5f, 24f, Van.transform); // Энергетический импульс (SFX, 3D).
             return true; // Успех.
         }
 
@@ -203,23 +320,42 @@ namespace LunarVan // Пространство имён игры.
             public bool interiorLightsOn; // Тумблер света салона.
             public int activeQuirk; // Активный сбой (0–3).
             public float quirkTimeLeft; // Остаток сбоя.
-            public float generatorGlow; // Подсветка приёмника.
+            public float generatorGlow; // Подсветка/свечение приёмника.
+            public bool engineLocked; // v0.25: двигатель заблокирован (заряд 0%).
+            public int rechargeCounter; // v0.25: счётчик заправок (синхронизация звука/анимации).
+            public int rechargeType; // v0.25: 0 — нет, 1 — кристалл, 2 — энергоячейка.
         }
 
         // Снимок состояния для хоста/сети/сохранения.
         public PowerNetworkState CaptureState()
         {
-            return new PowerNetworkState { chargePercent = chargePercent, headlightsOn = HeadlightsOn, interiorLightsOn = InteriorLightsOn, activeQuirk = (int)ActiveQuirk, quirkTimeLeft = QuirkTimeLeft, generatorGlow = GeneratorGlow }; // Снимок.
+            return new PowerNetworkState
+            {
+                chargePercent = chargePercent, headlightsOn = HeadlightsOn, interiorLightsOn = InteriorLightsOn, // Заряд/тумблеры.
+                activeQuirk = (int)ActiveQuirk, quirkTimeLeft = QuirkTimeLeft, generatorGlow = GeneratorGlow, // Сбой/свечение.
+                engineLocked = EngineLocked, rechargeCounter = RechargeCounter, rechargeType = LastRechargeType // v0.25: блокировка/заправка.
+            }; // Снимок.
         }
 
-        // Применяет состояние от хоста/из сохранения (без запуска звуков и событий сбоя).
+        // Применяет состояние от хоста/из сохранения (без запуска событий сбоя; при новой заправке — звук/свечение у клиента).
         public void ApplyState(PowerNetworkState s)
         {
+            int prevRecharge = RechargeCounter; // Предыдущий счётчик заправок.
             chargePercent = Mathf.Clamp(s.chargePercent, 0f, 100f); // Заряд.
             HeadlightsOn = s.headlightsOn; InteriorLightsOn = s.interiorLightsOn; // Тумблеры.
             ActiveQuirk = (VehicleQuirk)Mathf.Clamp(s.activeQuirk, 0, 3); // Сбой.
             QuirkTimeLeft = ActiveQuirk == VehicleQuirk.None ? 0f : Mathf.Max(0f, s.quirkTimeLeft); // Таймер.
             GeneratorGlow = Mathf.Clamp01(s.generatorGlow); // Подсветка.
+            _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; // Локальную плавную зарядку сбрасываем (уровень уже в снимке).
+            RechargeCounter = Mathf.Max(0, s.rechargeCounter); LastRechargeType = Mathf.Clamp(s.rechargeType, 0, 2); // v0.25.
+            LowBatteryWarning = chargePercent <= lowBatteryWarningPercent + 0.001f; _lowBeepTimer = 0f; _engineWasDead = !HasPower; // Предупреждение/блокировка по новому заряду.
+            bool newRecharge = RechargeCounter > prevRecharge && s.rechargeCounter > 0; // Хост только что заправил батарею.
+            if (newRecharge && Van != null) // Синхронизируем анимацию/звук заправки у клиентов.
+            {
+                GeneratorGlow = Mathf.Max(GeneratorGlow, 1f); // Свечение реактора.
+                OnCrystalCharged?.Invoke(); // Событие импульса.
+                Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.85f, LastRechargeType == 2 ? 1.22f : 1f, 1.5f, 22f, Van.transform); // Звук энергетического импульса (SFX).
+            }
         }
     }
 }

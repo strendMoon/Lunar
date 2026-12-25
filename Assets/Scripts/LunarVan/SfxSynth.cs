@@ -17,7 +17,8 @@ namespace LunarVan // Пространство имён игры.
         CraftAssembly, // Сборка на верстаке.
         Horn, // Громкий 3D-гудок броневика (v0.21, кнопка на приборке).
         MiningLaserLoop, MiningLaserImpact, PickaxeHit, CrystalClink, CrystalBreak, DrillLoop, // Добыча кристаллических жил (v0.23).
-        FrontShutter // Тяжёлый механизм лобовых бронешторок (v0.24).
+        FrontShutter, // Тяжёлый механизм лобовых бронешторок (v0.24).
+        LowBatteryWarning // Короткий предупреждающий сигнал низкого заряда батареи (v0.25).
     }
 
     /// <summary>

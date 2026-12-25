@@ -1,18 +1,19 @@
 # «Лунный фургон» — история версий
 
-Текущая версия: **v0.24.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.24.0](https://github.com/strendMoon/Lunar/releases/download/v0.24.0/LunarVan_Windows_x64_v0.24.0.zip)
+Текущая версия: **v0.25.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.25.0](https://github.com/strendMoon/Lunar/releases/download/v0.25.0/LunarVan_Windows_x64_v0.25.0.zip)
 
-## Скриншоты актуальной версии (v0.24.0)
+## Скриншоты актуальной версии (v0.25.0)
 
 | | |
 |---|---|
-| ![Старт v0.24: лавандовый реголит, броневик и инструмент в руке от первого лица](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
+| ![Старт v0.25: лавандовый реголит, броневик и инструмент в руке от первого лица](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
 | ![HUD жизнеобеспечения: HP, кислород, RAD, фильтр, датчик бури](docs/screenshots/hud_calm.png) | ![HUD: предупреждение о буре](docs/screenshots/hud_storm_warning.png) |
 | ![HUD: буря, радиация и активный фильтр](docs/screenshots/hud_storm_filter.png) | ![HUD: низкое здоровье и виньетка](docs/screenshots/hud_low_hp.png) |
 | ![Рюкзак: 5 слотов экипировки и превью персонажа](docs/screenshots/inventory_equipment.png) | ![Рюкзак: снятый шлем в герметичной кабине](docs/screenshots/inventory_no_helmet.png) |
 | ![Верстак-терминал в салоне](docs/screenshots/workbench_inside.png) | ![Окно крафта: каталог рецептов](docs/screenshots/crafting_ui.png) |
 | ![Добыча кристаллической жилы ручным лазерным резаком v0.23: луч, искры и уменьшение жилы](docs/screenshots/van_v023_mining.png) | ![Переносная мини-буровая установка v0.23 сама стачивает кристаллическую жилу](docs/screenshots/van_v023_drill.png) |
 | ![Кабина v0.24: закрытые лобовые бронешторки и ретро-экран «Радар / Ночное видение» в бурю](docs/screenshots/van_v024_radar_storm.png) | ![Открытые лобовые бронешторки v0.24 уехали под козырёк крыши, обзор свободен](docs/screenshots/van_v024_front_shutter_open.png) |
+| ![Кабина v0.25: предупреждение низкого заряда 20% — мигает индикатор и сегмент батареи](docs/screenshots/van_v025_low_battery.png) | ![Кабина v0.25: 0% заряда — фары и свет погасли, осталась тусклая аварийная подсветка приборки](docs/screenshots/van_v025_zero_battery.png) |
 | ![Сборка предмета на верстаке](docs/screenshots/crafting_progress.png) | ![Салон v0.17: приборка, тумблеры и индикаторы](docs/screenshots/van_dashboard.png) |
 | ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_generator.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
 | ![Руки на руле v0.20: поворот и перехват, приборы читаются](docs/screenshots/van_cockpit_steer.png) | ![Открытая боковая дверь и выдвижные ступени](docs/screenshots/van_door_open.png) |
@@ -25,6 +26,32 @@
 ---
 
 ## История версий
+
+### v0.25.0 — Энергосистема: расход на движение, низкий заряд, блокировка при 0%, заправка кристаллами и энергоячейками
+**Добавлено:**
+- `VehiclePowerSystem` теперь напрямую управляет запасом хода:
+  - `engineIdleDrainPerSecond = 0.006 %/с` — минимальный расход работающего двигателя на стоянке с выключенными фарами (без водителя/на стоянке — 0).
+  - `engineDriveDrainPerSecond = 0.026 %/с` — динамическая добавка пропорционально газу и скорости (`EngineLoad01 = 0.55·газ + 0.45·скорость/18`); на крутом подъёме (до 25% уклона) расход растёт на `uphillDrainBonus = 30%` (`VanRig.ComputeUphill01` по рельефу впереди/позади).
+  - Баланс: 100% с фарами (без салонного света) — ~11 минут активной езды, с фарами и светом салона — ~8,3 минуты; на 1,5-часовой маршрут игроку необходимо регулярно останавливаться у кристаллических жил/лут-зон и заправляться.
+- Предупреждение на **20%**: мигающий индикатор `LowBatteryLed` на приборке (мигают и сегменты шкалы заряда, ~2.4 Гц) + короткий двухтональный сигнал `SfxId.LowBatteryWarning` (`Assets/Audio/Vehicle/low_battery_beep.wav`) через группу SFX сразу при пересечении порога и повторно каждые 3,5 с; событие `OnLowBatteryWarning`, тост-подсказка.
+- Полная разрядка **0%**: `EngineLocked/EngineStalled`, двигатель глохнет (звук стихает, форсаж сбрасывается), внешние фары (`HeadlightFactor → 0`) и яркий свет салона (`InteriorFactor → 0`) гаснут, машина теряет тягу и усиленно тормозит до полной остановки (не более 3–5 км/ч, не заезжает в горку). На приборке остаётся тусклая аварийная подсветка: полоса `DashEmergencyStrip` и точечный свет `EmergencyDashLight` (интенсивность 0.32), плюс предупреждающая подсказка водителю.
+- Заправка у кристального энергоприёмника (E):
+  - **Кристалл:** расходуется 1 шт., заряд плавно растёт на **+22%** (`crystalChargePercent = 22`, `crystalRechargeSeconds = 1.2`; `PendingCharge`, `RechargeRatePerSecond`, стартовая порция сразу), реактор (`GeneratorGlow`, `GeneratorCoreRenderer`) светится всё время заправки, звук `SfxId.GeneratorCharge` через SFX; можно нажимать E несколько раз (очередь кристаллов).
+  - **Энергоячейка:** расходуется 1 шт., **мгновенно +65%** (`energyCellChargePercent = 65`), звук энергетического импульса (SFX, pitch 1.22) и вспышка реактора; выбирается, если энергоячейка в активном быстром слоте или кристаллов нет; подсказка показывает доступный источник.
+- Сетевая синхронизация: `PowerNetworkState` дополнен `engineLocked`, `rechargeCounter`, `rechargeType`; `ApplyState` применяет заряд/блокировку и при росте счётчика заправок воспроизводит у клиентов свечение реактора (`GeneratorGlow = 1`) и звук `GeneratorCharge` (SFX). `VehicleNetworkState`/сохранение продолжают передавать заряд и состояние систем.
+- PlayMode-тест `PowerV025_EngineDrain_LowBattery_Stall_Recharge_And_Network` (**21/21**).
+
+**Изменено:**
+- `VanRig`: `EngineStalled/EngineLocked/EngineRunning`, `EngineLoad01`, `EngineDrainPerSecond`, `LastDriveDrainPerSecond`, `LowBatteryLed`, `EmergencyDashStrip`, `EmergencyDashLight`, `LowBatteryWarningActive`, `LowBatteryBlinkOn`, `EmergencyDashActive`; в `FixedUpdate` при 0% тяга обнуляется и включается усиленное торможение (физика подвески/колёс не изменена); `UpdateVehicleAudio` глушит двигатель; `TryChargeFromEnergyCell`; `DrivingPrompt` сообщает о заглушенном двигателе; `MaxSpeed` сделан `public const`.
+- `PlayerRig.HandleVanInteractable` (энергоприёмник): выбор кристалла/энергоячейки, обновлённые подсказки и тосты.
+- `CraftingRecipe`/рецепты не изменялись — энергоячейка (`energy_cell`) уже крафтится на верстаке.
+- Обновлён старый тест `VanV017...`: генератор теперь проверяет плавную заправку кристаллом (+22% за 1.2 с).
+- Сохранены без изменений: физика подвески, интерактивная приборная панель (наклон 50°, руль 2.08/2.60), кристальный энергоприёмник, верстак, герметичные шторки, привязка звуков к SFX-микшеру, автосохранение каждые 15 минут и мультиплеерная синхронизация.
+
+**Удалено:**
+- Мгновенная заправка кристаллом на +35% (заменена плавной +22%) и возможность ехать с 0% заряда.
+
+---
 
 ### v0.24.0 — Лобовые бронешторки, герметизация кабины и ретро-экран «Радар / Ночное видение»
 **Добавлено:**

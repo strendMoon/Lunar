@@ -2603,12 +2603,16 @@ namespace LunarVan.Tests
             Assert.AreEqual(VanInteractKind.Generator, genHit.collider.GetComponentInParent<VanInteriorInteractable>().Kind); // Тип.
             Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("кристалл"), "Подсказка у генератора должна предлагать зарядку кристаллом: " + Field<Text>(ui, "_prompt").text); // Подсказка.
             CaptureCamera(pl.PlayerCamera, "Logs/van_v017_generator.png"); // Скриншот генератора и щитка.
-            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — заряжаем.
-            Assert.AreEqual(20f + power.crystalChargePercent, power.chargePercent, 0.5f, "Один кристалл должен зарядить батарею на +35%"); // Заряд.
-            Assert.AreEqual(crystalsBefore - 1, inv.Count("crystal"), "Один кристалл должен израсходоваться"); // Расход.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — запускаем плавную заправку кристаллом.
+            Assert.AreEqual(crystalsBefore - 1, inv.Count("crystal"), "Один кристалл должен израсходоваться сразу"); // Расход.
+            Assert.Greater(power.PendingCharge, 1f, "Кристалл запускает плавную заправку (v0.25)"); // Плавность.
+            Assert.Less(power.chargePercent, 20f + power.crystalChargePercent - 0.5f, "Заряд растёт плавно, а не мгновенно"); // Не мгновенно.
             Assert.Greater(power.GeneratorGlow, 0.4f, "Энергоприёмник должен подсветиться после подпитки"); // Подсветка.
             Assert.AreEqual("GenCoreOn", van.GeneratorCoreRenderer.sharedMaterial.name, "Кристалл приёмника должен светиться при зарядке"); // Кристалл.
-            GameObject gs = GameObject.Find("Sfx_GeneratorCharge"); Assert.IsNotNull(gs, "Звук энергетической подпитки должен быть создан"); AudioSource gsa = gs.GetComponent<AudioSource>(); Assert.IsNotNull(gsa); Assert.AreEqual(AudioManager.SfxGroup, gsa.outputAudioMixerGroup, "Звук генератора должен идти в группу SFX"); // SFX.
+            GameObject gs = GameObject.Find("Sfx_GeneratorCharge"); Assert.IsNotNull(gs, "Звук энергетической подпитки должен быть создан"); AudioSource gsa = gs.GetComponent<AudioSource>(); Assert.IsNotNull(gsa); Assert.AreEqual(AudioManager.SfxGroup, gsa.outputAudioMixerGroup, "Звук энергетической подпитки должен идти в группу SFX"); // SFX.
+            float targetCharge = 20f + power.crystalChargePercent; // Целевой заряд после плавной заправки (+22%, v0.25).
+            yield return new WaitForSecondsRealtime(1.4f); // Ждём плавного пополнения (1.2 с) с небольшим запасом.
+            Assert.AreEqual(targetCharge, power.chargePercent, 0.9f, "Один кристалл должен плавно зарядить батарею на +22% (v0.25)"); // Заряд.
             Debug.Log($"[LunarVanTest] v0.17 generator ok: charge=20→{power.chargePercent:0}%, crystal {crystalsBefore}→{inv.Count("crystal")}, glow={power.GeneratorGlow:0.00}"); // Лог.
 
             // 3.7 Источник питания, расход и отказ защиты при нуле: фары/свет/герметизация тратят заряд; при 0% фары гаснут, защита салона пропадает.
@@ -3953,6 +3957,181 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария лобовых шторок и радара v0.24 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator PowerV025_EngineDrain_LowBattery_Stall_Recharge_And_Network() // Проверка v0.25: расход двигателя от газа/скорости/подъёма (8–12 мин на 100%), предупреждение <=20%, блокировка при 0%, плавная заправка кристаллами (+22%), энергоячейками (+65%) и сеть.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир, фургон, энергосистема и приборка готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; Inventory inv = world.Inventory; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); Assert.IsNotNull(inv); // Проверка.
+            VehiclePowerSystem power = van.Power; Assert.IsNotNull(power, "VehiclePowerSystem не найдена"); // Энергосистема.
+            if (power != null) { power.quirkChanceOnStorm = 0f; power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            if (pl.Health != null) SetField(pl, "_filterHost", 0); // Фильтр не мешает тестам радиации.
+
+            // --- 0. Сохранность прежних систем: наклон приборки 50°, руль 2.08/2.60, боковые шторки, верстак, автосохранение ---
+            Assert.AreEqual(50f, Mathf.Abs(Mathf.DeltaAngle(0f, van.DashboardRoot.localEulerAngles.x)), 0.5f, "Наклон приборной панели 50° сохранён"); // Наклон.
+            Vector3 wheelLocal = van.transform.InverseTransformPoint(van.SteeringTiltTransform.position); // Руль.
+            Assert.AreEqual(2.08f, wheelLocal.y, 0.01f, "Руль Y=2.08 сохранён"); Assert.AreEqual(2.60f, wheelLocal.z, 0.01f, "Руль Z=2.60 сохранён"); // Руль.
+            Assert.AreEqual(6, van.ArmorWindows.Count, "6 боковых бронеокон сохранены"); Assert.IsNotNull(van.FrontShutter, "Лобовые бронешторки v0.24 сохранены"); // Шторки.
+            Assert.IsNotNull(van.WorkbenchTransform, "Верстак в салоне сохранён"); Assert.IsNotNull(world.AutoSave, "Автосохранение каждые 15 минут сохранено"); // Верстак/автосейв.
+            Assert.IsNotNull(van.GeneratorTransform, "Кристальный энергоприёмник в салоне сохранён"); // Генератор.
+
+            // --- 1. Баланс и динамика расхода: стоянка с выключенными фарами — минимум; движение — ощутимо; подъём — немного больше; 100% ~ 8–12 мин с фарами ---
+            Assert.That(power.crystalChargePercent, Is.InRange(20f, 25f), "Кристалл даёт +20–25% заряда (v0.25)"); // Кристалл.
+            Assert.That(power.energyCellChargePercent, Is.InRange(60f, 75f), "Энергоячейка даёт +60–75% заряда (v0.25)"); // Энергоячейка.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 100f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Полный заряд, всё выключено.
+            power.SetDriveState(0f, 0f, VanRig.MaxSpeed, 0f, true); // Машина стоит, двигатель работает на холостом ходу.
+            power.Tick(1f, false, 0f); // Секунда стоянки.
+            float idleDrain = power.LastDrainPerSecond; Assert.That(idleDrain, Is.InRange(0.001f, 0.02f), $"Стоянка с выключенными фарами — минимальный расход (сейчас {idleDrain:0.000}%/с)"); // Минимум.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 100f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Сброс заряда.
+            power.SetDriveState(0.25f, 4f, VanRig.MaxSpeed, 0f, true); float lowLoadDrain = power.EngineDrainPerSecond; // Небольшая нагрузка.
+            power.SetDriveState(1f, 18f, VanRig.MaxSpeed, 0f, true); float highLoadDrain = power.EngineDrainPerSecond; // Полный газ/скорость.
+            Assert.Greater(highLoadDrain, lowLoadDrain + 0.01f, $"Расход двигателя растёт с газом/скоростью ({lowLoadDrain:0.000} → {highLoadDrain:0.000} %/с)"); // Динамика.
+            power.SetDriveState(1f, 18f, VanRig.MaxSpeed, 1f, true); float uphillDrain = power.EngineDrainPerSecond; // Крутой подъём.
+            Assert.Greater(uphillDrain, highLoadDrain + 0.003f, $"На крутом подъёме расход немного увеличивается ({highLoadDrain:0.000} → {uphillDrain:0.000} %/с)"); // Подъём.
+            // Оценка запаса хода: 100% с фарами (и с салонным светом / без него) должно хватать на 8–12 минут активной езды.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 100f, headlightsOn = true, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Фары вкл, салон выкл.
+            power.SetDriveState(1f, 18f, VanRig.MaxSpeed, 0f, true); power.Tick(1f, false, 0f); // Секунда активной езды.
+            float driveDrainHeadlights = power.LastDrainPerSecond; float minutesHeadlights = 100f / driveDrainHeadlights / 60f; // Минут на 100%.
+            Assert.That(minutesHeadlights, Is.InRange(8f, 12f), $"100% с фарами хватает на 8–12 минут езды (сейчас {minutesHeadlights:0.0} мин при {driveDrainHeadlights:0.000}%/с)"); // Баланс.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 100f, headlightsOn = true, interiorLightsOn = true, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Фары + свет салона.
+            power.SetDriveState(1f, 18f, VanRig.MaxSpeed, 0f, true); power.Tick(1f, false, 0f); // Секунда.
+            float minutesBoth = 100f / power.LastDrainPerSecond / 60f; Assert.That(minutesBoth, Is.InRange(8f, 12f), $"100% с фарами и светом салона хватает на 8–12 минут (сейчас {minutesBoth:0.0} мин)"); // Баланс.
+            // Реальная езда: расход при движении заметно выше стоянки.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 80f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // 80%, свет выкл.
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.25f); // Садимся за руль.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode); // За рулём.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 80f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Чистый заряд.
+            yield return new WaitForSecondsRealtime(0.45f); // Стоим на месте (двигатель работает).
+            float chargeIdleStart = power.chargePercent; yield return new WaitForSecondsRealtime(0.70f); float dropIdle = chargeIdleStart - power.chargePercent; // Расход стоянки.
+            SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(1.2f); float dropDrive = (chargeIdleStart - dropIdle) - power.chargePercent; // Расход при газе (за вычетом стоянки).
+            Assert.Greater(dropDrive, Mathf.Max(0.008f, dropIdle * 2f), $"При движении заряд расходуется ощутимо быстрее стоянки (стоянка {dropIdle:0.000}%, газ {dropDrive:0.000}%)"); // Динамика.
+            Assert.Greater(van.SpeedMps, 0.5f, "Броневик разгоняется при заряде 80%"); // Едет.
+            SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Отпускаем газ.
+            Debug.Log($"[LunarVanTest] v0.25 drain ok: idle={idleDrain:0.000}%/s, low={lowLoadDrain:0.000}, high={highLoadDrain:0.000}, uphill={uphillDrain:0.000}, 100% range with headlights={minutesHeadlights:0.0} min / +interior={minutesBoth:0.0} min"); // Лог.
+
+            // --- 2. Предупреждение на 20%: мигающий индикатор низкого заряда на приборке + короткий сигнал через SFX ---
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 20.004f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Чуть выше порога 20%.
+            Assert.IsFalse(power.LowBatteryWarning, "До 20% предупреждение ещё не активно"); // До порога.
+            int beepsBefore = power.LowBatteryBeepCount; int spatialBefore = Sfx.SpatialPlayCount; // До.
+            yield return new WaitForSecondsRealtime(0.9f); // Холостой ход чуть опускает заряд ниже 20%.
+            Assert.IsTrue(power.LowBatteryWarning, "При заряде <=20% включается предупреждение"); // Активно.
+            Assert.Greater(power.LowBatteryBeepCount, beepsBefore, "Короткий предупреждающий звуковой сигнал сработал"); // Сигнал.
+            Assert.AreEqual(SfxId.LowBatteryWarning, Sfx.LastSpatialId, "Предупреждающий сигнал идёт через группу SFX"); Assert.Greater(Sfx.SpatialPlayCount, spatialBefore); // SFX.
+            Assert.IsTrue(van.LowBatteryWarningActive, "VanRig видит активное предупреждение низкого заряда"); // Флаг.
+            Assert.IsNotNull(van.LowBatteryLed, "На приборке есть индикатор низкого заряда батареи"); // Индикатор.
+            bool sawOn = false, sawOff = false; // Наблюдаем мигание.
+            for (int i = 0; i < 18; i++) { yield return new WaitForSecondsRealtime(0.055f); if (van.LowBatteryBlinkOn) sawOn = true; else sawOff = true; } // ~1 c.
+            Assert.IsTrue(sawOn && sawOff, "Индикатор низкого заряда мигает на приборной панели"); // Мигание.
+            string lowLedMat = van.LowBatteryLed.sharedMaterial != null ? van.LowBatteryLed.sharedMaterial.name : ""; Assert.IsTrue(lowLedMat == "DashLowBatteryOn" || lowLedMat == "DashLowBatteryOff", "Материал LowBatteryLed переключается при мигании: " + lowLedMat); // Материал.
+            Assert.AreEqual(SfxId.LowBatteryWarning, Sfx.LastSpatialId, "Сигнал низкого заряда — SFX"); // SFX.
+            CaptureCamera(van.CockpitCamera, "Logs/van_v025_low_battery.png"); // Скриншот приборки v0.25: мигающий индикатор низкого заряда.
+            Debug.Log($"[LunarVanTest] v0.25 low battery ok: charge={power.chargePercent:0.00}%, warning={power.LowBatteryWarning}, beeps={power.LowBatteryBeepCount}, blink={sawOn}/{sawOff}"); // Лог.
+
+            // --- 3. Полная разрядка (0%): двигатель глохнет, фары/свет салона гаснут, остаётся тусклая аварийная подсветка, машина останавливается и не едет в горку/с места ---
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 30f, headlightsOn = true, interiorLightsOn = true, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Заряд и свет для разгона.
+            SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(0.9f); // Разгоняемся.
+            float speedBeforeDead = van.SpeedMps; Assert.Greater(speedBeforeDead, 0.8f, $"Перед разрядкой броневик едет ({speedBeforeDead:0.00} м/с)"); // Едет.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 0f, headlightsOn = true, interiorLightsOn = true, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f, engineLocked = true, rechargeCounter = power.RechargeCounter }); // Батарея села в ноль.
+            yield return null; yield return null; // Кадры обновления приборки/фар.
+            Assert.IsTrue(power.EngineLocked, "При 0% двигатель заблокирован"); Assert.IsTrue(van.EngineStalled, "VanRig.EngineStalled активен"); Assert.IsFalse(van.EngineRunning); // Блокировка.
+            Assert.IsFalse(power.HasPower); // Нет заряда.
+            Assert.Less(power.HeadlightFactor, 0.01f, "Фары отключаются при 0%"); Assert.Less(van.Headlights[0].intensity, 0.05f, "Внешние фары не светят при 0%"); // Фары.
+            bool anyInterior = false; foreach (Light l in van.InteriorLights) if (l != null && l.enabled && l.intensity > 0.05f) anyInterior = true; Assert.IsFalse(anyInterior, "Яркий свет салона гаснет при 0%"); // Салон.
+            Assert.IsTrue(van.EmergencyDashActive, "Активна аварийная подсветка приборки"); // Аварийный режим.
+            Assert.IsTrue(van.EmergencyDashLight != null && van.EmergencyDashLight.enabled, "Тусклый аварийный свет приборки включён"); Assert.That(van.EmergencyDashLight.intensity, Is.InRange(0.05f, 0.6f), "Аварийная подсветка приборки тусклая (не яркий свет)"); // Свет.
+            Assert.IsNotNull(van.EmergencyDashStrip); Assert.AreEqual("DashEmergencyOn", van.EmergencyDashStrip.sharedMaterial.name, "Аварийная полоса приборки горит при 0%"); // Полоса.
+            // Продолжаем держать газ: машина должна остановиться (или не быстрее 3–5 км/ч = 0.83–1.39 м/с).
+            yield return new WaitForSecondsRealtime(1.15f); float speedDead = van.SpeedMps; Assert.Less(speedDead, 1.4f, $"При 0% машина останавливается/не быстрее 3–5 км/ч (сейчас {speedDead:0.00} м/с)"); // Остановка.
+            yield return new WaitForSecondsRealtime(0.55f); Assert.Less(van.SpeedMps, 0.4f, "Броневик полностью остановился при 0%"); // Стоп.
+            SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(0.75f); // Пытаемся снова газовать с места.
+            Assert.Less(van.SpeedMps, 0.8f, "Заглушенный двигатель не разгоняет машину с места (и не заедет в горку)"); // Не тянет.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("Батарея 0%") || world.DrivingPrompt(pl).Contains("Батарея 0%"), "Водителю показывается подсказка о разряженной батарее"); // Подсказка.
+            yield return new WaitForSecondsRealtime(0.45f); Assert.Less(van.EngineSource.volume, 0.08f, "Звук двигателя стихает при 0% (двигатель заглушен)"); // Звук.
+            CaptureCamera(van.CockpitCamera, "Logs/van_v025_zero_battery.png"); // Скриншот v0.25: 0% — фары/свет погасли, тусклая аварийная подсветка приборки.
+            SetHeld(); yield return null; // Отпускаем газ.
+            Debug.Log($"[LunarVanTest] v0.25 zero-charge ok: speed {speedBeforeDead:0.00}→{van.SpeedMps:0.00} m/s, headlights={van.Headlights[0].intensity:0.00}, emergency dash={van.EmergencyDashLight.intensity:0.00}"); // Лог.
+
+            // --- 4. Заправка у энергоприёмника: кристалл плавно +22%, несколько нажатий, энергоячейка мгновенно +65% ---
+            Priv(pl, "ExitDriving"); yield return new WaitForSecondsRealtime(0.25f); // Выходим из-за руля в салон.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode); // В салоне.
+            power.HeadlightsOn = false; power.InteriorLightsOn = false; // Выключаем свет, чтобы заряд не тратился во время замера заправки.
+            inv.Add("crystal", "Кристалл", 3, 60, true); inv.Add("energy_cell", "Энергоячейка", 2, 20, true); // Добытые кристаллы и скрафченные энергоячейки.
+            inv.SelectedQuick = 0; // В слоте рук сканер, не энергоячейка.
+            VanInteriorInteractable genIt = van.GeneratorInteractable; Assert.IsNotNull(genIt); // Энергоприёмник.
+            SetField(pl, "_vanLocal", new Vector3(0.70f, 0.95f, -1.35f)); yield return null; yield return null; // Встаём перед генератором.
+            AimLook(world, genIt.AimPoint); yield return null; yield return null; // Наводим камеру.
+            string genPrompt = Field<Text>(ui, "_prompt").text; Assert.IsTrue(genPrompt.Contains("кристалл") && genPrompt.Contains($"{Mathf.RoundToInt(power.crystalChargePercent)}%"), "Подсказка у генератора предлагает кристалл (+22%): " + genPrompt); // Подсказка.
+            int crystalsBefore = inv.Count("crystal"); int rechargeBefore = power.RechargeCounter; int genSoundsBefore = Sfx.SpatialPlayCount; // До.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — кристалл.
+            Assert.AreEqual(crystalsBefore - 1, inv.Count("crystal"), "Один кристалл израсходован"); // Расход.
+            Assert.Greater(power.PendingCharge, 1f, "Кристалл запускает плавную заправку (PendingCharge > 0)"); // Плавность.
+            Assert.IsTrue(power.IsRechargeActive); // Активна.
+            Assert.Less(power.chargePercent, 5f, "Заряд растёт плавно, а не мгновенно на +22%"); // Плавно.
+            Assert.Greater(power.GeneratorGlow, 0.4f, "Реактор/энергоприёмник светится при заправке"); // Свечение.
+            Assert.AreEqual(SfxId.GeneratorCharge, Sfx.LastSpatialId, "Звук энергетического импульса идёт через SFX"); Assert.Greater(Sfx.SpatialPlayCount, genSoundsBefore); // Звук SFX.
+            Assert.AreEqual(rechargeBefore + 1, power.RechargeCounter, "Счётчик заправок увеличен (для сети)"); Assert.AreEqual(1, power.LastRechargeType, "Тип заправки — кристалл"); // Сеть.
+            Assert.IsTrue(power.HasPower && !power.EngineLocked, "Первая порция заряда снимает блокировку двигателя при 0%"); Assert.IsFalse(van.EngineStalled); // Разблокировка.
+            float partialCharge = power.chargePercent; yield return new WaitForSecondsRealtime(0.45f); // Половина плавной зарядки.
+            Assert.Greater(power.chargePercent, partialCharge + 1.5f, "Заряд плавно растёт во времени"); Assert.Greater(power.PendingCharge, 1f, "Плавная зарядка ещё продолжается"); // Рост.
+            yield return new WaitForSecondsRealtime(0.95f); // Завершаем +22%.
+            Assert.AreEqual(power.crystalChargePercent, power.chargePercent, 0.6f, "Один кристалл плавно заряжает батарею на +22%"); // Итог.
+            // Несколько нажатий E подряд: два кристалла в очередь.
+            int crystalsMid = inv.Count("crystal"); // После первого.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // Ещё 2 кристалла.
+            Assert.AreEqual(crystalsMid - 2, inv.Count("crystal"), "Два кристалла израсходованы при повторных E"); // Расход.
+            yield return new WaitForSecondsRealtime(2.6f); // Плавно +44% (2×1.2 с).
+            Assert.That(power.chargePercent, Is.InRange(60f, 70f), $"Несколько кристаллов плавно пополняют заряд до ~66% (сейчас {power.chargePercent:0.0}%)"); // Накопление.
+            Assert.Less(power.PendingCharge, 0.1f, "Очередь плавной зарядки завершена"); // Завершено.
+            // Продвинутая заправка энергоячейкой: +65% мгновенно.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 10f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f, engineLocked = false, rechargeCounter = power.RechargeCounter, rechargeType = 0 }); // Ровно 10%.
+            int ecSlot = inv.FindSlot("energy_cell"); Assert.GreaterOrEqual(ecSlot, 0, "Энергоячейка в инвентаре"); Assert.IsTrue(inv.EquipToQuick(ecSlot, 2), "Энергоячейка в быстрый слот"); inv.SelectedQuick = 2; yield return null; yield return null; // Выбираем в руку.
+            string cellPrompt = Field<Text>(ui, "_prompt").text; Assert.IsTrue(cellPrompt.Contains("Энергоячейк") && cellPrompt.Contains($"{Mathf.RoundToInt(power.energyCellChargePercent)}%"), "Подсказка предлагает энергоячейку (+65%): " + cellPrompt); // Подсказка.
+            int cellsBefore = inv.Count("energy_cell"); int cellRechargeBefore = power.RechargeCounter; int cellSoundBefore = Sfx.SpatialPlayCount; // До.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — энергоячейка.
+            Assert.AreEqual(cellsBefore - 1, inv.Count("energy_cell"), "Одна энергоячейка израсходована"); // Расход.
+            Assert.AreEqual(10f + power.energyCellChargePercent, power.chargePercent, 0.5f, "Одна энергоячейка мгновенно восполняет +65% заряда"); // Мгновенно.
+            Assert.AreEqual(cellRechargeBefore + 1, power.RechargeCounter); Assert.AreEqual(2, power.LastRechargeType, "Тип заправки — энергоячейка"); // Счётчик.
+            Assert.Greater(power.GeneratorGlow, 0.5f, "Реактор вспыхивает при заправке энергоячейкой"); // Свечение.
+            Assert.AreEqual(SfxId.GeneratorCharge, Sfx.LastSpatialId, "Энергоячейка звучит через SFX"); Assert.Greater(Sfx.SpatialPlayCount, cellSoundBefore); // SFX.
+            // После заправки двигатель снова тянет: садимся за руль и едем.
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.25f); // За руль.
+            Assert.IsFalse(van.EngineStalled, "После заправки двигатель разблокирован"); // Разблокирован.
+            SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(0.75f); // Газ.
+            Assert.Greater(van.SpeedMps, 0.4f, "После заправки броневик снова едет"); // Едет.
+            SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Отпускаем газ.
+            Debug.Log($"[LunarVanTest] v0.25 recharge ok: crystal +{power.crystalChargePercent:0}% smooth, cell +{power.energyCellChargePercent:0}% instant, afterCell={power.chargePercent:0.0}%, engine restored speed={van.SpeedMps:0.00}"); // Лог.
+
+            // --- 5. Сеть: заряд, блокировка двигателя при 0%, счётчик/тип заправки и звук/свечение заправки у клиента ---
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 35f, headlightsOn = true, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f, engineLocked = false, rechargeCounter = 20, rechargeType = 1 }); // Фиксированное состояние.
+            VehiclePowerSystem.PowerNetworkState snap = power.CaptureState(); // Снимок.
+            Assert.AreEqual(35f, snap.chargePercent, 0.1f); Assert.IsFalse(snap.engineLocked, "В снимке engineLocked=false при заряде >0"); Assert.AreEqual(20, snap.rechargeCounter); Assert.AreEqual(1, snap.rechargeType); // Поля.
+            VehiclePowerSystem.PowerNetworkState deadState = snap; deadState.chargePercent = 0f; deadState.engineLocked = true; deadState.generatorGlow = 0f; power.ApplyState(deadState); yield return null; yield return null; // Применяем нулевой заряд.
+            Assert.IsTrue(power.EngineLocked && van.EngineLocked, "Сетевой нулевой заряд блокирует двигатель"); Assert.IsTrue(van.EmergencyDashActive, "Сетевой нулевой заряд включает аварийную подсветку"); // Блокировка.
+            VehiclePowerSystem.PowerNetworkState deadSnap = power.CaptureState(); Assert.IsTrue(deadSnap.engineLocked, "CaptureState фиксирует engineLocked=true при 0%"); Assert.AreEqual(0f, deadSnap.chargePercent, 0.01f); // Снимок 0%.
+            VanRig.VehicleNetworkState vnet = van.CaptureVehicleNetworkState(); // Полный сетевой снимок фургона (0%, заблокирован).
+            Assert.IsTrue(vnet.power.engineLocked, "VehicleNetworkState.power несёт блокировку двигателя"); // Поле.
+            power.ApplyState(snap); yield return null; yield return null; // Восстанавливаем 35% из снимка.
+            Assert.AreEqual(35f, power.chargePercent, 0.1f, "Сетевая синхронизация восстанавливает заряд"); Assert.IsFalse(power.EngineLocked, "И снимает блокировку двигателя"); // Восстановление.
+            van.ApplyVehicleNetworkState(vnet); yield return null; yield return null; // Применяем полный снимок с 0% как клиент.
+            Assert.IsTrue(power.EngineLocked && van.EngineStalled, "Полный сетевой снимок применяет блокировку двигателя при 0%"); // Клиент.
+            // Синхронизация заправки кристаллом: рост счётчика → свечение реактора и звук SFX у клиента.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 30f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f, engineLocked = false, rechargeCounter = 25, rechargeType = 0 }); yield return null; // База: 30%, счётчик 25.
+            int syncSoundsBefore = Sfx.SpatialPlayCount; // До сетевой заправки.
+            VehiclePowerSystem.PowerNetworkState remoteRecharge = power.CaptureState(); remoteRecharge.chargePercent = 46f; remoteRecharge.rechargeCounter = 26; remoteRecharge.rechargeType = 1; remoteRecharge.generatorGlow = 1f; // Хост заправил кристаллом (+22% идёт по сети).
+            power.ApplyState(remoteRecharge); yield return null; // Применяем у клиента.
+            Assert.AreEqual(46f, power.chargePercent, 0.5f, "Уровень заряда синхронизирован при заправке"); Assert.AreEqual(26, power.RechargeCounter, "Счётчик заправок синхронизирован"); Assert.AreEqual(1, power.LastRechargeType); // Данные.
+            Assert.Greater(power.GeneratorGlow, 0.5f, "Свечение реактора воспроизводится у клиента при сетевой заправке"); Assert.Greater(Sfx.SpatialPlayCount, syncSoundsBefore, "Звук заправки кристаллом воспроизводится у клиента через SFX"); Assert.AreEqual(SfxId.GeneratorCharge, Sfx.LastSpatialId); // Анимация/звук.
+            Debug.Log($"[LunarVanTest] v0.25 network ok: charge={snap.chargePercent:0}%, deadLock={deadSnap.engineLocked}, rechargeCounter={remoteRecharge.rechargeCounter}, syncedCharge={power.chargePercent:0}%, glow={power.GeneratorGlow:0.00}"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария энергосистемы v0.25 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureCamera(Camera cam, string relativePath)

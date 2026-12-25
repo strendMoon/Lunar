@@ -702,20 +702,32 @@ namespace LunarVan // Пространство имён игры.
                     break;
                 case VanInteractKind.Generator: // Кристальный энергоприёмник.
                     if (Van.Power == null) break; // Нет энергосистемы.
-                    if (Van.Power.chargePercent >= 99.5f) // Батарея полна.
+                    if (Van.Power.chargePercent >= 99.5f || Van.Power.chargePercent + Van.Power.PendingCharge >= 99.5f) // Батарея полна или уже полностью заряжается.
                     {
-                        UI.ShowPrompt($"Энергоприёмник · батарея {Mathf.RoundToInt(Van.Power.chargePercent)}% (заряжена)"); // Подсказка.
-                        if (pressed) UI.Toast("Батарея броневика уже полностью заряжена"); // Тост.
+                        UI.ShowPrompt($"Энергоприёмник · батарея {Mathf.RoundToInt(Van.Power.chargePercent)}%" + (Van.Power.IsRechargeActive ? " (идёт плавная зарядка…)" : " (заряжена)")); // Подсказка.
+                        if (pressed) UI.Toast(Van.Power.IsRechargeActive ? "Батарея уже заряжается до 100%" : "Батарея броневика уже полностью заряжена"); // Тост.
                     }
-                    else if (Inventory != null && Inventory.Count("crystal") > 0) // Есть лунный кристалл.
+                    else // v0.25: выбор источника — кристалл (плавно +22%) или энергоячейка (+65% мгновенно; если выбрана в слоте или нет кристаллов).
                     {
-                        UI.ShowPrompt($"{key} — зарядить батарею кристаллом (+{Mathf.RoundToInt(Van.Power.crystalChargePercent)}%, сейчас {Mathf.RoundToInt(Van.Power.chargePercent)}%)"); // Подсказка.
-                        if (pressed && Van.TryChargeFromCrystal(Inventory, out float added)) UI.Toast($"Кристалл израсходован: батарея +{Mathf.RoundToInt(added)}% (заряд {Mathf.RoundToInt(Van.Power.chargePercent)}%)"); // Зарядка + звук.
-                    }
-                    else // Нет кристалла.
-                    {
-                        UI.ShowPrompt($"{key} — нужен лунный кристалл (энергоприёмник: батарея {Mathf.RoundToInt(Van.Power.chargePercent)}%)"); // Подсказка.
-                        if (pressed) UI.Toast("Нужен лунный кристалл: найдите светящуюся друзу на поверхности планеты"); // Тост.
+                        bool selectedCell = Inventory != null && Inventory.SelectedQuickItem() != null && Inventory.SelectedQuickItem().Id == "energy_cell"; // В руке/слоте энергоячейка.
+                        bool hasCrystal = Inventory != null && Inventory.Count("crystal") > 0; // Есть кристаллы.
+                        bool hasCell = Inventory != null && Inventory.Count("energy_cell") > 0; // Есть энергоячейки.
+                        bool useCell = hasCell && (selectedCell || !hasCrystal); // Выбор источника.
+                        if (useCell) // Зарядка энергоячейкой.
+                        {
+                            UI.ShowPrompt($"{key} — зарядить Энергоячейкой (+{Mathf.RoundToInt(Van.Power.energyCellChargePercent)}% мгновенно, сейчас {Mathf.RoundToInt(Van.Power.chargePercent)}%)"); // Подсказка.
+                            if (pressed && Van.TryChargeFromEnergyCell(Inventory, out float addedCell)) UI.Toast($"Энергоячейка израсходована: батарея +{Mathf.RoundToInt(addedCell)}% (заряд {Mathf.RoundToInt(Van.Power.chargePercent)}%)"); // Мгновенная зарядка + звук.
+                        }
+                        else if (hasCrystal) // Базовая зарядка кристаллом (плавно).
+                        {
+                            UI.ShowPrompt($"{key} — зарядить батарею кристаллом (+{Mathf.RoundToInt(Van.Power.crystalChargePercent)}% плавно, сейчас {Mathf.RoundToInt(Van.Power.chargePercent)}%)" + (hasCell ? $" · выберите Энергоячейку в слоте для +{Mathf.RoundToInt(Van.Power.energyCellChargePercent)}%" : "")); // Подсказка.
+                            if (pressed && Van.TryChargeFromCrystal(Inventory, out float added)) UI.Toast($"Кристалл израсходован: батарея плавно +{Mathf.RoundToInt(added)}% (заряд {Mathf.RoundToInt(Van.Power.chargePercent)}%)"); // Плавная зарядка + звук/свечение.
+                        }
+                        else // Нет ни кристаллов, ни энергоячеек.
+                        {
+                            UI.ShowPrompt($"{key} — нужен лунный кристалл или Энергоячейка (энергоприёмник: батарея {Mathf.RoundToInt(Van.Power.chargePercent)}%)"); // Подсказка.
+                            if (pressed) UI.Toast("Нужен лунный кристалл (добудьте из жилы) или скрафченная на верстаке Энергоячейка"); // Тост.
+                        }
                     }
                     break;
                 case VanInteractKind.FusePanel: // Щиток предохранителей / диагностики.

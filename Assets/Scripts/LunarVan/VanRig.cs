@@ -45,7 +45,7 @@ namespace LunarVan // Пространство имён игры.
         const float AlignTorque = 160000f; // Выравнивание по нормали.
         const float AlignDamping = 22000f; // Гашение наклона.
         const float Downforce = 4500f; // Прижимная сила.
-        const float MaxSpeed = 18f; // Максимальная скорость.
+        public const float MaxSpeed = 18f; // Максимальная скорость.
         const float MaxReverse = 6f; // Задний ход.
         const float Gravity = 2.45f; // Гравитация Луны.
 
@@ -153,6 +153,18 @@ namespace LunarVan // Пространство имён игры.
         public VanInteriorInteractable GeneratorInteractable => _generatorInteractable; // Энергоприёмник.
         public VanInteriorInteractable FusePanelInteractable => _fusePanelInteractable; // Щиток предохранителей.
         public Renderer HermeticLed => _hermeticLed; // Светодиод герметичности (для тестов).
+        public Renderer LowBatteryLed => _lowBatteryLed; // v0.25: индикатор низкого заряда батареи (для тестов).
+        public Renderer EmergencyDashStrip => _emergencyDashStrip; // v0.25: тусклая аварийная подсветка приборки (для тестов).
+        public Light EmergencyDashLight => _emergencyDashLight; // v0.25: аварийный источник света приборки (для тестов).
+        public bool LowBatteryWarningActive => Power != null && Power.chargePercent <= Power.lowBatteryWarningPercent + 0.001f; // v0.25: заряд <=20%.
+        public bool LowBatteryBlinkOn { get; private set; } // v0.25: текущая фаза мигания индикатора низкого заряда.
+        public bool EmergencyDashActive => Power != null && !Power.HasPower; // v0.25: батарея 0% — горит только тусклая аварийная подсветка приборки.
+        public bool EngineStalled => Power != null && Power.EngineLocked; // v0.25: двигатель заглушен/заблокирован при 0%.
+        public bool EngineRunning => Power != null && !Power.EngineLocked && InputEnabled && !_parked && !LaunchLocked; // v0.25: двигатель реально работает.
+        public bool EngineLocked => EngineStalled; // Псевдоним для тестов/сети.
+        public float EngineLoad01 => Power != null ? Power.EngineLoad01 : 0f; // v0.25: нагрузка двигателя 0..1 (для тестов/UI).
+        public float EngineDrainPerSecond => Power != null ? Power.EngineDrainPerSecond : 0f; // v0.25: расход двигателя, %/с.
+        public float LastDriveDrainPerSecond => Power != null ? Power.LastDrainPerSecond : 0f; // v0.25: суммарный расход, %/с.
         public Renderer GeneratorCoreRenderer => _generatorCore; // Кристалл приёмника (для тестов).
         public Renderer FuseLed => _fuseLed; // Светодиод щитка (для тестов).
         public Light[] InteriorLights => _interiorLights.ToArray(); // Лампы салона.
@@ -190,6 +202,8 @@ namespace LunarVan // Пространство имён игры.
         Material _cabinGlowMat; // Отдельный материал потолочных полос (мерцание через MaterialPropertyBlock).
         MaterialPropertyBlock _cabinMpb; // Блок свойств для мерцания.
         Renderer _hermeticLed, _passengerHermeticLed, _passengerPowerLed; Renderer _fuseLed, _generatorCore; Light _generatorLight; // Индикаторы и подсветка.
+        Renderer _lowBatteryLed, _emergencyDashStrip; Light _emergencyDashLight; // v0.25: мигающий индикатор низкого заряда и тусклая аварийная подсветка приборки.
+        Material _lowBatteryOnMat, _lowBatteryOffMat, _emergencyDashOnMat, _emergencyDashOffMat; // Материалы индикатора/аварийной подсветки (v0.25).
         float _geigerAngle; // Текущий угол стрелки детектора.
         Vector3 _generatorCoreBaseScale = Vector3.one; // Базовый масштаб кристалла приёмника.
         PulseGlow _hermeticPulse; // Пульс светодиода герметичности.
@@ -1115,6 +1129,10 @@ namespace LunarVan // Пространство имён игры.
             _chargeMidMat = RuntimeKit.Lit("DashChargeMid", new Color(1f, 0.78f, 0.25f), 0f, 0.3f, new Color(1.2f, 0.75f, 0.16f)); // Заряд 20–50%.
             _chargeLowMat = RuntimeKit.Lit("DashChargeLow", new Color(1f, 0.25f, 0.18f), 0f, 0.3f, new Color(1.5f, 0.2f, 0.12f)); // Заряд < 20%.
             _chargeOffMat = RuntimeKit.Lit("DashChargeOff", new Color(0.08f, 0.10f, 0.13f), 0.2f, 0.25f); // Погасший сегмент.
+            _lowBatteryOnMat = RuntimeKit.Lit("DashLowBatteryOn", new Color(1f, 0.20f, 0.08f), 0f, 0.3f, new Color(2.5f, 0.25f, 0.06f)); // v0.25: яркий красно-оранжевый индикатор низкого заряда.
+            _lowBatteryOffMat = RuntimeKit.Lit("DashLowBatteryOff", new Color(0.10f, 0.05f, 0.04f), 0.15f, 0.2f, new Color(0.02f, 0.005f, 0.003f)); // Погасший индикатор низкого заряда.
+            _emergencyDashOnMat = RuntimeKit.Lit("DashEmergencyOn", new Color(0.62f, 0.15f, 0.06f), 0f, 0.25f, new Color(0.52f, 0.10f, 0.03f)); // v0.25: тусклая аварийная подсветка приборки при 0%.
+            _emergencyDashOffMat = RuntimeKit.Lit("DashEmergencyOff", new Color(0.06f, 0.05f, 0.05f), 0.15f, 0.2f, new Color(0.01f, 0.01f, 0.01f)); // Выключенная аварийная полоса.
             _generatorCoreMat = RuntimeKit.Lit("GenCoreOn", new Color(0.45f, 0.92f, 1f), 0.1f, 0.5f, new Color(0.45f, 1.4f, 1.9f)); // Кристалл приёмника (зарядка).
             _generatorCoreOffMat = RuntimeKit.Lit("GenCoreOff", new Color(0.20f, 0.25f, 0.42f), 0.2f, 0.45f, new Color(0.08f, 0.12f, 0.25f)); // Кристалл в покое.
 
@@ -1159,6 +1177,15 @@ namespace LunarVan // Пространство имён игры.
                 _chargeSegments.Add(seg.GetComponent<Renderer>()); // Запоминаем.
             }
             RuntimeKit.Primitive(PrimitiveType.Cube, "ChargeLabelBar", _dashboardRoot, new Vector3(-0.02f, -0.055f, -0.024f), new Vector3(0.16f, 0.008f, 0.008f), accent, Layers.Van, false); // Синяя метка батареи.
+            // v0.25: отдельный мигающий индикатор низкого заряда (<=20%) рядом со шкалой батареи.
+            GameObject lowLed = RuntimeKit.Primitive(PrimitiveType.Sphere, "LowBatteryLed", _dashboardRoot, new Vector3(-0.132f, 0.055f, -0.03f), new Vector3(0.026f, 0.026f, 0.014f), _lowBatteryOffMat, Layers.Van, false, 0.4f); // Индикатор низкого заряда.
+            _lowBatteryLed = lowLed.GetComponent<Renderer>(); // Запоминаем.
+            // v0.25: тусклая аварийная подсветка приборки при полной разрядке (0%).
+            GameObject emStrip = RuntimeKit.Primitive(PrimitiveType.Cube, "DashEmergencyStrip", _dashboardRoot, new Vector3(0f, -0.102f, -0.024f), new Vector3(0.96f, 0.010f, 0.010f), _emergencyDashOffMat, Layers.Van, false); // Аварийная полоса внизу панели.
+            _emergencyDashStrip = emStrip.GetComponent<Renderer>(); // Запоминаем.
+            GameObject emLightGo = new GameObject("EmergencyDashLight"); // Аварийный источник света приборки.
+            emLightGo.transform.SetParent(_dashboardRoot, false); emLightGo.transform.localPosition = new Vector3(0f, -0.01f, -0.16f); // Перед панелью, к водителю.
+            _emergencyDashLight = emLightGo.AddComponent<Light>(); _emergencyDashLight.type = LightType.Point; _emergencyDashLight.color = new Color(1f, 0.32f, 0.14f); _emergencyDashLight.range = 1.35f; _emergencyDashLight.intensity = 0f; _emergencyDashLight.shadows = LightShadows.None; _emergencyDashLight.enabled = false; // Тусклый красно-янтарный свет.
 
             // --- Физические тумблеры: внешние фары и внутреннее освещение (Raycast E, щелчок в SFX) ---
             _toggleHeadlights = BuildDashboardToggle("ToggleHeadlights", new Vector3(0.205f, 0.0f, -0.012f), VanInteractKind.ToggleHeadlights, armor, yellow, metal, cyanGlow, dark); // Тумблер фар.
@@ -1488,12 +1515,22 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Зарядка от кристалла у энергоприёмника (E). Возвращает true, если кристалл потрачен.
+        // Зарядка от лунного кристалла у энергоприёмника (E): плавно +22% за ~1.2 с.
         public bool TryChargeFromCrystal(Inventory inv, out float added)
         {
             added = 0f; // Прирост.
             if (Power == null) return false; // Нет системы.
             if (Power.TryChargeFromCrystal(inv, out added)) { UpdateVehicleSystems(0f); return true; } // Успех.
             return false; // Нет кристалла/полная батарея.
+        }
+
+        // v0.25: зарядка от скрафченной энергоячейки у энергоприёмника (E): мгновенно +65%.
+        public bool TryChargeFromEnergyCell(Inventory inv, out float added)
+        {
+            added = 0f; // Прирост.
+            if (Power == null) return false; // Нет системы.
+            if (Power.TryChargeFromEnergyCell(inv, out added)) { UpdateVehicleSystems(0f); return true; } // Успех.
+            return false; // Нет энергоячейки/полная батарея.
         }
 
         // Сброс сбоев на щитке предохранителей (удержание E 1–2 с или ремкомплект).
@@ -1766,6 +1803,21 @@ namespace LunarVan // Пространство имён игры.
             return Power != null && Power.NotifyHardImpact(impactSpeed); // Делегируем.
         }
 
+        // v0.25: оценка крутизны подъёма вдоль направления движения (0 — ровно/спуск, 1 — крутой подъём >=25%).
+        float ComputeUphill01(float forwardSpeed)
+        {
+            if (World == null || World.Planet == null) return 0f; // Нет рельефа.
+            Vector3 p = transform.position; Vector3 f = transform.forward; f.y = 0f; // Горизонтальное направление кузова.
+            if (f.sqrMagnitude < 0.0001f) return 0f; // Защита от вырождения.
+            f.Normalize(); // Нормализуем.
+            float hAhead = World.Planet.SurfaceHeight(p.x + f.x * 3f, p.z + f.z * 3f); // Высота через 3 м впереди.
+            float hBehind = World.Planet.SurfaceHeight(p.x - f.x * 3f, p.z - f.z * 3f); // Высота через 3 м позади.
+            float grade = (hAhead - hBehind) / 6f; // Уклон (подъём на метр пути).
+            float dir = Mathf.Abs(forwardSpeed) > 0.2f ? Mathf.Sign(forwardSpeed) : ((Mathf.Abs(_throttle) > 0.05f ? Mathf.Sign(_throttle) : 1f)); // Куда едем/собираемся ехать.
+            float climb = grade * dir; // >0 — в горку.
+            return Mathf.Clamp01(climb / 0.25f); // 25% уклона = максимум.
+        }
+
         // Каждый кадр: энергосистема, лампы, фары, приборка, генератор, щиток, треск Гейгера и писк герметичности.
         void UpdateVehicleSystems(float dt)
         {
@@ -1773,6 +1825,12 @@ namespace LunarVan // Пространство имён игры.
             LunarStormManager sm = World != null ? World.StormManager : null; // Менеджер бури.
             bool stormActive = sm != null && sm.StormActive; // Пик бури.
             float stormVisual = sm != null ? sm.StormVisual : 0f; // Визуальная интенсивность бури.
+            // v0.25: передаём энергосистеме текущую нагрузку двигателя (газ, скорость, подъём, зажигание) до расчёта расхода.
+            float forwardSpeed = 0f; // Скорость вдоль кузова.
+            if (_rb != null) { Vector3 upNow = PlanetUp; Vector3 fwdNow = LunarMath.Tangent(transform.forward, upNow).normalized; if (fwdNow.sqrMagnitude > 0.001f) forwardSpeed = Vector3.Dot(_rb.linearVelocity, fwdNow); } // Проекция скорости.
+            float uphill01 = ComputeUphill01(forwardSpeed); // Крутизна подъёма 0..1.
+            bool engineOn = InputEnabled && !_parked && !LaunchLocked && !Power.EngineLocked; // Двигатель работает только за рулём и при заряде > 0.
+            Power.SetDriveState(_throttle, forwardSpeed, MaxSpeed, uphill01, engineOn); // Нагрузка/расход двигателя.
             if (dt > 0f) Power.Tick(dt, stormActive, stormVisual); // Расход/сбои/таймеры.
             // --- Мерцание света салона при сбое ---
             _cabinFlicker = 1f; // Обычно ровный свет.
@@ -1854,10 +1912,17 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             else _geigerTickTimer = 0.25f; // В покое редкий фон.
-            // --- Индикатор заряда батареи: 5 сегментов + пассажирский дубль ---
+            // --- Индикатор заряда батареи: 5 сегментов + пассажирский дубль + мигающий LowBatteryLed (v0.25) + аварийная подсветка при 0% ---
             float charge = Power.chargePercent; // Заряд 0..100.
+            bool lowBattery = charge <= Power.lowBatteryWarningPercent + 0.001f; // Заряд <= 20% — предупреждение.
+            LowBatteryBlinkOn = lowBattery && Mathf.Repeat(Time.unscaledTime * 2.4f, 1f) < 0.55f; // Мигание ~2.4 Гц с паузами.
+            if (_lowBatteryLed != null) _lowBatteryLed.sharedMaterial = LowBatteryBlinkOn ? _lowBatteryOnMat : _lowBatteryOffMat; // Отдельный индикатор низкого заряда.
+            bool dead = !Power.HasPower; // Батарея 0% — двигатель заглушен.
+            if (_emergencyDashLight != null) { bool on = dead; _emergencyDashLight.enabled = on; _emergencyDashLight.intensity = on ? 0.32f : 0f; } // Тусклый аварийный свет приборки.
+            if (_emergencyDashStrip != null) _emergencyDashStrip.sharedMaterial = dead ? _emergencyDashOnMat : _emergencyDashOffMat; // Аварийная полоса.
             int litSeg = Mathf.Clamp(Mathf.CeilToInt(charge / 20f), 0, _chargeSegments.Count); // Сколько сегментов горит.
             Material chargeMat = charge > 50f ? _chargeFullMat : (charge > 20f ? _chargeMidMat : _chargeLowMat); // Цвет по уровню.
+            if (lowBattery) chargeMat = LowBatteryBlinkOn ? _chargeLowMat : _chargeOffMat; // v0.25: сегменты тоже мигают при <=20%.
             for (int i = 0; i < _chargeSegments.Count; i++) // По сегментам.
             {
                 Renderer r = _chargeSegments[i]; if (r == null) continue; // Пропуск.
@@ -2356,6 +2421,7 @@ namespace LunarVan // Пространство имён игры.
             UpdateWorkbenchAnimation(dt); // Анимация сборки на верстаке (искра и пульсация света).
             // v0.21: таймеры форсажа и гудка.
             if (_boostTimeLeft > 0f) _boostTimeLeft = Mathf.Max(0f, _boostTimeLeft - dt); // Длительность импульса.
+            if (Power != null && Power.EngineLocked) _boostTimeLeft = 0f; // v0.25: при 0% заряда форсаж невозможен (двигатель заглушен).
             if (_boostCooldownLeft > 0f) _boostCooldownLeft = Mathf.Max(0f, _boostCooldownLeft - dt); // Перезарядка.
             if (_hornTimeLeft > 0f) _hornTimeLeft = Mathf.Max(0f, _hornTimeLeft - dt); // Звучит гудок.
             UpdateVehicleSystems(dt); // Энергосистема, приборка, индикаторы, фары, свет салона, генератор, щиток и сбои.
@@ -2379,10 +2445,11 @@ namespace LunarVan // Пространство имён игры.
         {
             float speedN = Mathf.Clamp01(Mathf.Abs(SpeedMps) / 12f); // Нормированная скорость.
             float throttleN = Mathf.Clamp01(Mathf.Abs(_throttle)); // Газ.
-            bool driving = InputEnabled && !_parked && !LaunchLocked; // Машина едет.
+            bool stalled = Power != null && Power.EngineLocked; // v0.25: двигатель заглушен при 0% заряда.
+            bool driving = InputEnabled && !_parked && !LaunchLocked && !stalled; // Машина едет (двигатель работает).
             if (_engineSource != null) // Двигатель.
             {
-                float target = driving ? 0.26f + 0.30f * throttleN + 0.16f * speedN : 0.09f; // В движении громче, на стоянке тихий холостой гул.
+                float target = stalled ? 0f : (driving ? 0.26f + 0.30f * throttleN + 0.16f * speedN : 0.09f); // В движении громче, на стоянке тихий холостой гул, при 0% — тишина.
                 _engineSource.volume = Mathf.MoveTowards(_engineSource.volume, target, dt * 1.4f); // Плавно.
                 float targetPitch = 0.82f + 0.28f * speedN + 0.22f * throttleN; // Тон растёт с оборотами.
                 _engineSource.pitch = Mathf.MoveTowards(_engineSource.pitch, Mathf.Clamp(targetPitch, 0.75f, 1.5f), dt * 1.2f);
@@ -2427,6 +2494,7 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             float forwardSpeed = Vector3.Dot(_rb.linearVelocity, fwd); // Скорость вперёд.
+            bool stalled = Power != null && Power.EngineLocked; // v0.25: при 0% заряда двигатель заглушен — тяга отсутствует, машина тормозит до остановки.
             int groundedCount = 0; // Колёс на земле.
             _steerSmooth = Mathf.Lerp(_steerSmooth, _steer * 28f, 1f - Mathf.Exp(-8f * dt)); // Сглаживание угла.
             for (int i = 0; i < 4; i++) // Колёса.
@@ -2446,12 +2514,16 @@ namespace LunarVan // Пространство имён игры.
                 float fwdSpeed = Vector3.Dot(contactVel, wheelForward); // Продольная скорость.
                 float latSpeed = Vector3.Dot(contactVel, wheelRight); // Боковая скорость.
                 float drive = 0f; // Тяга.
-                bool boosting = BoostActive; // v0.21: активен ли форсаж.
+                bool boosting = BoostActive && !stalled; // v0.21: активен ли форсаж (заглушенный двигатель не форсируется).
                 float maxForward = boosting ? MaxSpeed * 1.18f : MaxSpeed; // Форсаж кратко поднимает предельную скорость.
-                if (_throttle > 0.01f && forwardSpeed < maxForward) drive = _throttle * DriveForce * (boosting ? BoostThrustMultiplier : 1f) * 0.25f; // Вперёд (с форсажем тяга выше).
-                else if (_throttle < -0.01f && forwardSpeed > -MaxReverse) drive = _throttle * DriveForce * 0.65f * 0.25f; // Назад (четверть от 65% тяги).
-                if (boosting && _throttle > -0.05f && forwardSpeed < maxForward) drive += DriveForce * 0.35f * 0.25f; // Дополнительный импульс тяги на подъёме.
+                if (!stalled) // v0.25: при 0% заряда двигатель не тянет (останавливается, не может ехать в горку).
+                {
+                    if (_throttle > 0.01f && forwardSpeed < maxForward) drive = _throttle * DriveForce * (boosting ? BoostThrustMultiplier : 1f) * 0.25f; // Вперёд (с форсажем тяга выше).
+                    else if (_throttle < -0.01f && forwardSpeed > -MaxReverse) drive = _throttle * DriveForce * 0.65f * 0.25f; // Назад (четверть от 65% тяги).
+                    if (boosting && _throttle > -0.05f && forwardSpeed < maxForward) drive += DriveForce * 0.35f * 0.25f; // Дополнительный импульс тяги на подъёме.
+                }
                 float brake = Mathf.Abs(_throttle) < 0.05f ? 5200f : 0f; // Накат.
+                if (stalled) brake = Mathf.Max(brake, 12000f); // Заглушенный двигатель: усиленное торможение до полной остановки (в т.ч. на уклоне).
                 if (_handbrake > 0.5f) brake = 40000f; // Ручник.
                 float longForce = drive - Mathf.Sign(fwdSpeed) * Mathf.Min(Mathf.Abs(fwdSpeed) * 1400f, brake); // Продольная сила.
                 _rb.AddForceAtPosition(wheelForward * longForce, hit.point, ForceMode.Force); // Тяга/тормоз.

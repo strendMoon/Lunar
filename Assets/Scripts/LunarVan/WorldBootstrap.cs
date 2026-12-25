@@ -2137,6 +2137,7 @@ namespace LunarVan // Пространство имён игры.
         public string DrivingPrompt(PlayerRig p)
         {
             if (Planet == null || _launching) return ""; // Нельзя.
+            if (Van != null && Van.EngineStalled) return "Батарея 0% — двигатель заглушен. Выйдите (E) и зарядите у энергоприёмника кристаллом или Энергоячейкой"; // v0.25: блокировка двигателя при 0%.
             float dPad = Vector3.Distance(Van.transform.position, _padCenter); // Расстояние до финальной площадки.
             if (dPad < 20f) // На финальной площадке.
             {
