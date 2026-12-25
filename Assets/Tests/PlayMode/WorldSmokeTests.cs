@@ -2675,6 +2675,180 @@ namespace LunarVan.Tests
         }
 
         [UnityTest]
+        public IEnumerator SessionV019_AutoSave_Tutorial_ContextHints_And_Tooltips() // Проверка v0.19: автосохранение каждые 15 мин и на чекпоинтах, обучение с F1/«Пропустить» и повтором, контекстные подсказки (shownHints), тултипы предметов.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир, фургон и UI построены.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; Inventory inv = world.Inventory; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); Assert.IsNotNull(inv); // Проверка.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            AutoSaveManager autoSave = world.AutoSave; TutorialManager tutorial = world.Tutorial; ContextHintManager hints = world.ContextHints; // v0.19.
+            Assert.IsNotNull(autoSave, "Не создан AutoSaveManager"); Assert.IsNotNull(tutorial, "Не создан TutorialManager"); Assert.IsNotNull(hints, "Не создан ContextHintManager"); // Компоненты.
+            Assert.AreEqual(900f, autoSave.autoSaveIntervalSeconds, 0.01f, "Автосохранение должно быть каждые 15 минут (900 с)"); // 15 минут.
+            Assert.IsTrue(autoSave.IsHostAuthority, "Локальный запуск — хост/сервер, автосохранение активно"); // Хост.
+
+            // --- 1. Обучение: 4 шага, полупрозрачная панель, кнопка «Пропустить обучение», F1, привязка к сессии и повтор из паузы ---
+            Assert.IsTrue(tutorial.IsActive, "На новой сессии обучение должно запускаться"); // Активно.
+            Assert.AreEqual(1, tutorial.CurrentStep); // Шаг 1.
+            Assert.IsTrue(tutorial.IsPanelVisible, "Панель «Бортовой инструктаж» должна быть видна"); // Панель.
+            Assert.That(tutorial.PanelBackgroundAlpha, Is.InRange(0.6f, 0.92f), "Панель обучения должна быть полупрозрачной"); // Полупрозрачность.
+            CaptureCanvas(tutorial.Canvas, "Logs/tutorial_step1.png"); // Скриншот панели «Бортовой инструктаж» (v0.19).
+            Assert.IsTrue(tutorial.StepTitleText.Contains("ОСНОВЫ"), "Шаг 1 — основы и герметичность: " + tutorial.StepTitleText); // Заголовок.
+            Assert.IsTrue(tutorial.StepBodyText.ToLowerInvariant().Contains("герметич") && tutorial.StepBodyText.Contains("кислород"), "Шаг 1 должен объяснять герметичность кабины и расход кислорода снаружи"); // Текст.
+            Assert.IsNotNull(tutorial.SkipButton, "Должна быть явная кнопка «Пропустить обучение»"); // Кнопка.
+            string skipLabel = tutorial.SkipButton.GetComponentInChildren<Text>().text; Assert.IsTrue(skipLabel.Contains("ПРОПУСТИТЬ"), "Кнопка пропуска должна быть подписана «Пропустить обучение»: " + skipLabel); // Подпись.
+            tutorial.NextStep(); yield return null; Assert.AreEqual(2, tutorial.CurrentStep); Assert.IsTrue(tutorial.StepBodyText.Contains("ресурс") && tutorial.StepBodyText.Contains("Кристалл"), "Шаг 2 — ресурсы и кристаллы"); // Шаг 2.
+            tutorial.NextStep(); yield return null; Assert.AreEqual(3, tutorial.CurrentStep); Assert.IsTrue(tutorial.StepBodyText.Contains("верстак") && tutorial.StepBodyText.Contains("E") && tutorial.StepBodyText.Contains("Фильтр"), "Шаг 3 — верстак и крафт"); // Шаг 3.
+            tutorial.NextStep(); yield return null; Assert.AreEqual(4, tutorial.CurrentStep); Assert.IsTrue(tutorial.StepBodyText.Contains("чекпоинт") && tutorial.StepBodyText.Contains("почтомат") && tutorial.StepBodyText.Contains("бур"), "Шаг 4 — цель маршрута"); // Шаг 4.
+            tutorial.NextStep(); yield return null; // Завершаем последний шаг.
+            Assert.IsFalse(tutorial.IsActive, "После последнего шага обучение завершается"); // Завершено.
+            Assert.IsFalse(tutorial.IsPanelVisible, "Панель скрывается после завершения"); // Скрыта.
+            Assert.IsTrue(world.IsTutorialCompleted, "Флаг isTutorialCompleted должен стать true"); // Флаг.
+            SaveData tutSave; Assert.IsTrue(SaveSystem.TryLoad(out tutSave), "После обучения флаг должен сохраниться в JSON"); Assert.AreEqual(3, tutSave.version); Assert.IsTrue(tutSave.isTutorialCompleted, "isTutorialCompleted должен записываться в сохранение сессии"); // Сохранение.
+            PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm) ; Assert.IsNotNull(pm.ReplayTutorialButton, "В меню паузы должна быть кнопка «Повторить обучение»"); // Пауза.
+            pm.Open(); yield return null; Assert.IsTrue(pm.IsOpen); // Открыли паузу.
+            pm.ReplayTutorialButton.onClick.Invoke(); yield return null; // Нажали «Повторить обучение».
+            Assert.IsFalse(pm.IsOpen, "После повтора обучения пауза закрывается"); Assert.IsTrue(tutorial.IsActive && tutorial.CurrentStep == 1, "Повтор запускает «Бортовой инструктаж» с шага 1"); Assert.IsFalse(world.IsTutorialCompleted); // Повтор.
+            tutorial.SkipButton.onClick.Invoke(); yield return null; // Пропуск кнопкой.
+            Assert.IsFalse(tutorial.IsActive, "Кнопка «Пропустить обучение» мгновенно завершает обучение"); Assert.IsTrue(world.IsTutorialCompleted, "После пропуска isTutorialCompleted = true"); // Пропуск.
+            SaveData skipSave; Assert.IsTrue(SaveSystem.TryLoad(out skipSave) && skipSave.isTutorialCompleted, "Пропуск обучения сохраняет флаг в сессии"); // Сохранено.
+            Debug.Log("[LunarVanTest] v0.19 tutorial ok: 4 steps, skip button/F1, replay in pause, isTutorialCompleted saved"); // Лог.
+
+            // --- 2. Контекстные микро-подсказки: каждый триггер срабатывает один раз и пишется в shownHints ---
+            int hintStart = hints.ShownCount; // До.
+            hints.NotifyPickedUp("crystal"); yield return null; // Первый кристалл.
+            Assert.IsTrue(hints.HasShown(ContextHintManager.HintFirstCrystal), "Первый кристалл должен показать подсказку"); // Показана.
+            Assert.AreEqual(hintStart + 1, hints.ShownCount); // Счётчик.
+            Assert.IsTrue(ui.AssistantHintVisible, "Панель «Бортовой ассистент» должна быть видна"); // Видна.
+            Assert.IsTrue(ui.AssistantHintText.Contains("баллон") && ui.AssistantHintText.Contains("энергоприёмник"), "Подсказка о кристалле должна объяснять заправку баллона и энергоприёмник: " + ui.AssistantHintText); // Текст.
+            CaptureCanvas(ui.GetComponentInChildren<Canvas>(true), "Logs/assistant_hint.png"); // Скриншот контекстной подсказки «Бортового ассистента» (v0.19).
+            int afterCrystal = hints.ShownCount; hints.NotifyPickedUp("crystal"); yield return null; Assert.AreEqual(afterCrystal, hints.ShownCount, "Повторный кристалл не показывает подсказку второй раз"); // Один раз.
+            SetField(pl, "_oxygen", 20f); yield return null; // Кислород ниже 25%.
+            Assert.IsTrue(hints.HasShown(ContextHintManager.HintLowOxygen), "Низкий кислород должен показать подсказку"); Assert.IsTrue(ui.AssistantHintText.Contains("Кислород ниже 25%"), "Текст подсказки о кислороде"); // Текст.
+            SetField(pl, "_oxygen", 100f); van.Power.chargePercent = 20f; yield return null; // Батарея ниже 25%.
+            Assert.IsTrue(hints.HasShown(ContextHintManager.HintLowBattery), "Низкий заряд батареи должен показать подсказку"); Assert.IsTrue(ui.AssistantHintText.Contains("батареи") && ui.AssistantHintText.Contains("энергоприёмник"), "Текст подсказки о батарее"); // Текст.
+            van.Power.chargePercent = 70f; // Вернули заряд.
+            LunarStormManager sm = world.StormManager; Assert.IsNotNull(sm); // Менеджер бури.
+            float nextAt = Field<float>(sm, "_nextStormAt"); SetField(sm, "_expeditionTime", nextAt - 40f); SetField(sm, "_stormWarned", false); // Фаза предупреждения за 40 с.
+            yield return null; yield return null; // Кадры.
+            Assert.IsTrue(world.StormWarning, "Должна идти фаза предупреждения о 20-минутной буре"); // Предупреждение.
+            Assert.IsTrue(hints.HasShown(ContextHintManager.HintStormWarning), "Фаза предупреждения о буре должна показать срочную подсказку"); // Показана.
+            Assert.IsTrue(ui.AssistantHintText.Contains("бур") && ui.AssistantHintText.Contains("шторк") && ui.AssistantHintText.Contains("Фильтр"), "Подсказка о буре должна говорить про укрытие, шторки (E) и фильтр: " + ui.AssistantHintText); // Текст.
+            SetField(sm, "_nextStormAt", Field<float>(sm, "_expeditionTime") + 600f); SetField(sm, "_stormWarned", false); // Уводим бурю, чтобы не мешала тесту.
+            Assert.IsTrue(van.Power.ForceQuirk(VehicleQuirk.HeadlightDrop), "Принудительный сбой электроники должен запуститься"); yield return null; yield return null; // Кадры.
+            Assert.IsTrue(hints.HasShown(ContextHintManager.HintQuirkFuse), "Сбой электроники должен показать подсказку про щиток"); Assert.IsTrue(ui.AssistantHintText.Contains("щиток") && ui.AssistantHintText.Contains("предохранител"), "Текст подсказки о щитке предохранителей"); // Текст.
+            Debug.Log($"[LunarVanTest] v0.19 hints ok: shown={hints.ShownCount} [{string.Join(",", world.ShownHints)}]"); // Лог.
+
+            // --- 3. Автосохранение: состояние всех систем в JSON, индикатор, хост-авторитет, таймер 900 с и чекпоинт ---
+            SetField(pl, "_hp", 73f); SetField(pl, "_oxygen", 62f); pl.Health.RestoreRadiation(0.35f); // Состояние игрока.
+            inv.Add("rad_filter", "Фильтр от радиации", 1, 5, false); Assert.IsTrue(pl.TryUseFilterDirect(), "Фильтр должен активироваться"); // Активный фильтр.
+            inv.Add("crystal", "Кристалл", 2, 60, true); // Кристаллы в инвентаре.
+            van.Power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 48f, headlightsOn = false, interiorLightsOn = true, activeQuirk = (int)VehicleQuirk.InteriorFlicker, quirkTimeLeft = 5f, generatorGlow = 0f }); // Заряд/сбой.
+            van.ArmorWindows[0].SetOpen(true); // Открытая бронешторка.
+            world.Mailboxes[0].Read = true; // Открытый почтомат.
+            int cpBefore = autoSave.CheckpointSaveCount; Priv(world, "ActivateCheckpoint", 1, false); yield return null; // Активация чекпоинта 1 → автосохранение.
+            Assert.AreEqual(cpBefore + 1, autoSave.CheckpointSaveCount, "Активация чекпоинта должна выполнять автосохранение"); // Чекпоинт.
+            Assert.IsTrue(File.Exists(SaveSystem.SlotPath()), "Автосохранение должно писать JSON в persistentDataPath/saves"); // Файл.
+            SaveData cpSave; Assert.IsTrue(SaveSystem.TryLoad(out cpSave)); Assert.IsTrue(cpSave.checkpoints.Count > 1 && cpSave.checkpoints[1], "Чекпоинт сохранён"); // Чекпоинт в файле.
+            SaveData data = world.CreateSaveData(); // Полный снимок для проверки полей.
+            Assert.AreEqual(3, data.version); // Версия.
+            Assert.AreEqual(48f, data.van.batteryCharge, 0.2f, "В сохранение должен попасть заряд батареи"); // Заряд.
+            Assert.IsTrue(data.van.windowsOpen[0], "В сохранение должны попасть бронешторки"); // Шторки.
+            Assert.AreEqual((int)VehicleQuirk.InteriorFlicker, data.van.powerQuirk, "В сохранение должен попасть активный сбой электроники"); // Сбой.
+            Assert.Greater(data.van.powerQuirkTimeLeft, 0f); // Таймер сбоя.
+            Assert.That(data.van.rotation, Is.Not.EqualTo(default(Quaternion)), "В сохранение должен попасть поворот фургона"); // Поворот.
+            PlayerSave ps = data.players[0]; // Игрок.
+            Assert.AreEqual(73f, ps.hp, 0.2f, "HP сохраняется"); Assert.AreEqual(62f, ps.oxygen, 0.2f, "O₂ сохраняется"); // HP/O2.
+            Assert.Greater(ps.radiation, 0.2f, "Показатель радиации сохраняется"); // RAD.
+            Assert.IsTrue(ps.filterActive && ps.filterHost == 1 && ps.filterCharge > 90f, "Активный фильтр от радиации сохраняется"); // Фильтр.
+            Assert.GreaterOrEqual(ps.equipment.Count, 5, "5 слотов экипировки сохраняются"); // Экипировка.
+            Assert.IsTrue(inv.Count("crystal") >= 2 && ps.slots.Exists(x => x.id == "crystal"), "Инвентарь сохраняется"); // Инвентарь.
+            Assert.IsTrue(data.readMailboxes.Contains(0), "Состояние почтоматов сохраняется"); // Почтомат.
+            Assert.IsTrue(data.secondsUntilStorm > 0f, "Оставшееся время до 20-минутной бури сохраняется"); // Буря.
+            Assert.IsTrue(data.isTutorialCompleted, "isTutorialCompleted сохраняется"); // Обучение.
+            Assert.IsTrue(data.shownHints.Contains(ContextHintManager.HintFirstCrystal) && data.shownHints.Contains(ContextHintManager.HintStormWarning) && data.shownHints.Contains(ContextHintManager.HintQuirkFuse), "shownHints сохраняется"); // Подсказки.
+            // Только хост/сервер пишет автосохранение.
+            autoSave.SetHostAuthority(false); int totalBefore = autoSave.TotalSaveCount; Assert.IsFalse(autoSave.SaveNow("client"), "Клиент не должен писать автосохранение"); Assert.AreEqual(totalBefore, autoSave.TotalSaveCount); Assert.AreEqual(1, autoSave.BlockedNonHostSaves); autoSave.SetHostAuthority(true); // Хост-авторитет.
+            // Таймер 900 с и индикатор «Автосохранение...» на 2–3 секунды.
+            autoSave.autoSaveIntervalSeconds = 900f; autoSave.ResetTimer(); Assert.That(autoSave.SecondsUntilNextAutoSave, Is.InRange(899f, 900f)); // Таймер.
+            int timerBefore = autoSave.AutoSaveCount; autoSave.Tick(899f); Assert.AreEqual(timerBefore, autoSave.AutoSaveCount, "До 900 с автосохранение не срабатывает"); // 899 с.
+            autoSave.Tick(1.5f); yield return null; Assert.AreEqual(timerBefore + 1, autoSave.AutoSaveCount, "Через 900 с реального времени срабатывает автосохранение"); // 900 с.
+            Assert.IsTrue(ui.AutoSaveIndicatorVisible, "После автосохранения должен появиться индикатор"); // Индикатор.
+            Assert.IsTrue(ui.AutoSaveIndicatorText.Contains("Автосохранение"), "Текст индикатора — «Автосохранение...»: " + ui.AutoSaveIndicatorText); // Текст.
+            Assert.That(autoSave.indicatorSeconds, Is.InRange(2f, 3f), "Индикатор показывается 2–3 секунды"); // 2–3 с.
+            CaptureCanvas(ui.GetComponentInChildren<Canvas>(true), "Logs/autosave_indicator.png"); // Скриншот индикатора «Автосохранение...» (v0.19).
+            Debug.Log($"[LunarVanTest] v0.19 autosave ok: path={autoSave.LastSavePath}, total={autoSave.TotalSaveCount}, cp={autoSave.CheckpointSaveCount}, timer={autoSave.AutoSaveCount}, stormLeft={data.secondsUntilStorm:0}s"); // Лог.
+
+            // --- 4. Загрузка сохранения: состояние всех систем восстанавливается, обучение не запускается, подсказки не повторяются ---
+            SaveData round = world.CreateSaveData(); // Снимок перед «загрузкой».
+            round.savedAt = "test"; // Метка.
+            world.ApplySaveData(round); yield return null; yield return new WaitForSecondsRealtime(0.6f); // Применяем сохранение в том же мире.
+            Assert.IsTrue(world.IsTutorialCompleted, "После загрузки isTutorialCompleted остаётся true"); // Флаг.
+            Assert.IsFalse(world.Tutorial.IsActive, "После загрузки пройденного обучения панель не запускается"); // Обучение скрыто.
+            Assert.AreEqual(48f, world.Van.Power.chargePercent, 0.5f, "Заряд батареи восстановлен"); // Заряд.
+            Assert.IsTrue(world.Van.ArmorWindows[0].IsOpen, "Состояние бронешторок восстановлено"); // Шторка.
+            Assert.AreEqual(VehicleQuirk.InteriorFlicker, world.Van.Power.ActiveQuirk, "Активный сбой восстановлен"); // Сбой.
+            Assert.AreEqual(73f, world.Player.Health != null ? Field<float>(world.Player, "_hp") : 0f, 2f, "HP восстановлен"); // HP.
+            Assert.That(Field<float>(world.Player, "_oxygen"), Is.InRange(58f, 65f), "O₂ восстановлен"); // O2.
+            Assert.Greater(world.Player.Health.RadiationLevel, 0.1f, "Показатель радиации восстановлен"); // RAD.
+            Assert.AreEqual(1, world.Player.FilterHost, "Активный фильтр восстановлен"); Assert.Greater(world.Player.FilterCharge, 90f); // Фильтр.
+            Assert.IsTrue(world.Inventory.Count("crystal") >= 2, "Инвентарь восстановлен"); // Инвентарь.
+            for (int e = 0; e < EquipmentRules.SlotCount; e++) Assert.IsNotNull(world.Inventory.Equipment[e], "Слот экипировки " + e + " восстановлен"); // Экипировка.
+            Assert.IsTrue(world.Mailboxes[0].Read, "Состояние почтомата восстановлено"); // Почтомат.
+            Assert.That(world.SecondsUntilStorm, Is.InRange(round.secondsUntilStorm - 5f, round.secondsUntilStorm + 5f), "Оставшееся время до бури восстановлено"); // Буря.
+            Assert.IsTrue(world.ShownHints.Contains(ContextHintManager.HintFirstCrystal), "shownHints восстановлен"); // Подсказки.
+            int shownAfterLoad = world.ContextHints.ShownCount; world.ContextHints.NotifyPickedUp("crystal"); yield return null; Assert.AreEqual(shownAfterLoad, world.ContextHints.ShownCount, "После загрузки показанные подсказки не повторяются"); // Один раз за сессию.
+            Debug.Log($"[LunarVanTest] v0.19 load ok: charge={world.Van.Power.chargePercent:0}%, hp={Field<float>(world.Player, "_hp"):0}, o2={Field<float>(world.Player, "_oxygen"):0}, stormLeft={world.SecondsUntilStorm:0}s, tutorial={world.IsTutorialCompleted}"); // Лог.
+
+            // --- 5. Тултипы предметов: инвентарь, экипировка, верстак; поля, цвет применения, плавность и автопозиция ---
+            ItemTooltipSystem tips = ItemTooltipSystem.Instance; Assert.IsNotNull(tips, "Система тултипов должна быть создана"); // Система.
+            ui.SetInventoryOpen(true); yield return null; // Открываем рюкзак.
+            UiTooltipTrigger[] slotTips = Field<UiTooltipTrigger[]>(ui, "_slotTooltips"); UiTooltipTrigger[] equipTips = Field<UiTooltipTrigger[]>(ui, "_equipTooltips"); // Триггеры.
+            Assert.IsNotNull(slotTips); Assert.IsNotNull(equipTips); Assert.GreaterOrEqual(slotTips.Length, Inventory.SlotCount); // Массивы.
+            Assert.IsNotNull(slotTips[0], "На слоте инвентаря должен быть триггер тултипа"); Assert.IsFalse(string.IsNullOrEmpty(slotTips[0].ItemId), "Слот с предметом должен иметь id для тултипа"); // Инвентарь.
+            slotTips[0].OnPointerEnter(null); // Наводимся.
+            Assert.IsTrue(tips.IsVisible, "Тултип должен появиться при наведении на слот"); // Виден.
+            Assert.That(tips.CanvasGroupAlpha, Is.LessThan(0.5f), "Тултип появляется плавно (стартует с прозрачности)"); // Плавное появление.
+            yield return null; // Кадр анимации.
+            Assert.AreEqual("Металлолом", tips.CurrentName, "Название предмета в тултипе"); // Имя.
+            Assert.IsTrue(tips.CurrentCategory.Contains("Ресурс"), "Категория предмета в тултипе: " + tips.CurrentCategory); // Категория.
+            Assert.IsFalse(string.IsNullOrEmpty(tips.CurrentDescription), "Описание предмета должно быть заполнено"); // Описание.
+            Assert.IsTrue(tips.CurrentUsage.Contains("Верстак") && tips.CurrentUsage.Contains("сплав"), "Практическое применение должно быть заполнено: " + tips.CurrentUsage); // Применение.
+            Assert.AreEqual(ItemTooltipSystem.UsageAccent, tips.UsageTextColor, "Практическое применение подсвечено отдельным цветом"); // Цвет.
+            Assert.AreNotEqual(ItemTooltipSystem.UsageAccent, ItemTooltipSystem.DescriptionColor); // Цвета различаются.
+            yield return new WaitForSecondsRealtime(0.18f); Assert.AreEqual(1f, tips.CanvasGroupAlpha, 0.05f, "Тултип плавно доходит до полной видимости"); // Плавное появление.
+            CaptureCanvas(tips.GetComponentInChildren<Canvas>(true), "Logs/item_tooltip.png"); // Скриншот всплывающего описания предмета (v0.19).
+            Vector2 clampedPos = tips.ComputeAnchoredPosition(new Rect(Screen.width - 10f, 0f, 60f, 30f), out bool clampedX, out bool clampedY); // Цель у правого нижнего края.
+            Assert.IsTrue(clampedX && clampedY, "Автопозиция должна корректировать тултип у краёв экрана"); // Автопозиция.
+            float tipScale = Mathf.Max(0.0001f, tips.CanvasScaleFactor); float canvasW = Screen.width / tipScale, canvasH = Screen.height / tipScale; float tipTop = -clampedPos.y; // Границы Canvas.
+            Assert.GreaterOrEqual(clampedPos.x, 8f, "Тултип не уезжает за левый край"); Assert.LessOrEqual(clampedPos.x + ItemTooltipSystem.PanelSize.x, canvasW - 8f + 0.5f, "Тултип не уезжает за правый край"); // X.
+            Assert.GreaterOrEqual(tipTop, 8f, "Тултип не уезжает за верхний край"); Assert.LessOrEqual(tipTop + ItemTooltipSystem.PanelSize.y, canvasH - 8f + 0.5f, "Тултип не уезжает за нижний край"); // Y.
+            Assert.IsNotNull(equipTips[0], "На слоте экипировки должен быть триггер тултипа"); Assert.IsFalse(string.IsNullOrEmpty(equipTips[0].ItemId), "Надетый предмет должен иметь id для тултипа"); // Экипировка.
+            equipTips[0].OnPointerEnter(null); yield return null; // Наводимся на шлем.
+            Assert.IsTrue(tips.CurrentName.Contains("Шлем"), "Тултип слота экипировки показывает надетый предмет: " + tips.CurrentName); Assert.IsTrue(tips.CurrentUsage.Contains("Голова"), "Применение экипировки подсвечено и информативно"); // Экипировка.
+            equipTips[0].OnPointerExit(null); yield return null; Assert.IsFalse(tips.IsVisible, "При уходе курсора тултип скрывается"); // Скрытие.
+            ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
+            world.Crafting.Open(); yield return null; // Открываем верстак.
+            CraftingPanel panel = Field<CraftingPanel>(world.Crafting, "_panel"); Assert.IsNotNull(panel); // Панель крафта.
+            UiTooltipTrigger cardTip = panel.CardTooltip(0); Assert.IsNotNull(cardTip, "Карточка/иконка рецепта должна иметь триггер тултипа"); Assert.IsFalse(string.IsNullOrEmpty(cardTip.ItemId)); // Карточка.
+            cardTip.OnPointerEnter(null); yield return null; // Наводимся на карточку.
+            Assert.IsTrue(tips.IsVisible, "Тултип должен появляться при наведении на карточку/иконку в меню крафта"); // Виден.
+            Assert.AreEqual(panel.CardRecipe(0).recipeId, tips.CurrentItemId, "Тултип карточки соответствует рецепту"); // Соответствие.
+            Assert.IsNotNull(panel.DetailTooltip, "У большой иконки выбранного рецепта должен быть триггер тултипа"); // Детальная иконка.
+            panel.DetailTooltip.OnPointerEnter(null); yield return null; Assert.IsTrue(tips.IsVisible && tips.CurrentItemId == panel.CardRecipe(0).recipeId, "Тултип большой иконки показывает выбранный рецепт"); // Детальная.
+            world.Crafting.Close(); yield return null; Assert.IsFalse(tips.IsVisible, "При закрытии верстака тултип скрывается"); // Закрытие.
+            Debug.Log($"[LunarVanTest] v0.19 tooltips ok: slots={slotTips.Length}, equip={equipTips.Length}, crafting cards={panel.CardCount}, clamp=({clampedX},{clampedY})"); // Лог.
+            // Чистим тестовое сохранение, чтобы не оставлять слот после теста.
+            string sp = SaveSystem.SlotPath(); if (File.Exists(sp)) File.Delete(sp); if (File.Exists(sp + ".bak")) File.Delete(sp + ".bak"); if (File.Exists(sp + ".tmp")) File.Delete(sp + ".tmp");
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария v0.19 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
         public IEnumerator Audio_Mixer_UI_Footsteps_StormIsolation() // Проверка v0.13: MainAudioMixer (SFX/Music/VoiceChat), ползунки в дБ + PlayerPrefs, UI-звуки, шаги по 3 поверхностям, 3D-шаги других игроков, слои бури и LowPass в кабине.
         {
             Application.logMessageReceived += OnLog; // Ошибки.

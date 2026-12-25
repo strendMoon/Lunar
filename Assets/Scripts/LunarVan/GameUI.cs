@@ -34,6 +34,17 @@ namespace LunarVan // Пространство имён игры.
         Text _stormText; // Текст состояния бури/радиации в салоне.
         Text _flightTitle, _flightSub; // Крупный титр при перелёте.
         Image _fade; // Чёрный полноэкранный прямоугольник для затемнения.
+        // --- v0.19: индикатор автосохранения, панель контекстных подсказок и триггеры тултипов ---
+        RectTransform _autoSaveRoot; CanvasGroup _autoSaveGroup; Text _autoSaveText; float _autoSaveUntil; // Индикатор «Автосохранение...».
+        RectTransform _assistantRoot; CanvasGroup _assistantGroup; Text _assistantText; float _assistantUntil; float _assistantShownAt; string _assistantId = ""; // «Бортовой ассистент».
+        readonly UiTooltipTrigger[] _slotTooltips = new UiTooltipTrigger[Inventory.SlotCount]; // Тултипы 20 ячеек рюкзака.
+        readonly UiTooltipTrigger[] _equipTooltips = new UiTooltipTrigger[EquipmentRules.SlotCount]; // Тултипы 5 слотов экипировки.
+        readonly List<UiTooltipTrigger> _quickSlotTooltips = new List<UiTooltipTrigger>(); // Тултипы быстрых слотов в рюкзаке.
+        public bool AutoSaveIndicatorVisible => _autoSaveRoot != null && _autoSaveRoot.gameObject.activeSelf; // Виден ли индикатор автосохранения.
+        public string AutoSaveIndicatorText => _autoSaveText != null ? _autoSaveText.text : ""; // Текст индикатора.
+        public bool AssistantHintVisible => _assistantRoot != null && _assistantRoot.gameObject.activeSelf; // Видна ли подсказка ассистента.
+        public string AssistantHintText => _assistantText != null ? _assistantText.text : ""; // Текст подсказки.
+        public string AssistantHintId => _assistantId; // id последней показанной подсказки.
         Text[] _quickNames = new Text[Inventory.QuickCount]; // Названия предметов в быстрых слотах.
         Image[] _quickBgs = new Image[Inventory.QuickCount]; // Фон быстрых слотов.
         Image[] _quickIcons = new Image[Inventory.QuickCount]; // Иконки предметов в HUD-слотах.
@@ -197,6 +208,26 @@ namespace LunarVan // Пространство имён игры.
             _stormPanel = RuntimeKit.UiPanel("StormPanel", root, new Color(0.12f, 0.06f, 0.03f, 0.90f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -196f), new Vector2(1220f, 44f)); // Тёмно-янтарная подложка.
             _stormText = RuntimeKit.UiText("StormText", _stormPanel, "", _font, 18, new Color(1f, 0.78f, 0.42f), TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 3f), new Vector2(-14f, -3f)); // Текст.
             _stormPanel.gameObject.SetActive(false); // Пока нет бури — скрыта.
+            // ================= v0.19: ПАНЕЛЬ КОНТЕКСТНЫХ ПОДСКАЗОК «БОРТОВОЙ АССИСТЕНТ» (слева сверху под целью) =================
+            _assistantRoot = RuntimeKit.UiPanel("AssistantHint", root, new Color(0.04f, 0.07f, 0.12f, 0.93f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -128f), new Vector2(660f, 112f)); // Компактная панель.
+            Image abg = _assistantRoot.GetComponent<Image>(); if (abg != null) abg.raycastTarget = false; // Не перехватывает клики.
+            _assistantGroup = _assistantRoot.gameObject.AddComponent<CanvasGroup>(); _assistantGroup.alpha = 1f; _assistantGroup.blocksRaycasts = false; // Плавное появление.
+            RectTransform aAccent = RuntimeKit.UiPanel("Accent", _assistantRoot, new Color(0.97f, 0.68f, 0.33f, 1f), new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(4f, 0f)); // Оранжевая полоса слева.
+            if (aAccent.GetComponent<Image>() != null) aAccent.GetComponent<Image>().raycastTarget = false;
+            RectTransform aLine = RuntimeKit.UiPanel("TopLine", _assistantRoot, new Color(0.30f, 0.80f, 0.95f, 0.80f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 2f)); // Бирюзовая линия сверху.
+            if (aLine.GetComponent<Image>() != null) aLine.GetComponent<Image>().raycastTarget = false;
+            RuntimeKit.UiText("Title", _assistantRoot, "БОРТОВОЙ АССИСТЕНТ · КОНТЕКСТНАЯ ПОДСКАЗКА", _font, 11, new Color(0.42f, 0.86f, 1f, 1f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(18f, -32f), new Vector2(-18f, -8f), true); // Заголовок.
+            _assistantText = RuntimeKit.UiText("Text", _assistantRoot, "", _font, 15, Ink, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(18f, -104f), new Vector2(-18f, -36f)); // Текст подсказки.
+            _assistantText.lineSpacing = 1.08f; // Читаемость.
+            _assistantRoot.gameObject.SetActive(false); // Скрыта до первой подсказки.
+            // ================= v0.19: ИНДИКАТОР АВТОСОХРАНЕНИЯ (правый нижний угол, 2–3 с) =================
+            _autoSaveRoot = RuntimeKit.UiPanel("AutoSaveIndicator", root, new Color(0.04f, 0.07f, 0.12f, 0.90f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-22f, 20f), new Vector2(252f, 34f)); // Уголок экрана.
+            Image asbg = _autoSaveRoot.GetComponent<Image>(); if (asbg != null) asbg.raycastTarget = false; // Не мешает кликам.
+            _autoSaveGroup = _autoSaveRoot.gameObject.AddComponent<CanvasGroup>(); _autoSaveGroup.alpha = 1f; _autoSaveGroup.blocksRaycasts = false; // Плавное затухание.
+            RectTransform asDot = RuntimeKit.UiPanel("Dot", _autoSaveRoot, new Color(0.42f, 0.86f, 1f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0.5f), new Vector2(12f, 17f), new Vector2(8f, 8f)); // Иконка-точка.
+            if (asDot.GetComponent<Image>() != null) asDot.GetComponent<Image>().raycastTarget = false;
+            _autoSaveText = RuntimeKit.UiText("Text", _autoSaveRoot, "Автосохранение...", _font, 15, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(28f, 2f), new Vector2(-10f, -2f)); // Надпись.
+            _autoSaveRoot.gameObject.SetActive(false); // Скрыт до автосохранения.
             // Начальные значения HUD.
             SetHealth(100f); SetWeather(false, false, 60f, 0f, 0f); // HP 100%, штиль.
             if (_hudFilterRoot != null) _hudFilterRoot.gameObject.SetActive(false); // Фильтр не активен.
@@ -300,6 +331,7 @@ namespace LunarVan // Пространство имён игры.
                 int idx = i; // Локальная копия индекса для замыкания.
                 _slotButtons[i] = MakeSlotButton(cell, _slotBgs[i], () => OnMainSlotClicked(idx)); // Делаем ячейку кликабельной.
                 UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnMainSlotRightClicked(idx); // ПКМ — использовать/заправить/надеть.
+                _slotTooltips[idx] = cell.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: всплывающее описание предмета при наведении.
                 RuntimeKit.UiText("Num", cell, (i + 1).ToString(), _font, 13, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-8f, -6f)); // Номер.
                 _slotIcons[i] = MakeIcon(cell, 54f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(10f, -14f), new Vector2(54f, 54f)); // Иконка предмета слева вверху.
                 _slotNames[i] = RuntimeKit.UiText("Name", cell, "", _font, 15, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(70f, 26f), new Vector2(-8f, -14f)); // Название справа от иконки.
@@ -312,6 +344,7 @@ namespace LunarVan // Пространство имён игры.
                 _quickSlotBgs[i] = cell.GetComponent<Image>(); // Фон быстрого слота для подсветки активного.
                 int idx = i; // Локальная копия индекса.
                 _quickSlotButtons[i] = MakeSlotButton(cell, _quickSlotBgs[i], () => OnQuickSlotClicked(idx)); // Кнопка быстрого слота.
+                _quickSlotTooltips.Add(cell.gameObject.AddComponent<UiTooltipTrigger>()); // v0.19: тултип быстрого слота в рюкзаке.
                 RuntimeKit.UiText("Num", cell, $"БЫСТРЫЙ {i + 1}", _font, 11, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(54f, 4f), new Vector2(-8f, -6f)); // Подпись.
                 Text quickName = RuntimeKit.UiText("Name", cell, "", _font, 15, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(54f, 6f), new Vector2(-8f, -28f)); // Название.
                 _quickSlotNames.Add(quickName); // Запоминаем для обновления.
@@ -326,6 +359,7 @@ namespace LunarVan // Пространство имён игры.
                 _equipBgs[e] = cell.GetComponent<Image>(); // Фон.
                 _equipButtons[e] = MakeSlotButton(cell, _equipBgs[e], () => OnEquipSlotClicked(slot)); // Клик — надеть/снять/вставить фильтр/заправить.
                 UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnEquipSlotClicked(slot); // ПКМ — то же действие.
+                _equipTooltips[e] = cell.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: тултип слота экипировки.
                 RuntimeKit.UiText("Label", cell, EquipmentRules.SlotLabel(e), _font, 11, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 4f), new Vector2(-6f, -18f)); // Название слота.
                 _equipIcons[e] = MakeIcon(cell, 44f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(8f, -20f), new Vector2(44f, 44f)); // Иконка предмета.
                 _equipNames[e] = RuntimeKit.UiText("Name", cell, "", _font, 12, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(56f, 34f), new Vector2(-6f, -20f)); // Название (до двух строк).
@@ -790,6 +824,7 @@ namespace LunarVan // Пространство имён игры.
             InventoryOpen = open; // Состояние.
             if (changed) Sfx.PlayUi(open ? SfxId.UiOpen : SfxId.UiClose, open ? 0.55f : 0.48f); // Мягкий звук открытия/закрытия рюкзака (локально).
             if (_inventoryRoot != null) _inventoryRoot.gameObject.SetActive(open); // Показ/скрытие.
+            if (!open && ItemTooltipSystem.Instance != null) ItemTooltipSystem.Instance.HideImmediate(); // При закрытии рюкзака прячем тултип.
             if (_previewCamera != null) _previewCamera.enabled = open; // Камера предпросмотра персонажа работает только в рюкзаке.
             if (open) // Открыли рюкзак.
             {
@@ -825,12 +860,14 @@ namespace LunarVan // Пространство имён игры.
                     else _slotBgs[i].color = new Color(0.08f, 0.11f, 0.16f, 0.8f); // Пустая ячейка.
                 }
                 SetIcon(_slotIcons[i], s); // Иконка предмета.
+                if (_slotTooltips[i] != null) _slotTooltips[i].SetItem(s != null ? s.Id : null, s != null ? s.DisplayName : null); // v0.19: данные для тултипа ячейки.
             }
             for (int i = 0; i < _quickSlotNames.Count && i < Inventory.QuickCount; i++) // Быстрые слоты в окне.
             {
                 ItemStack s = _inventory.Quick[i]; // Предмет.
                 _quickSlotNames[i].text = s != null ? s.DisplayName : "—"; // Название.
                 if (i < _quickSlotIcons.Count) SetIcon(_quickSlotIcons[i], s); // Иконка.
+                if (i < _quickSlotTooltips.Count && _quickSlotTooltips[i] != null) _quickSlotTooltips[i].SetItem(s != null ? s.Id : null, s != null ? s.DisplayName : null); // v0.19: тултип быстрого слота.
                 if (i < _quickSlotBgs.Length && _quickSlotBgs[i] != null) _quickSlotBgs[i].color = i == _inventory.SelectedQuick ? new Color(0.24f, 0.44f, 0.60f, 1f) : SlotBg; // Активный быстрый слот подсвечен.
             }
             // --- 5 слотов экипировки: иконка, название, шкала кислорода и фильтр ---
@@ -849,6 +886,7 @@ namespace LunarVan // Пространство имён игры.
                     else _equipNames[e].text = eq.DisplayName; // Обычное название.
                 }
                 SetIcon(_equipIcons[e], eq); // Иконка (или скрыта).
+                if (_equipTooltips[e] != null) _equipTooltips[e].SetItem(eq != null ? eq.Id : null, eq != null ? eq.DisplayName : null); // v0.19: тултип слота экипировки.
                 if (_equipBgs[e] != null) _equipBgs[e].color = eq != null ? EquipSlotOn : EquipSlotBg; // Фон слота.
                 if (_equipExtras[e] != null) // Нижняя строка слота.
                 {
@@ -998,6 +1036,64 @@ namespace LunarVan // Пространство имён игры.
                 _titleGroup.alpha = Mathf.Clamp01(remain / 0.8f); // Плавно исчезает за последние 0,8 с.
             }
             UpdateHudAnimations(); // Пульсация HP<25%, виньетка, вспышка урона, мигание O₂ и датчика бури.
+            UpdateAssistantAndAutoSave(); // v0.19: плавное появление/затухание подсказок ассистента и индикатора «Автосохранение...».
+        }
+
+        // Показывает ненавязчивый индикатор «Автосохранение...» в углу экрана на 2–3 секунды (без паузы и фризов).
+        public void ShowAutoSaveIndicator(string text = "Автосохранение...", float seconds = 2.6f)
+        {
+            if (_autoSaveRoot == null) return; // UI не построен.
+            if (_autoSaveText != null) _autoSaveText.text = string.IsNullOrEmpty(text) ? "Автосохранение..." : text; // Текст.
+            _autoSaveUntil = Time.unscaledTime + Mathf.Max(0.1f, seconds); // Время показа.
+            _autoSaveGroup.alpha = 1f; // Видим сразу.
+            _autoSaveRoot.gameObject.SetActive(true); // Показываем.
+        }
+
+        // Прячет индикатор автосохранения.
+        public void HideAutoSaveIndicator()
+        {
+            if (_autoSaveRoot != null) _autoSaveRoot.gameObject.SetActive(false); // Скрываем.
+        }
+
+        // Показывает контекстную микро-подсказку «Бортового ассистента» на 5–6 секунд.
+        public void ShowAssistantHint(string id, string text, float seconds = 5.5f)
+        {
+            if (_assistantRoot == null) return; // UI не построен.
+            _assistantId = id ?? ""; // id подсказки.
+            if (_assistantText != null) _assistantText.text = text ?? ""; // Текст.
+            _assistantUntil = Time.unscaledTime + Mathf.Max(0.1f, seconds); // Длительность.
+            _assistantShownAt = Time.unscaledTime; // Для плавного появления.
+            _assistantGroup.alpha = 0f; // Появится плавно за 0.18 с.
+            _assistantRoot.gameObject.SetActive(true); // Показываем.
+        }
+
+        // Прячет подсказку ассистента.
+        public void HideAssistantHint()
+        {
+            if (_assistantRoot != null) _assistantRoot.gameObject.SetActive(false); // Скрываем.
+        }
+
+        // Анимирует индикатор автосохранения и панель подсказок (unscaled-время).
+        void UpdateAssistantAndAutoSave()
+        {
+            float now = Time.unscaledTime; // Реальное время.
+            if (_autoSaveRoot != null && _autoSaveRoot.gameObject.activeSelf) // Индикатор автосохранения.
+            {
+                float remain = _autoSaveUntil - now; // Остаток.
+                if (remain <= 0f) HideAutoSaveIndicator(); // Время вышло.
+                else if (_autoSaveGroup != null) _autoSaveGroup.alpha = Mathf.Clamp01(remain / 0.45f); // Плавное затухание в конце.
+            }
+            if (_assistantRoot != null && _assistantRoot.gameObject.activeSelf) // Подсказка ассистента.
+            {
+                float remain = _assistantUntil - now; // Остаток.
+                if (remain <= 0f) HideAssistantHint(); // Время вышло (5–6 с).
+                else if (_assistantGroup != null)
+                {
+                    float fadeIn = Mathf.Clamp01((now - _assistantShownAt) / 0.18f); // Плавное появление 0.18 с.
+                    float fadeOut = Mathf.Clamp01(remain / 0.45f); // Плавное исчезновение 0.45 с.
+                    _assistantGroup.alpha = Mathf.Min(fadeIn, fadeOut); // Итоговая прозрачность.
+                }
+            }
         }
 
         // Анимация HUD (unscaled-время): пульс красной шкалы HP и виньетки при HP<25%, виньетка/вспышка урона при удушье,

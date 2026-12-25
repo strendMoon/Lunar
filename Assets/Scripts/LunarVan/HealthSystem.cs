@@ -85,6 +85,12 @@ namespace LunarVan // Пространство имён игры.
             StormLeak = false; // Разгерметизация.
         }
 
+        // Восстанавливает сохранённый уровень радиации (v0.19), чтобы HUD и состояние совпадали после загрузки.
+        public void RestoreRadiation(float level01)
+        {
+            _radSmooth = Mathf.Clamp01(level01); RadiationLevel = _radSmooth; RadiationRaw = _radSmooth; // Восстанавливаем сглаженный и мгновенный уровень.
+        }
+
         // Сброс после возрождения (история смертей и счётчики сохраняются).
         public void NotifyRespawn()
         {

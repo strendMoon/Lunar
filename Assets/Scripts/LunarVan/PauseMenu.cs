@@ -14,6 +14,8 @@ namespace LunarVan // Пространство имён игры.
         RectTransform _root, _pausePanel; // Корень и панель кнопок.
         SettingsPanel _settings; // Панель настроек.
         Text _status; // Строка «Сохранено / ошибка».
+        Button _replayTutorialButton; // v0.19: кнопка «Повторить обучение».
+        public Button ReplayTutorialButton => _replayTutorialButton; // Доступ для тестов/отладки.
         bool _vanInputBeforePause; // Включён ли был ввод фургона до паузы.
         static readonly Color Ink = new Color(0.95f, 0.93f, 0.86f); // Текст.
         static readonly Color Muted = new Color(0.70f, 0.75f, 0.82f); // Второстепенный.
@@ -48,6 +50,7 @@ namespace LunarVan // Пространство имён игры.
             UiWidgets.MakeButton(_pausePanel, "НАСТРОЙКИ", 44f, 198f, 472f, 58f, OpenSettings, 22); // Настройки.
             UiWidgets.MakeButton(_pausePanel, "В ГЛАВНОЕ МЕНЮ", 44f, 268f, 472f, 58f, GoMainMenu, 22); // В меню.
             UiWidgets.MakeButton(_pausePanel, "СОХРАНИТЬ", 44f, 338f, 472f, 58f, SaveNow, 22); // Сохранить.
+            _replayTutorialButton = UiWidgets.MakeButton(_pausePanel, "ПОВТОРИТЬ ОБУЧЕНИЕ", 44f, 406f, 472f, 50f, ReplayTutorial, 20); // v0.19: повторить «Бортовой инструктаж».
             _status = RuntimeKit.UiText("Status", _pausePanel, "", RuntimeKit.UiFont(), 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 44f), new Vector2(-44f, 118f)); // Статус сохранения.
             RuntimeKit.UiText("Hint", _pausePanel, "Esc — продолжить · настройки применяются сразу", RuntimeKit.UiFont(), 14, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 16f), new Vector2(-44f, 42f)); // Подсказка.
 
@@ -114,6 +117,14 @@ namespace LunarVan // Пространство имён игры.
             _status.text = ok ? "Сохранено: " + SaveSystem.SlotPath() + " · " + data.savedAt : "Ошибка сохранения — подробности в консоли"; // Статус.
             _status.color = ok ? new Color(0.55f, 0.9f, 0.6f) : new Color(1f, 0.55f, 0.45f); // Цвет статуса.
             if (ok) _world.UI.Toast("Игра сохранена (хост и игроки, инвентарь, фургон, чекпоинты)", 3f); // Тост (под паузой не виден, но пригодится).
+        }
+
+        // Повторно запускает вводное обучение (кнопка «Повторить обучение» в паузе) и закрывает паузу.
+        public void ReplayTutorial()
+        {
+            if (_world == null || _world.Tutorial == null) return; // Обучение недоступно.
+            Close(); // Закрываем паузу и возвращаем управление.
+            _world.Tutorial.ReplayTutorial(); // Запускаем «Бортовой инструктаж» с шага 1.
         }
 
         // Выход в главное меню.

@@ -29,6 +29,7 @@ namespace LunarVan // Пространство имён игры.
         public float MarkerUntil; // До какого времени горит маркер.
         public string Title, Author, Body; // Текст письма.
         public int Index; // Порядковый номер почтомата на маршруте.
+        public bool Read; // Открыт ли почтомат (сохраняется в сессии v0.19).
     }
 
     /// <summary>
@@ -73,6 +74,12 @@ namespace LunarVan // Пространство имён игры.
         public IReadOnlyList<WorldMailbox> Mailboxes => _mailboxes; // Публичный доступ (тесты/подсказки).
         public WorldQualityManager Quality { get; private set; } // Менеджер качества окружения (LOD/декор/свет/частицы/туман/постобработка).
         public StormAudio Storm { get; private set; } // Звуковые слои лунной бури и акустическая изоляция кабины (группа SFX).
+        // --- Сессия v0.19: автосохранение, обучение и контекстные подсказки ---
+        public AutoSaveManager AutoSave { get; private set; } // Автосохранение каждые 15 минут и на чекпоинтах (на хосте/сервере).
+        public TutorialManager Tutorial { get; private set; } // Вводное обучение «Бортовой инструктаж» с привязкой к сессии.
+        public ContextHintManager ContextHints { get; private set; } // Контекстные микро-подсказки (один раз за прохождение).
+        public bool IsTutorialCompleted { get; set; } // Флаг прохождения обучения (сохраняется в сессии).
+        public HashSet<string> ShownHints { get; } = new HashSet<string>(); // Уже показанные контекстные подсказки (id, сохраняются в сессии).
         public Transform GeneratedRoot => _worldRoot; // Корень сгенерированного мира (для менеджера качества/тестов).
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
         float _groundScanTimer; // Таймер сканера (чтобы не запускать чаще раза в 5 с).
@@ -158,6 +165,7 @@ namespace LunarVan // Пространство имён игры.
             Storm = gameObject.AddComponent<StormAudio>(); // Звук лунной бури: ветер предупреждения, рёв, свист пыли, песок по обшивке + LowPass в кабине.
             Storm.Initialize(this); // Создаёт 4 слоя (группа SFX) с фильтрами низких частот.
             PauseMenu.Create(this); // Меню паузы по Esc.
+            ItemTooltipSystem.Create(); // Единая система всплывающих описаний предметов (тултипы в стиле бортового ассистента).
             // Если пришли из главного меню кнопкой «Продолжить» — загружаем сохранение хоста.
             if (GameSession.LoadOnStart) // Флаг выставлен в GameSession.ContinueGame().
             {
@@ -165,6 +173,13 @@ namespace LunarVan // Пространство имён игры.
                 if (SaveSystem.TryLoad(out SaveData loaded, GameSession.PendingSlot)) ApplySaveData(loaded); // Применяем сейв.
                 else UI.Toast("Сохранение не найдено или повреждено — начата новая экспедиция", 5f); // Понятное сообщение.
             }
+            // v0.19: обучение, контекстные подсказки и автосохранение создаются после загрузки, чтобы сразу учесть флаги сессии.
+            Tutorial = gameObject.AddComponent<TutorialManager>(); // «Бортовой инструктаж» (4 шага, кнопка «Пропустить обучение», F1).
+            Tutorial.Initialize(this); // Строит компактную полупрозрачную панель и решает, запускать ли обучение по флагу isTutorialCompleted.
+            ContextHints = gameObject.AddComponent<ContextHintManager>(); // Умные микро-подсказки (один раз за сессию, сохраняются в shownHints).
+            ContextHints.Initialize(this); // Подключается к уже показанным подсказкам из сохранения.
+            AutoSave = gameObject.AddComponent<AutoSaveManager>(); // Автосохранение каждые 15 минут реального времени и при активации чекпоинтов.
+            AutoSave.Initialize(this); // Таймер 900 с, запись только на хосте/сервере, индикатор «Автосохранение...».
         }
 
         // Создаёт небо: скайбокс со звёздами, Землю, несколько планет, направленный свет и «earthshine».
@@ -622,6 +637,11 @@ namespace LunarVan // Пространство имён игры.
             if (index >= _lastCheckpoint) _lastCheckpoint = index; // Запоминаем последний.
             if (index < _checkpointTops.Count) _checkpointTops[index].sharedMaterial = RuntimeKit.Lit("CheckpointActive", new Color(0.3f, 0.9f, 0.45f), 0f, 0.25f, new Color(0.4f, 2.2f, 0.6f)); // Зелёный свет.
             if (!silent) UI.Toast($"Чекпоинт {index + 1}/{_checkpointOn.Count} активирован. {(index == _checkpointOn.Count - 1 ? "Финиш: заправьте фургон у терминала." : "Дорога ведёт дальше.")}", 4f); // Сообщение.
+            if (!silent) // Автосохранение на чекпоинте (не на стартовом silent-чекпоинте при загрузке/новой игре).
+            {
+                if (AutoSave != null) AutoSave.SaveNow("checkpoint"); // JSON-сохранение сессии на хосте + индикатор «Автосохранение...».
+                if (Tutorial != null) Tutorial.NotifyCheckpointActivated(index); // Обучение: шаг 4 завершается на следующем чекпоинте.
+            }
         }
 
         // Ставит редкие ненавязчивые ориентиры вдоль маршрута каждые 70 м (в 4,2–5,6 м от оси, чередуя стороны):
@@ -1900,6 +1920,7 @@ namespace LunarVan // Пространство имён игры.
             WorldMailbox mb = NearestMailbox(pos, 4.2f); // Ближайший почтомат.
             if (mb != null) // Почтомат с письмом.
             {
+                mb.Read = true; // Помечаем почтомат открытым (состояние сохраняется в сессии v0.19).
                 UI.ShowNote(mb.Title, mb.Author, mb.Body); // Открываем письмо (та же механика записок).
                 return true; // Обработано.
             }
@@ -1921,6 +1942,8 @@ namespace LunarVan // Пространство имён игры.
                 if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
                 if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
                 UI.Toast($"Получено: {p.Name} ×{p.Count}"); // Сообщение.
+                if (ContextHints != null) ContextHints.NotifyPickedUp(p.Id); // Первый кристалл → микро-подсказка о заправке (v0.19).
+                if (Tutorial != null && p.Id == "crystal") Tutorial.NotifyCrystalPicked(); // Обучение: шаг «Ресурсы и кристаллы».
                 return true; // Обработано.
             }
             return false; // Ничего не нашли.
@@ -2118,11 +2141,12 @@ namespace LunarVan // Пространство имён игры.
             UI.SetObjective($"ЭКСПЕДИЦИЯ {ExpeditionIndex} · {name}", goal); // Обновляем HUD.
         }
 
-        // Собирает полное сохранение: текущий мир + все данные игроков (в мультиплеере хост добавит сюда остальных) + фургон + чекпоинты + предметы.
+        // Собирает полное сохранение: текущий мир + все данные игроков (в мультиплеере хост добавит сюда остальных) + фургон +
+        // чекпоинты, почтоматы, таймер 20-минутной бури, обучение (isTutorialCompleted) и контекстные подсказки (shownHints).
         public SaveData CreateSaveData()
         {
             SaveData data = new SaveData(); // Новый снимок.
-            data.version = 2; // Версия формата (v0.17: добавлены бортовые системы и шторки).
+            data.version = 3; // Версия формата (v0.19: автосохранение, обучение, подсказки, почтоматы, таймер бури).
             data.seed = CurrentSeed; // Сид планеты.
             data.expeditionIndex = ExpeditionIndex; // Номер экспедиции.
             data.players.Clear(); // Список игроков.
@@ -2130,7 +2154,7 @@ namespace LunarVan // Пространство имён игры.
             VanRig.VehicleNetworkState vs = Van != null ? Van.CaptureVehicleNetworkState() : default; // Снимок бортовых систем (заряд, тумблеры, сбои, шторки).
             data.van = new VanSave // Снимок фургона.
             {
-                position = Van.transform.position, forward = Van.transform.forward, fuelLoaded = Van.FuelLoaded,
+                position = Van.transform.position, forward = Van.transform.forward, rotation = Van.transform.rotation, fuelLoaded = Van.FuelLoaded,
                 sideDoorClosed = Van.SideDoorClosed, orbitalModuleInstalled = Van.OrbitalModuleInstalled,
                 batteryCharge = vs.power.chargePercent, headlightsOn = vs.power.headlightsOn, interiorLightsOn = vs.power.interiorLightsOn,
                 powerQuirk = vs.power.activeQuirk, powerQuirkTimeLeft = vs.power.quirkTimeLeft, windowsOpen = vs.windowsOpen
@@ -2139,18 +2163,34 @@ namespace LunarVan // Пространство имён игры.
             data.lastCheckpoint = _lastCheckpoint; // Последний активный.
             data.takenPickups.Clear(); // Подобранные предметы (по индексам).
             for (int i = 0; i < _pickups.Count; i++) if (_pickups[i].Taken) data.takenPickups.Add(i); // Добавляем индексы.
+            // --- v0.19: состояние почтоматов, таймер бури, обучение и показанные подсказки ---
+            data.readMailboxes.Clear(); // Открытые почтоматы.
+            for (int i = 0; i < _mailboxes.Count; i++) if (_mailboxes[i].Read) data.readMailboxes.Add(i); // Индексы прочитанных писем.
+            LunarStormManager sm = StormManager; // Менеджер 20-минутной бури.
+            if (sm != null) // Сохраняем расписание и фазу, чтобы восстановить оставшееся время до следующей бури.
+            {
+                LunarStormManager.StormNetworkState st = sm.CaptureNetworkState(); // Полный снимок таймеров/фазы.
+                data.secondsUntilStorm = sm.SecondsUntilStorm; // Явное оставшееся время до следующего пика (сек).
+                data.stormExpeditionTime = st.expeditionTime; data.stormNextStormAt = st.nextStormAt; data.stormPeakStart = st.stormPeakStart;
+                data.stormActive = st.stormActive; data.stormTimeLeft = st.stormTimeLeft; data.stormIntensity = st.stormIntensity; data.stormVisual = st.stormVisual;
+            }
+            data.isTutorialCompleted = IsTutorialCompleted; // Флаг прохождения обучения текущей сессии.
+            data.shownHints.Clear(); // Уже показанные контекстные подсказки.
+            if (ShownHints.Count > 0) { List<string> hints = new List<string>(ShownHints); hints.Sort(); data.shownHints.AddRange(hints); } // Стабильный порядок.
             return data; // Отдаём.
         }
 
-        // Применяет сохранение: пересобирает планету с тем же сидом, затем восстанавливает фургон, игрока, чекпоинты и предметы.
+        // Применяет сохранение: пересобирает планету с тем же сидом, затем восстанавливает фургон, игрока, чекпоинты, предметы,
+        // почтоматы, таймер бури, обучение и показанные подсказки.
         public void ApplySaveData(SaveData data)
         {
             if (data == null || data.players == null || data.players.Count == 0) return; // Нет данных.
             UI.CloseAllModals(); // Закрываем окна.
             BuildExpedition(data.seed, data.expeditionIndex); // Строим ту же планету (сид + номер экспедиции детерминируют мир).
-            // Восстанавливаем фургон.
+            // Восстанавливаем фургон (позиция + поворот v0.19; старые сейвы используют forward).
             Vector3 vanUp = Vector3.up; // Плоская Луна: верх — мировая вертикаль.
-            Vector3 vanFwd = LunarMath.Tangent(data.van.forward, vanUp); // Направление вперёд в горизонтальной плоскости.
+            Vector3 vanFwd = data.version >= 3 ? data.van.rotation * Vector3.forward : data.van.forward; // Полный поворот из сейва v0.19.
+            vanFwd = LunarMath.Tangent(vanFwd, vanUp); // Направление вперёд в горизонтальной плоскости.
             if (vanFwd.sqrMagnitude < 0.001f) vanFwd = RoadForwardAt(14f); // Запасное направление.
             Van.Teleport(data.van.position, vanUp, vanFwd.normalized); // Ставим фургон.
             Van.OrbitalModuleInstalled = data.van.orbitalModuleInstalled; // Модуль.
@@ -2172,7 +2212,7 @@ namespace LunarVan // Пространство имён игры.
             PlayerSave ps = data.players[0]; // Первый игрок — хост.
             Vector3 focus = ps.mode == (int)PlayerMode.OnFoot ? ps.position : data.van.position; // Где строить чанки: у игрока или у фургона.
             Planet.Refresh(focus); // Синхронно строим LOD0-чанки вокруг точки восстановления.
-            Player.RestoreFromSave(ps, Van); // Ставим игрока в сохранённое состояние (режим, инвентарь, HP, шлем).
+            Player.RestoreFromSave(ps, Van); // Ставим игрока в сохранённое состояние (режим, инвентарь, HP, шлем, RAD, экипировка, фильтр).
             // Восстанавливаем чекпоинты.
             Material activeMat = RuntimeKit.Lit("CheckpointActive", new Color(0.3f, 0.9f, 0.45f), 0f, 0.25f, new Color(0.4f, 2.2f, 0.6f)); // Зелёный.
             Material idleMat = RuntimeKit.Lit("CheckpointTop", new Color(0.95f, 0.80f, 0.28f), 0f, 0.25f, new Color(2.0f, 1.35f, 0.35f)); // Оранжевый.
@@ -2191,7 +2231,26 @@ namespace LunarVan // Пространство имён игры.
                 if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
                 if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
             }
+            // --- v0.19: почтоматы, таймер бури, обучение и показанные подсказки ---
+            if (data.version >= 3) // Новые поля есть только в сейвах v0.19+.
+            {
+                if (data.readMailboxes != null) foreach (int idx in data.readMailboxes) if (idx >= 0 && idx < _mailboxes.Count) _mailboxes[idx].Read = true; // Открытые почтоматы.
+                if (StormManager != null) // Восстанавливаем оставшееся время до следующей 20-минутной бури и фазу.
+                {
+                    StormManager.ApplyNetworkState(new LunarStormManager.StormNetworkState
+                    {
+                        expeditionTime = data.stormExpeditionTime, nextStormAt = data.stormNextStormAt, stormPeakStart = data.stormPeakStart,
+                        stormActive = data.stormActive, stormTimeLeft = data.stormTimeLeft, stormIntensity = data.stormIntensity, stormVisual = data.stormVisual
+                    });
+                }
+            }
+            IsTutorialCompleted = data.version >= 3 && data.isTutorialCompleted; // Флаг прохождения обучения.
+            ShownHints.Clear(); // Показанные контекстные подсказки.
+            if (data.version >= 3 && data.shownHints != null) foreach (string hint in data.shownHints) if (!string.IsNullOrEmpty(hint)) ShownHints.Add(hint);
             UpdateObjective(); // Сразу обновляем строку цели.
+            if (Tutorial != null) Tutorial.OnSaveApplied(IsTutorialCompleted); // Обучение не запускается, если оно уже пройдено/пропущено.
+            if (ContextHints != null) ContextHints.OnSaveApplied(); // Синхронизируем список показанных подсказок.
+            if (AutoSave != null) AutoSave.ResetTimer(); // После загрузки — новый 15-минутный интервал.
             UI.ShowTitle("ЗАГРУЗКА", "Экспедиция " + data.expeditionIndex, 2f); // Титр.
             UI.Toast("Сохранение загружено: " + data.savedAt, 4f); // Тост.
         }

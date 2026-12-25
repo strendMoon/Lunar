@@ -48,11 +48,13 @@ namespace LunarVan // Пространство имён игры.
             public Text Name, Desc, Owned; // Название, польза, «в рюкзаке».
             public Image[] IngIcons = new Image[MaxIng]; // Иконки ингредиентов.
             public Text[] IngCounts = new Text[MaxIng]; // Количество «есть/нужно».
+            public UiTooltipTrigger Tooltip; // v0.19: всплывающее описание рецепта/предмета при наведении.
         }
         readonly List<CardView> _cards = new List<CardView>(); // Все карточки рецептов.
 
         // --- Правая панель выбранного рецепта ---
         Image _dIcon; // Большая иконка.
+        UiTooltipTrigger _detailTooltip; // v0.19: тултип большой иконки выбранного рецепта.
         Text _dName, _dTier, _dDesc, _dResult, _dOwned, _dStatus, _dProgressLabel; // Тексты.
         readonly RectTransform[] _dRows = new RectTransform[MaxIng]; // Строки ингредиентов.
         readonly Image[] _dIngIcons = new Image[MaxIng]; // Иконки ингредиентов.
@@ -118,6 +120,7 @@ namespace LunarVan // Пространство имён игры.
         public void Hide()
         {
             IsOpen = false; // Флаг.
+            if (ItemTooltipSystem.Instance != null) ItemTooltipSystem.Instance.HideImmediate(); // v0.19: при закрытии верстака прячем тултип.
             if (_root != null) _root.gameObject.SetActive(false); // Выключаем.
         }
 
@@ -187,6 +190,7 @@ namespace LunarVan // Пространство имён игры.
             P("Bg", _detailRoot, PaneBg, 0f, 0f, DetailW, DetailH); // Фон панели.
             P("Stripe", _detailRoot, Cyan, 0f, 0f, DetailW, 4f); // Бирюзовая линия.
             _dIcon = Icon("Icon", _detailRoot, 24f, 24f, 96f); // Большая иконка результата.
+            _dIcon.raycastTarget = true; _detailTooltip = _dIcon.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: наведение на иконку показывает тултип.
             _dName = T("Name", _detailRoot, "", 24, Accent, TextAnchor.UpperLeft, 136f, 24f, 426f, 62f, true); // Название.
             _dName.lineSpacing = 1.0f; // Плотнее.
             _dTier = T("Tier", _detailRoot, "", 14, Muted, TextAnchor.UpperLeft, 136f, 86f, 426f, 22f); // Уровень/тип.
@@ -258,6 +262,7 @@ namespace LunarVan // Пространство имён игры.
             btn.targetGraphic = c.Bg; // Подсветка фона.
             ColorBlock cb = btn.colors; cb.normalColor = Color.white; cb.highlightedColor = new Color(1.22f, 1.26f, 1.32f, 1f); cb.pressedColor = new Color(0.82f, 0.88f, 0.96f, 1f); cb.selectedColor = Color.white; cb.fadeDuration = 0.06f; btn.colors = cb; // Цветовые состояния.
             btn.onClick.AddListener(() => { Sfx.PlayUi(SfxId.UiClick, 0.45f); _system.Select(r); }); // Клик — тихий щелчок и выбор рецепта.
+            c.Tooltip = c.Root.gameObject.AddComponent<UiTooltipTrigger>(); c.Tooltip.SetItem(r.recipeId, r.displayName); // v0.19: тултип карточки/иконки рецепта.
             c.Icon = Icon("Icon", c.Root, 12f, 16f, 66f); // Иконка результата.
             c.Name = T("Name", c.Root, r.displayName, 17, Ink, TextAnchor.UpperLeft, 88f, 8f, 300f, 24f, true); // Название.
             c.Owned = T("Owned", c.Root, "", 13, Cyan, TextAnchor.UpperRight, 340f, 10f, 148f, 20f); // «в рюкзаке: N».
@@ -302,6 +307,7 @@ namespace LunarVan // Пространство имён игры.
                 if (c.Bg != null) c.Bg.color = selected ? SlotSel : SlotBg; // Подсветка выбранной.
                 SetIcon(c.Icon, r.iconId); // Иконка результата.
                 if (c.Owned != null) c.Owned.text = $"в рюкзаке: {inv.Count(r.recipeId)}"; // Сколько уже есть.
+                if (c.Tooltip != null) c.Tooltip.SetItem(r.recipeId, r.displayName); // v0.19: актуальные данные тултипа карточки.
                 int n = Mathf.Min(MaxIng, r.ingredients != null ? r.ingredients.Length : 0); // Ингредиентов.
                 for (int i = 0; i < MaxIng; i++) // Все чипы.
                 {
@@ -320,12 +326,12 @@ namespace LunarVan // Пространство имён игры.
             CraftingRecipe sel = _system.Selected; // Выбранный рецепт.
             if (sel == null) // Ничего не выбрано.
             {
-                SetIcon(_dIcon, ""); if (_dName != null) _dName.text = "ВЫБЕРИТЕ РЕЦЕПТ"; if (_dTier != null) _dTier.text = ""; if (_dDesc != null) _dDesc.text = "Кликните по карточке в списке слева, чтобы увидеть состав и собрать предмет."; if (_dResult != null) _dResult.text = "—"; if (_dOwned != null) _dOwned.text = ""; // Заглушки.
+                SetIcon(_dIcon, ""); if (_detailTooltip != null) _detailTooltip.SetItem(null); if (_dName != null) _dName.text = "ВЫБЕРИТЕ РЕЦЕПТ"; if (_dTier != null) _dTier.text = ""; if (_dDesc != null) _dDesc.text = "Кликните по карточке в списке слева, чтобы увидеть состав и собрать предмет."; if (_dResult != null) _dResult.text = "—"; if (_dOwned != null) _dOwned.text = ""; // Заглушки.
                 for (int i = 0; i < MaxIng; i++) { if (_dRows[i] != null) _dRows[i].gameObject.SetActive(false); } // Прячем строки.
             }
             else // Рецепт выбран.
             {
-                SetIcon(_dIcon, sel.iconId); if (_dName != null) _dName.text = sel.displayName; // Иконка и имя.
+                SetIcon(_dIcon, sel.iconId); if (_detailTooltip != null) _detailTooltip.SetItem(sel.recipeId, sel.displayName); if (_dName != null) _dName.text = sel.displayName; // Иконка и имя.
                 if (_dTier != null) _dTier.text = sel.tier == RecipeTier.Component ? "УРОВЕНЬ 1 · КОМПОНЕНТ" : "УРОВЕНЬ 2 · СНАРЯЖЕНИЕ ЭКСПЕДИЦИИ"; // Уровень.
                 if (_dDesc != null) _dDesc.text = sel.description; // Польза.
                 if (_dResult != null) _dResult.text = $"×{sel.resultCount} · {sel.displayName}"; // Результат.
@@ -437,6 +443,8 @@ namespace LunarVan // Пространство имён игры.
         public bool DetailIconReady => _dIcon != null && _dIcon.enabled && _dIcon.sprite != null; // Иконка на правой панели.
         public string DetailIngredientText(int ing) => ing >= 0 && ing < MaxIng && _dRows[ing] != null && _dRows[ing].gameObject.activeSelf && _dIngCounts[ing] != null ? _dIngCounts[ing].text : null; // «есть/нужно» на правой панели.
         public Color DetailIngredientColor(int ing) => ing >= 0 && ing < MaxIng && _dIngCounts[ing] != null ? _dIngCounts[ing].color : Color.clear; // Цвет на правой панели.
+        public UiTooltipTrigger CardTooltip(int i) => i >= 0 && i < _cards.Count ? _cards[i].Tooltip : null; // v0.19: тултип карточки рецепта (для тестов/отладки).
+        public UiTooltipTrigger DetailTooltip => _detailTooltip; // v0.19: тултип большой иконки выбранного рецепта.
 
         // Текст вкладки «Рабочий стол».
         static string BuildWorkspaceText(CraftingRecipe sel, Inventory inv)

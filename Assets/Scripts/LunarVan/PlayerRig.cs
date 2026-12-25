@@ -904,7 +904,8 @@ namespace LunarVan // Пространство имён игры.
             ps.up = Mode == PlayerMode.OnFoot ? Up : Van.transform.up; // Локальная вертикаль.
             ps.lookForward = _lookForward; // Взгляд.
             ps.hp = _hp; ps.helmetOn = _helmetOn; ps.mode = (int)Mode; // Состояние.
-            ps.hasEquipment = true; ps.equipment = SaveSystem.PackEquipment(Inventory); ps.oxygen = _oxygen; ps.filterCharge = _filterCharge; ps.filterHost = _filterHost; // Экипировка и выживание.
+            ps.hasEquipment = true; ps.equipment = SaveSystem.PackEquipment(Inventory); ps.oxygen = _oxygen; ps.filterCharge = _filterCharge; ps.filterHost = _filterHost; ps.filterActive = FilterActive; // Экипировка и выживание.
+            ps.radiation = Health != null ? Mathf.Clamp01(Health.RadiationLevel) : 0f; // Показатель радиации (v0.19).
             ps.selectedQuick = Inventory.SelectedQuick; // Выбранный слот.
             ps.slots = SaveSystem.PackInventory(Inventory); // Рюкзак.
             ps.quick = SaveSystem.PackQuick(Inventory); // Быстрые слоты.
@@ -918,7 +919,6 @@ namespace LunarVan // Пространство имён игры.
             SaveSystem.UnpackInventory(Inventory, ps); // Инвентарь.
             UI.RefreshHotbar(); // Обновляем HUD.
             _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = ps.helmetOn; _respawning = false; // HP и шлем.
-            RestoreEquipmentAndSurvival(ps); // Экипировка, кислород и фильтр из сохранения.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _pitch = 0f; // Сбрасываем скорости.
             Vector3 up = Vector3.up; // Плоская Луна: верх — всегда мировая вертикаль.
             Vector3 look = LunarMath.Tangent(ps.lookForward, up); // Горизонтальный взгляд.
@@ -956,6 +956,9 @@ namespace LunarVan // Пространство имён игры.
                 _camera.enabled = true; _listener.enabled = true; // Камера игрока.
                 UpdateCameraTransform(); // Камера.
             }
+            // v0.19: восстанавливаем HP/экипировку/кислород/фильтр ПОСЛЕ SpawnAt, иначе SpawnAt сбрасывал O₂ на 100% и фильтр.
+            _hp = Mathf.Clamp(ps.hp, 1f, 100f); _respawning = false; // HP из сохранения.
+            RestoreEquipmentAndSurvival(ps); // 5 слотов экипировки, кислород, активный фильтр, RAD и шлем.
         }
 
         // Восстанавливает экипировку, кислород и фильтр из сохранения (старые сохранения без экипировки считаются стартовым комплектом).
@@ -975,7 +978,7 @@ namespace LunarVan // Пространство имён игры.
                 _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; // Чистый баллон.
             }
             _warnedOxygenLow = false; _warnedOxygenEmpty = false; // Предупреждения.
-            if (Health != null) Health.ResetState(); // Сбрасываем радиацию/эффекты/таймеры.
+            if (Health != null) { Health.ResetState(); Health.RestoreRadiation(ps.radiation); } // Сбрасываем эффекты и восстанавливаем сохранённый RAD (v0.19).
             RefreshEquipmentUI(); // Обновляем HUD/окно.
         }
 

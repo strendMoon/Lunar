@@ -38,6 +38,8 @@ namespace LunarVan // Пространство имён игры.
         public float oxygen = 100f; // Заряд баллона кислорода 0..100.
         public float filterCharge; // Ресурс активного фильтра от радиации 0..100.
         public int filterHost; // Где активен фильтр: 0 — нет, 1 — прямо, 2 — шлем, 3 — рюкзак.
+        public bool filterActive; // Активен ли фильтр от радиации в момент сохранения (v0.19).
+        public float radiation; // Текущий уровень радиации 0..1 (v0.19).
     }
 
     /// <summary>Снимок фургона.</summary>
@@ -46,6 +48,7 @@ namespace LunarVan // Пространство имён игры.
     {
         public Vector3 position; // Позиция.
         public Vector3 forward; // Направление вперёд (поворот).
+        public Quaternion rotation; // Полный поворот корпуса (v0.19).
         public bool fuelLoaded; // Заправлен ли модуль.
         public bool sideDoorClosed = true; // Закрыта ли боковая дверь.
         public bool orbitalModuleInstalled = true; // Установлен ли орбитальный модуль.
@@ -62,8 +65,10 @@ namespace LunarVan // Пространство имён игры.
     [Serializable]
     public class SaveData
     {
-        public int version = 1; // Версия формата.
+        public int version = 3; // Версия формата (v0.19: автосохранение, обучение, подсказки, буря, почтоматы).
         public string savedAt = ""; // Дата сохранения (для меню).
+        public string saveReason = ""; // Причина сохранения: timer / checkpoint / manual / tutorial (v0.19).
+        public bool isAutoSave; // Автосохранение (v0.19).
         public int seed; // Сид текущей планеты.
         public int expeditionIndex = 1; // Номер экспедиции.
         public List<PlayerSave> players = new List<PlayerSave>(); // Все игроки (в одиночной игре — один хост; задел под мультиплеер).
@@ -71,6 +76,18 @@ namespace LunarVan // Пространство имён игры.
         public List<bool> checkpoints = new List<bool>(); // Активированные чекпоинты.
         public int lastCheckpoint; // Последний активный чекпоинт.
         public List<int> takenPickups = new List<int>(); // Индексы подобранных предметов.
+        // --- Сессия v0.19: почтоматы, таймер бури, обучение и контекстные подсказки ---
+        public List<int> readMailboxes = new List<int>(); // Индексы открытых почтоматов.
+        public float secondsUntilStorm; // Оставшееся время до следующей 20-минутной бури на момент сохранения.
+        public float stormExpeditionTime; // Время экспедиции (для восстановления расписания бури).
+        public float stormNextStormAt; // Момент следующего пика.
+        public float stormPeakStart; // Начало текущего/последнего пика.
+        public bool stormActive; // Идёт ли пик бури.
+        public float stormTimeLeft; // Остаток пика, сек.
+        public float stormIntensity; // Радиационная интенсивность 0..1.
+        public float stormVisual; // Визуальная интенсивность 0..1.
+        public bool isTutorialCompleted; // Пройдено ли вводное обучение в этой сессии.
+        public List<string> shownHints = new List<string>(); // Уже показанные контекстные подсказки (id).
     }
 
     /// <summary>Локальное сохранение и загрузка JSON. В мультиплеере файл пишет только хост.</summary>

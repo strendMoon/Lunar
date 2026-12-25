@@ -1070,3 +1070,46 @@
 - `Audio_Mixer_UI_Footsteps_StormIsolation`: добавлен блок 1б — `Sfx.Library != null`, каждый `SfxId` имеет непустой клип, 12 шагов >0.05 с, радио >10 с, удушье/радиация, двигатель >1 с, ветер бури >5 с.
 - Тесты с `ForceStorm` (ArmoredWindows, Survival, Hud, GraphicsQuality, Audio) отключают `Power.quirkChanceOnStorm/OnImpact` для детерминированности; `VanV017` проверяет сбои принудительно.
 - Итого **14/14 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
+
+
+---
+
+## 33. v0.19.0 — автосохранение 15 минут, «Бортовой инструктаж», контекстные подсказки и тултипы
+
+### `AutoSaveManager.cs`
+- `DefaultAutoSaveIntervalSeconds = 900f` (15 минут реального времени), `autoSaveIntervalSeconds`, `indicatorSeconds = 2.6f`, `autoSaveEnabled`.
+- `Initialize(WorldBootstrap)`, `SetHostAuthority(bool)` (в мультиплеере пишет только хост/сервер), `ResetTimer()`, `Tick(float deltaSeconds)` (unscaled-время в `Update`, пропуск во время `IsLaunching`), `SaveNow(string reason = "manual", bool showIndicator = true)`.
+- `SaveNow` → `_world.CreateSaveData()` → `SaveSystem.Save(data)` (атомарно в `Application.persistentDataPath/saves/slot1.json`), `data.saveReason`, `data.isAutoSave = reason == "timer" || reason == "checkpoint"`, счётчики `AutoSaveCount`, `CheckpointSaveCount`, `TotalSaveCount`, `BlockedNonHostSaves`, `FailedSaveCount`, `LastSavePath`, `LastSaveReason`, `LastSaveRealtime`.
+- Индикатор: `GameUI.ShowAutoSaveIndicator("Автосохранение...", 2..3 с)` — панель в правом нижнем углу, `CanvasGroup` плавно затухает, без паузы/timeScale.
+- Вызовы: `WorldBootstrap.ActivateCheckpoint` (не silent) → `AutoSave.SaveNow("checkpoint")`; `TutorialManager.CompleteTutorial` → `SaveNow("tutorial", false)`; таймер в `Update`.
+
+### `SaveSystem.cs` (формат v3, обратно совместим с v1/v2)
+- `PlayerSave`: добавлены `filterActive`, `radiation`.
+- `VanSave`: добавлен `rotation` (Quaternion), сохранены `position/forward/batteryCharge/headlightsOn/interiorLightsOn/powerQuirk/powerQuirkTimeLeft/windowsOpen`.
+- `SaveData`: `version = 3`, `saveReason`, `isAutoSave`, `readMailboxes`, `secondsUntilStorm`, `stormExpeditionTime/stormNextStormAt/stormPeakStart/stormActive/stormTimeLeft/stormIntensity/stormVisual`, `isTutorialCompleted`, `shownHints`.
+- `WorldBootstrap.CreateSaveData` заполняет все поля (включая `Mailboxes[i].Read`, `StormManager.CaptureNetworkState()`, `ShownHints`); `ApplySaveData` восстанавливает поворот фургона (v3), почтоматы, таймер/фазу бури через `StormManager.ApplyNetworkState`, `IsTutorialCompleted`, `ShownHints`, вызывает `Tutorial.OnSaveApplied`, `ContextHints.OnSaveApplied`, `AutoSave.ResetTimer`. `PlayerRig.RestoreFromSave` вызывает `RestoreEquipmentAndSurvival` ПОСЛЕ `SpawnAt`, чтобы O₂/фильтр/RAD не сбрасывались.
+
+### `TutorialManager.cs`
+- Панель «Бортовой инструктаж» на отдельном Canvas `sortingOrder = 90` (под UI 100/крафтом 150/паузой 300), фон `PanelBg` alpha 0.82, `raycastTarget = false` (управление не блокируется).
+- 4 шага: `ОСНОВЫ И ГЕРМЕТИЧНОСТЬ`, `РЕСУРСЫ И КРИСТАЛЛЫ`, `ВЕРСТАК И КРАФТ`, `ЦЕЛЬ МАРШРУТА`; кнопки «ДАЛЕЕ → / ЗАВЕРШИТЬ» и «ПРОПУСТИТЬ ОБУЧЕНИЕ (F1)»; `F1` в `Update` → `SkipTutorial()`.
+- `Initialize(WorldBootstrap)` запускает обучение только если `world.IsTutorialCompleted == false`; `NextStep`, `SkipTutorial`, `CompleteTutorial` (ставит `IsTutorialCompleted = true`, сохраняет через `AutoSave.SaveNow("tutorial", false)`), `ReplayTutorial()` (для кнопки паузы), `OnSaveApplied(bool)`, `NotifyCrystalPicked()`, `NotifyCheckpointActivated(int)`; авто-переходы: вход в броневик (шаг 1→2), подбор кристалла (2→3), открытие верстака (3→4), следующий чекпоинт (завершение).
+- Публичные диагностики: `IsActive`, `CurrentStep`, `IsPanelVisible`, `PanelBackgroundAlpha`, `StepTitleText`, `StepBodyText`, `StepCounterText`, `SkipButton`, `NextButton`.
+
+### `ContextHintManager.cs`
+- Константы id: `first_crystal`, `low_oxygen`, `low_battery`, `storm_warning`, `quirk_fuse`; `HintDurationSeconds = 5.5f`.
+- `ShowHint(id, text)` — строго один раз за сессию (проверка `world.ShownHints`), добавляет id в `world.ShownHints` и вызывает `GameUI.ShowAssistantHint(id, text, 5.5f)` (панель «БОРТОВОЙ АССИСТЕНТ · КОНТЕКСТНАЯ ПОДСКАЗКА» слева сверху под целью, `CanvasGroup` плавное появление 0.18 с / затухание 0.45 с).
+- Триггеры в `Update`: `NotifyPickedUp("crystal")` из `WorldBootstrap.FootInteract`; `Player.OxygenPercent < 0.25`; `Van.Power.chargePercent < 25`; `world.StormWarning && !StormActive`; `Van.Power.QuirkActive`.
+
+### `ItemTooltipSystem.cs`
+- `ItemTooltipData { Id, Name, Category, Description, Usage }`; `ItemTooltipDatabase.Get(id, fallbackName)` — 21 предмет (ресурсы, экипировка, инструменты, компоненты/снаряжение верстака).
+- `UiTooltipTrigger : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler`: поля `ItemId`, `DisplayNameFallback`, `TargetOverride`, `SetItem(id, fallback)`, `OnPointerEnter/OnPointerExit`.
+- `ItemTooltipSystem.Create()` из `WorldBootstrap.Start`; Canvas `sortingOrder = 250`; `PanelSize = (440, 286)`; `ShowItem`, `HideFor`, `Hide`, `HideImmediate`; плавная альфа 0.12 с + масштаб 0.97→1; `ComputeAnchoredPosition(Rect targetScreenRect, out clampedX, out clampedY)` — справа от цели, при нехватке места слева, зажим в пределах 8 px от краёв экрана; `UsageAccent = (1, 0.82, 0.36)`, `CategoryColor` бирюзовый, `DescriptionColor` светлый.
+- Триггеры: `GameUI.BuildInventory` — 20 слотов рюкзака, 5 быстрых слотов, 5 слотов экипировки (обновляются в `RefreshInventoryUI`); `CraftingPanel` — карточки рецептов (`CardView.Tooltip`) и большая иконка выбранного рецепта (`DetailTooltip`); `HideImmediate` при закрытии рюкзака/верстака.
+
+### `PauseMenu`, `GameUI`
+- `PauseMenu`: кнопка «ПОВТОРИТЬ ОБУЧЕНИЕ» (`ReplayTutorialButton`, `ReplayTutorial()` закрывает паузу и вызывает `world.Tutorial.ReplayTutorial()`).
+- `GameUI`: `ShowAutoSaveIndicator/HideAutoSaveIndicator`, `ShowAssistantHint/HideAssistantHint`, `UpdateAssistantAndAutoSave()` в `Update`; публичные `AutoSaveIndicatorVisible/Text`, `AssistantHintVisible/Text/Id`.
+
+### Тесты
+- `SessionV019_AutoSave_Tutorial_ContextHints_And_Tooltips`: 4 шага и кнопки обучения, пропуск/повтор, `isTutorialCompleted` в JSON; 5 контекстных подсказок и `shownHints`; чекпоинт-сейв, поля SaveData v3, хост-авторитет, таймер 899→900 с и индикатор; `ApplySaveData`-восстановление и отсутствие повтора обучения/подсказок; тултипы рюкзака/экипировки/крафта, цвета, плавность и автопозиция.
+- Итого **15/15 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
