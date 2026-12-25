@@ -170,6 +170,9 @@ namespace LunarVan.Tests
             world.Van.Teleport(pad - up * 0.06f, up, fwd); // Ставим фургон на площадку.
             yield return new WaitForSecondsRealtime(0.2f); // Ждём.
             yield return new WaitForSecondsRealtime(0.8f); // Подвеска успокаивается.
+            // Чекпоинты теперь активируются последовательно; для теста перелёта отмечаем промежуточные цепочкой (1→2→…→финал).
+            List<Vector3> cpPositions = Field<List<Vector3>>(world, "_checkpointPos"); // Все чекпоинты.
+            for (int i = 1; i < cpPositions.Count; i++) Priv(world, "ActivateCheckpoint", i, true); // Последовательно активируем все до финала.
             world.Van.FuelLoaded = true; // Топливо загружено.
             Priv(world.Player, "EnterDriving"); // Игрок садится за руль (private EnterDriving).
             yield return null; // Кадр.
@@ -347,7 +350,7 @@ namespace LunarVan.Tests
             Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Персонаж не вышел через открытую дверь"); // Выход.
             Vector3 localAfterExit = van.transform.InverseTransformPoint(pl.transform.position); // Где оказались.
             Assert.Less(Mathf.Abs(localAfterExit.x - 1.46f), 0.35f, "После выхода игрок должен стоять на площадке у двери"); // Площадка.
-            Assert.Greater(localAfterExit.y, 0.8f, "После выхода игрок должен быть на высоте площадки, а не проваливаться"); // Площадка.
+            Assert.Greater(localAfterExit.y, 0.6f, "После выхода игрок должен стоять на площадке/верхней ступени, а не проваливаться на грунт"); // Площадка/ступень (за время удержания D игрок может шагнуть на верхнюю ступень).
             Debug.Log($"[LunarVanTest] interior button exit ok: exited at {exitedAt:0.0}s, local={localAfterExit}"); // Лог.
             // Спускаемся по ступеням вправо и отходим — дверь и ступени сами убираются.
             Vector3 pdir = Vector3.up; // Плоская Луна: нормаль вверх.
@@ -688,6 +691,126 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.2f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария трапа были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator BigMap_Route_Checkpoints_Mailboxes_Resources_And_FantasyAtmosphere() // Проверка большой карты: 1800 м, рельеф, последовательные чекпоинты, почтоматы, ресурсы у дороги, фантазийное небо.
+        {
+            Application.logMessageReceived += OnLog; // Подписываемся на ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем сцену.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.5f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            PlanetTerrain planet = world.Planet; PlayerRig pl = world.Player; // Ссылки.
+            Assert.IsNotNull(planet); Assert.IsNotNull(pl); // Проверка.
+
+            // --- Маршрут 1800 м и выразительный рельеф (плато, каньоны, гребни, кратеры) ---
+            Assert.Greater(planet.RouteActualLength, 1700f, "Большая карта должна иметь протяжённый маршрут (~1800 м)"); // Длина.
+            Vector3 a = planet.RouteWorldAt(0f), b = planet.RouteWorldAt(planet.RouteActualLength); // Старт и финиш.
+            Assert.Greater(new Vector2(b.x - a.x, b.z - a.z).magnitude, 900f, "Трасса должна протягиваться через всю карту"); // Протяжённость.
+            float minRouteY = float.MaxValue, maxRouteY = float.MinValue; // Перепад высот дороги.
+            for (int i = 0; i < planet.RouteRadii.Length; i++) { minRouteY = Mathf.Min(minRouteY, planet.RouteRadii[i]); maxRouteY = Mathf.Max(maxRouteY, planet.RouteRadii[i]); } // По точкам трассы.
+            Assert.Greater(maxRouteY - minRouteY, 20f, "Дорога должна проходить через подъёмы и спуски (перепад >20 м)"); // Рельеф.
+            for (float s = 80f; s < planet.RouteActualLength - 60f; s += 173f) // Проверяем ровность полотна в нескольких точках.
+            {
+                int ri = planet.RouteIndex(s); Vector3 rp = planet.RoutePoints[ri]; // Точка трассы.
+                Assert.Less(Mathf.Abs(planet.SurfaceHeight(rp.x, rp.z) - planet.RouteRadii[ri]), 0.25f, $"Полотно дороги неровное на s={s:0}"); // Полка дороги.
+            }
+            var canyons = (System.Collections.ICollection)Field<object>(planet, "_canyons"); // Список каньонов.
+            var ridges = (System.Collections.ICollection)Field<object>(planet, "_ridges"); // Список гребней.
+            var plateaus = (System.Collections.ICollection)Field<object>(planet, "_plateaus"); // Список плато.
+            var craters = (System.Collections.ICollection)Field<object>(planet, "_craters"); // Список кратеров.
+            Assert.GreaterOrEqual(canyons.Count, 3, "На карте должно быть несколько каньонов"); // Каньоны.
+            Assert.GreaterOrEqual(ridges.Count, 4, "На карте должны быть узкие скалистые гребни"); // Гребни.
+            Assert.GreaterOrEqual(plateaus.Count, 5, "На карте должны быть открытые лунные плато"); // Плато.
+            Assert.GreaterOrEqual(craters.Count, 40, "На карте должно быть много кратеров разного размера"); // Кратеры.
+            // Каньон справа от первого серпантина и гребень слева реально меняют высоту рельефа.
+            Vector3 gorgeSample = planet.RoutePointAt(560f, 27f); // Точка в каньоне (s=560, +27 м).
+            float roadAt560 = planet.RouteRadiusAt(560f); // Высота дороги рядом.
+            Assert.Less(gorgeSample.y, roadAt560 - 7f, "Справа от первого серпантина должен быть глубокий каньон"); // Каньон.
+            Vector3 ridgeSample = planet.RoutePointAt(560f, -34f); // Точка на гребне (s=560, -34 м).
+            Assert.Greater(ridgeSample.y, roadAt560 + 5f, "Слева от первого серпантина должен подниматься скалистый гребень"); // Гребень.
+            Debug.Log($"[LunarVanTest] big map terrain ok: len={planet.RouteActualLength:0} m, roadY={minRouteY:0.0}..{maxRouteY:0.0}, canyons={canyons.Count}, ridges={ridges.Count}, plateaus={plateaus.Count}, craters={craters.Count}, gorgeY={gorgeSample.y:0.0}, ridgeY={ridgeSample.y:0.0}"); // Лог.
+
+            // --- Почтоматы с письмами на каждом чекпоинте/стоянке ---
+            List<Vector3> cpPos = Field<List<Vector3>>(world, "_checkpointPos"); // Чекпоинты.
+            List<bool> cpOn = Field<List<bool>>(world, "_checkpointOn"); // Состояния.
+            Assert.GreaterOrEqual(cpPos.Count, 6, "На маршруте должно быть не менее 6 последовательных чекпоинтов"); // Чекпоинты.
+            IReadOnlyList<WorldMailbox> mailboxes = world.Mailboxes; // Почтоматы.
+            Assert.AreEqual(cpPos.Count, mailboxes.Count, "На каждом чекпоинте/стоянке должно быть по почтомату с письмом"); // Соответствие.
+            for (int i = 0; i < mailboxes.Count; i++) // Проверяем каждый почтомат.
+            {
+                WorldMailbox mb = mailboxes[i]; // Почтомат.
+                Assert.IsFalse(string.IsNullOrEmpty(mb.Title)); Assert.IsFalse(string.IsNullOrEmpty(mb.Body)); // Письмо не пустое.
+                float dxz = Vector2.Distance(new Vector2(mb.Pos.x, mb.Pos.z), new Vector2(cpPos[i].x, cpPos[i].z)); // Расстояние до чекпоинта в плане.
+                Assert.Less(dxz, 12f, $"Почтомат {i} должен стоять на чекпоинте/стоянке"); // Рядом с чекпоинтом.
+            }
+            // Взаимодействие с почтоматом: подсказка и открытие письма (сохранённая механика записок).
+            WorldMailbox testMb = mailboxes[0]; // Первый почтомат.
+            Assert.IsTrue(world.FootPrompt(testMb.Pos).Contains("почтомат"), "Подсказка у почтомата должна предлагать открыть его"); // Подсказка.
+            Assert.IsTrue(world.FootInteract(testMb.Pos, pl), "Взаимодействие с почтоматом не сработало"); // E.
+            Assert.IsTrue(world.UI.NoteOpen, "Письмо из почтомата должно открываться в окне записки"); // Письмо.
+            world.UI.CloseNote(); // Закрываем письмо.
+            yield return null; // Кадр.
+            Debug.Log($"[LunarVanTest] mailboxes ok: count={mailboxes.Count}, first='{testMb.Title}', checkpoint0='{cpPos[0]}'"); // Лог.
+
+            // --- Последовательные чекпоинты: нельзя перескочить (сначала 2-й, потом 3-й и т.д.) ---
+            Assert.IsTrue(cpOn[0], "Стартовый чекпоинт должен быть активен сразу"); // Старт.
+            Assert.IsFalse(cpOn[2], "Третий чекпоинт ещё не активен"); // Изначально.
+            Vector3 skipPos = cpPos[2] + Vector3.up * 0.5f; // Встаём у третьего чекпоинта, пропустив второй.
+            pl.transform.position = new Vector3(skipPos.x, planet.SurfaceHeight(skipPos.x, skipPos.z) + 0.05f, skipPos.z); // На грунт.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Ждём проверку чекпоинтов.
+            Assert.IsFalse(cpOn[2], "Чекпоинт 3 не должен активироваться, пока не пройден чекпоинт 2 (последовательность)"); // Нельзя перескочить.
+            Vector3 nextPos = cpPos[1] + Vector3.up * 0.5f; // Второй чекпоинт по порядку.
+            pl.transform.position = new Vector3(nextPos.x, planet.SurfaceHeight(nextPos.x, nextPos.z) + 0.05f, nextPos.z); // На грунт.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.4f); // Ждём активацию.
+            Assert.IsTrue(cpOn[1], "Следующий по порядку чекпоинт 2 должен активироваться при приближении"); // Активация.
+            Assert.IsFalse(cpOn[2], "Чекпоинт 3 всё ещё не активен, пока игрок не подошёл к нему после второго"); // Последовательность.
+            Debug.Log($"[LunarVanTest] sequential checkpoints ok: {cpPos.Count} checkpoints, [0]={cpOn[0]}, [1]={cpOn[1]}, [2]={cpOn[2]}"); // Лог.
+
+            // --- Ресурсы строго вдоль дороги: все в пределах 15 м от оси, большинство на обочине/кромке ---
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Все ресурсы.
+            Assert.GreaterOrEqual(pickups.Count, 40, "На длинном маршруте должно быть достаточно ресурсов вдоль дороги"); // Количество.
+            int nearRoad = 0, shoulder = 0, farCount = 0; // Счётчики по удалённости от оси дороги.
+            float maxDist = 0f; // Максимальное удаление.
+            for (int i = 0; i < pickups.Count; i++) // По ресурсам.
+            {
+                float d = planet.DistanceToRoute(pickups[i].Pos); // Расстояние от оси дороги в плане.
+                maxDist = Mathf.Max(maxDist, d); // Максимум.
+                if (d <= 2.6f) nearRoad++; // На полотне/кромке.
+                else if (d <= 12.5f) shoulder++; // На обочине рядом с трассой.
+                if (d > 15f) farCount++; // Слишком далеко (пустошь/кратер).
+            }
+            Assert.AreEqual(0, farCount, "Ресурсы не должны появляться далеко от дороги (дальше 15 м от оси)"); // Главное правило.
+            Assert.LessOrEqual(maxDist, 15.0f, "Максимальное удаление ресурса от дороги должно быть в пределах 15 м"); // Радиус.
+            Assert.Greater(nearRoad + shoulder, pickups.Count - 1, "Все ресурсы должны быть на дороге или на обочине в пределах 12,5 м от оси"); // Вдоль дороги.
+            Assert.Greater(nearRoad, 3, "Часть ресурсов должна лежать на самой дороге/кромке"); // На дороге.
+            Assert.Greater(shoulder, pickups.Count / 2, "Большинство ресурсов должно быть на обочинах рядом с трассой"); // Обочины.
+            Debug.Log($"[LunarVanTest] roadside pickups ok: total={pickups.Count}, onRoadEdge={nearRoad}, shoulder={shoulder}, far={farCount}, maxDistFromRoad={maxDist:0.00} m"); // Лог.
+
+            // --- Фантазийная атмосфера: гигантская планета с кольцами, туманности и светящиеся кристаллы/монолиты ---
+            Transform sky = Field<Transform>(world, "_skyRoot"); // Небо.
+            Assert.IsNotNull(sky.Find("Sky_GiantRinged"), "В небе должна быть гигантская планета с кольцами"); // Гигант.
+            Assert.IsNotNull(sky.Find("NebulaMagenta")); Assert.IsNotNull(sky.Find("NebulaCyan")); Assert.IsNotNull(sky.Find("NebulaViolet")); // Туманности.
+            Transform gen = Field<Transform>(world, "_worldRoot"); // Сгенерированный мир.
+            int crystalFields = 0, spires = 0, monoliths = 0; // Счётчики фантазийного декора.
+            foreach (Transform child in gen) // По объектам мира.
+            {
+                if (child.name.StartsWith("CrystalField_")) crystalFields++; // Кристальные поля.
+                else if (child.name.StartsWith("RockSpire_")) spires++; // Скалы-шпили.
+                else if (child.name.StartsWith("Monolith_")) monoliths++; // Монолиты.
+            }
+            Assert.GreaterOrEqual(crystalFields, 10, "Вдоль трассы должно быть много светящихся кристальных полей"); // Кристаллы.
+            Assert.GreaterOrEqual(spires, 8, "Вдоль трассы должны быть необычные скалы-шпили"); // Шпили.
+            Assert.GreaterOrEqual(monoliths, 6, "Вдоль трассы должны быть тёмные монолиты с рунами"); // Монолиты.
+            Debug.Log($"[LunarVanTest] fantasy atmosphere ok: giantRingedPlanet=1, nebulae=3, crystalFields={crystalFields}, spires={spires}, monoliths={monoliths}"); // Лог.
+
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария большой карты были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         [UnityTest]

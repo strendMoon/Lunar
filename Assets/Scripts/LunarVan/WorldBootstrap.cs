@@ -19,6 +19,16 @@ namespace LunarVan // Пространство имён игры.
         public bool Taken; // Подобран ли предмет.
     }
 
+    /// <summary>Почтомат с письмом: стоит на чекпоинте/ключевой стоянке, открывается по E, подсвечивается сканером.</summary>
+    public class WorldMailbox
+    {
+        public Vector3 Pos; // Точка взаимодействия.
+        public Transform Marker; // Маркер-«ромбик» для сканера.
+        public float MarkerUntil; // До какого времени горит маркер.
+        public string Title, Author, Body; // Текст письма.
+        public int Index; // Порядковый номер почтомата на маршруте.
+    }
+
     /// <summary>
     /// Точка входа прототипа: строит небо, планету, маршрут, чекпоинты, фургон, игрока и управляет перелётами.
     /// Сцена содержит только один объект с этим компонентом.
@@ -28,7 +38,7 @@ namespace LunarVan // Пространство имён игры.
         [Header("Настройки прототипа")]
         public int startSeed = 1969; // Стартовый сид Луны.
         public float planetRadius = 2400f; // Радиус мини-планеты (ТЗ: 2400 м).
-        public float routeLength = 650f; // Длина демо-маршрута (в ТЗ 1200–4000 м; для быстрого теста короче).
+        public float routeLength = 1800f; // Длина большого маршрута экспедиции (1800 м).
 
         // --- Публичные ссылки ---
         public PlanetTerrain Planet { get; private set; } // Текущая планета.
@@ -56,10 +66,8 @@ namespace LunarVan // Пространство имён игры.
         // --- POI и подбираемые предметы ---
         Vector3 _padCenter, _padUp; // Центр и нормаль финальной площадки.
         Vector3 _terminalPos; // Позиция топливного терминала.
-        Vector3 _capsulePos; // Позиция почтовой капсулы.
-        Transform _capsuleMarker; // Маркер капсулы для сканера.
-        float _capsuleMarkerUntil; // Таймер маркера капсулы.
-        string _noteTitle, _noteAuthor, _noteBody; // Текст текущей записки.
+        readonly List<WorldMailbox> _mailboxes = new List<WorldMailbox>(); // Почтоматы с письмами вдоль маршрута (на чекпоинтах/стоянках).
+        public IReadOnlyList<WorldMailbox> Mailboxes => _mailboxes; // Публичный доступ (тесты/подсказки).
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
         float _groundScanTimer; // Таймер сканера (чтобы не запускать чаще раза в 5 с).
         bool _launching; // Идёт ли взлёт/полёт (ввод заблокирован).
@@ -95,6 +103,7 @@ namespace LunarVan // Пространство имён игры.
         // Старт игры: создаём UI, инвентарь, небо и первую экспедицию.
         void Start()
         {
+            routeLength = 1800f; // Большая карта: протяжённый маршрут 1800 м (перекрываем старое сериализованное значение сцены).
             GameSettings.Load(); // Читаем настройки звука/графики/управления.
             GameSettings.ApplyAll(); // Применяем их (громкость, качество, FPS, разрешение).
             Inventory = new Inventory(); // Личный инвентарь по ТЗ (20 + 5 быстрых).
@@ -138,8 +147,8 @@ namespace LunarVan // Пространство имён игры.
             }
             RenderSettings.fog = false; // В вакууме тумана нет.
             RenderSettings.ambientMode = AmbientMode.Flat; // Плоский ambient.
-            _baseAmbientColor = new Color(0.21f, 0.23f, 0.28f); // Запоминаем базовый окружающий свет.
-            RenderSettings.ambientLight = _baseAmbientColor; // Холодный заполняющий свет (чуть ярче, чтобы тени читались).
+            _baseAmbientColor = new Color(0.19f, 0.17f, 0.31f); // Фантазийный фиолетово-синий заполняющий свет.
+            RenderSettings.ambientLight = _baseAmbientColor; // Контрастные тени с сиреневым оттенком.
             // --- Солнце: направленный свет + видимый диск ---
             // Плоская Луна: старт смотрит вдоль +Z, справа +X, сверху +Y (без сферического базиса).
             // Солнце — справа-сверху по курсу, чтобы стартовая площадка была ярко освещена тёплым светом.
@@ -149,9 +158,9 @@ namespace LunarVan // Пространство имён игры.
             sunGo.transform.rotation = Quaternion.LookRotation(-sunDir, Vector3.up); // Свет светит от Солнца к планете.
             Light sun = sunGo.AddComponent<Light>(); // Компонент света.
             sun.type = LightType.Directional; // Направленный свет.
-            sun.color = new Color(1f, 0.94f, 0.84f); // Тёплый солнечный свет.
+            sun.color = new Color(1f, 0.90f, 0.86f); // Тёплый розовато-белый солнечный свет.
             _sunLight = sun; _baseSunColor = sun.color; // Запоминаем солнце и его базовый цвет.
-            sun.intensity = 1.8f; // Яркость.
+            sun.intensity = 1.95f; // Яркость для контрастных теней.
             sun.shadows = LightShadows.Soft; // Мягкие тени.
             sun.shadowStrength = 0.85f; // Сила теней.
             Material sunMat = RuntimeKit.Lit("SunMat", new Color(1f, 0.9f, 0.65f), 0f, 0.1f, new Color(3f, 2.4f, 1.4f)); // Светящийся материал диска.
@@ -176,14 +185,15 @@ namespace LunarVan // Пространство имён игры.
             AddPlanet("Сатурн", new Color(0.86f, 0.76f, 0.55f), new Vector3(-0.22f, 0.68f, -0.68f), 12600f, 260f, true); // С кольцом.
             AddPlanet("Венера", new Color(0.92f, 0.78f, 0.48f), new Vector3(0.25f, 0.35f, 0.9f), 9800f, 160f, false); // Жёлтая планета.
             AddPlanet("Меркурий", new Color(0.6f, 0.58f, 0.55f), new Vector3(-0.8f, 0.25f, -0.25f), 11200f, 120f, false); // Серый маленький мир.
+            BuildFantasySky(); // Гигантская планета с кольцами и цветные туманности на горизонте.
             // --- Earthshine: слабая синеватая подсветка с направления Земли ---
             GameObject fillGo = new GameObject("Earthshine"); // Объект заполняющего света.
             fillGo.transform.SetParent(_skyRoot, false); // В небо.
             fillGo.transform.rotation = Quaternion.LookRotation(-earthDir, Vector3.up); // Свет от Земли.
             Light fill = fillGo.AddComponent<Light>(); // Компонент.
             fill.type = LightType.Directional; // Направленный.
-            fill.color = new Color(0.45f, 0.62f, 0.95f); // Холодный синий.
-            fill.intensity = 0.28f; // Слабая подсветка ночной стороны.
+            fill.color = new Color(0.55f, 0.45f, 1.0f); // Сиренево-синяя подсветка ночной стороны.
+            fill.intensity = 0.36f; // Мягкое фантазийное заполнение.
             fill.shadows = LightShadows.None; // Без теней.
             // Направление взгляда игрока при старте будет вдоль дороги; Земля специально размещена в той же части неба.
         }
@@ -192,6 +202,93 @@ namespace LunarVan // Пространство имён игры.
         static Vector3 PlanetStartDir()
         {
             return new Vector3(0.45f, 0.22f, 0.86f).normalized; // Та же стартовая точка, что в PlanetTerrain.BuildRoute.
+        }
+
+        // Фантазийное небо: гигантская полосатая планета с кольцами и три цветные туманности на горизонте.
+        void BuildFantasySky()
+        {
+            // --- Гигантская планета с кольцами (справа-внизу у горизонта, хорошо видна со старта) ---
+            Vector3 giantDir = new Vector3(0.46f, 0.17f, 0.87f).normalized; // Направление на гигант.
+            float gd = 9000f, gr = 520f; // Дистанция и радиус планеты.
+            GameObject giant = new GameObject("Sky_GiantRinged"); // Корень планеты.
+            giant.transform.SetParent(_skyRoot, false); // В небо.
+            giant.transform.position = giantDir * gd; // Позиция на небесной сфере.
+            giant.transform.rotation = Quaternion.Euler(16f, 0f, -24f); // Наклон оси и колец.
+            Material gBody = RuntimeKit.Lit("SkyGiantBody", new Color(0.55f, 0.42f, 0.88f), 0f, 0.15f, new Color(0.30f, 0.18f, 0.55f)); // Сиренево-фиолетовый газовый гигант.
+            GameObject gSphere = RuntimeKit.Primitive(PrimitiveType.Sphere, "Body", giant.transform, Vector3.zero, Vector3.one * (gr * 2f), gBody, 0, false); // Шар планеты.
+            gSphere.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; gSphere.GetComponent<Renderer>().receiveShadows = false; // Без теней.
+            float d = gr * 2f; // Диаметр планеты в локальных единицах.
+            // Цветные полосы-облака (тонкие диски чуть больше сечения шара на своей широте).
+            MakeSkyBand(giant.transform, "Band1", 0.30f * gr, d * 1.015f, d * 0.014f, RuntimeKit.Lit("SkyGiantBand1", new Color(0.95f, 0.55f, 0.82f), 0f, 0.15f, new Color(0.42f, 0.20f, 0.36f))); // Розовая полоса.
+            MakeSkyBand(giant.transform, "Band2", -0.05f * gr, d * 1.030f, d * 0.016f, RuntimeKit.Lit("SkyGiantBand2", new Color(0.35f, 0.75f, 0.95f), 0f, 0.15f, new Color(0.12f, 0.32f, 0.45f))); // Бирюзовая полоса.
+            MakeSkyBand(giant.transform, "Band3", -0.34f * gr, d * 1.012f, d * 0.013f, RuntimeKit.Lit("SkyGiantBand3", new Color(0.90f, 0.78f, 1.0f), 0f, 0.15f, new Color(0.35f, 0.28f, 0.48f))); // Светлая полоса.
+            // Кольца: три тонких диска вокруг оси планеты (цилиндр с осью Y лежит в экваториальной плоскости).
+            MakeSkyRing(giant.transform, "RingOuter", d * 1.62f, d * 0.010f, RuntimeKit.Lit("SkyGiantRing1", new Color(0.72f, 0.62f, 0.95f), 0f, 0.2f, new Color(0.28f, 0.20f, 0.45f))); // Внешнее кольцо.
+            MakeSkyRing(giant.transform, "RingMid", d * 1.40f, d * 0.018f, RuntimeKit.Lit("SkyGiantRing2", new Color(0.55f, 0.85f, 0.98f), 0f, 0.2f, new Color(0.16f, 0.36f, 0.48f))); // Среднее кольцо.
+            MakeSkyRing(giant.transform, "RingInner", d * 1.24f, d * 0.009f, RuntimeKit.Lit("SkyGiantRing3", new Color(1.0f, 0.72f, 0.86f), 0f, 0.2f, new Color(0.42f, 0.22f, 0.34f))); // Внутреннее кольцо.
+            // --- Цветные туманности на горизонте (мягкие светящиеся полотна) ---
+            AddNebula("NebulaMagenta", new Vector3(-0.55f, 0.13f, 0.82f), 11500f, 5600f, new Color(0.95f, 0.30f, 0.72f), CurrentSeed + 11); // Розово-пурпурная слева.
+            AddNebula("NebulaCyan", new Vector3(0.66f, 0.09f, 0.75f), 11200f, 4800f, new Color(0.25f, 0.80f, 0.95f), CurrentSeed + 37); // Бирюзовая справа.
+            AddNebula("NebulaViolet", new Vector3(0.06f, 0.08f, 0.99f), 12000f, 6500f, new Color(0.55f, 0.36f, 1.0f), CurrentSeed + 73); // Фиолетовая по центру.
+        }
+
+        // Тонкая цветная полоса-облако на планете (диск в экваториальной плоскости на высоте y).
+        void MakeSkyBand(Transform parent, string name, float y, float diameter, float thickness, Material mat)
+        {
+            GameObject band = RuntimeKit.Primitive(PrimitiveType.Cylinder, name, parent, new Vector3(0f, y, 0f), new Vector3(diameter, thickness, diameter), mat, 0, false); // Диск-полоса.
+            Renderer r = band.GetComponent<Renderer>(); if (r != null) { r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; } // Без теней.
+        }
+
+        // Кольцо планеты (плоский цилиндр-диск с осью вдоль локальной Y).
+        void MakeSkyRing(Transform parent, string name, float diameter, float thickness, Material mat)
+        {
+            GameObject ring = RuntimeKit.Primitive(PrimitiveType.Cylinder, name, parent, Vector3.zero, new Vector3(diameter, thickness, diameter), mat, 0, false); // Кольцо.
+            Renderer r = ring.GetComponent<Renderer>(); if (r != null) { r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; } // Без теней.
+        }
+
+        // Мягкая цветная туманность: квадрат с процедурной радиальной текстурой, обращённый к началу координат.
+        void AddNebula(string name, Vector3 dir, float distance, float size, Color color, int seed)
+        {
+            dir.Normalize(); // Единичное направление.
+            const int n = 128; // Размер текстуры туманности.
+            Texture2D tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = name + "_Tex", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear }; // Текстура.
+            Color[] px = new Color[n * n]; // Пиксели.
+            for (int y = 0; y < n; y++) // По Y.
+            {
+                for (int x = 0; x < n; x++) // По X.
+                {
+                    float u = (x + 0.5f) / n * 2f - 1f, v = (y + 0.5f) / n * 2f - 1f; // Координаты -1..1.
+                    float r = Mathf.Sqrt(u * u + v * v); // Радиус.
+                    float fall = Mathf.Clamp01(1f - r); // Радиальное затухание.
+                    float cloud = LunarMath.Fbm(new Vector3((u + 1f) * 1.8f, (v + 1f) * 1.8f, seed * 0.017f), seed, 4, 1f, 2.05f, 0.55f); // Клочковатость.
+                    float alpha = Mathf.Pow(fall, 2.1f) * Mathf.Clamp01(0.35f + cloud * 0.9f); // Прозрачность.
+                    Color c = color * (0.65f + cloud * 0.55f); c.a = alpha * 0.85f; // Цвет с вариацией яркости.
+                    px[y * n + x] = c; // Пишем.
+                }
+            }
+            tex.SetPixels(px); tex.Apply(); // Применяем.
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit"); if (unlit == null) unlit = Shader.Find("Sprites/Default"); // Шейдер.
+            Material mat = new Material(unlit) { name = name + "_Mat" }; // Материал.
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex); // Текстура URP.
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex); // Запасное свойство.
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white); // Белый множитель.
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f); // Прозрачный.
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f); // Alpha.
+            if (mat.HasProperty("_SrcBlend")) mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha); // Источник.
+            if (mat.HasProperty("_DstBlend")) mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha); // Цель.
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f); // Без записи глубины.
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); mat.SetOverrideTag("RenderType", "Transparent"); mat.renderQueue = 2850; // Прозрачная очередь (за планетами).
+            mat.SetShaderPassEnabled("DepthOnly", false); mat.SetShaderPassEnabled("DepthNormals", false); // Без depth-проходов.
+            Mesh mesh = new Mesh { name = name + "_Quad" }; // Квадрат.
+            float h = size * 0.5f; // Половина размера.
+            mesh.vertices = new[] { new Vector3(-h, -h, 0f), new Vector3(h, -h, 0f), new Vector3(-h, h, 0f), new Vector3(h, h, 0f) }; // Углы.
+            mesh.uv = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f) }; // UV.
+            mesh.triangles = new[] { 0, 2, 1, 2, 3, 1 }; // Лицевая сторона к камере.
+            mesh.RecalculateBounds(); // Границы.
+            GameObject go = RuntimeKit.MeshObject(name, _skyRoot, mesh, mat, 0, false); // Объект.
+            go.transform.position = dir * distance; // На небесной сфере.
+            go.transform.rotation = Quaternion.LookRotation(dir, Vector3.up); // Лицом к началу координат.
+            Renderer rend = go.GetComponent<Renderer>(); if (rend != null) { rend.shadowCastingMode = ShadowCastingMode.Off; rend.receiveShadows = false; } // Без теней.
         }
 
         // Добавляет планету в небо: шар с цветом и, при желании, кольцо Сатурна.
@@ -223,24 +320,26 @@ namespace LunarVan // Пространство имён игры.
             if (Planet != null) Planet.Destroy(); // На всякий случай чистим чанки старой планеты (если ещё живы).
             _worldRoot = new GameObject("GeneratedWorld").transform; // Новый контейнер.
             _worldRoot.SetParent(transform, false); // Дочерний мира.
-            // Цвет рельефа зависит от номера экспедиции: Луна серая, дальше — лёгкие оттенки.
-            Color[] tints = { new Color(0.62f, 0.62f, 0.64f), new Color(0.62f, 0.72f, 0.78f), new Color(0.70f, 0.55f, 0.46f), new Color(0.58f, 0.55f, 0.70f) }; // Палитра биомов.
+            // Фантазийная палитра реголита: Луна — лавандово-индиговая, дальше — цветовые вариации биомов.
+            Color[] tints = { Color.white, new Color(0.82f, 1.0f, 1.05f), new Color(1.10f, 0.92f, 0.82f), new Color(0.96f, 0.86f, 1.10f) }; // Множители оттенков.
             Color tint = tints[Mathf.Abs(index - 1) % tints.Length]; // Выбираем оттенок.
-            _terrainMat = RuntimeKit.Lit($"Terrain_{seed}", Color.white, 0f, 0.08f); // Материал рельефа (цвет — в процедурной текстуре).
-            PlanetTerrain.ApplyRegolithTexture(_terrainMat, seed, tint); // Процедурный реголит: пятна, крапинки, мелкие кратеры.
-            _roadMat = RuntimeKit.Lit("RoadMaterial", new Color(0.16f, 0.18f, 0.23f), 0f, 0.28f); // Материал дороги — тёмный укатанный базальт.
-            Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat); // Создаём плоскую Луну (рельеф + маршрут).
+            _terrainMat = RuntimeKit.Lit($"Terrain_{seed}", Color.white, 0f, 0.10f); // Материал рельефа (цвет — в процедурной текстуре).
+            PlanetTerrain.ApplyRegolithTexture(_terrainMat, seed, tint); // Фантазийный реголит: индиговые моря, сиреневые возвышенности, бирюзовые и золотые крупинки.
+            _roadMat = RuntimeKit.Lit("RoadMaterial", new Color(0.13f, 0.12f, 0.20f), 0f, 0.30f); // Тёмный фиолетово-базальтовый грунт дороги.
+            Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat, routeLength); // Большая плоская Луна: маршрут 1800 м, плато, каньоны, гребни, кратеры.
             _pickups.Clear(); // Чистим список предметов.
+            _mailboxes.Clear(); // Чистим почтоматы.
             _checkpointArc.Clear(); _checkpointPos.Clear(); _checkpointTops.Clear(); _checkpointOn.Clear(); // Чистим чекпоинты.
             _lastCheckpoint = 0; // Сбрасываем прогресс.
             // --- Дорога, площадки, разметка, вехи ---
             BuildRoadAndPads(); // Дорога и стартовая/финальная площадки.
             BuildStartSiteAndFootprints(); // Лендер «Орёл», флаг, следы, декор.
-            BuildCheckpoints(); // Четыре чекпоинта.
+            BuildCheckpoints(); // Семь последовательных чекпоинтов (старт, 5 промежуточных, финиш).
             BuildRoadsideBeacons(); // Пары вех вдоль дороги.
-            BuildSatelliteAndCapsule(); // Обломок спутника и почтовая капсула.
-            BuildPickups(); // Ресурсы вдоль маршрута.
-            BuildSceneryProps(); // Камни, бочки, ровер, генератор (Kenney).
+            BuildSatelliteAndCapsule(); // Обломок спутника и сеть почтоматов с письмами на чекпоинтах.
+            BuildPickups(); // Ресурсы строго вдоль дороги (трасса, обочины, стоянки, чекпоинты).
+            BuildSceneryProps(); // Камни, ровер, генератор (Kenney).
+            BuildFantasyProps(); // Светящиеся кристаллы, необычные скалы-шпили и монолиты вдоль трассы.
             // --- Ставим фургон и игрока ---
             int finalIdx = Planet.RoutePoints.Length - 1; // Индекс финальной точки.
             Vector3 padP = Planet.RoutePoints[finalIdx]; // Точка финиша в плане.
@@ -281,11 +380,6 @@ namespace LunarVan // Пространство имён игры.
             Planet.Refresh(spawnPos); // Первичная потоковая генерация.
             // Активируем стартовый чекпоинт (0) сразу.
             ActivateCheckpoint(0, true); // Без всплывающего сообщения? С сообщением — красиво.
-            // Выбираем записку по тиру удалённости от Луны.
-            int tier = Mathf.Min(2, (index - 1) / 3); // 0–2 прыжка — люди, 3–6 — гибрид, 7+ — чужое.
-            if (tier == 0) { _noteTitle = NoteM01Title; _noteAuthor = NoteM01Author; _noteBody = NoteM01Body; } // Человеческая записка.
-            else if (tier == 1) { _noteTitle = NoteH01Title; _noteAuthor = NoteH01Author; _noteBody = NoteH01Body; } // Гибридная.
-            else { _noteTitle = NoteA01Title; _noteAuthor = NoteA01Author; _noteBody = NoteA01Body; } // Нечеловеческая.
             UI.ShowTitle($"ЭКСПЕДИЦИЯ {index}", PlanetNames[Mathf.Clamp(index - 1, 0, PlanetNames.Length - 1)], 3.5f); // Титр планеты.
             UI.Toast("Следуйте по колее и вехам к финальной площадке. На финальном чекпоинте — топливо для перелёта.", 5f); // Стартовая подсказка.
         }
@@ -329,7 +423,7 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 up = Vector3.up; // Нормаль плоскости.
                 Vector3 fwd = RoadForwardAt(s); // Вперёд.
                 Vector3 right = Vector3.Cross(up, fwd).normalized; // Вправо.
-                Vector3 center = Planet.RouteWorldAt(s, 0.07f); // Центр полотна чуть выше дороги.
+                Vector3 center = Planet.RouteWorldAt(s, 0.12f); // Центр полотна чуть выше выровненного рельефа (запас от LOD-сетки).
                 verts[k * 2] = center - right * half; // Левая кромка.
                 verts[k * 2 + 1] = center + right * half; // Правая кромка.
                 norms[k * 2] = up; norms[k * 2 + 1] = up; // Нормали вверх.
@@ -349,7 +443,7 @@ namespace LunarVan // Пространство имён игры.
             Material dashMat = RuntimeKit.Lit("RoadDash", new Color(0.55f, 0.85f, 1f), 0f, 0.3f, new Color(0.22f, 0.5f, 0.68f)); // Холодные светящиеся штрихи.
             for (float s = 6f; s < Planet.RouteActualLength - 5f; s += 10f) // Каждые 10 м.
             {
-                Vector3 p = Planet.RouteWorldAt(s, 0.088f); // Чуть выше полотна.
+                Vector3 p = Planet.RouteWorldAt(s, 0.131f); // Чуть выше полотна.
                 Vector3 f = RoadForwardAt(s); // Вдоль дороги.
                 Transform dash = RuntimeKit.Child("RoadDash", _worldRoot, p, Quaternion.LookRotation(f, Vector3.up)); // Фрейм штриха.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Stripe", dash, Vector3.zero, new Vector3(0.16f, 0.012f, 2.4f), dashMat, Layers.Terrain, false); // Штрих.
@@ -450,7 +544,7 @@ namespace LunarVan // Пространство имён игры.
         // Создаёт маяки-чекпоинты вдоль маршрута.
         void BuildCheckpoints()
         {
-            float[] fractions = { 0f, 0.34f, 0.67f, 1f }; // Четыре чекпоинта: старт, два промежуточных, финал.
+            float[] fractions = { 0f, 0.16f, 0.32f, 0.48f, 0.64f, 0.80f, 1f }; // Семь последовательных чекпоинтов: старт, пять промежуточных, финиш.
             Material metal = RuntimeKit.Lit("CheckpointMetal", new Color(0.28f, 0.30f, 0.34f), 0.5f, 0.35f); // Металл маяка.
             Material dark = RuntimeKit.Lit("CheckpointDark", new Color(0.10f, 0.11f, 0.13f), 0.2f, 0.25f); // Тёмное основание.
             for (int i = 0; i < fractions.Length; i++) // По чекпоинтам.
@@ -515,77 +609,174 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        // Создаёт обломок спутника и почтовую капсулу в стороне от дороги.
+        // Создаёт обломок спутника (декоративная стоянка) и сеть почтоматов с письмами на каждом чекпоинте/ключевой стоянке.
         void BuildSatelliteAndCapsule()
         {
-            float s = Planet.RouteActualLength * 0.56f; // Чуть дальше середины пути.
-            Vector3 dir = RouteOffsetDir(s, -11f); // Слева от дороги.
+            float s = Planet.RouteActualLength * 0.50f; // Ключевая стоянка около середины пути (рядом с чекпоинтом 4).
+            Vector3 dir = RouteOffsetDir(s, -17f); // Слева от дороги, в стороне от полотна.
             Transform frame = MakeSurfaceFrame("SatelliteWreck", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм обломка.
-            // Чем дальше от Луны, тем «чужее» обломок: меняем наклон и набор деталей.
-            int tier = Mathf.Min(2, (ExpeditionIndex - 1) / 3); // Тир.
+            int tier = Mathf.Min(2, (ExpeditionIndex - 1) / 3); // Тир удалённости от Луны.
             RuntimeKit.Kenney("SpaceKit", tier == 0 ? "satelliteDish" : "satelliteDish_detailed", frame, new Vector3(0f, 0.1f, 0f), tier == 2 ? 2.4f : 2.0f, Quaternion.Euler(0f, 35f + tier * 40f, tier == 2 ? 18f : 0f)); // Тарелка спутника.
-            Material metal = RuntimeKit.Lit("WreckMetal", new Color(0.55f, 0.57f, 0.6f), 0.5f, 0.35f); // Металл обломков.
-            Material panel = RuntimeKit.Lit("WreckPanel", new Color(0.10f, 0.18f, 0.32f), 0.3f, 0.5f); // Солнечная панель.
-            Material edge = tier == 2 ? RuntimeKit.Lit("WreckAlien", new Color(0.45f, 0.25f, 0.65f), 0.2f, 0.4f, new Color(0.5f, 0.15f, 0.9f)) : RuntimeKit.Lit("WreckFrame", new Color(0.45f, 0.47f, 0.5f), 0.4f, 0.3f); // Каркас/чужой материал.
+            Material metal = RuntimeKit.Lit("WreckMetal", new Color(0.55f, 0.57f, 0.62f), 0.5f, 0.35f); // Металл обломков.
+            Material panel = RuntimeKit.Lit("WreckPanel", new Color(0.12f, 0.16f, 0.34f), 0.3f, 0.5f); // Солнечная панель.
+            Material edge = tier == 2 ? RuntimeKit.Lit("WreckAlien", new Color(0.45f, 0.25f, 0.65f), 0.2f, 0.4f, new Color(0.5f, 0.15f, 0.9f)) : RuntimeKit.Lit("WreckFrame", new Color(0.45f, 0.47f, 0.52f), 0.4f, 0.3f); // Каркас.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Bus", frame, new Vector3(1.2f, 0.6f, -0.2f), new Vector3(1.3f, 0.85f, 1.7f), metal, Layers.Prop, false, 0.3f, new Vector3(0f, 20f, 8f)); // Корпус спутника.
             RuntimeKit.Primitive(PrimitiveType.Cube, "SolarPanelL", frame, new Vector3(-0.6f, 0.95f, -0.1f), new Vector3(1.7f, 0.06f, 1.0f), panel, Layers.Prop, false, 0.35f, new Vector3(14f, 0f, 18f)); // Левая панель.
             RuntimeKit.Primitive(PrimitiveType.Cube, "SolarPanelR", frame, new Vector3(3.0f, 0.9f, -0.2f), new Vector3(1.7f, 0.06f, 1.0f), panel, Layers.Prop, false, 0.35f, new Vector3(-12f, 0f, -22f)); // Правая панель.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Boom", frame, new Vector3(2.4f, 0.8f, -0.2f), new Vector3(1.6f, 0.08f, 0.08f), edge, Layers.Prop, false); // Штанга.
-            if (tier == 2) // На дальних планетах добавляем «растущие» кристаллы.
-            {
-                RuntimeKit.Kenney("SpaceKit", "rock_crystals", frame, new Vector3(1.0f, 0.0f, 0.9f), 2.2f, Quaternion.Euler(0f, 40f, 0f)); // Кристаллы.
-            }
-            // Почтовая капсула: тёплый светящийся контейнер, её можно открыть.
-            Material capsuleMat = RuntimeKit.Lit("CapsuleMat", new Color(0.95f, 0.62f, 0.28f), 0.2f, 0.35f, new Color(1.2f, 0.6f, 0.2f)); // Янтарная капсула.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PostalCapsule", frame, new Vector3(1.9f, 1.22f, 0.55f), new Vector3(0.34f, 0.34f, 0.34f), capsuleMat, Layers.Prop, false, 0.3f, new Vector3(25f, 35f, 15f)); // Капсула.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "CapsuleSlot", frame, new Vector3(1.9f, 1.22f, 0.63f), new Vector3(0.2f, 0.05f, 0.02f), RuntimeKit.Lit("CapsuleSlot", new Color(0.1f, 0.08f, 0.06f), 0f, 0.2f), Layers.Prop, false, 0.2f, new Vector3(25f, 35f, 15f)); // Щель для письма.
-            _capsulePos = frame.position + frame.up * 1.25f + frame.forward * 0.55f + frame.right * 1.9f; // Мировая точка для взаимодействия.
-            _capsuleMarker = RuntimeKit.Child("CapsuleScannerMarker", frame, new Vector3(1.9f, 2.25f, 0.55f)); // Маркер для сканера.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Diamond", _capsuleMarker, Vector3.zero, new Vector3(0.16f, 0.16f, 0.16f), RuntimeKit.Lit("ScannerMarker", new Color(1f, 0.7f, 0.25f), 0f, 0.3f, new Color(2.2f, 1.2f, 0.3f)), Layers.Prop, false, 0.3f, new Vector3(45f, 45f, 0f)); // Ромбик.
-            _capsuleMarker.gameObject.SetActive(false); // Скрыт до сканирования.
+            if (tier == 2) RuntimeKit.Kenney("SpaceKit", "rock_crystals", frame, new Vector3(1.0f, 0.0f, 0.9f), 2.2f, Quaternion.Euler(0f, 40f, 0f)); // Кристаллы на дальних планетах.
+            BuildPostalNetwork(); // Почтоматы с письмами вдоль всего маршрута.
         }
 
-        // Создаёт подбираемые ресурсы вдоль маршрута (металлолом, лёд, доски, электроника, кристалл, полимеры).
+        // Расставляет почтоматы с письмами на каждом чекпоинте/ключевой стоянке (7 шт. на маршрут) и заполняет их письмами.
+        void BuildPostalNetwork()
+        {
+            int tier = Mathf.Min(2, (ExpeditionIndex - 1) / 3); // Тир: 0–2 прыжка — люди, 3–6 — гибрид, 7+ — чужое.
+            // Письма: первое — прежнее письмо по тиру, остальные — новые письма лунной почтовой сети.
+            (string title, string author, string body)[] letters =
+            {
+                tier == 0 ? (NoteM01Title, NoteM01Author, NoteM01Body) : (tier == 1 ? (NoteH01Title, NoteH01Author, NoteH01Body) : (NoteA01Title, NoteA01Author, NoteA01Body)),
+                ("П-02. «Станция „Сирена“»", "Смотритель маяка на гребне",
+                 "Если ты читаешь это на первом серпантине, значит, гребень тебя пропустил. Хороший знак.\n\nСлева от дороги — обрыв в каньон, справа — фиолетовые кристаллы. Они поют, когда мимо проходит тяжёлая машина: низко, как турбина. Не отвечай им сигналом, они просто любопытные.\n\nДержись полотна. Здесь красиво, но край у дороги — не край обочины, а край мира."),
+                ("П-03. «Тихий прилив»", "Гидролог экспедиции «Море-2»",
+                 "Мы искали воду и нашли море. Правда, оно из пыли: индиговые волны застыли между плато, и по ним можно ехать.\n\nНа перевале держи ровный газ: подъём длинный, а на вершине — открытое плато, где солнце кажется ближе. Если увидишь высокий крест из тёмных камней — это наш старый указатель.\n\nОставь в почтомате хоть строчку для тех, кто поедет следом."),
+                ("П-04. «Кристальный сад»", "Ботаник-любитель (не спрашивайте)",
+                 "Кристаллы у дороги — не минералы. По крайней мере, не только они. Ночью они светятся сами, а днём собирают свет в синие прожилки.\n\nМы посадили один такой у входа в каньон. Через неделю их было три. Ещё через неделю они перегородили бы дорогу, если бы не броневик.\n\nПроезжая мост через поперечный каньон, не смотри вниз долго — там внизу тоже растёт сад."),
+                ("П-05. «Последний рейс»", "Водитель «Полярного», борт 07",
+                 "Второй серпантин — самый честный участок Луны. Слева стена, справа пропасть, посередине — узкая полоса грунта.\n\nЯ вёл здесь колонну из трёх машин. Дошла одна. Не потому, что другие были хуже, а потому что здесь нельзя спешить: только ровный руль, короткий тормоз и уважение к обрыву.\n\nЕсли у тебя тяжёлый броневик — уважай его инерцию. Он простит скорость, но не простит резкий поворот над каньоном."),
+                ("П-06. «Маяк на гребне»", "Автоматический ретранслятор «Луна-Почта-3»",
+                 "До финишного плато осталось немного. Впереди — последний подъём и три поворота, а дальше площадка, где пахнет горячим железом и озоном.\n\nМы поставили здесь почтомат, чтобы даже в самый долгий рейс кто-то мог сказать: «Я доехал». Если ты дочитал до этой строки — считай, что сказал.\n\nПроверь топливо, закрой все бронешторки, если начинается буря, и не забудь забрать письмо с собой."),
+                ("П-07. «До встречи на финише»", "Штаб экспедиции",
+                 "Финишное плато. Дальше — только звёзды, орбитальная карта и следующий мир.\n\nОглянись назад: за спиной остался весь путь — стартовое плато, два серпантина, каньоны, кристальные поля и семь почтоматов. Каждый из них ждал именно тебя.\n\nЗаправь орбитальный модуль у терминала, сядь за руль, нажми M и выбери следующий маршрут. Луна отпускает только тех, кто доехал до конца. Хорошей дороги!")
+            };
+            // Боковое смещение почтоматов: на старте — справа от дороги, на промежуточных — слева (напротив маяка чекпоинта), на финише — слева на площадке.
+            float[] laterals = { 5.4f, -5.4f, -5.4f, -5.4f, -5.4f, -5.4f, -5.0f };
+            for (int i = 0; i < _checkpointArc.Count; i++) // По всем чекпоинтам/стоянкам.
+            {
+                float s = _checkpointArc[i]; // Расстояние вдоль трассы.
+                float lat = laterals[Mathf.Min(i, laterals.Length - 1)]; // Сторона и смещение.
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
+                Transform frame = MakeSurfaceFrame($"Mailbox_{i}", ground, RoadForwardAt(s), _worldRoot); // Фрейм почтомата.
+                Transform root = RuntimeKit.Child("Postbox", frame, Vector3.zero, Quaternion.Euler(0f, lat < 0f ? 180f : 0f, 0f)); // Корпус разворачиваем лицом к дороге.
+                Material dark = RuntimeKit.Lit("MailDark", new Color(0.11f, 0.12f, 0.16f), 0.3f, 0.3f); // Тёмный металл.
+                Material plate = RuntimeKit.Lit("MailPlate", new Color(0.30f, 0.33f, 0.40f), 0.45f, 0.34f); // Стальная плита.
+                Material amber = RuntimeKit.Lit("CapsuleMat", new Color(0.95f, 0.62f, 0.28f), 0.2f, 0.35f, new Color(1.2f, 0.6f, 0.2f)); // Янтарный корпус почтомата.
+                Material led = RuntimeKit.Lit("MailLed", new Color(0.40f, 0.92f, 1f), 0f, 0.35f, new Color(0.45f, 1.3f, 1.7f)); // Бирюзовый дисплей.
+                Material white = RuntimeKit.Lit("MailWhite", new Color(0.86f, 0.88f, 0.92f), 0.2f, 0.38f); // Светлая панель.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "Base", root, new Vector3(0f, 0.16f, 0f), new Vector3(1.05f, 0.16f, 1.05f), dark, Layers.Prop, false, 0.35f); // Основание.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Pedestal", root, new Vector3(0f, 0.62f, 0f), new Vector3(.62f, .74f, .58f), plate, Layers.Prop, false); // Тумба.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Body", root, new Vector3(0f, 1.28f, 0f), new Vector3(.74f, .74f, .64f), amber, Layers.Prop, false, 0.35f); // Янтарный корпус.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Roof", root, new Vector3(0f, 1.69f, 0f), new Vector3(.86f, .10f, .74f), dark, Layers.Prop, false); // Крышка.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "FrontPanel", root, new Vector3(-.385f, 1.38f, 0f), new Vector3(.03f, .44f, .50f), plate, Layers.Prop, false); // Передняя панель (лицом к дороге, local -X).
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Slot", root, new Vector3(-.405f, 1.22f, 0f), new Vector3(.025f, .09f, .34f), dark, Layers.Prop, false); // Щель для писем.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Display", root, new Vector3(-.406f, 1.48f, 0f), new Vector3(.02f, .16f, .36f), led, Layers.Prop, false, 0.3f); // Светящийся дисплей.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Stamp", root, new Vector3(-.405f, 1.04f, 0f), new Vector3(.02f, .18f, .30f), white, Layers.Prop, false); // Эмблема-конверт.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "Antenna", root, new Vector3(.24f, 1.98f, .18f), new Vector3(.04f, .26f, .04f), plate, Layers.Prop, false, 0.4f); // Антенна.
+                RuntimeKit.Primitive(PrimitiveType.Sphere, "AntennaTip", root, new Vector3(.24f, 2.25f, .18f), new Vector3(.08f, .08f, .08f), led, Layers.Prop, false); // Огонёк антенны.
+                for (int k = 0; k < 4; k++) // Болты по углам основания.
+                {
+                    float a = (45f + k * 90f) * Mathf.Deg2Rad; // Угол.
+                    RuntimeKit.Primitive(PrimitiveType.Cylinder, "Bolt" + k, root, new Vector3(Mathf.Cos(a) * .42f, .34f, Mathf.Sin(a) * .42f), new Vector3(.08f, .03f, .08f), RuntimeKit.Lit("MailBolt", new Color(0.68f, 0.70f, 0.74f), 0.75f, 0.45f), Layers.Prop, false, 0.4f); // Болт.
+                }
+                Transform marker = RuntimeKit.Child("MailboxMarker", frame, new Vector3(0f, 2.55f, 0f)); // Маркер для сканера.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Diamond", marker, Vector3.zero, new Vector3(.17f, .17f, .17f), RuntimeKit.Lit("ScannerMarker", new Color(1f, 0.7f, 0.25f), 0f, 0.3f, new Color(2.2f, 1.2f, 0.3f)), Layers.Prop, false, 0.3f, new Vector3(45f, 45f, 0f)); // Ромбик.
+                marker.gameObject.SetActive(false); // Скрыт до сканирования.
+                Vector3 toRoad = lat > 0f ? -frame.right : frame.right; // Направление к дороге.
+                WorldMailbox mb = new WorldMailbox // Создаём запись почтомата.
+                {
+                    Pos = frame.position + frame.up * 0.95f + toRoad * .62f, // Точка взаимодействия перед почтоматом со стороны дороги.
+                    Marker = marker, MarkerUntil = 0f, Index = i, // Маркер и номер.
+                    Title = letters[Mathf.Min(i, letters.Length - 1)].title, Author = letters[Mathf.Min(i, letters.Length - 1)].author, Body = letters[Mathf.Min(i, letters.Length - 1)].body // Письмо.
+                };
+                _mailboxes.Add(mb); // В список.
+            }
+        }
+
+        // Создаёт подбираемые ресурсы строго вдоль трассы: на дороге/кромке, на обочинах (в радиусе до 11,5 м от оси), у чекпоинтов и стоянок.
+        // В пустоши и глухие кратеры ресурсы не расставляются: |lateral| <= 11.5 м (в пределах 15 м от полотна), каждые ~30 м пути.
         void BuildPickups()
         {
-            Material metal = RuntimeKit.Lit("PickMetal", new Color(0.55f, 0.57f, 0.6f), 0.5f, 0.35f); // Металл.
+            Material metal = RuntimeKit.Lit("PickMetal", new Color(0.55f, 0.57f, 0.62f), 0.5f, 0.35f); // Металл.
             Material ice = RuntimeKit.Lit("PickIce", new Color(0.55f, 0.85f, 0.95f), 0.1f, 0.5f, new Color(0.2f, 0.5f, 0.7f)); // Лёд.
             Material board = RuntimeKit.Lit("PickBoard", new Color(0.80f, 0.58f, 0.32f), 0.0f, 0.2f); // Доски.
             Material chip = RuntimeKit.Lit("PickElectronics", new Color(0.16f, 0.5f, 0.36f), 0.2f, 0.3f, new Color(0.1f, 0.5f, 0.3f)); // Электроника.
             Material crystal = RuntimeKit.Lit("PickCrystal", new Color(0.55f, 0.35f, 0.9f), 0.1f, 0.5f, new Color(0.5f, 0.2f, 1.1f)); // Кристалл.
             Material polymer = RuntimeKit.Lit("PickPolymer", new Color(0.25f, 0.45f, 0.65f), 0.0f, 0.3f); // Полимеры.
-            // Точки: расстояние вдоль дороги, боковое смещение, тип.
-            (float s, float lat, string id, string name, int count, int maxStack, bool res)[] defs =
+            Material markerMat = RuntimeKit.Lit("ScannerMarker", new Color(1f, 0.7f, 0.25f), 0f, 0.3f, new Color(2.2f, 1.2f, 0.3f)); // Материал маркера сканера.
+            // Типы ресурсов (повторяются по кругу вдоль маршрута): id, название, количество, максимум стака, ресурс ли.
+            (string id, string name, int count, int maxStack, bool res)[] types =
             {
-                (38f, -3.2f, "metal_scrap", "Металлолом", 3, 60, true),
-                (86f, 4.2f, "ice", "Лёд", 2, 60, true),
-                (132f, -4.0f, "planks", "Доска", 1, 1, false),
-                (168f, 3.8f, "planks", "Доска", 1, 1, false),
-                (236f, -4.5f, "electronics", "Электроника", 2, 60, true),
-                (308f, 4.0f, "crystal", "Кристалл", 1, 1, true),
-                (382f, -3.6f, "polymer", "Полимеры", 2, 60, true),
-                (468f, 4.4f, "metal_scrap", "Металлолом", 4, 60, true),
-                (548f, -3.4f, "ice", "Лёд", 3, 60, true),
+                ("metal_scrap", "Металлолом", 3, 60, true), ("ice", "Лёд", 2, 60, true), ("planks", "Доска", 1, 1, false),
+                ("electronics", "Электроника", 1, 60, true), ("metal_scrap", "Металлолом", 4, 60, true), ("ice", "Лёд", 3, 60, true),
+                ("polymer", "Полимеры", 2, 60, true), ("planks", "Доска", 1, 1, false), ("crystal", "Кристалл", 1, 1, true),
+                ("electronics", "Электроника", 2, 60, true), ("metal_scrap", "Металлолом", 5, 60, true), ("ice", "Лёд", 2, 60, true),
+                ("polymer", "Полимеры", 3, 60, true), ("crystal", "Кристалл", 1, 1, true)
             };
-            int idx = 0; // Номер предмета для позиции.
-            foreach (var d in defs) // По списку.
+            // Проверка, что место не занято почтоматом, маяком чекпоинта, терминалом или другим ресурсом (по плану, XZ).
+            bool Occupied(Vector3 p, float minDist)
             {
-                if (d.s > Planet.RouteActualLength - 12f) continue; // Не ставим слишком близко к финишу.
-                Vector3 dir = RouteOffsetDir(d.s, d.lat); // Направление на поверхности.
-                Transform frame = MakeSurfaceFrame($"Pickup_{d.id}_{idx}", dir, RoadForwardAt(d.s), _worldRoot); // Фрейм на земле.
-                GameObject visual = RuntimeKit.Child("Visual", frame, new Vector3(0f, 0.18f, 0f)).gameObject; // Контейнер визуала.
-                if (d.id == "metal_scrap") { RuntimeKit.Primitive(PrimitiveType.Cube, "PlateA", visual.transform, new Vector3(-0.12f, 0.05f, 0f), new Vector3(0.55f, 0.08f, 0.35f), metal, Layers.Prop, false, 0.35f, new Vector3(0f, 20f, 8f)); RuntimeKit.Primitive(PrimitiveType.Cube, "PlateB", visual.transform, new Vector3(0.14f, 0.14f, 0.05f), new Vector3(0.45f, 0.07f, 0.3f), metal, Layers.Prop, false, 0.35f, new Vector3(10f, -30f, -8f)); } // Кучка металла.
-                else if (d.id == "ice") { for (int k = 0; k < 3; k++) RuntimeKit.Primitive(PrimitiveType.Cube, "Ice" + k, visual.transform, new Vector3((k - 1) * 0.22f, 0.22f + k * 0.06f, (k % 2) * 0.12f), new Vector3(0.26f, 0.55f + k * 0.15f, 0.26f), ice, Layers.Prop, false, 0.5f, new Vector3(18f * (k - 1), 35f * k, 14f * (k - 1))); } // Кристаллы льда.
-                else if (d.id == "board") { RuntimeKit.Primitive(PrimitiveType.Cube, "BoardA", visual.transform, new Vector3(0f, 0.06f, 0f), new Vector3(0.32f, 0.07f, 1.9f), board, Layers.Prop, false, 0.2f, new Vector3(0f, 15f, 0f)); RuntimeKit.Primitive(PrimitiveType.Cube, "BoardB", visual.transform, new Vector3(0.12f, 0.14f, 0.1f), new Vector3(0.32f, 0.07f, 1.9f), board, Layers.Prop, false, 0.2f, new Vector3(0f, 22f, 0f)); } // Стопка досок.
-                else if (d.id == "electronics") { RuntimeKit.Primitive(PrimitiveType.Cube, "ChipBox", visual.transform, new Vector3(0f, 0.16f, 0f), new Vector3(0.42f, 0.3f, 0.32f), chip, Layers.Prop, false); RuntimeKit.Primitive(PrimitiveType.Cube, "ChipLight", visual.transform, new Vector3(0f, 0.32f, -0.085f), new Vector3(0.22f, 0.07f, 0.02f), RuntimeKit.Lit("PickLight", new Color(1f, 0.8f, 0.3f), 0f, 0.2f, new Color(1f, 0.7f, 0.2f)), Layers.Prop, false); } // Коробка с микросхемами.
-                else if (d.id == "crystal") { RuntimeKit.Primitive(PrimitiveType.Cube, "Crystal", visual.transform, new Vector3(0f, 0.35f, 0f), new Vector3(0.34f, 0.72f, 0.34f), crystal, Layers.Prop, false, 0.55f, new Vector3(0f, 45f, 0f)); } // Кристалл.
-                else { RuntimeKit.Primitive(PrimitiveType.Cylinder, "PolyA", visual.transform, new Vector3(-0.16f, 0.12f, 0f), new Vector3(0.3f, 0.5f, 0.3f), polymer, Layers.Prop, false, 0.3f, new Vector3(0f, 0f, 90f)); RuntimeKit.Primitive(PrimitiveType.Cylinder, "PolyB", visual.transform, new Vector3(0.16f, 0.12f, 0.05f), new Vector3(0.3f, 0.5f, 0.3f), polymer, Layers.Prop, false, 0.3f, new Vector3(0f, 0f, 90f)); } // Рулоны полимера.
-                Transform marker = RuntimeKit.Child("ScannerMarker", frame, new Vector3(0f, 1.25f, 0f)); // Маркер для сканера.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "Diamond", marker, Vector3.zero, new Vector3(0.16f, 0.16f, 0.16f), RuntimeKit.Lit("ScannerMarker", new Color(1f, 0.7f, 0.25f), 0f, 0.3f, new Color(2.2f, 1.2f, 0.3f)), Layers.Prop, false, 0.3f, new Vector3(45f, 45f, 0f)); // Ромбик.
-                marker.gameObject.SetActive(false); // Скрыт до сканера.
-                _pickups.Add(new WorldPickup { Go = visual, Id = d.id, Name = d.name, Count = d.count, MaxStack = d.maxStack, Resource = d.res, Pos = frame.position + frame.up * 0.6f, Marker = marker, Taken = false }); // Запоминаем.
-                idx++; // Следующий индекс.
+                Vector2 a = new Vector2(p.x, p.z); // Точка в плане.
+                for (int i = 0; i < _mailboxes.Count; i++) { Vector3 m = _mailboxes[i].Pos; if (Vector2.Distance(a, new Vector2(m.x, m.z)) < minDist) return true; } // Почтоматы.
+                for (int i = 0; i < _checkpointPos.Count; i++) { Vector3 m = _checkpointPos[i]; if (Vector2.Distance(a, new Vector2(m.x, m.z)) < minDist) return true; } // Маяки чекпоинтов.
+                if (Vector2.Distance(a, new Vector2(_terminalPos.x, _terminalPos.z)) < minDist + 1.0f) return true; // Топливный терминал.
+                for (int i = 0; i < _pickups.Count; i++) { Vector3 m = _pickups[i].Pos; if (Vector2.Distance(a, new Vector2(m.x, m.z)) < minDist) return true; } // Уже поставленные ресурсы.
+                return false; // Свободно.
             }
+            uint st = (uint)(CurrentSeed * 3571 + 97); if (st == 0) st = 1; // Детерминированное состояние.
+            int idx = 0; // Номер ресурса.
+            float L = Planet.RouteActualLength; // Длина трассы.
+            // 1) Основная лента ресурсов вдоль всей дороги каждые ~30 м.
+            for (float s0 = 28f; s0 < L - 16f; s0 += 30f) // По всей длине маршрута.
+            {
+                var d = types[idx % types.Length]; // Тип ресурса.
+                float r1 = LunarMath.Next01(ref st), r2 = LunarMath.Next01(ref st); // Случайные числа.
+                float side = (idx % 2 == 0) ? 1f : -1f; // Чередуем сторону обочины.
+                float lat; // Боковое смещение от оси дороги (в метрах).
+                int mode = idx % 7; // Режим размещения.
+                if (mode == 0) lat = side * Mathf.Lerp(0.85f, 1.85f, r1); // Прямо на дорожном полотне/кромке.
+                else if (mode == 3 || mode == 5) lat = side * Mathf.Lerp(3.6f, 8.6f, r1); // Обочина.
+                else lat = side * Mathf.Lerp(5.2f, 11.2f, r1); // Обочина/у камней, но не дальше 11,2 м от оси.
+                float s = s0 + (r2 - 0.5f) * 6f; // Небольшой разброс вдоль дороги.
+                s = Mathf.Clamp(s, 14f, L - 12f); // Не у самой площадки старта/финиша.
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
+                if (Occupied(ground, 2.1f)) // Место занято — пробуем противоположную обочину/сдвиг.
+                {
+                    ground = RouteOffsetDir(Mathf.Clamp(s + 5f, 14f, L - 12f), -lat * 0.85f); // Альтернатива.
+                    if (Occupied(ground, 2.1f)) { idx++; continue; } // Всё равно занято — пропускаем.
+                }
+                SpawnPickup(ground, d.id, d.name, d.count, d.maxStack, d.res, RoadForwardAt(s), idx, metal, ice, board, chip, crystal, polymer, markerMat); // Создаём визуал и запись.
+                idx++; // Следующий.
+            }
+            // 2) Дополнительно по одному ресурсу на обочине возле каждого чекпоинта/почтомата (ключевые стоянки).
+            for (int c = 0; c < _checkpointArc.Count; c++) // По чекпоинтам.
+            {
+                var d = types[(idx + c * 3) % types.Length]; // Тип ресурса.
+                float s = Mathf.Clamp(_checkpointArc[c] + 6.5f, 12f, L - 12f); // Чуть дальше чекпоинта.
+                float lat = (c % 2 == 0 ? 1f : -1f) * Mathf.Lerp(6.5f, 9.2f, LunarMath.Next01(ref st)); // На обочине в 6,5–9,2 м от оси.
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
+                if (Occupied(ground, 2.2f)) ground = RouteOffsetDir(Mathf.Clamp(s + 4f, 12f, L - 12f), -lat); // Пробуем другую сторону.
+                if (Occupied(ground, 2.2f)) continue; // Занято — пропускаем.
+                SpawnPickup(ground, d.id, d.name, d.count, d.maxStack, d.res, RoadForwardAt(s), idx, metal, ice, board, chip, crystal, polymer, markerMat); // Создаём.
+                idx++; // Следующий.
+            }
+        }
+
+        // Создаёт визуал одного ресурса (существующие префабы-примитивы: металл, лёд, доски, электроника, кристалл, полимеры) и добавляет его в _pickups.
+        void SpawnPickup(Vector3 ground, string id, string name, int count, int maxStack, bool res, Vector3 forward, int idx,
+            Material metal, Material ice, Material board, Material chip, Material crystal, Material polymer, Material markerMat)
+        {
+            Transform frame = MakeSurfaceFrame($"Pickup_{id}_{idx}", ground, forward, _worldRoot); // Фрейм на земле.
+            GameObject visual = RuntimeKit.Child("Visual", frame, new Vector3(0f, 0.18f, 0f)).gameObject; // Контейнер визуала.
+            if (id == "metal_scrap") { RuntimeKit.Primitive(PrimitiveType.Cube, "PlateA", visual.transform, new Vector3(-0.12f, 0.05f, 0f), new Vector3(0.55f, 0.08f, 0.35f), metal, Layers.Prop, false, 0.35f, new Vector3(0f, 20f, 8f)); RuntimeKit.Primitive(PrimitiveType.Cube, "PlateB", visual.transform, new Vector3(0.14f, 0.14f, 0.05f), new Vector3(0.45f, 0.07f, 0.3f), metal, Layers.Prop, false, 0.35f, new Vector3(10f, -30f, -8f)); } // Кучка металла.
+            else if (id == "ice") { for (int k = 0; k < 3; k++) RuntimeKit.Primitive(PrimitiveType.Cube, "Ice" + k, visual.transform, new Vector3((k - 1) * 0.22f, 0.22f + k * 0.06f, (k % 2) * 0.12f), new Vector3(0.26f, 0.55f + k * 0.15f, 0.26f), ice, Layers.Prop, false, 0.5f, new Vector3(18f * (k - 1), 35f * k, 14f * (k - 1))); } // Кристаллы льда.
+            else if (id == "planks") { RuntimeKit.Primitive(PrimitiveType.Cube, "BoardA", visual.transform, new Vector3(0f, 0.06f, 0f), new Vector3(0.32f, 0.07f, 1.9f), board, Layers.Prop, false, 0.2f, new Vector3(0f, 15f, 0f)); RuntimeKit.Primitive(PrimitiveType.Cube, "BoardB", visual.transform, new Vector3(0.12f, 0.14f, 0.1f), new Vector3(0.32f, 0.07f, 1.9f), board, Layers.Prop, false, 0.2f, new Vector3(0f, 22f, 0f)); } // Стопка досок.
+            else if (id == "electronics") { RuntimeKit.Primitive(PrimitiveType.Cube, "ChipBox", visual.transform, new Vector3(0f, 0.16f, 0f), new Vector3(0.42f, 0.3f, 0.32f), chip, Layers.Prop, false); RuntimeKit.Primitive(PrimitiveType.Cube, "ChipLight", visual.transform, new Vector3(0f, 0.32f, -0.085f), new Vector3(0.22f, 0.07f, 0.02f), RuntimeKit.Lit("PickLight", new Color(1f, 0.8f, 0.3f), 0f, 0.2f, new Color(1f, 0.7f, 0.2f)), Layers.Prop, false); } // Коробка с микросхемами.
+            else if (id == "crystal") { RuntimeKit.Primitive(PrimitiveType.Cube, "Crystal", visual.transform, new Vector3(0f, 0.35f, 0f), new Vector3(0.34f, 0.72f, 0.34f), crystal, Layers.Prop, false, 0.55f, new Vector3(0f, 45f, 0f)); } // Кристалл.
+            else { RuntimeKit.Primitive(PrimitiveType.Cylinder, "PolyA", visual.transform, new Vector3(-0.16f, 0.12f, 0f), new Vector3(0.3f, 0.5f, 0.3f), polymer, Layers.Prop, false, 0.3f, new Vector3(0f, 0f, 90f)); RuntimeKit.Primitive(PrimitiveType.Cylinder, "PolyB", visual.transform, new Vector3(0.16f, 0.12f, 0.05f), new Vector3(0.3f, 0.5f, 0.3f), polymer, Layers.Prop, false, 0.3f, new Vector3(0f, 0f, 90f)); } // Рулоны полимера.
+            Transform marker = RuntimeKit.Child("ScannerMarker", frame, new Vector3(0f, 1.25f, 0f)); // Маркер для сканера.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Diamond", marker, Vector3.zero, new Vector3(0.16f, 0.16f, 0.16f), markerMat, Layers.Prop, false, 0.3f, new Vector3(45f, 45f, 0f)); // Ромбик.
+            marker.gameObject.SetActive(false); // Скрыт до сканера.
+            _pickups.Add(new WorldPickup { Go = visual, Id = id, Name = name, Count = count, MaxStack = maxStack, Resource = res, Pos = frame.position + frame.up * 0.6f, Marker = marker, Taken = false }); // Запоминаем.
         }
 
         // Расставляет крупные камни (Kenney) вдоль маршрута, чтобы мир не выглядел пустым.
@@ -611,12 +802,113 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
+        // Проверяет, не слишком ли близко точка s к какому-либо чекпоинту (чтобы декор не перекрывал стоянки).
+        bool NearCheckpointArc(float s, float margin)
+        {
+            for (int i = 0; i < _checkpointArc.Count; i++) if (Mathf.Abs(_checkpointArc[i] - s) < margin) return true; // Рядом с чекпоинтом.
+            return false; // Свободно.
+        }
+
+        // Фантазийное окружение вдоль трассы: светящиеся кристальные поля, скалы-шпили и тёмные монолиты с рунами.
+        void BuildFantasyProps()
+        {
+            Material cyan = RuntimeKit.Lit("CrystalCyan", new Color(0.22f, 0.85f, 1f), 0.1f, 0.55f, new Color(0.25f, 1.0f, 1.3f)); // Светящийся бирюзовый кристалл.
+            Material violet = RuntimeKit.Lit("CrystalViolet", new Color(0.62f, 0.32f, 1f), 0.1f, 0.5f, new Color(0.55f, 0.25f, 1.2f)); // Светящийся фиолетовый.
+            Material magenta = RuntimeKit.Lit("CrystalMagenta", new Color(1f, 0.34f, 0.72f), 0.1f, 0.5f, new Color(1.1f, 0.25f, 0.7f)); // Светящийся малиновый.
+            Material amber = RuntimeKit.Lit("CrystalAmber", new Color(1f, 0.68f, 0.22f), 0.1f, 0.5f, new Color(1.1f, 0.65f, 0.2f)); // Светящийся янтарный.
+            Material[] crystalMats = { cyan, violet, magenta, amber }; // Палитра кристаллов.
+            Material baseRock = RuntimeKit.Lit("FantasyRockDark", new Color(0.14f, 0.11f, 0.22f), 0.25f, 0.3f); // Тёмная базальтовая порода.
+            Material monolithMat = RuntimeKit.Lit("FantasyMonolith", new Color(0.20f, 0.15f, 0.34f), 0.4f, 0.38f); // Тёмный индиговый монолит.
+            Material runeCyan = RuntimeKit.Lit("RuneCyan", new Color(0.35f, 0.92f, 1f), 0f, 0.35f, new Color(0.3f, 1.1f, 1.4f)); // Светящаяся руна.
+            Material runeMagenta = RuntimeKit.Lit("RuneMagenta", new Color(1f, 0.42f, 0.80f), 0f, 0.35f, new Color(1.1f, 0.3f, 0.8f)); // Розовая руна.
+            uint st = (uint)(CurrentSeed * 6421 + 53); if (st == 0) st = 1; // Детерминированное состояние.
+            float L = Planet.RouteActualLength; // Длина маршрута.
+            // --- Светящиеся кристальные поля вдоль трассы (в 11,5–24 м от оси, в прямой видимости, но не на дороге) ---
+            int ci = 0; // Номер поля.
+            for (float s = 44f; s < L - 30f; s += 82f) // Каждые 82 м.
+            {
+                ci++; // Следующее поле.
+                if (NearCheckpointArc(s, 8f)) continue; // Не мешаем стоянкам.
+                float side = (ci % 2 == 0) ? 1f : -1f; // Сторона.
+                float lat = side * Mathf.Lerp(11.5f, 24f, LunarMath.Next01(ref st)); // Боковое смещение.
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
+                Transform frame = MakeSurfaceFrame($"CrystalField_{ci}", ground, RoadForwardAt(s), _worldRoot); // Фрейм поля.
+                Material cm = crystalMats[(ci + CurrentSeed) & 3]; // Цвет кристаллов поля.
+                RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.12f, 0f), new Vector3(2.4f, 0.7f, 2.0f), baseRock, Layers.Prop, false, 0.25f, new Vector3(0f, ci * 37f, 0f)); // Каменный холм-основание.
+                int shards = 4 + (int)(LunarMath.Next01(ref st) * 3f); // 4–6 светящихся шардов.
+                for (int k = 0; k < shards; k++) // Шарды кристаллов.
+                {
+                    float h = Mathf.Lerp(1.1f, 2.9f, LunarMath.Next01(ref st)); // Высота шарда.
+                    float w = Mathf.Lerp(0.28f, 0.56f, LunarMath.Next01(ref st)); // Толщина.
+                    float ang = k * Mathf.PI * 2f / shards + LunarMath.Next01(ref st) * 0.7f; // Направление от центра.
+                    float rad = Mathf.Lerp(0.15f, 0.85f, LunarMath.Next01(ref st)); // Отступ от центра.
+                    Vector3 lp = new Vector3(Mathf.Cos(ang) * rad, h * 0.42f, Mathf.Sin(ang) * rad); // Позиция.
+                    Vector3 eul = new Vector3(Mathf.Lerp(-24f, 24f, LunarMath.Next01(ref st)), LunarMath.Next01(ref st) * 360f, Mathf.Lerp(-24f, 24f, LunarMath.Next01(ref st))); // Наклон.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "Shard" + k, frame, lp, new Vector3(w, h, w), cm, Layers.Prop, false, 0.55f, eul); // Светящийся кристалл.
+                }
+                if (ci % 3 == 0) // Иногда рядом маленькая россыпь другого цвета.
+                {
+                    Material cm2 = crystalMats[(ci + 2 + CurrentSeed) & 3]; // Второй цвет.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "ShardSmallA", frame, new Vector3(-1.2f, 0.35f, 0.6f), new Vector3(0.3f, 1.0f, 0.3f), cm2, Layers.Prop, false, 0.5f, new Vector3(14f, 25f, -18f)); // Малый кристалл.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "ShardSmallB", frame, new Vector3(1.1f, 0.28f, -0.7f), new Vector3(0.26f, 0.8f, 0.26f), cm2, Layers.Prop, false, 0.5f, new Vector3(-10f, 60f, 20f)); // Малый кристалл.
+                }
+            }
+            // --- Необычные скалы-шпили (стопки крупных пород, 16–34 м от дороги) ---
+            string[] spireRocks = { "rock_largeA", "rock_largeB" }; // Модели пород.
+            int si = 0; // Номер шпиля.
+            for (float s = 115f; s < L - 45f; s += 118f) // Каждые 118 м.
+            {
+                si++; // Следующий.
+                float side = (si % 2 == 0) ? -1f : 1f; // Сторона.
+                float lat = side * Mathf.Lerp(16f, 33f, LunarMath.Next01(ref st)); // Смещение.
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка.
+                Transform frame = MakeSurfaceFrame($"RockSpire_{si}", ground, RoadForwardAt(s), _worldRoot); // Фрейм.
+                string model = spireRocks[(si + (int)(LunarMath.Next01(ref st) * 2f)) & 1]; // Модель.
+                float yaw = LunarMath.Next01(ref st) * 360f; // Поворот.
+                RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0f, 0.1f, 0f), 5.4f, Quaternion.Euler(0f, yaw, 0f)); // Нижняя глыба.
+                RuntimeKit.Kenney("SpaceKit", spireRocks[(si + 1) & 1], frame, new Vector3(0.5f, 2.9f, 0.2f), 3.6f, Quaternion.Euler(8f, yaw + 70f, 6f)); // Средняя глыба.
+                RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0.1f, 5.1f, -0.1f), 2.2f, Quaternion.Euler(-6f, yaw + 150f, 8f)); // Верхушка-навершие.
+            }
+            // --- Тёмные монолиты с светящимися рунами (12,5–19 м от оси, на фоне плато и каньонов) ---
+            int mi = 0; // Номер монолита.
+            for (float s = 150f; s < L - 60f; s += 168f) // Каждые 168 м.
+            {
+                mi++; // Следующий.
+                float side = (mi % 2 == 0) ? 1f : -1f; // Сторона.
+                float lat = side * Mathf.Lerp(12.5f, 19f, LunarMath.Next01(ref st)); // Смещение от оси (за пределами полотна).
+                Vector3 ground = RouteOffsetDir(s, lat); // Точка.
+                Transform frame = MakeSurfaceFrame($"Monolith_{mi}", ground, RoadForwardAt(s), _worldRoot); // Фрейм.
+                float h = Mathf.Lerp(5.0f, 8.4f, LunarMath.Next01(ref st)); // Высота монолита.
+                Quaternion rot = Quaternion.Euler(Mathf.Lerp(-12f, 12f, LunarMath.Next01(ref st)), LunarMath.Next01(ref st) * 360f, Mathf.Lerp(-12f, 12f, LunarMath.Next01(ref st))); // Наклон.
+                Transform mono = RuntimeKit.Child("Stone", frame, new Vector3(0f, h * 0.5f - 0.2f, 0f), rot); // Наклонённый монолит.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Body", mono, Vector3.zero, new Vector3(1.15f, h, 0.78f), monolithMat, Layers.Prop, false, 0.35f); // Тело монолита.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Cap", mono, new Vector3(0f, h * 0.5f + 0.15f, 0f), new Vector3(1.35f, 0.28f, 0.95f), baseRock, Layers.Prop, false); // Верхняя плита.
+                Material rune = (mi % 2 == 0) ? runeCyan : runeMagenta; // Цвет руны.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RuneA", mono, new Vector3(-0.18f, 0.4f, 0.40f), new Vector3(0.12f, h * 0.46f, 0.035f), rune, Layers.Prop, false, 0.3f); // Светящаяся руна.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RuneB", mono, new Vector3(0.20f, -0.5f, 0.40f), new Vector3(0.10f, h * 0.24f, 0.035f), rune, Layers.Prop, false, 0.3f); // Вторая руна.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RuneBack", mono, new Vector3(0f, 0f, -0.40f), new Vector3(0.12f, h * 0.55f, 0.035f), rune, Layers.Prop, false, 0.3f); // Руна с обратной стороны.
+            }
+        }
+
         // --- Подсказки и взаимодействия пешком ---
-        // Возвращает подсказку для ближайшего объекта мира (капсула, терминал, предмет).
+        // Ближайший почтомат в радиусе maxDist (по всем почтоматам вдоль маршрута).
+        WorldMailbox NearestMailbox(Vector3 pos, float maxDist)
+        {
+            WorldMailbox best = null; float bestD = maxDist; // Лучший кандидат.
+            for (int i = 0; i < _mailboxes.Count; i++) // По почтоматам.
+            {
+                float d = Vector3.Distance(pos, _mailboxes[i].Pos); // Расстояние.
+                if (d < bestD) { bestD = d; best = _mailboxes[i]; } // Ближе — запоминаем.
+            }
+            return best; // Результат.
+        }
+
+        // Возвращает подсказку для ближайшего объекта мира (почтомат, терминал, предмет).
         public string FootPrompt(Vector3 pos)
         {
             if (Planet == null || _launching) return ""; // Мир не готов.
-            if (Vector3.Distance(pos, _capsulePos) < 4.2f) return "E — открыть почтовую капсулу"; // Капсула (радиус чуть больше: она внутри обломка).
+            WorldMailbox mb = NearestMailbox(pos, 4.2f); // Ближайший почтомат.
+            if (mb != null) return $"E — открыть почтомат · письмо {mb.Index + 1}"; // Подсказка почтомата.
             if (Vector3.Distance(pos, _terminalPos) < 3.4f) return Van.FuelLoaded ? "Топливо уже загружено в орбитальный модуль" : "E — заправить орбитальный модуль (1 заряд)"; // Терминал.
             WorldPickup p = NearestPickup(pos, 2.9f); // Ближайший предмет.
             if (p != null) return $"E — подобрать: {p.Name}" + (p.Count > 1 ? $" ×{p.Count}" : ""); // Подсказка предмета.
@@ -640,9 +932,10 @@ namespace LunarVan // Пространство имён игры.
         public bool FootInteract(Vector3 pos, PlayerRig player)
         {
             if (Planet == null || _launching) return false; // Нельзя.
-            if (Vector3.Distance(pos, _capsulePos) < 4.2f) // Капсула.
+            WorldMailbox mb = NearestMailbox(pos, 4.2f); // Ближайший почтомат.
+            if (mb != null) // Почтомат с письмом.
             {
-                UI.ShowNote(_noteTitle, _noteAuthor, _noteBody); // Открываем записку.
+                UI.ShowNote(mb.Title, mb.Author, mb.Body); // Открываем письмо (та же механика записок).
                 return true; // Обработано.
             }
             if (Vector3.Distance(pos, _terminalPos) < 3.4f) // Терминал.
@@ -679,9 +972,10 @@ namespace LunarVan // Пространство имён игры.
                 if (p.Taken) continue; // Подобранные пропускаем.
                 if (Vector3.Distance(pos, p.Pos) <= 60f) { p.MarkerUntil = until; if (p.Marker != null) p.Marker.gameObject.SetActive(true); found++; } // В радиусе — включаем маркер.
             }
-            if (Vector3.Distance(pos, _capsulePos) <= 60f) // Капсула тоже цель.
+            for (int i = 0; i < _mailboxes.Count; i++) // Почтоматы тоже цели сканера.
             {
-                _capsuleMarkerUntil = until; if (_capsuleMarker != null) _capsuleMarker.gameObject.SetActive(true); found++;
+                WorldMailbox mb = _mailboxes[i]; // Почтомат.
+                if (Vector3.Distance(pos, mb.Pos) <= 60f) { mb.MarkerUntil = until; if (mb.Marker != null) mb.Marker.gameObject.SetActive(true); found++; } // В радиусе — включаем маркер.
             }
             UI.Toast(found > 0 ? $"Сканер: найдено целей — {found}. Метки на компас и в мире на 5 с." : "Сканер: в радиусе 60 м целей нет."); // Сообщение.
         }
@@ -828,16 +1122,18 @@ namespace LunarVan // Пространство имён игры.
             RenderSettings.ambientLight = Color.Lerp(_baseAmbientColor, new Color(0.32f, 0.19f, 0.12f), StormIntensity * 0.70f); // Бурая дымка в освещении.
         }
 
-        // Проверяет, не активировал ли игрок/фургон новый чекпоинт.
+        // Проверяет следующий по порядку чекпоинт: активирует только его, когда игрок или фургон рядом (последовательный прогресс).
         void UpdateCheckpoints()
         {
-            for (int i = 0; i < _checkpointPos.Count; i++) // По всем чекпоинтам.
+            int next = -1; // Ближайший незавершённый чекпоинт по порядку.
+            for (int i = 0; i < _checkpointOn.Count; i++) // Ищем первый неактивный.
             {
-                if (_checkpointOn[i]) continue; // Уже активен.
-                float dp = Vector3.Distance(Player.transform.position, _checkpointPos[i]); // Игрок рядом?
-                float dv = Van != null ? Vector3.Distance(Van.transform.position, _checkpointPos[i]) : 999f; // Фургон рядом?
-                if (Mathf.Min(dp, dv) < 11.5f) ActivateCheckpoint(i); // Активируем.
+                if (!_checkpointOn[i]) { next = i; break; } // Нашли.
             }
+            if (next < 0) return; // Все чекпоинты уже пройдены.
+            float dp = Vector3.Distance(Player.transform.position, _checkpointPos[next]); // Игрок рядом?
+            float dv = Van != null ? Vector3.Distance(Van.transform.position, _checkpointPos[next]) : 999f; // Фургон рядом?
+            if (Mathf.Min(dp, dv) < 11.5f) ActivateCheckpoint(next); // Активируем только следующий по маршруту.
         }
 
         // Скрывает маркеры сканера, у которых истёк таймер.
@@ -847,7 +1143,11 @@ namespace LunarVan // Пространство имён игры.
             {
                 if (p.Marker != null && p.Marker.gameObject.activeSelf && Time.time > p.MarkerUntil) p.Marker.gameObject.SetActive(false); // Время вышло — скрыть.
             }
-            if (_capsuleMarker != null && _capsuleMarker.gameObject.activeSelf && Time.time > _capsuleMarkerUntil) _capsuleMarker.gameObject.SetActive(false); // Маркер капсулы.
+            for (int i = 0; i < _mailboxes.Count; i++) // Маркеры почтоматов.
+            {
+                WorldMailbox mb = _mailboxes[i]; // Почтомат.
+                if (mb.Marker != null && mb.Marker.gameObject.activeSelf && Time.time > mb.MarkerUntil) mb.Marker.gameObject.SetActive(false); // Время вышло — скрыть.
+            }
         }
 
         // Обновляет строку цели в HUD.
@@ -856,7 +1156,12 @@ namespace LunarVan // Пространство имён игры.
             string name = PlanetNames[Mathf.Clamp(ExpeditionIndex - 1, 0, PlanetNames.Length - 1)]; // Имя текущей планеты.
             bool finalOn = _checkpointOn.Count > 0 && _checkpointOn[_checkpointOn.Count - 1]; // Активирован ли финальный чекпоинт.
             string goal; // Текущая цель.
-            if (!finalOn) goal = $"Чекпоинт {_lastCheckpoint + 1}/{_checkpointOn.Count} · следуйте по колее и вехам к финальной площадке"; // Идём по маршруту.
+            if (!finalOn) // Идём по маршруту.
+            {
+                int next = 0; // Номер следующего чекпоинта.
+                for (int i = 0; i < _checkpointOn.Count; i++) { if (!_checkpointOn[i]) { next = i; break; } } // Первый неактивный.
+                goal = $"Чекпоинт {next + 1}/{_checkpointOn.Count} · следуйте по дороге, вехам и почтоматам к финальной площадке"; // Цель.
+            }
             else if (!Van.FuelLoaded) goal = "Финиш · заправьте фургон у топливного терминала (E)"; // Нужно топливо.
             else if (Player.Mode != PlayerMode.Driving) goal = "Топливо в баке · сядьте за руль и нажмите M"; // Нужно сесть за руль.
             else goal = "Готово к запуску · M — орбитальная карта"; // Готово.

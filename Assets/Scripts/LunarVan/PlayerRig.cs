@@ -260,7 +260,7 @@ namespace LunarVan // Пространство имён игры.
                     UI.ShowPrompt(WindowPromptText(aimedWindow)); // Подсказка для конкретного окна.
                     CurrentPrompt = ""; // Мирные взаимодействия не запускаем.
                 }
-                else if (dx > 1.0f && dx < 5.4f && Mathf.Abs(dz) < 1.35f && vlp.y > -1.0f && vlp.y < 2.8f) // Рядом с лестницей снаружи.
+                else if (dx > 1.0f && dx < 5.4f && Mathf.Abs(dz) < 1.35f && vlp.y > -3.2f && vlp.y < 3.5f) // Рядом с лестницей снаружи (допуск по высоте грунта).
                 {
                     if (vlp.x < 1.70f && vlp.y > 0.70f) UI.ShowPrompt("Спуститесь по ступеням — дверь и ступени уберутся сами"); // Стоим на площадке после выхода.
                     else if (!Van.DoorOpenForEntry) UI.ShowPrompt("Подойдите к ступеням — дверь откроется и ступени выедут сами"); // Дверь ещё выезжает.

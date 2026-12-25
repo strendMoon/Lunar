@@ -992,7 +992,7 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 lp = transform.InverseTransformPoint(pl.transform.position); // Локальная позиция относительно фургона.
                 bool inDoorZ = lp.z > 0.05f && lp.z < 1.95f; // Напротив дверного проёма.
                 if (pl.Mode == PlayerMode.OnFoot) // Снаружи.
-                    exteriorApproach = inDoorZ && lp.x > 1.05f && lp.x < 5.4f && lp.y > -0.8f && lp.y < 2.8f; // Подходит к ступеням/двери.
+                    exteriorApproach = inDoorZ && lp.x > 1.05f && lp.x < 5.4f && lp.y > -3.2f && lp.y < 3.5f; // Подходит к ступеням/двери (допуск по высоте — грунт у дороги может быть ниже фургона).
                 else if (pl.Mode == PlayerMode.InVan) // В салоне.
                     inside = true; // Запоминаем.
             }
