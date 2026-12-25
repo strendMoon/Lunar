@@ -120,6 +120,14 @@ namespace LunarVan // Пространство имён игры.
         // --- Энергосистема, приборная панель, энергоприёмник, щиток и сбои (v0.17) ---
         public VehiclePowerSystem Power { get; private set; } // Энергосистема броневика (заряд/расход/кристаллы/сбои).
         public Transform DashboardRoot => _dashboardRoot; // Корень интерактивной приборной панели.
+        public Transform SteeringWheelTransform => _steeringWheel; // Пивот руля (v0.20: эргономика водительского места).
+        public Transform SteeringTiltTransform => _wheelTilt; // Наклонный узел рулевой колонки.
+        public const float DashboardTiltDegrees = 50f; // Наклон приборной панели по локальной X (45–60°, лицом к водителю).
+        public const float DashboardPanelWidth = 1.00f; // Ширина лицевой панели, м.
+        public const float DashboardPanelHeight = 0.22f; // Высота лицевой панели, м.
+        public const float SteeringWheelY = 2.08f; // Низкое положение руля по Y (не загораживает приборку).
+        public const float SteeringWheelZ = 2.60f; // Руль чуть ближе к торпеде.
+        public const float SteeringWheelRadius = 0.23f; // Радиус обода руля.
         public Transform GeneratorTransform => _generatorRoot; // Корень кристального энергоприёмника.
         public Transform FusePanelTransform => _fusePanelRoot; // Корень щитка предохранителей/диагностики.
         public bool HeadlightsOn => Power != null && Power.HeadlightsOn; // Тумблер внешних фар.
@@ -435,9 +443,10 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "DoorMatStripeR", visual, new Vector3(1.35f, 0.969f, 1.0f), new Vector3(0.05f, 0.008f, 1.14f), yellow, Layers.Van, false); // Жёлтая полоса коврика.
 
             // --- Круглый руль: гладкий тор, три спицы, жёлтая ступица; наклон к водителю 20°, руки водителя через IK ---
-            Transform wheelTilt = RuntimeKit.Child("SteeringTilt", visual, new Vector3(-0.68f, 2.30f, 2.52f), Quaternion.Euler(-20f, 0f, 0f)); // Наклон рулевой колонки.
+            // v0.20: руль опущен ниже (Y 2.30→2.19) и чуть ближе к торпеде (Z 2.52→2.60), наклонён лицом к водителю.
+            Transform wheelTilt = RuntimeKit.Child("SteeringTilt", visual, new Vector3(-0.68f, SteeringWheelY, SteeringWheelZ), Quaternion.Euler(20f, 0f, 0f)); // Руль в нижней части обзора, верх обода дальше к торпеде.
             Transform wheelPivot = RuntimeKit.Child("SteeringWheel", wheelTilt, Vector3.zero); // Пивот вращения руля (ось Z).
-            const float wr = 0.23f; // Радиус обода.
+            const float wr = SteeringWheelRadius; // Радиус обода.
             GameObject rimGo = RuntimeKit.MeshObject("Rim", wheelPivot, BuildTorusMesh(wr, 0.028f, 36, 10), dark, Layers.Van, false); // Гладкий круглый обод.
             Renderer rimR = rimGo.GetComponent<Renderer>(); if (rimR != null) rimR.shadowCastingMode = ShadowCastingMode.On; // Тень от руля.
             for (int k = 0; k < 3; k++) // Три спицы.
@@ -447,7 +456,7 @@ namespace LunarVan // Пространство имён игры.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Spoke" + k, wheelPivot, pos, new Vector3(wr * 0.92f, 0.035f, 0.035f), metal, Layers.Van, false, 0.3f, new Vector3(0f, 0f, a * Mathf.Rad2Deg)); // Спица.
             }
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "Hub", wheelPivot, new Vector3(0f, 0f, 0.01f), new Vector3(0.14f, 0.05f, 0.14f), yellow, Layers.Van, false, 0.3f, new Vector3(90f, 0f, 0f)); // Жёлтая ступица.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SteeringColumn", visual, new Vector3(-0.68f, 2.23f, 2.88f), new Vector3(0.10f, 0.10f, 0.66f), armor, Layers.Van, false, 0.25f, new Vector3(-20f, 0f, 0f)); // Колонка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SteeringColumn", visual, new Vector3(-0.68f, 1.96f, 3.00f), new Vector3(0.10f, 0.10f, 0.82f), armor, Layers.Van, false, 0.25f, new Vector3(20f, 0f, 0f)); // Колонка уходит вниз/вперёд в торпедо и не торчит в лобовом стекле.
             _steeringWheel = wheelPivot; // Пивот руля.
             _wheelTilt = wheelTilt; // Наклонный узел для хвата.
             BuildDriveArms(visual, seatMat, hullLight, yellow, armor); // Руки водителя на руле (IK + перехват).
@@ -820,7 +829,7 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 rimLocal = new Vector3(Mathf.Cos(rad) * gripRadius, Mathf.Sin(rad) * gripRadius, -lift); // Точка на ободе в осях wheelTilt.
                 Vector3 handPos = _driveArmsRoot.InverseTransformPoint(_wheelTilt.TransformPoint(rimLocal)); // Точка хвата в локальных осях контейнера рук (не мировых!).
                 // 2) Плечо водителя (чуть ниже и позади камеры, по краям сиденья).
-                Vector3 shoulder = new Vector3(-0.68f + (i == 0 ? -0.28f : 0.28f), 2.22f, 2.02f); // Левое/правое плечо.
+                Vector3 shoulder = new Vector3(-0.68f + (i == 0 ? -0.28f : 0.28f), 2.22f, 2.09f); // Левое/правое плечо (v0.20: чуть ближе к опущенному рулю).
                 // 3) Двухзвенная IK: находим локоть, отведённый наружу и вниз.
                 Vector3 toHand = handPos - shoulder; // Вектор плечо → кисть.
                 float dist = toHand.magnitude; // Расстояние до кисти.
@@ -1027,10 +1036,15 @@ namespace LunarVan // Пространство имён игры.
             _generatorCoreMat = RuntimeKit.Lit("GenCoreOn", new Color(0.45f, 0.92f, 1f), 0.1f, 0.5f, new Color(0.45f, 1.4f, 1.9f)); // Кристалл приёмника (зарядка).
             _generatorCoreOffMat = RuntimeKit.Lit("GenCoreOff", new Color(0.20f, 0.25f, 0.42f), 0.2f, 0.45f, new Color(0.08f, 0.12f, 0.25f)); // Кристалл в покое.
 
-            // Корень панели: на передней кромке торпедо перед водителем/центром, чуть выступает к салону.
-            _dashboardRoot = RuntimeKit.Child("DashboardPanel", visual, new Vector3(-0.18f, 2.065f, 2.755f)); // Корень приборной панели (по центру торпедо — виден и водителю, и пассажиру).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PanelPlate", _dashboardRoot, new Vector3(0f, 0f, 0.012f), new Vector3(0.95f, 0.17f, 0.03f), dark, Layers.Van, false, 0.3f); // Тёмная лицевая пластина.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PanelAccent", _dashboardRoot, new Vector3(0f, 0.088f, 0.004f), new Vector3(0.93f, 0.012f, 0.012f), accent, Layers.Van, false); // Синяя кромка панели.
+            // v0.20: приборная панель поднята и наклонена по локальной X на 50° вверх/к лицу водителя (плоскость больше не «лежит»)).
+            // Корень: перед водителем (x=-0.38), нижний край опирается на торпедо, верхний — выше дуги руля, но ниже кромки лобового стекла.
+            _dashboardRoot = RuntimeKit.Child("DashboardPanel", visual, new Vector3(-0.50f, 2.28f, 2.80f), Quaternion.Euler(DashboardTiltDegrees, 0f, 0f)); // Наклонённая приборная панель.
+            _dashboardRoot.localScale = Vector3.one; // Масштаб 1: все дочерние элементы выровнены по плоскости панели.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "PanelPlate", _dashboardRoot, new Vector3(0f, 0f, 0.012f), new Vector3(DashboardPanelWidth, DashboardPanelHeight, 0.03f), dark, Layers.Van, false, 0.3f); // Тёмная лицевая пластина 1.00×0.22 м.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "PanelAccent", _dashboardRoot, new Vector3(0f, 0.102f, 0.004f), new Vector3(DashboardPanelWidth - 0.02f, 0.012f, 0.012f), accent, Layers.Van, false); // Синяя кромка панели.
+            // Опорные кронштейны от торпедо к нижней кромке панели (чтобы щиток не выглядел висящим в воздухе).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DashBracketL", visual, new Vector3(-0.90f, 2.21f, 2.72f), new Vector3(0.08f, 0.10f, 0.14f), armor, Layers.Van, false, 0.3f, new Vector3(18f, 0f, 0f)); // Левый кронштейн.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DashBracketR", visual, new Vector3(-0.10f, 2.21f, 2.72f), new Vector3(0.08f, 0.10f, 0.14f), armor, Layers.Van, false, 0.3f, new Vector3(18f, 0f, 0f)); // Правый кронштейн.
 
             // --- Индикатор герметичности (гермозамок): зелёный ровный / красный мигающий + писк ---
             RuntimeKit.Primitive(PrimitiveType.Cube, "HermeticPanel", _dashboardRoot, new Vector3(-0.38f, 0f, -0.012f), new Vector3(0.16f, 0.115f, 0.02f), armor, Layers.Van, false, 0.3f); // Подложка индикатора.

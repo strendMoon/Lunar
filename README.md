@@ -1,8 +1,8 @@
 # «Лунный фургон» — история версий
 
-Текущая версия: **v0.19.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.19.0](https://github.com/strendMoon/Lunar/releases/download/v0.19.0/LunarVan_Windows_x64_v0.19.0.zip)
+Текущая версия: **v0.20.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.20.0](https://github.com/strendMoon/Lunar/releases/download/v0.20.0/LunarVan_Windows_x64_v0.20.0.zip)
 
-## Скриншоты актуальной версии (v0.19.0)
+## Скриншоты актуальной версии (v0.20.0)
 
 | | |
 |---|---|
@@ -12,8 +12,8 @@
 | ![Рюкзак: 5 слотов экипировки и превью персонажа](docs/screenshots/inventory_equipment.png) | ![Рюкзак: снятый шлем в герметичной кабине](docs/screenshots/inventory_no_helmet.png) |
 | ![Верстак-терминал в салоне](docs/screenshots/workbench_inside.png) | ![Окно крафта: каталог рецептов](docs/screenshots/crafting_ui.png) |
 | ![Сборка предмета на верстаке](docs/screenshots/crafting_progress.png) | ![Салон v0.17: приборка, тумблеры и индикаторы](docs/screenshots/van_dashboard.png) |
-| ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_generator.png) | ![Вид водителя из кабины](docs/screenshots/van_cockpit.png) |
-| ![Руки на руле и перехват при повороте](docs/screenshots/van_cockpit_steer.png) | ![Открытая боковая дверь и выдвижные ступени](docs/screenshots/van_door_open.png) |
+| ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_generator.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
+| ![Руки на руле v0.20: поворот и перехват, приборы читаются](docs/screenshots/van_cockpit_steer.png) | ![Открытая боковая дверь и выдвижные ступени](docs/screenshots/van_door_open.png) |
 | ![Трап в сложенном виде](docs/screenshots/stairs_folded.png) | ![Бронешторка окна и стекло](docs/screenshots/armor_window_open.png) |
 | ![Персонаж в превью рюкзака](docs/screenshots/player_preview.png) | ![Взгляд вниз: тело, ноги и руки](docs/screenshots/body_look_down.png) |
 | ![Обучение v0.19: панель «Бортовой инструктаж» с кнопкой «Пропустить обучение (F1)»](docs/screenshots/tutorial_step1.png) | ![Контекстная подсказка «Бортового ассистента»](docs/screenshots/assistant_hint.png) |
@@ -22,6 +22,23 @@
 ---
 
 ## История версий
+
+### v0.20.0 — эргономика водительского места и приборной панели
+**Добавлено:**
+- Наклон приборной панели по локальной X на **50°** (`VanRig.DashboardTiltDegrees`) лицом к водителю: корень `DashboardPanel` в `(-0.50, 2.28, 2.80)`, пластина 1.00×0.22 м, опорные кронштейны от торпедо.
+- Константы и публичные ссылки эргономики: `SteeringWheelY = 2.08`, `SteeringWheelZ = 2.60`, `SteeringWheelRadius = 0.23`, `SteeringWheelTransform`, `SteeringTiltTransform`.
+- PlayMode-тест `ErgonomicsV020_DashboardTilt_WheelLower_Readability_And_Clearance` (наклон, плоскость дочерних элементов, обзор/читаемость в кадре водителя, Raycast-E, зазоры при повороте) — **16/16**.
+
+**Изменено:**
+- Все дочерние элементы приборки (гермозамок, детектор радиации/Гейгера, сегменты заряда, тумблеры фар и света салона) перенесены вместе с наклонённым корнем и лежат строго в его плоскости; панель сдвинута к водителю (`x=-0.50`).
+- Руль опущен с Y=2.30 до **2.08**, сдвинут к торпеде (Z 2.52→2.60), наклонён на **+20°** лицом к водителю; рулевая колонка уходит вниз/вперёд в торпедо и больше не торчит в лобовом стекле; плечи рук IK чуть приближены.
+- Верхний край щитка в кадре водителя выше верхней дуги руля (0.290 против 0.141) и ниже кромки лобового стекла (0.309); при полном повороте руля зазор до щитка ≥ 0.02 м.
+- Логика индикаторов герметичности, детектора радиации, тумблеров, физики движения и сетевой синхронизации не изменялась; обновлены скриншоты кабины.
+
+**Удалено:**
+- —
+
+---
 
 ### v0.19.0 — автосохранение каждые 15 минут, обучение «Бортовой инструктаж», контекстные подсказки и тултипы предметов
 **Добавлено:**

@@ -1113,3 +1113,24 @@
 ### Тесты
 - `SessionV019_AutoSave_Tutorial_ContextHints_And_Tooltips`: 4 шага и кнопки обучения, пропуск/повтор, `isTutorialCompleted` в JSON; 5 контекстных подсказок и `shownHints`; чекпоинт-сейв, поля SaveData v3, хост-авторитет, таймер 899→900 с и индикатор; `ApplySaveData`-восстановление и отсутствие повтора обучения/подсказок; тултипы рюкзака/экипировки/крафта, цвета, плавность и автопозиция.
 - Итого **15/15 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
+
+
+---
+
+## 34. v0.20.0 — эргономика водительского места и приборной панели
+
+### `VanRig` — приборная панель
+- Константы: `DashboardTiltDegrees = 50f` (наклон по локальной X, 45–60°), `DashboardPanelWidth = 1.00f`, `DashboardPanelHeight = 0.22f`.
+- `BuildDashboard`: корень `DashboardPanel` — `(-0.50, 2.28, 2.80)`, `Quaternion.Euler(50, 0, 0)`, `localScale = Vector3.one`. Лицевая пластина `PanelPlate` 1.00×0.22×0.03, акцентная линия на `y=0.102`, опорные кронштейны `DashBracketL/R` от торпедо.
+- Все дочерние элементы (`HermeticPanel/Led/BarA/BarB`, `GeigerDial/Face/Tick/Needle/Hub`, `ChargeBack/ChargeSeg0..4`, `ToggleHeadlights`, `ToggleInteriorLights`) остаются детьми наклонённого корня: их локальные координаты XY — в плоскости панели, Z — небольшой вынос лицевой части; AimPoint/BoxCollider тумблеров (`VanInteriorInteractable`) вращаются вместе с панелью, Raycast-E работает без изменений.
+- Панель сдвинута к водителю (`x=-0.50`) и приподнята: верхний край в кадре водителя на `viewport.y≈0.29`, нижняя дуга руля — `≈0.14`, низ лобового стекла — `≈0.31` (не перекрывает обзор).
+
+### `VanRig` — руль и колонка
+- Константы/ссылки: `SteeringWheelY = 2.08f` (было 2.30), `SteeringWheelZ = 2.60f` (было 2.52), `SteeringWheelRadius = 0.23f`, `SteeringWheelTransform`, `SteeringTiltTransform`.
+- `SteeringTilt` — `(-0.68, 2.08, 2.60)`, `Quaternion.Euler(20, 0, 0)` (лицом к водителю, верх обода дальше к торпеде); `SteeringColumn` — `(-0.68, 1.96, 3.00)`, размер `(0.10, 0.10, 0.82)`, `Euler(20, 0, 0)` — уходит вниз/вперёд в торпедо и не торчит над щитком.
+- `UpdateDriveArms`: плечи IK `(-0.68 ± 0.28, 2.22, 2.09)`; кисти/перехват считаются в `_wheelTilt`, поэтому радиус хвата и hand-over-hand сохранены.
+- Вращение руля по-прежнему `_steeringWheel.localRotation = Quaternion.Euler(0, 0, -_steer * 140f)`; геометрия обода симметрична, зазор до панели при полном повороте ≥ ~0.02 м.
+
+### Тесты и документация
+- `ErgonomicsV020_DashboardTilt_WheelLower_Readability_And_Clearance`: наклон 50°, масштаб 1, все приборы/тумблеры в плоскости панели; позиция руля (Y 2.08, Z 2.60); в кадре водителя верх щитка выше верха руля и ниже стекла; приборы и тумблеры в viewport + Raycast-E; зазоры обода/кистей до щитка при руле в упоре и зазор до подушки сиденья; гермозамок и разгон после изменений.
+- Обновлены скриншоты `van_cockpit.png`, `van_cockpit_steer.png`, `van_dashboard.png`; итого **16/16 PlayMode**.

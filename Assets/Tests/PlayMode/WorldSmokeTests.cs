@@ -2849,6 +2849,156 @@ namespace LunarVan.Tests
         }
 
         [UnityTest]
+        public IEnumerator ErgonomicsV020_DashboardTilt_WheelLower_Readability_And_Clearance() // Проверка v0.20: наклон приборной панели 50° к водителю, подъём щитка выше руля, низкий руль, читаемость и зазоры при повороте.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир и фургон построены.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); // Проверка.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+
+            // --- 1. Геометрия приборной панели: наклон 45–60°, размеры, положение перед водителем ---
+            Transform dash = van.DashboardRoot; Assert.IsNotNull(dash, "Не найдена приборная панель"); // Панель.
+            float dashTilt = Mathf.Abs(Mathf.DeltaAngle(0f, dash.localEulerAngles.x)); // Фактический наклон по локальной X.
+            Assert.That(dashTilt, Is.InRange(45f, 60f), $"Приборная панель должна быть наклонена вверх на 45–60° (сейчас {dashTilt:0.0}°)"); // Наклон.
+            Assert.AreEqual(VanRig.DashboardTiltDegrees, dashTilt, 0.5f, "Наклон панели соответствует константе 50°"); // Константа.
+            Assert.Less(Mathf.Abs(Vector3.Dot(dash.right, van.transform.right) - 1f), 0.02f, "Поворот только по локальной X: панель не завалена по X/Z"); // Только X.
+            Assert.AreEqual(Vector3.one, dash.localScale, "Масштаб панели 1: дочерние элементы выровнены по одной плоскости"); // Масштаб.
+            Vector3 dashLocal = van.transform.InverseTransformPoint(dash.position); // Локальная позиция в фургоне.
+            Assert.That(dashLocal.x, Is.InRange(-0.62f, -0.40f), "Панель расположена перед водителем (левее центра)"); // X.
+            Assert.That(dashLocal.y, Is.InRange(2.22f, 2.36f), "Щиток приподнят над торпедо"); // Y.
+            Assert.That(dashLocal.z, Is.InRange(2.70f, 2.90f), "Щиток у передней кромки торпедо"); // Z.
+            Transform plate = dash.Find("PanelPlate"); Assert.IsNotNull(plate); // Лицевая пластина.
+            Assert.AreEqual(VanRig.DashboardPanelWidth, plate.localScale.x, 0.03f, "Ширина лицевой панели"); // Ширина.
+            Assert.AreEqual(VanRig.DashboardPanelHeight, plate.localScale.y, 0.03f, "Высота лицевой панели"); // Высота.
+
+            // --- 2. Все дочерние элементы (гермозамок, радиация, заряд, тумблеры) — на новой наклонённой плоскости ---
+            string[] panelChildren = { "HermeticPanel", "HermeticLed", "HermeticBarA", "GeigerDial", "GeigerFace", "GeigerNeedle", "ChargeBack", "ChargeSeg0", "ChargeSeg1", "ChargeSeg2", "ChargeSeg3", "ChargeSeg4", "ToggleHeadlights", "ToggleInteriorLights" };
+            foreach (string childName in panelChildren) // Каждый элемент.
+            {
+                Transform t = dash.Find(childName); Assert.IsNotNull(t, "На приборной панели не найден элемент " + childName); // Нашли.
+                Vector3 localToDash = dash.InverseTransformPoint(t.position); // Координаты относительно панели.
+                Assert.That(localToDash.z, Is.InRange(-0.10f, 0.05f), $"Элемент {childName} должен лежать на наклонённой плоскости панели (z={localToDash.z:0.000})"); // На плоскости.
+                Assert.That(Mathf.Abs(localToDash.x), Is.LessThan(VanRig.DashboardPanelWidth * 0.5f + 0.03f), $"Элемент {childName} не выходит за ширину панели"); // В габаритах.
+                Assert.That(Mathf.Abs(localToDash.y), Is.LessThan(VanRig.DashboardPanelHeight * 0.5f + 0.03f), $"Элемент {childName} не выходит за высоту панели"); // В габаритах.
+                Assert.IsTrue(t.IsChildOf(dash), $"Элемент {childName} должен быть дочерним к корню панели (единая плоскость)"); // Дочерний.
+            }
+            // Все пять сегментов заряда на месте и не разъехались после наклона.
+            for (int i = 0; i < 5; i++) { Transform seg = dash.Find("ChargeSeg" + i); Assert.IsNotNull(seg); Vector3 lp = seg.localPosition; Assert.That(lp.z, Is.InRange(-0.05f, 0.02f), "Сегмент заряда " + i + " на плоскости панели"); } // Сегменты.
+            Debug.Log($"[LunarVanTest] v0.20 dash geometry ok: tilt={dashTilt:0}°, local={dashLocal}, plate={VanRig.DashboardPanelWidth:0.00}×{VanRig.DashboardPanelHeight:0.00} m"); // Лог.
+
+            // --- 3. Руль опущен ниже и ближе к торпеде; верх щитка выше верхней дуги руля, но ниже кромки лобового стекла ---
+            Transform wheelTilt = van.SteeringTiltTransform; Transform wheelPivot = van.SteeringWheelTransform; // Узлы руля.
+            Assert.IsNotNull(wheelTilt); Assert.IsNotNull(wheelPivot); // Созданы.
+            Vector3 wheelLocal = van.transform.InverseTransformPoint(wheelTilt.position); // Позиция руля в фургоне.
+            Assert.That(wheelLocal.y, Is.InRange(1.98f, 2.16f), $"Руль должен быть опущен в нижнюю часть обзора (Y={wheelLocal.y:0.00}, было 2.30)"); // Ниже.
+            Assert.That(wheelLocal.z, Is.InRange(2.54f, 2.66f), $"Руль чуть сдвинут к торпеде (Z={wheelLocal.z:0.00}, было 2.52)"); // Ближе к торпеде.
+            Assert.Less(wheelLocal.y, 2.30f - 0.10f, "Руль опущен минимум на 10 см относительно v0.17"); // Проверка изменения.
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.35f); // Садимся за руль.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "Игрок должен сесть за руль"); // Режим.
+            Camera cam = van.CockpitCamera; Assert.IsNotNull(cam); Assert.IsTrue(cam.enabled, "Камера водителя активна"); // Камера.
+            Vector3 panelTopWorld = dash.TransformPoint(new Vector3(0f, VanRig.DashboardPanelHeight * 0.5f, 0f)); // Верхний край щитка.
+            Vector3 wheelTopWorld = wheelTilt.TransformPoint(new Vector3(0f, VanRig.SteeringWheelRadius, 0f)); // Верхняя дуга руля (центр обода).
+            Vector3 windshieldBottomWorld = van.transform.TransformPoint(new Vector3(-0.68f, 2.10f, 3.50f)); // Нижняя кромка лобового стекла (балка).
+            Vector3 panelTopVp = cam.WorldToViewportPoint(panelTopWorld); // Экранная позиция верха щитка.
+            Vector3 wheelTopVp = cam.WorldToViewportPoint(wheelTopWorld); // Экранная позиция верха руля.
+            Vector3 glassBottomVp = cam.WorldToViewportPoint(windshieldBottomWorld); // Экранная позиция низа стекла.
+            Assert.Greater(panelTopVp.y, wheelTopVp.y + 0.06f, $"Верхний край приборного щитка должен быть чётко выше верхней дуги руля в кадре (щиток {panelTopVp.y:0.00}, руль {wheelTopVp.y:0.00})"); // Выше руля.
+            Assert.Less(panelTopVp.y, glassBottomVp.y, $"Щиток не должен перекрывать обзор лобового стекла (щиток {panelTopVp.y:0.00}, низ стекла {glassBottomVp.y:0.00})"); // Ниже стекла.
+            Debug.Log($"[LunarVanTest] v0.20 view ok: wheelLocal={wheelLocal}, panelTopY={panelTopVp.y:0.000}, wheelTopY={wheelTopVp.y:0.000}, glassBottomY={glassBottomVp.y:0.000}"); // Лог.
+
+            // --- 4. Читаемость: все приборы и тумблеры в кадре водителя, выше руля, Raycast-E по тумблерам работает ---
+            Transform hermeticLed = dash.Find("HermeticLed"); Transform geigerNeedle = dash.Find("GeigerNeedle"); Transform chargeSeg0 = dash.Find("ChargeSeg0"); // Ключевые приборы.
+            foreach (Transform instrument in new[] { hermeticLed, geigerNeedle, chargeSeg0 }) // Приборы.
+            {
+                Vector3 vp = cam.WorldToViewportPoint(instrument.position); // Проекция.
+                Assert.Greater(vp.z, 0f, "Прибор перед камерой водителя"); // Перед камерой.
+                Assert.That(vp.x, Is.InRange(0.05f, 0.95f), $"Прибор {instrument.name} должен быть в кадре по X (x={vp.x:0.00})"); // По X.
+                Assert.That(vp.y, Is.InRange(0.03f, 0.95f), $"Прибор {instrument.name} должен быть в кадре по Y (y={vp.y:0.00})"); // По Y.
+                Assert.Greater(vp.y, wheelTopVp.y + 0.015f, $"Прибор {instrument.name} должен читаться выше верхней дуги руля (прибор {vp.y:0.000}, руль {wheelTopVp.y:0.000})"); // Выше руля.
+            }
+            VanInteriorInteractable headT = van.ToggleHeadlightsInteractable, intT = van.ToggleInteriorInteractable; // Тумблеры.
+            Assert.IsNotNull(headT); Assert.IsNotNull(intT); // Есть.
+            foreach (VanInteriorInteractable toggle in new[] { headT, intT }) // Оба тумблера.
+            {
+                Vector3 vp = cam.WorldToViewportPoint(toggle.AimPoint); // В кадре водителя.
+                Assert.Greater(vp.z, 0f); Assert.That(vp.x, Is.InRange(0.20f, 0.92f), "Тумблер " + toggle.Kind + " в кадре по X"); Assert.That(vp.y, Is.InRange(0.05f, 0.80f), "Тумблер " + toggle.Kind + " в кадре по Y"); // Кадр.
+                Ray ray = new Ray(cam.transform.position, (toggle.AimPoint - cam.transform.position).normalized); // Луч от глаз водителя.
+                RaycastHit[] hits = Physics.RaycastAll(ray, 4f, 1 << Layers.Interactable, QueryTriggerInteraction.Collide); // Все интерактивные цели.
+                VanInteriorInteractable found = null; float best = float.MaxValue; // Ближайшая.
+                foreach (RaycastHit h in hits) { VanInteriorInteractable it = h.collider.GetComponentInParent<VanInteriorInteractable>(); if (it != null && h.distance < best) { best = h.distance; found = it; } } // Ищем ближайшую.
+                Assert.AreEqual(toggle.Kind, found != null ? found.Kind : VanInteractKind.DriverSeat, "Raycast из кадра водителя должен попадать в тумблер " + toggle.Kind); // Попадание.
+            }
+            // Наведение из салона (штатный Raycast-E) после переноса панели всё ещё попадает в тумблеры и переключает свет.
+            Priv(pl, "ExitDriving"); yield return new WaitForSecondsRealtime(0.25f); // Выходим в салон.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode); // В салоне.
+            bool headBefore = van.HeadlightsOn; // До.
+            SetField(pl, "_vanLocal", new Vector3(-0.25f, 0.95f, 1.35f)); yield return null; yield return null; // Встаём перед новой панелью.
+            AimLook(world, headT.AimPoint); yield return null; yield return null; // Наводим на тумблер фар.
+            Ray standRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч из глаз стоящего игрока.
+            Assert.IsTrue(Physics.Raycast(standRay, out RaycastHit standHit, 3.4f, 1 << Layers.Interactable, QueryTriggerInteraction.Collide), "Raycast-E из салона не попадает в перенесённый тумблер фар"); // Raycast.
+            Assert.AreEqual(VanInteractKind.ToggleHeadlights, standHit.collider.GetComponentInParent<VanInteriorInteractable>().Kind); // Тип.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — переключаем.
+            Assert.AreNotEqual(headBefore, van.HeadlightsOn, "Тумблер фар на наклонённой панели должен переключаться по E"); // Переключился.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // Возвращаем обратно.
+            Assert.AreEqual(headBefore, van.HeadlightsOn); // Вернули.
+            Debug.Log("[LunarVanTest] v0.20 readability ok: instruments and toggles in driver viewport, Raycast-E works"); // Лог.
+
+            // --- 5. При повороте руля он не задевает торпедо/приборный щиток и колени (сиденье) ---
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.25f); // Снова за руль.
+            Vector3 seatBaseLocal = new Vector3(-0.68f, 1.40f, 2.05f); // Верх подушки водительского кресла (BuildSeat: 1.28 + 0.12).
+            // Проверяем зазор обода и кистей до плоскости щитка при полном повороте вправо.
+            SetHeld(GameAction.Right); yield return new WaitForSecondsRealtime(0.85f); // Руль до упора + перехват.
+            float steerAngle = Mathf.Abs(Mathf.DeltaAngle(0f, wheelPivot.localEulerAngles.z)); Assert.Greater(steerAngle, 80f, "Руль должен повернуться при удержании D"); // Поворот.
+            Array arms = Field<Array>(van, "_driveArms"); // Руки.
+            Transform handL = (Transform)arms.GetValue(0).GetType().GetField("Hand").GetValue(arms.GetValue(0)); // Кисть левой.
+            Transform handR = (Transform)arms.GetValue(1).GetType().GetField("Hand").GetValue(arms.GetValue(1)); // Кисть правой.
+            float minClear = 99f; float minWheelY = 99f; // Минимальные зазоры/высота.
+            for (int k = 0; k < 36; k++) // По ободу руля.
+            {
+                float a = k * Mathf.PI * 2f / 36f; // Угол точки обода.
+                Vector3 worldP = wheelPivot.TransformPoint(new Vector3(Mathf.Cos(a) * VanRig.SteeringWheelRadius, Mathf.Sin(a) * VanRig.SteeringWheelRadius, 0f)); // Точка обода в мире.
+                minWheelY = Mathf.Min(minWheelY, van.transform.InverseTransformPoint(worldP).y); // Самая низкая точка обода.
+                minClear = Mathf.Min(minClear, ClearanceToDashboardPlate(dash, worldP, 0.028f)); // Зазор обода до пластины панели.
+            }
+            minClear = Mathf.Min(minClear, ClearanceToDashboardPlate(dash, handL.position, 0.075f)); // Зазор левой кисти.
+            minClear = Mathf.Min(minClear, ClearanceToDashboardPlate(dash, handR.position, 0.075f)); // Зазор правой кисти.
+            Assert.Greater(minClear, 0.005f, $"При полном повороте руль и кисти не должны задевать приборный щиток (минимальный зазор {minClear:0.000} м)"); // Не задевает щиток.
+            Assert.Greater(minWheelY, seatBaseLocal.y + 0.25f, $"Нижняя дуга руля не должна задевать колени/сиденье (низ руля {minWheelY:0.00}, подушка {seatBaseLocal.y:0.00})"); // Не задевает колени.
+            Assert.Greater(minWheelY, 1.80f, "Руль расположен в нижней части обзора, но не проваливается под торпедо"); // Высота.
+            CaptureCamera(cam, "Logs/van_v020_cockpit_steer.png"); // Скриншот повёрнутого руля и панели.
+            SetHeld(); yield return new WaitForSecondsRealtime(0.45f); // Возвращаем руль.
+            CaptureCamera(cam, "Logs/van_v020_cockpit.png"); // Скриншот вида водителя v0.20.
+            Debug.Log($"[LunarVanTest] v0.20 clearance ok: steer={steerAngle:0}°, minClear={minClear:0.000} m, wheelLowY={minWheelY:0.00}, seatTop={seatBaseLocal.y:0.00}"); // Лог.
+
+            // --- 6. Логика приборов и физика не сломаны: гермозамок, Гейгер, заряд, тумблеры, динамика фургона ---
+            van.ArmorWindows[0].SetOpen(true); yield return null; yield return null; // Открытая шторка.
+            Assert.AreEqual("DashHermeticOff", van.HermeticLed.sharedMaterial.name, "Гермозамок по-прежнему краснеет при открытой шторке"); // Гермозамок.
+            van.ArmorWindows[0].SetOpen(false); yield return null; yield return null; // Закрываем.
+            Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name, "Гермозамок снова зелёный при закрытых шторках"); // Гермозамок.
+            SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(0.45f); SetHeld(); // Газ.
+            Assert.Greater(van.SpeedMps, 0.5f, "Физика движения не сломана: фургон разгоняется за рулём"); // Едет.
+            Priv(pl, "ExitDriving"); yield return new WaitForSecondsRealtime(0.15f); // Выходим.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария эргономики v0.20 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // Зазор точки (обод/кисть) до лицевой пластины приборной панели с учётом её наклона; возвращает расстояние в метрах.
+        static float ClearanceToDashboardPlate(Transform dash, Vector3 worldPoint, float radius)
+        {
+            Vector3 p = dash.InverseTransformPoint(worldPoint); // В осях панели (X/Y — плоскость, Z — нормаль).
+            float hx = VanRig.DashboardPanelWidth * 0.5f, hy = VanRig.DashboardPanelHeight * 0.5f; // Полугабариты пластины.
+            float cx = Mathf.Clamp(p.x, -hx, hx), cy = Mathf.Clamp(p.y, -hy, hy); // Ближайшая точка по X/Y.
+            float cz = Mathf.Clamp(p.z, -0.003f, 0.027f); // Толщина пластины (лицевая грань на z≈-0.003).
+            float dist = Vector3.Distance(p, new Vector3(cx, cy, cz)) - radius; // Расстояние до пластины минус радиус тела.
+            return dist; // Зазор.
+        }
+
+        [UnityTest]
         public IEnumerator Audio_Mixer_UI_Footsteps_StormIsolation() // Проверка v0.13: MainAudioMixer (SFX/Music/VoiceChat), ползунки в дБ + PlayerPrefs, UI-звуки, шаги по 3 поверхностям, 3D-шаги других игроков, слои бури и LowPass в кабине.
         {
             Application.logMessageReceived += OnLog; // Ошибки.
