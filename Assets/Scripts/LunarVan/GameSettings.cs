@@ -41,7 +41,7 @@ namespace LunarVan // Пространство имён игры.
         public static readonly GameAction[] Actions =
         {
             GameAction.Forward, GameAction.Back, GameAction.Left, GameAction.Right, GameAction.Jump, GameAction.Sprint,
-            GameAction.Interact, GameAction.Inventory, GameAction.Helmet, GameAction.Door, GameAction.Radio, GameAction.Map, GameAction.SelfRight
+            GameAction.Interact, GameAction.Inventory, GameAction.Helmet, GameAction.Radio, GameAction.Map, GameAction.SelfRight
         };
 
         // Русские подписи действий для меню настроек.
@@ -102,11 +102,10 @@ namespace LunarVan // Пространство имён игры.
             ResolutionIndex = PlayerPrefs.GetInt("lv_res_index", -1); // Разрешение.
             QualityIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_quality", 2), 0, 3); // Качество.
             FpsIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_fps", 2), 0, FpsOptions.Length - 1); // Лимит FPS.
-            _keys = new Key[Actions.Length]; // Массив привязок.
-            for (int i = 0; i < Actions.Length; i++) // Для каждого действия.
-            {
-                _keys[i] = (Key)PlayerPrefs.GetInt("lv_key_" + Actions[i], (int)DefaultKey(Actions[i])); // Читаем или берём по умолчанию.
-            }
+            _keys = new Key[Enum.GetValues(typeof(GameAction)).Length]; // Массив по числу значений enum (индексы = (int)GameAction, включая неиспользуемую Door).
+            for (int i = 0; i < _keys.Length; i++) _keys[i] = Key.None; // По умолчанию — без клавиши.
+            foreach (GameAction a in Actions) _keys[(int)a] = (Key)PlayerPrefs.GetInt("lv_key_" + a, (int)DefaultKey(a)); // Читаем настройку или default.
+            if (_keys[(int)GameAction.Door] == Key.None) _keys[(int)GameAction.Door] = DefaultKey(GameAction.Door); // Неиспользуемое действие — на всякий случай.
         }
 
         // Сохраняет все настройки в PlayerPrefs.

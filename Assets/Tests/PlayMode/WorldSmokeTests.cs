@@ -9,6 +9,7 @@ using UnityEngine.SceneManagement; // Загрузка сцены.
 using UnityEngine.TestTools; // UnityTest.
 using UnityEngine.InputSystem; // InputSystem, Keyboard.
 using UnityEngine.InputSystem.LowLevel; // KeyboardState.
+using UnityEngine.UI; // Image.
 using LunarVan; // Проверяемый код игры.
 
 namespace LunarVan.Tests
@@ -81,6 +82,17 @@ namespace LunarVan.Tests
             Assert.Less(Mathf.Abs(playerR - surfaceR), 3f, "Игрок провалился сквозь рельеф или улетел, стоя на месте"); // Не провалился.
             Assert.Less(world.Van.SpeedMps, 0.6f, "Фургон продолжает прыгать/двигаться на старте"); // Фургон стоит.
             Debug.Log($"[LunarVanTest] stability ok: player delta={playerR - surfaceR:0.00} m, van speed={world.Van.SpeedMps:0.00} m/s"); // Лог.
+
+            // --- Иконки инвентаря: открываем рюкзак и проверяем, что в занятых ячейках есть спрайты ---
+            world.UI.SetInventoryOpen(true); // Открываем рюкзак.
+            yield return null; // Кадр.
+            Image[] slotIcons = Field<Image[]>(world.UI, "_slotIcons"); // Иконки 20 ячеек.
+            Assert.IsNotNull(slotIcons); // Массив есть.
+            Assert.IsTrue(slotIcons[0].enabled && slotIcons[0].sprite != null, "В первой ячейке рюкзака нет иконки предмета"); // Иконка металлолома.
+            Assert.IsTrue(slotIcons[1].enabled && slotIcons[1].sprite != null, "Во второй ячейке рюкзака нет иконки предмета"); // Иконка льда.
+            Debug.Log($"[LunarVanTest] icons ok: {slotIcons[0].sprite.name}, {slotIcons[1].sprite.name}"); // Лог.
+            world.UI.SetInventoryOpen(false); // Закрываем.
+            yield return null; // Кадр.
 
             // --- Проверка ходьбы/прыжка: симулируем клавиши через Input System и убеждаемся, что игрок не провалился ---
             Keyboard testKb = InputSystem.AddDevice<Keyboard>(); // Тестовая клавиатура.

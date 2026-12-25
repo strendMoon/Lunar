@@ -25,6 +25,9 @@ namespace LunarVan // Пространство имён игры.
         Image _fade; // Чёрный полноэкранный прямоугольник для затемнения.
         Text[] _quickNames = new Text[Inventory.QuickCount]; // Названия предметов в быстрых слотах.
         Image[] _quickBgs = new Image[Inventory.QuickCount]; // Фон быстрых слотов.
+        Image[] _quickIcons = new Image[Inventory.QuickCount]; // Иконки предметов в HUD-слотах.
+        readonly Image[] _slotIcons = new Image[Inventory.SlotCount]; // Иконки в 20 ячейках рюкзака.
+        readonly List<Image> _quickSlotIcons = new List<Image>(); // Иконки быстрых слотов в окне рюкзака.
         float _toastUntil; // До какого времени (Time.unscaledTime) показывать всплывающее сообщение.
         float _titleUntil; // До какого времени показывать крупный титр.
         CanvasGroup _titleGroup; // Прозрачность титра.
@@ -76,7 +79,7 @@ namespace LunarVan // Пространство имён игры.
             // Прицел в центре экрана — маленькая точка.
             RuntimeKit.UiPanel("Crosshair", root, new Color(1f, 1f, 1f, 0.82f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(6f, 6f));
             // Подсказка управления справа сверху.
-            _hint = RuntimeKit.UiText("Hint", root, "WASD — идти · Shift — бег · E — действие\nTab/I — рюкзак · 1–5 — слоты · H — шлем · M — карта", _font, 15, Muted, TextAnchor.UpperRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-620f, -104f), new Vector2(-28f, -24f), true);
+            _hint = RuntimeKit.UiText("Hint", root, "WASD — идти · Shift — бег · E — действие · в фургон — по ступеням\nTab/I — рюкзак · 1–5 — слоты · H — шлем · M — карта · Esc — пауза", _font, 15, Muted, TextAnchor.UpperRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-680f, -104f), new Vector2(-28f, -24f), true);
             // Панель контекстной подсказки внизу по центру.
             _promptPanel = RuntimeKit.UiPanel("PromptPanel", root, PanelBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 148f), new Vector2(980f, 46f));
             _prompt = RuntimeKit.UiText("Prompt", _promptPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 4f), new Vector2(-14f, -4f));
@@ -89,7 +92,8 @@ namespace LunarVan // Пространство имён игры.
                 RectTransform slot = RuntimeKit.UiPanel($"Quick{i + 1}", root, SlotBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(x, 28f), new Vector2(78f, 78f)); // Подложка слота.
                 _quickBgs[i] = slot.GetComponent<Image>(); // Запоминаем Image для подсветки.
                 RuntimeKit.UiText("Num", slot, (i + 1).ToString(), _font, 15, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(7f, 4f), new Vector2(-6f, -6f)); // Номер слота.
-                _quickNames[i] = RuntimeKit.UiText("Name", slot, "", _font, 12, Ink, TextAnchor.LowerCenter, Vector2.zero, Vector2.one, new Vector2(4f, 6f), new Vector2(-4f, -26f)); // Название предмета.
+                _quickNames[i] = RuntimeKit.UiText("Name", slot, "", _font, 11, Ink, TextAnchor.LowerCenter, Vector2.zero, Vector2.one, new Vector2(2f, 4f), new Vector2(-2f, -50f)); // Название предмета (внизу).
+                _quickIcons[i] = MakeIcon(slot, 42f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f)); // Иконка предмета сверху по центру.
             }
             // Всплывающее сообщение сверху по центру.
             _toastPanel = RuntimeKit.UiPanel("ToastPanel", root, new Color(0.04f, 0.07f, 0.12f, 0.92f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -132f), new Vector2(980f, 52f));
@@ -111,16 +115,18 @@ namespace LunarVan // Пространство имён игры.
                 RectTransform cell = RuntimeKit.UiPanel($"Slot{i}", panel, SlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(218f, 112f)); // Ячейка.
                 _slotBgs[i] = cell.GetComponent<Image>(); // Запоминаем фон.
                 RuntimeKit.UiText("Num", cell, (i + 1).ToString(), _font, 13, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-8f, -6f)); // Номер.
-                _slotNames[i] = RuntimeKit.UiText("Name", cell, "", _font, 17, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(12f, 26f), new Vector2(-8f, -24f)); // Название.
-                _slotCounts[i] = RuntimeKit.UiText("Count", cell, "", _font, 20, Accent, TextAnchor.LowerRight, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-10f, -68f)); // Количество.
+                _slotIcons[i] = MakeIcon(cell, 58f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -14f), new Vector2(58f, 58f)); // Иконка предмета слева вверху.
+                _slotNames[i] = RuntimeKit.UiText("Name", cell, "", _font, 16, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(78f, 22f), new Vector2(-8f, -18f)); // Название справа от иконки.
+                _slotCounts[i] = RuntimeKit.UiText("Count", cell, "", _font, 19, Accent, TextAnchor.LowerRight, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-10f, -68f)); // Количество.
             }
             // Быстрые слоты внизу панели.
             for (int i = 0; i < Inventory.QuickCount; i++) // Пять ячеек.
             {
                 RectTransform cell = RuntimeKit.UiPanel($"QuickSlot{i}", panel, SlotBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(34f + i * 232f, 74f), new Vector2(218f, 62f)); // Ячейка.
-                RuntimeKit.UiText("Num", cell, $"БЫСТРЫЙ {i + 1}", _font, 12, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 4f), new Vector2(-8f, -6f)); // Подпись.
-                Text quickName = RuntimeKit.UiText("Name", cell, "", _font, 16, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-8f, -20f)); // Название.
+                RuntimeKit.UiText("Num", cell, $"БЫСТРЫЙ {i + 1}", _font, 11, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(58f, 4f), new Vector2(-8f, -6f)); // Подпись.
+                Text quickName = RuntimeKit.UiText("Name", cell, "", _font, 16, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(58f, 6f), new Vector2(-8f, -28f)); // Название.
                 _quickSlotNames.Add(quickName); // Запоминаем для обновления.
+                _quickSlotIcons.Add(MakeIcon(cell, 46f, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(46f, 46f))); // Иконка слева.
             }
             _invFooter = RuntimeKit.UiText("Footer", panel, "Tab / I / Esc — закрыть рюкзак", _font, 15, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(34f, 24f), new Vector2(-34f, 58f)); // Подсказка внизу.
             _inventoryRoot.gameObject.SetActive(false); // Изначально рюкзак закрыт.
@@ -176,7 +182,34 @@ namespace LunarVan // Пространство имён игры.
             RefreshHotbar(); // Сразу обновляем быстрые слоты.
         }
 
-        // Обновляет HUD быстрых слотов (названия и подсветку выбранного).
+        // Создаёт Image-иконку в ячейке (без фона); спрайт задаётся позже в Refresh*.
+        static Image MakeIcon(Transform parent, float size, Vector2 anchor, Vector2 pivot, Vector2 anchoredPos, Vector2? explicitSize = null)
+        {
+            GameObject go = new GameObject("Icon", typeof(RectTransform), typeof(Image)); // Объект иконки.
+            go.transform.SetParent(parent, false); // В ячейку.
+            RectTransform rt = go.GetComponent<RectTransform>(); // RectTransform.
+            rt.anchorMin = anchor; rt.anchorMax = anchor; rt.pivot = pivot; // Якорь и точка отсчёта.
+            rt.anchoredPosition = anchoredPos; // Позиция.
+            Vector2 sz = explicitSize ?? new Vector2(size, size); // Размер (квадрат по умолчанию).
+            rt.sizeDelta = sz; // Применяем.
+            Image img = go.GetComponent<Image>(); // Компонент Image.
+            img.preserveAspect = true; // Не искажать иконку.
+            img.raycastTarget = false; // Не перехватывать клики.
+            img.enabled = false; // Пока предмета нет — иконка скрыта.
+            return img; // Возвращаем.
+        }
+
+        // Включает/выключает иконку и назначает спрайт по id предмета.
+        static void SetIcon(Image img, ItemStack s)
+        {
+            if (img == null) return; // Нет иконки.
+            if (s == null) { img.enabled = false; return; } // Пустая ячейка.
+            Sprite sp = RuntimeKit.IconSprite(s.Id); // Спрайт по id.
+            img.sprite = sp; // Назначаем.
+            img.enabled = sp != null; // Показываем, если спрайт есть.
+        }
+
+        // Обновляет HUD быстрых слотов (названия, иконки и подсветку выбранного).
         public void RefreshHotbar()
         {
             if (_inventory == null) return; // Если инвентарь ещё не привязан.
@@ -185,6 +218,7 @@ namespace LunarVan // Пространство имён игры.
                 ItemStack s = _inventory.Quick[i]; // Предмет в слоте.
                 if (_quickNames[i] != null) _quickNames[i].text = s != null ? ShortName(s.DisplayName) : "—"; // Название (или прочерк).
                 if (_quickBgs[i] != null) _quickBgs[i].color = i == _inventory.SelectedQuick ? SlotSel : SlotBg; // Подсветка выбранного.
+                SetIcon(_quickIcons[i], s); // Иконка предмета.
             }
         }
 
@@ -256,11 +290,13 @@ namespace LunarVan // Пространство имён игры.
                 if (_slotNames[i] != null) _slotNames[i].text = s != null ? s.DisplayName : ""; // Название.
                 if (_slotCounts[i] != null) _slotCounts[i].text = s != null ? (s.MaxStack > 1 ? $"{s.Count}/{s.MaxStack}" : "1 шт.") : ""; // Количество/тип.
                 if (_slotBgs[i] != null) _slotBgs[i].color = s != null ? (s.IsResource ? SlotBg : new Color(0.16f, 0.17f, 0.23f, 0.95f)) : new Color(0.08f, 0.11f, 0.16f, 0.8f); // Ресурсы и предметы чуть разными оттенками.
+                SetIcon(_slotIcons[i], s); // Иконка предмета.
             }
             for (int i = 0; i < _quickSlotNames.Count && i < Inventory.QuickCount; i++) // Быстрые слоты в окне.
             {
                 ItemStack s = _inventory.Quick[i]; // Предмет.
                 _quickSlotNames[i].text = s != null ? s.DisplayName : "—"; // Название.
+                if (i < _quickSlotIcons.Count) SetIcon(_quickSlotIcons[i], s); // Иконка.
             }
         }
 

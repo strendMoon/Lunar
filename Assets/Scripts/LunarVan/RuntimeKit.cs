@@ -13,6 +13,7 @@ namespace LunarVan // Общее пространство имён игры.
         public const int Interactable = 9; // Слой интерактивных объектов (капсулы, терминалы, чекпоинты).
         public const int Van = 10; // Слой фургона и его частей.
         public const int Prop = 11; // Слой декораций и подобранных предметов.
+        public const int Step = 12; // Слой ступеней/трапа фургона: по ним можно ходить (прилипание к земле), но не блокируют проход.
     }
 
     /// <summary>Фабрика материалов и объектов, создаваемых во время игры.</summary>
@@ -22,6 +23,25 @@ namespace LunarVan // Общее пространство имён игры.
         static Shader _litShader; // Ссылка на шейдер URP Lit — ищем один раз.
         static Texture2D _kenneyColormap; // Палитра Kenney Car Kit, нужна для колёс.
         static Font _uiFont; // Общий шрифт интерфейса (системный, с кириллицей).
+        static readonly Dictionary<string, Sprite> IconCache = new Dictionary<string, Sprite>(); // Кэш иконок предметов.
+
+        // Возвращает иконку предмета из Resources/Prototype/Icons (или заглушку unknown).
+        public static Sprite IconSprite(string id)
+        {
+            if (string.IsNullOrEmpty(id)) id = "unknown"; // Нет id — заглушка.
+            if (id == "board") id = "planks"; // Старое имя досок.
+            if (IconCache.TryGetValue(id, out Sprite cached)) return cached; // Уже загружали.
+            Texture2D tex = Resources.Load<Texture2D>("Prototype/Icons/" + id); // Грузим PNG как текстуру.
+            if (tex == null) // Иконки нет.
+            {
+                if (id != "unknown") return IconSprite("unknown"); // Пробуем заглушку.
+                return null; // Даже заглушки нет.
+            }
+            Sprite sp = Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f); // Создаём спрайт из текстуры.
+            sp.name = "Icon_" + id; // Имя для отладки.
+            IconCache[id] = sp; // В кэш.
+            return sp; // Отдаём.
+        }
 
         // Возвращает общий шрифт UI; создаётся один раз.
         public static Font UiFont()

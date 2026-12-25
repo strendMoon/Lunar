@@ -24,7 +24,7 @@ namespace LunarVan // Пространство имён игры.
         const float Height = 1.8f; // Рост.
         const float Radius = 0.35f; // Радиус капсулы.
         const float EyeHeight = 1.62f; // Высота глаз на открытом воздухе.
-        const float VanEyeHeight = 1.55f; // Высота глаз внутри фургона (просторный салон).
+        const float VanEyeHeight = 1.72f; // Высота глаз внутри большого фургона (потолок ~3.25, пол 0.95).
         const float WalkSpeed = 4.0f; // Ходьба, м/с.
         const float SprintSpeed = 5.6f; // Бег, м/с.
         const float Gravity = 2.45f; // Гравитация Луны для персонажа.
@@ -45,8 +45,12 @@ namespace LunarVan // Пространство имён игры.
         float _scanCooldown; // Остаток перезарядки сканера.
         Vector3 _spawnPos, _spawnUp, _spawnFwd; // Точка старта (для аварийного возврата).
 
-        const float VanFloor = 0.76f; // Высота пола салона в локальных координатах фургона.
-        const float VanHalfWidth = 1.02f; // Половина доступной ширины салона для ходьбы.
+        const float VanFloor = 0.95f; // Высота пола салона в локальных координатах фургона.
+        const float VanHalfWidth = 1.18f; // Половина доступной ширины салона для ходьбы.
+        const float VanZMin = -2.60f; // Дальше назад — кухня/шкаф (не заходим).
+        const float VanZMax = 2.80f; // Дальше вперёд — приборная панель.
+        float _driveYaw; // Поворот головы водителя влево-вправо.
+        float _drivePitch; // Наклон головы водителя вверх-вниз.
 
         // Создаёт игрока: корень, камеру, слушатель, компонент логики.
         public static PlayerRig Create(Transform parent, WorldBootstrap world, Inventory inventory)
@@ -231,9 +235,29 @@ namespace LunarVan // Пространство имён игры.
             }
             transform.position = p; // Применяем итоговую позицию.
             UpdateCameraTransform(); // Ставим камеру (направление взгляда уже обновлено мышью выше).
-            // Взаимодействия: сначала фургон, потом мир.
-            if (HandleOnFootVan()) { UI.ShowPrompt(CurrentPrompt); } // Если рядом фургон — его подсказка.
-            else // Иначе — объекты мира.
+            // Вход в фургон без клавиш: поднимаемся по ступеням на площадку у двери — и автоматически оказываемся в салоне.
+            if (Van != null) // Если фургон есть.
+            {
+                Vector3 vlp = Van.transform.InverseTransformPoint(transform.position); // Локальная позиция игрока относительно фургона.
+                if (vlp.x > 0.95f && vlp.x < 1.90f && vlp.z > 0.20f && vlp.z < 1.80f && vlp.y > 0.82f) // На площадке у двери на высоте пола?
+                {
+                    EnterVan(); // Автоматически входим (дверь уже открыта авто-логикой).
+                    return; // Кадр закончен.
+                }
+                if (vlp.x > 1.25f && vlp.x < 4.35f && vlp.z > -0.20f && vlp.z < 2.20f && Mathf.Abs(vlp.y) < 2.6f) // Рядом со ступенями снаружи.
+                {
+                    UI.ShowPrompt("Вход в фургон — поднимитесь по ступеням, двери откроются сами"); // Подсказка без клавиши.
+                    CurrentPrompt = ""; // Мирные взаимодействия не показываем.
+                }
+                else // Обычный мир.
+                {
+                    string prompt = World.FootPrompt(transform.position); // Подсказка мира.
+                    CurrentPrompt = prompt; // Запоминаем.
+                    UI.ShowPrompt(prompt); // Показываем.
+                    if (GameSettings.Pressed(GameAction.Interact)) World.FootInteract(transform.position, this); // Взаимодействие.
+                }
+            }
+            else // Фургона нет.
             {
                 string prompt = World.FootPrompt(transform.position); // Подсказка мира.
                 CurrentPrompt = prompt; // Запоминаем.
@@ -301,15 +325,17 @@ namespace LunarVan // Пространство имён игры.
         // Войти в фургон (режим InVan, пешком по салону).
         void EnterVan()
         {
-            if (Van == null || Van.SideDoorClosed) return; // Нельзя войти через закрытую дверь.
+            if (Van == null) return; // Фургона нет.
             Mode = PlayerMode.InVan; // Режим «в салоне».
             Van.InputEnabled = false; Van.SetDrivingView(false); // Не за рулём.
-            _vanLocal = new Vector3(0.82f, VanFloor, 0.95f); // Встаём у входа в просторный салон.
-            Vector3 up = Van.PlanetUp; // Нормаль фургона.
+            _vanLocal = new Vector3(1.0f, VanFloor, 1.0f); // Встаём сразу за порогом.
+            Vector3 up = Van.transform.up; // Верх салона.
             _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Смотрим вперёд.
-            _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; // Сбрасываем скорости.
+            _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; // Скорости.
             _camera.enabled = true; _listener.enabled = true; // Камера игрока.
-            UI.Toast("Вы в салоне. E у водительского сиденья — сесть за руль. G у двери — закрыть/открыть."); // Подсказка.
+            transform.position = Van.transform.TransformPoint(_vanLocal); // Корень в салоне.
+            UpdateCameraTransform(); // Камера.
+            UI.Toast("Вы вошли в фургон. Идите к водительскому сиденью слева впереди и нажмите E, чтобы сесть за руль.", 4f); // Подсказка.
         }
 
         // Перемещение и взаимодействие внутри салона.
@@ -327,37 +353,29 @@ namespace LunarVan // Пространство имён игры.
             if (wish.sqrMagnitude > 1f) wish.Normalize(); // Нормализуем диагональ.
             Vector3 localMove = Van.transform.InverseTransformDirection(wish) * (2.2f * dt); // Локальное перемещение (2,2 м/с).
             _vanLocal += new Vector3(localMove.x, 0f, localMove.z); // Двигаемся только по полу.
-            _vanLocal.x = Mathf.Clamp(_vanLocal.x, -VanHalfWidth, VanHalfWidth); // Не выходим за борта.
-            _vanLocal.z = Mathf.Clamp(_vanLocal.z, -2.05f, 1.92f); // Не упираемся в панель/заднюю стенку.
+            bool inDoorZ = _vanLocal.z > 0.22f && _vanLocal.z < 1.78f; // Напротив двери можно выйти (x до 1.32), у стен — x до 1.18.
+            _vanLocal.x = Mathf.Clamp(_vanLocal.x, -VanHalfWidth, inDoorZ ? 1.34f : VanHalfWidth); // Границы по ширине.
+            _vanLocal.z = Mathf.Clamp(_vanLocal.z, VanZMin, VanZMax); // Не заходим в кухню и панель.
             _vanLocal.y = VanFloor; // Ноги на полу.
+            // Автовыход: дошли вправо до двери в дверном проёме — выходим на площадку и спускаемся по ступеням.
+            if (_vanLocal.x > 1.22f && inDoorZ) { ExitVan(); return; } // Выход без клавиш.
+            bool nearDriver = _vanLocal.x < -0.20f && _vanLocal.x > -1.12f && _vanLocal.z > 1.62f && _vanLocal.z < 2.86f; // У водительского сиденья.
             transform.position = Van.transform.TransformPoint(_vanLocal); // Ставим корень игрока в салоне.
             UpdateCameraTransform(); // Камера = корень + 0.9 м вверх (см. UpdateCameraTransform).
             // Клавиши в салоне.
             if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
             if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери).
-            // Взаимодействие у двери: клавиша двери — закрыть/открыть, клавиша взаимодействия — открыть или выйти.
-            bool nearDoor = _vanLocal.x > 0.45f && _vanLocal.z > 0.0f && _vanLocal.z < 1.8f; // Игрок в зоне боковой двери.
-            bool nearDriver = _vanLocal.x < -0.18f && _vanLocal.z > 1.0f && _vanLocal.z < 2.05f; // Игрок у водительского сиденья.
-            if (nearDoor && GameSettings.Pressed(GameAction.Door)) Van.TrySetSideDoor(!Van.SideDoorClosed); // Переключить дверь.
+            // Взаимодействие в салоне: у водительского сиденья — сесть за руль; выход — просто дойти до двери и ступеней.
             if (nearDriver) // У водительского сиденья.
             {
                 UI.ShowPrompt($"{GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact))} — сесть за руль"); // Подсказка.
                 if (GameSettings.Pressed(GameAction.Interact)) EnterDriving(); // Садимся.
             }
-            else if (nearDoor) // У двери.
+            else if (_vanLocal.z > 0.1f && _vanLocal.z < 1.9f && _vanLocal.x > 0.15f) // Идём к выходу.
             {
-                if (Van.SideDoorClosed) // Дверь закрыта.
-                {
-                    UI.ShowPrompt($"{GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact))} — открыть боковую дверь"); // Подсказка.
-                    if (GameSettings.Pressed(GameAction.Interact)) Van.TrySetSideDoor(false); // Открыть.
-                }
-                else // Дверь открыта.
-                {
-                    UI.ShowPrompt($"{GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact))} — выйти из фургона · {GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Door))} — закрыть дверь"); // Подсказка.
-                    if (GameSettings.Pressed(GameAction.Interact)) ExitVan(); // Выйти.
-                }
+                UI.ShowPrompt("Выход из фургона — идите вправо к двери и спускайтесь по ступеням (без клавиш)"); // Подсказка.
             }
-            else UI.ShowPrompt("WASD — ходить по салону · дверь и шлем — по назначенным клавишам · Q — радио"); // Общая подсказка.
+            else UI.ShowPrompt("WASD — ходить по салону · у водительского сиденья E — сесть за руль · H — шлем у закрытой двери · Q — радио"); // Общая подсказка.
         }
 
         // Снять или надеть шлем внутри фургона. Снять можно только при закрытой боковой двери.
@@ -380,11 +398,13 @@ namespace LunarVan // Пространство имён игры.
         void EnterDriving()
         {
             Mode = PlayerMode.Driving; // Режим «за рулём».
-            Van.SetDrivingView(true); // Включаем камеру из кабины и зеркала.
-            Van.InputEnabled = true; // Разрешаем управление.
-            _camera.enabled = false; // Камера игрока выключается (остаётся слушатель).
-            _listener.enabled = true; // Слушатель оставляем, чтобы радио было слышно.
-            UI.Toast("За рулём. W/S — газ и тормоз, A/D — руль, Q — радио, M — карта у финальной площадки, E — выйти на остановке."); // Подсказка.
+            _driveYaw = 0f; _drivePitch = 0f; // Сброс обзора.
+            Van.CockpitCamera.transform.localRotation = Quaternion.Euler(7f, 0f, 0f); // Базовый взгляд водителя (чуть вниз, дорога видна).
+            Van.SetDrivingView(true); // Камера из кабины и зеркала.
+            Van.InputEnabled = true; // Управление.
+            _camera.enabled = false; // Камера игрока выключается (слушатель остаётся).
+            _listener.enabled = true; // Слушатель.
+            UI.Toast("За рулём. W/S — газ и тормоз, A/D — руль, мышь — осмотреться, Q — радио, M — карта у финальной площадки, E — выйти из-за руля."); // Подсказка.
         }
 
         // Выйти из-за руля обратно в салон.
@@ -394,7 +414,8 @@ namespace LunarVan // Пространство имён игры.
             Van.SetDrivingView(false); // Выключаем вид из кабины.
             Van.InputEnabled = false; // Управление фургоном недоступно.
             _camera.enabled = true; // Включаем камеру игрока.
-            _vanLocal = new Vector3(-0.15f, VanFloor, 1.1f); // Встаём рядом с водительским сиденьем.
+            _driveYaw = 0f; _drivePitch = 0f; // Сбрасываем обзор водителя.
+            _vanLocal = new Vector3(-0.25f, VanFloor, 1.55f); // Встаём сразу за водительским сиденьем (не в зоне посадки).
             Vector3 up = Van.transform.up; // Верх фургона.
             _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Смотрим вперёд.
             _pitch = 0f; // Горизонт.
@@ -404,15 +425,25 @@ namespace LunarVan // Пространство имён игры.
         // Режим водителя: камера уже в фургоне, здесь — только клавиши выхода/карты/радио и подсказки.
         void UpdateDriving(float dt)
         {
-            transform.position = Van.transform.TransformPoint(new Vector3(-0.65f, VanFloor, 1.5f)); // Держим корень игрока в кабине (для звука и триггеров).
-            _lookForward = LunarMath.Tangent(Van.transform.forward, Van.PlanetUp).normalized; // Взгляд вперёд по фургону.
+            transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, VanFloor, 2.05f)); // Корень игрока в кабине (для звука и триггеров).
+            _lookForward = LunarMath.Tangent(Van.transform.forward, Van.PlanetUp).normalized; // Направление фургона (не используется камерой кабины).
+            // --- Обзор из кабины мышью (без вылетов: все чтения защищены, углы ограничены) ---
+            Camera cock = Van.CockpitCamera; // Камера водителя.
+            if (cock != null && Mouse.current != null && !UI.MapOpen && !UI.InventoryOpen && !UI.NoteOpen) // Можно осматриваться.
+            {
+                Vector2 md = Mouse.current.delta.ReadValue(); // Дельта мыши.
+                float sens = GameSettings.MouseSensitivity; // Чувствительность из настроек.
+                _driveYaw = Mathf.Clamp(_driveYaw + md.x * sens, -80f, 80f); // Влево-вправо, не дальше ±80°.
+                float dy = (GameSettings.InvertMouse ? -1f : 1f) * md.y * sens; // Вверх-вниз с учётом инверсии.
+                _drivePitch = Mathf.Clamp(_drivePitch + dy, -28f, 35f); // Наклон ограничен.
+                cock.transform.localRotation = Quaternion.Euler(7f - _drivePitch, _driveYaw, 0f); // Наклоняем/поворачиваем камеру вокруг головы водителя.
+            }
+            // Клавиши вождения.
             if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
-            if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (можно и за рулём, если дверь закрыта).
-            if (GameSettings.Pressed(GameAction.Map)) World.TryOpenMap(this); // Орбитальная карта у финальной площадки.
-            // Выйти из-за руля можно в любой момент, даже на ходу: игрок просто перемещается в салон.
-            if (GameSettings.Pressed(GameAction.Interact)) ExitDriving(); // Выход из-за руля в салон.
-            // Подсказка: если игрок не открыл карту, показываем статус у финальной площадки или общую.
-            if (!UI.MapOpen && !UI.InventoryOpen) UI.ShowPrompt(World.DrivingPrompt(this)); // Текст формирует мир.
+            if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери).
+            if (GameSettings.Pressed(GameAction.Map)) World.TryOpenMap(this); // Орбитальная карта.
+            if (GameSettings.Pressed(GameAction.Interact)) ExitDriving(); // Выйти из-за руля в салон (в любой момент).
+            if (!UI.MapOpen && !UI.InventoryOpen) UI.ShowPrompt(World.DrivingPrompt(this)); // Подсказка водителю.
         }
 
         // Выйти из фургона наружу (только при открытой двери).
@@ -422,12 +453,13 @@ namespace LunarVan // Пространство имён игры.
             Mode = PlayerMode.OnFoot; // Пешком.
             Van.SetDrivingView(false); Van.InputEnabled = false; // Выключаем салонные режимы.
             Vector3 dir = (Van.transform.position - World.Planet.Center).normalized; // Нормаль под фургоном.
-            Vector3 outside = Van.transform.TransformPoint(new Vector3(2.25f, 0f, 0.9f)); // Точка справа от двери большого фургона.
-            transform.position = World.Planet.WorldPointFromWorld(outside) + dir * 0.08f; // Ставим ноги на грунт.
-            _lookForward = LunarMath.Tangent(Van.transform.forward, dir).normalized; // Смотрим вперёд по ходу фургона.
-            _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; // Сбрасываем скорости.
+            Vector3 outside = Van.transform.TransformPoint(new Vector3(1.56f, 0.95f, 1.0f)); // Площадка у двери (верх ступеней).
+            transform.position = outside; // Ставим ноги на площадку (прилипание ниже уточнит высоту).
+            _lookForward = LunarMath.Tangent(Van.transform.right, dir).normalized; // Смотрим от фургона к ступеням.
+            _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; // Скорости.
+            if (TrySnapToGround(transform.position, dir, 0.8f, out Vector3 snapped, out _)) transform.position = snapped; // Прилипаем к площадке/ступени.
             _camera.enabled = true; _listener.enabled = true; // Камера игрока.
-            UpdateCameraTransform(); // Применяем позицию камеры.
+            UpdateCameraTransform(); // Камера.
         }
 
         // Чтение WASD: возвращает x = вправо-влево, y = вперёд-назад.
@@ -471,7 +503,8 @@ namespace LunarVan // Пространство имён игры.
             snapped = pos; normal = up; // По умолчанию ничего не меняем.
             Vector3 origin = pos + up * (maxDist + 0.25f); // Стартуем чуть выше максимальной дистанции.
             float rayLen = maxDist * 2f + 1.25f; // Луч проходит вниз до pos - (maxDist + 1.0).
-            if (!Physics.Raycast(origin, -up, out RaycastHit hit, rayLen, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) return false; // Земли нет — возвращаем false.
+            int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step); // Земля и ступени фургона.
+            if (!Physics.Raycast(origin, -up, out RaycastHit hit, rayLen, groundMask, QueryTriggerInteraction.Ignore)) return false; // Земли нет — возвращаем false.
             float heightAbove = Vector3.Dot(pos - hit.point, up); // Насколько ноги выше точки земли (минус — если ниже).
             if (heightAbove > maxDist + 0.15f) return false; // Земля слишком далеко внизу — не притягиваем.
             if (heightAbove < -1.5f) return false; // Слишком глубоко под землёй — не телепортируем (защита от ложных срабатываний).
@@ -512,7 +545,9 @@ namespace LunarVan // Пространство имён игры.
                 Mode = PlayerMode.Driving; // Режим вождения.
                 van.SetDrivingView(true); van.InputEnabled = true; // Камера кабины и ввод.
                 _camera.enabled = false; _listener.enabled = true; // Камера игрока выключена, слушатель работает.
-                transform.position = van.transform.TransformPoint(new Vector3(-0.65f, VanFloor, 1.5f)); // Корень в кабине.
+                transform.position = van.transform.TransformPoint(new Vector3(-0.68f, VanFloor, 2.05f)); // Корень в кабине.
+                _driveYaw = 0f; _drivePitch = 0f; // Сброс обзора.
+                if (van.CockpitCamera != null) van.CockpitCamera.transform.localRotation = Quaternion.Euler(7f, 0f, 0f); // Базовый взгляд.
                 _lookForward = look; // Взгляд.
             }
             else if (ps.mode == (int)PlayerMode.InVan && van != null) // Сохранены в салоне.
@@ -521,7 +556,7 @@ namespace LunarVan // Пространство имён игры.
                 van.SetDrivingView(false); van.InputEnabled = false; // Без вида из кабины.
                 _camera.enabled = true; _listener.enabled = true; // Камера игрока.
                 Vector3 lp = van.transform.InverseTransformPoint(ps.position); // Локальная позиция из сохранения.
-                lp.x = Mathf.Clamp(lp.x, -VanHalfWidth, VanHalfWidth); lp.z = Mathf.Clamp(lp.z, -2.05f, 1.92f); lp.y = VanFloor; // Ограничиваем салоном.
+                lp.x = Mathf.Clamp(lp.x, -VanHalfWidth, 1.34f); lp.z = Mathf.Clamp(lp.z, VanZMin, VanZMax); lp.y = VanFloor; // Ограничиваем салоном.
                 _vanLocal = lp; // Запоминаем.
                 transform.position = van.transform.TransformPoint(lp); // Ставим корень.
                 _lookForward = look; // Взгляд.
@@ -576,7 +611,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 Mode = PlayerMode.InVan; // Режим салона.
                 Van.SetDrivingView(false); Van.InputEnabled = false; // Не за рулём.
-                _vanLocal = new Vector3(0.5f, VanFloor, 0.6f); // Около двери, но внутри.
+                _vanLocal = new Vector3(0.75f, VanFloor, 0.8f); // Около двери, но внутри.
                 _lookForward = LunarMath.Tangent(Van.transform.forward, Van.transform.up).normalized; // Смотрим вперёд.
                 _pitch = 0f; // Горизонт.
                 _camera.enabled = true; _listener.enabled = true; // Камера игрока.
