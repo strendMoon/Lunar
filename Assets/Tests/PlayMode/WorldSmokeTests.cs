@@ -350,7 +350,7 @@ namespace LunarVan.Tests
             SetHeld(); // Отпускаем.
             Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Персонаж не вышел через открытую дверь"); // Выход.
             Vector3 localAfterExit = van.transform.InverseTransformPoint(pl.transform.position); // Где оказались.
-            Assert.Less(Mathf.Abs(localAfterExit.x - 1.46f), 0.35f, "После выхода игрок должен стоять на площадке у двери"); // Площадка.
+            Assert.Less(Mathf.Abs(localAfterExit.x - VanRig.DoorLandingX), 0.45f, "После выхода игрок должен стоять на площадке у расширенной двери"); // Площадка.
             Assert.Greater(localAfterExit.y, 0.6f, "После выхода игрок должен стоять на площадке/верхней ступени, а не проваливаться на грунт"); // Площадка/ступень (за время удержания D игрок может шагнуть на верхнюю ступень).
             Debug.Log($"[LunarVanTest] interior button exit ok: exited at {exitedAt:0.0}s, local={localAfterExit}"); // Лог.
             // Спускаемся по ступеням вправо и отходим — дверь и ступени сами убираются.
@@ -423,7 +423,7 @@ namespace LunarVan.Tests
             Assert.IsNotNull(landing, "Не найден порожек трапа"); // Проверка.
             Vector3 landingLocal = stairs.InverseTransformPoint(landing.position); // Локальная позиция порожка.
             float landingTop = landingLocal.y + 0.025f; // Верх порожка (толщина 0,05).
-            Assert.That(landingLocal.x, Is.InRange(1.41f, 1.51f), "Порожек должен оставаться у двери на своём месте"); // Порожек не убирается внутрь.
+            Assert.That(landingLocal.x, Is.InRange(1.66f, 1.76f), "Порожек должен оставаться у расширенной двери на своём месте"); // Порожек сдвинут вместе с бортом +0.25 м.
             Assert.That(landingTop, Is.InRange(0.93f, 0.97f), "Порожек должен быть на уровне пола 0,95"); // Уровень пола.
             Transform fs1 = stairs.Find("Step1"), fs2 = stairs.Find("Step2"), fs3 = stairs.Find("Step3"); // Три независимые ступени.
             Assert.IsNotNull(fs1); Assert.IsNotNull(fs2); Assert.IsNotNull(fs3); // Все три существуют отдельными объектами.
@@ -1032,8 +1032,8 @@ namespace LunarVan.Tests
             Assert.AreEqual(Layers.Workbench, wb.gameObject.layer, "Верстак должен быть на слое Workbench для Raycast"); // Слой.
             Collider wbCol = wb.GetComponent<Collider>(); Assert.IsNotNull(wbCol, "У верстака нет коллайдера для наведения"); Assert.IsTrue(wbCol.isTrigger, "Коллайдер верстака должен быть триггером"); // Коллайдер.
             Vector3 wbLocal = van.transform.InverseTransformPoint(wb.position); // Локальная позиция в корпусе.
-            Assert.That(wbLocal.x, Is.InRange(0.6f, 1.35f), "Верстак должен стоять у правой стены салона"); // X.
-            Assert.That(wbLocal.z, Is.InRange(-2.35f, -0.95f), "Верстак должен стоять между грузовым шкафом и задним сиденьем"); // Z.
+            Assert.That(wbLocal.x, Is.InRange(-1.45f, -0.85f), "Верстак должен быть встроен вдоль левой стены за водителем"); // X.
+            Assert.That(wbLocal.z, Is.InRange(-2.1f, -0.8f), "Верстак должен стоять в рабочей зоне за водителем, не перекрывая проход"); // Z.
             Assert.That(wbLocal.y, Is.InRange(0.85f, 1.05f), "Верстак должен стоять на полу салона"); // Y.
             string[] wbParts = { "Top", "Cabinet", "DrawerFront0", "MonitorFrame", "MonitorScreen", "MonitorGlyph0", "Keyboard", "Tray", "ToolWrenchShaft", "ToolHammerHead", "ToolScrewdriverHandle", "LooseWrench", "WorkbenchLight", "CraftSpark" }; // Детали модели.
             for (int i = 0; i < wbParts.Length; i++) Assert.IsNotNull(wb.Find(wbParts[i]), "В модели верстака нет детали " + wbParts[i]); // Проверка.
@@ -1062,7 +1062,7 @@ namespace LunarVan.Tests
             SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
             yield return new WaitForSecondsRealtime(0.35f); // Вход.
             Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен оказаться в салоне броневика"); // В салоне.
-            SetField(pl, "_vanLocal", new Vector3(0.36f, 0.95f, -1.55f)); // Встаём перед верстаком.
+            SetField(pl, "_vanLocal", new Vector3(-0.25f, 0.95f, -1.38f)); // Встаём перед верстаком у левой стены.
             yield return null; yield return null; // Кадры (позиция и камера обновляются).
             Workbench wbComp = wb.GetComponent<Workbench>(); // Компонент.
             AimLook(world, wbComp.AimPoint); // Наводим камеру на верстак.
@@ -1496,7 +1496,7 @@ namespace LunarVan.Tests
             eqButtons[(int)EquipmentSlot.Backpack].onClick.Invoke(); yield return null; // Клик по слоту рюкзака — вставить фильтр.
             Assert.IsTrue(pl.FilterActive, "Фильтр должен активироваться в связке со слотом рюкзака"); // Активен.
             Assert.AreEqual(3, pl.FilterHost, "Фильтр вставлен в рюкзак (host=3)"); // В рюкзаке.
-            Assert.AreEqual(100f, pl.FilterCharge, 0.01f); // Полный ресурс.
+            Assert.That(pl.FilterCharge, Is.InRange(99.7f, 100f), "Новый фильтр вставлен почти полным (за кадр в бурю возможен минимальный расход)"); // Полный ресурс (допуск на кадр под бурей).
             Assert.AreEqual(0, inv.Count("rad_filter"), "Фильтр ушёл из рюкзака в слот"); // Израсходован из рюкзака.
             Assert.IsTrue(eqExtras[4].text.Contains("Ф 100%"), "На слоте рюкзака должен отображаться вставленный фильтр: " + eqExtras[4].text); // UI слота.
             ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
@@ -2187,6 +2187,27 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время проверки карты v0.14 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        // Габариты объекта в локальных осях фургона (без искажения мировым поворотом кузова).
+        static Bounds BoundsInVanSpace(Transform root, VanRig van)
+        {
+            Bounds result = new Bounds(); bool has = false; // Итог.
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true)) // По рендерерам.
+            {
+                if (r == null || r is ParticleSystemRenderer) continue; // Частицы не геометрия.
+                Bounds lb; Matrix4x4 m; // Локальные габариты и матрица к осям фургона.
+                MeshFilter mf = r.GetComponent<MeshFilter>(); // Меш.
+                if (mf != null && mf.sharedMesh != null) { lb = mf.sharedMesh.bounds; m = van.transform.worldToLocalMatrix * r.transform.localToWorldMatrix; } // Точный меш.
+                else { lb = new Bounds(Vector3.zero, Vector3.one * 0.1f); m = van.transform.worldToLocalMatrix * r.transform.localToWorldMatrix; } // Запас.
+                for (int c = 0; c < 8; c++) // Восемь углов.
+                {
+                    Vector3 corner = new Vector3((c & 1) == 0 ? lb.min.x : lb.max.x, (c & 2) == 0 ? lb.min.y : lb.max.y, (c & 4) == 0 ? lb.min.z : lb.max.z); // Угол.
+                    Vector3 p = m.MultiplyPoint3x4(corner); // В осях фургона.
+                    if (!has) { result = new Bounds(p, Vector3.zero); has = true; } else result.Encapsulate(p); // Копим.
+                }
+            }
+            return result; // Габариты в локальных осях фургона.
+        }
+
         // Евклидово расстояние между цветами (для проверки плавных переходов биомов).
         static float ColorDiff(Color a, Color b) => Mathf.Sqrt((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b)); // Расстояние.
 
@@ -2205,6 +2226,8 @@ namespace LunarVan.Tests
             PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; // Ссылки.
             Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); // Проверка.
             GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); // Явно Высокое (как в меню).
+            Assert.IsNotNull(van.Power, "У броневика должна быть энергосистема VehiclePowerSystem"); // Проверка.
+            van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; // В этом тесте сбои не нужны (проверяются отдельно в v0.17).
             yield return null; yield return new WaitForSecondsRealtime(0.35f); // Применяем пресет.
 
             // --- 1. Таймер: 20 минут (1200 с), первый пик не раньше 20 минут, публичные поля и быстрый тест ---
@@ -2372,6 +2395,279 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.25f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария бури v0.15 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator VanV017_WidenedBody_Modules_Dashboard_Power_Quirks_And_Network() // Проверка v0.17: кузов +0.5 м, 2 кресла, верстак слева, генератор/щиток справа, приборка, энергосистема, сбои и сетевой снимок.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир и фургон построены.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; Inventory inv = world.Inventory; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); Assert.IsNotNull(inv); // Проверка.
+            VehiclePowerSystem power = van.Power; // Энергосистема.
+            Assert.IsNotNull(power, "У броневика должен быть компонент VehiclePowerSystem"); // Энергосистема.
+            Assert.That(power.chargePercent, Is.InRange(96f, 100f), $"На старте батарея почти полная (сейчас {power.chargePercent:0.0}%)"); // Заряд.
+            Assert.IsTrue(van.HeadlightsOn && van.InteriorLightsOn, "На старте фары и свет салона включены"); // Тумблеры.
+            // Отключаем случайные сбои на время базовых проверок (ниже проверим их принудительно).
+            power.quirkChanceOnStorm = 0f; power.quirkChanceOnImpact = 0f;
+
+            // --- 1. Расширение кузова +0.5 м, колея, внутренний триггер и только два передних кресла ---
+            Transform floor = van.transform.Find("Visual/Floor"); Assert.IsNotNull(floor, "Не найден пол кузова"); // Пол.
+            float floorWidth = BoundsInVanSpace(floor, van).size.x; // Ширина пола в локальных осях фургона (без поворота кузова).
+            Assert.That(floorWidth, Is.InRange(2.98f, 3.14f), $"Ширина кузова должна вырасти на 0.5 м до ~3.06 м (сейчас {floorWidth:0.00})"); // Ширина.
+            BoxCollider interiorTrigger = van.GetComponentInChildren<BoxCollider>(true); // Найдём триггер салона по имени ниже.
+            Transform trig = van.transform.Find("VanInteriorTrigger"); Assert.IsNotNull(trig, "Не найден VanInteriorTrigger"); // Триггер.
+            BoxCollider tbc = trig.GetComponent<BoxCollider>(); Assert.IsNotNull(tbc); // Коллайдер.
+            Assert.That(tbc.size.x, Is.InRange(2.7f, 2.9f), $"Внутренний триггер должен быть растянут под новую ширину салона (сейчас {tbc.size.x:0.00} м)"); // Триггер.
+            Vector3[] mounts = Field<Vector3[]>(van, "_mounts"); // Точки подвески.
+            Assert.AreEqual(4, mounts.Length); for (int i = 0; i < 4; i++) Assert.That(Mathf.Abs(mounts[i].x), Is.InRange(1.28f, 1.38f), "Колея должна быть расширена на +0.25 м в каждую сторону"); // Колея.
+            Transform[] wheels = Field<Transform[]>(van, "_wheels"); // Визуал колёс.
+            for (int i = 0; i < 4; i++) { Assert.IsNotNull(wheels[i]); float wx = Mathf.Abs(van.transform.InverseTransformPoint(wheels[i].position).x); Assert.That(wx, Is.InRange(1.72f, 2.0f), $"Колесо {i} должно стоять на расширенной колее (x={wx:0.00})"); } // Колёса.
+            // Ровно два кресла: водитель и передний пассажир; задние сиденья и стол удалены.
+            int seatCount = 0; bool driverSeat = false, passengerSeat = false; // Счётчики.
+            foreach (Transform t in van.GetComponentsInChildren<Transform>(true)) // По всем объектам фургона.
+            {
+                if (t.name == "DriverSeat") { driverSeat = true; seatCount++; } // Водительское.
+                else if (t.name == "PassengerSeat") { passengerSeat = true; seatCount++; } // Пассажирское.
+                else if (t.name.Contains("Seat")) Assert.Fail("Лишнее пассажирское сиденье в салоне: " + t.name); // Задних быть не должно.
+                if (t.name == "TableTop" || t.name == "TableLeg") Assert.Fail("Старый центральный стол должен быть убран из рабочей зоны"); // Стол.
+            }
+            Assert.AreEqual(2, seatCount, "В салоне должно остаться строго два передних кресла"); // Количество.
+            Assert.IsTrue(driverSeat && passengerSeat, "Должны быть водительское кресло слева и кресло пассажира справа"); // Наличие.
+            Debug.Log($"[LunarVanTest] v0.17 layout ok: floorWidth={floorWidth:0.00} m, track={mounts[0].x:0.00}, trigger={tbc.size.x:0.00}, seats={seatCount}"); // Лог.
+
+            // --- 2. Логичная расстановка модулей: верстак слева, генератор и щиток справа, всё у пола/стен и не перекрывает окна ---
+            Transform wb = van.WorkbenchTransform; Assert.IsNotNull(wb); Vector3 wbLocal = van.transform.InverseTransformPoint(wb.position); // Верстак.
+            Assert.That(wbLocal.x, Is.InRange(-1.40f, -1.15f), "Верстак должен быть встроен вдоль левой стены за водителем"); // X.
+            Assert.That(wbLocal.z, Is.InRange(-1.9f, -0.8f), "Верстак должен стоять в левой рабочей зоне"); // Z.
+            Assert.That(wbLocal.y, Is.InRange(0.90f, 1.00f), "Верстак должен стоять на полу салона"); // Y.
+            Bounds wbBounds = BoundsInVanSpace(wb, van); // Габариты верстака в осях фургона.
+            Assert.Less(wbBounds.max.y, 1.99f, $"Верстак не должен перекрывать боковые окна с бронешторками (верх {wbBounds.max.y:0.00} м, окна с 1.98 м)"); // Окна.
+            Assert.Less(wbBounds.max.x, -0.95f, "Верстак установлен у левой стены и оставляет широкий центральный проход"); // Проход.
+            Transform gen = van.GeneratorTransform; Transform fuse = van.FusePanelTransform; // Генератор и щиток.
+            Assert.IsNotNull(gen); Assert.IsNotNull(fuse); // Созданы.
+            Vector3 genLocal = van.transform.InverseTransformPoint(gen.position); Vector3 fuseLocal = van.transform.InverseTransformPoint(fuse.position); // Локальные позиции.
+            Assert.That(genLocal.x, Is.InRange(1.15f, 1.35f), "Энергоприёмник должен стоять у правой стены"); Assert.That(genLocal.z, Is.InRange(-1.6f, -1.0f), "Энергоприёмник — в правой рабочей зоне за дверью"); // Генератор.
+            Assert.That(genLocal.y, Is.InRange(0.90f, 1.00f), "Энергоприёмник должен стоять на полу, а не висеть"); // Пол.
+            Assert.That(fuseLocal.x, Is.InRange(1.40f, 1.55f), "Щиток предохранителей должен быть прижат к правой стене"); Assert.That(fuseLocal.z, Is.InRange(-2.6f, -2.1f), "Щиток — на правой стене рядом с генератором"); // Щиток.
+            Bounds genBounds = BoundsInVanSpace(gen, van); // Габариты генератора в осях фургона.
+            Bounds fuseBounds = BoundsInVanSpace(fuse, van); // Габариты щитка в осях фургона.
+            Assert.That(genBounds.min.y, Is.InRange(0.90f, 0.99f), $"Генератор должен стоять на полу без висения (низ {genBounds.min.y:0.00})"); // Пол.
+            Assert.Less(genBounds.max.y, 1.99f, "Генератор не должен перекрывать правое окно"); Assert.Greater(genBounds.min.x, 0.70f, "Генератор не должен перекрывать центральный проход (ширина прохода >1.6 м)"); // Проход.
+            Assert.Less(genBounds.max.x, 1.56f, "Генератор должен быть выровнен по внутренней поверхности правой стены"); Assert.Greater(genBounds.max.x, 1.40f); // Стена.
+            Assert.Less(fuseBounds.max.y, 1.95f, "Щиток должен висеть ниже подоконника (окна с 1.98 м)"); Assert.Greater(fuseBounds.min.y, 1.20f, "Щиток закреплён на стене в удобной зоне"); // Щиток.
+            Assert.Less(fuseBounds.max.x, 1.56f, "Щиток прижат к правой стене заподлицо"); Assert.Greater(fuseBounds.min.x, 1.30f); // Стена.
+            Assert.Greater(fuseBounds.min.z, -2.75f, "Щиток не должен уходить в грузовой шкаф"); // Зазор.
+            Debug.Log($"[LunarVanTest] v0.17 modules ok: workbench={wbLocal}, gen={genLocal}, fuse={fuseLocal}"); // Лог.
+
+            // --- 3. Заходим в салон через расширенную дверь и проверяем интерактивные точки и приборку ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Снаружи у трапа.
+            pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К ступеням.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап раскладывается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Расширенная дверь и трап должны быть готовы к входу"); // Дверь.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.55f, 1.0f, 1.0f)); // Новый расширенный проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок должен войти в расширенный салон через дверь x=1.55"); // В салоне.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.9f); // Закрываем дверь (герметичная кабина).
+            // Все интерактивные точки на слое Interactable, с триггерными коллайдерами и корректными типами.
+            var kinds = new HashSet<VanInteractKind>(); foreach (VanInteriorInteractable it in van.InteriorInteractables) { Assert.IsNotNull(it); kinds.Add(it.Kind); Assert.AreEqual(Layers.Interactable, it.gameObject.layer, "Точка " + it.Kind + " должна быть на слое Interactable"); Collider c = it.GetComponent<Collider>(); Assert.IsNotNull(c, "У точки " + it.Kind + " нет коллайдера"); Assert.IsTrue(c.isTrigger, "Коллайдер точки " + it.Kind + " должен быть триггером"); } // Проверка.
+            foreach (VanInteractKind k in new[] { VanInteractKind.DriverSeat, VanInteractKind.PassengerSeat, VanInteractKind.Generator, VanInteractKind.FusePanel, VanInteractKind.ToggleHeadlights, VanInteractKind.ToggleInteriorLights }) Assert.IsTrue(kinds.Contains(k), "Не найдена интерактивная точка " + k); // Все типы.
+
+            // Помощник наведения взгляда из точки салона на нужную интерактивную точку.
+            VanInteriorInteractable driverIt = null, passengerIt = null; foreach (VanInteriorInteractable it in van.InteriorInteractables) { if (it.Kind == VanInteractKind.DriverSeat) driverIt = it; else if (it.Kind == VanInteractKind.PassengerSeat) passengerIt = it; } // Кресла.
+            Assert.IsNotNull(driverIt); Assert.IsNotNull(passengerIt);
+
+            // 3.1 Кресло водителя: Raycast-E садится за руль (штатная механика), затем выходим обратно в салон.
+            SetField(pl, "_vanLocal", new Vector3(-0.10f, 0.95f, 1.40f)); yield return null; yield return null; // Встаём у водительского кресла.
+            AimLook(world, driverIt.AimPoint); yield return null; yield return null; // Наводим на кресло.
+            Ray seatRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч.
+            Assert.IsTrue(Physics.Raycast(seatRay, out RaycastHit seatHit, 3.4f, 1 << Layers.Interactable, QueryTriggerInteraction.Collide), "Raycast не попадает в кресло водителя"); // Raycast.
+            Assert.AreEqual(VanInteractKind.DriverSeat, seatHit.collider.GetComponentInParent<VanInteriorInteractable>().Kind); // Тип.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("сесть за руль"), "Подсказка у водительского кресла должна предлагать сесть за руль: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            CaptureCamera(pl.PlayerCamera, "Logs/van_v017_dashboard.png"); // Скриншот приборки из салона.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — садимся за руль.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "E по водительскому креслу должно сажать за руль (Raycast)"); // Водитель.
+            Priv(pl, "ExitDriving"); yield return null; yield return null; // Выходим обратно в салон.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "После выхода из-за руля игрок снова в салоне"); // В салоне.
+
+            // 3.2 Кресло пассажира: E садит на место пассажира, повторное E — встаём.
+            SetField(pl, "_vanLocal", new Vector3(0.85f, 0.95f, 1.00f)); yield return null; yield return null; // Встаём перед креслом пассажира.
+            AimLook(world, passengerIt.AimPoint); yield return null; yield return null; // Наводим на кресло пассажира.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("пассажир"), "Подсказка у кресла пассажира должна быть про место пассажира: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // Садимся и встаём (два нажатия E).
+            Assert.IsFalse(Field<bool>(pl, "_passengerSeated"), "Повторное E должно поднимать игрока с кресла пассажира"); // Проверка.
+
+            // 3.3 Тумблеры на приборке (Raycast-E): внешние фары и свет салона; звук щелчка в группе SFX.
+            VanInteriorInteractable toggleHead = van.ToggleHeadlightsInteractable; Assert.IsNotNull(toggleHead); // Тумблер фар.
+            SetField(pl, "_vanLocal", new Vector3(-0.30f, 0.95f, 1.30f)); yield return null; yield return null; // Перед приборкой.
+            AimLook(world, toggleHead.AimPoint); yield return null; yield return null; // Наводим на тумблер фар.
+            Ray headRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч.
+            Assert.IsTrue(Physics.Raycast(headRay, out RaycastHit headHit, 3.4f, 1 << Layers.Interactable, QueryTriggerInteraction.Collide), "Raycast не попадает в тумблер фар"); // Raycast.
+            Assert.AreEqual(VanInteractKind.ToggleHeadlights, headHit.collider.GetComponentInParent<VanInteriorInteractable>().Kind); // Тип.
+            Vector3 leverBefore = van.HeadlightToggleLever.localEulerAngles; // До.
+            SetPressed(GameAction.Interact); yield return null; // Выключаем фары (кадр обработки E).
+            GameObject tc = GameObject.Find("Sfx_ToggleClick"); Assert.IsNotNull(tc, "Щелчок тумблера должен звучать через SFX"); AudioSource tcs = tc.GetComponent<AudioSource>(); Assert.IsNotNull(tcs); Assert.AreEqual(AudioManager.SfxGroup, tcs.outputAudioMixerGroup, "Звук тумблера должен идти в группу SFX"); // SFX.
+            SetPressed(); yield return null; // Отпускаем E.
+            Assert.IsFalse(van.HeadlightsOn, "Тумблер должен выключить внешние фары"); // Фары выкл.
+            Assert.Greater(Mathf.Abs(Mathf.DeltaAngle(leverBefore.x, van.HeadlightToggleLever.localEulerAngles.x)), 15f, "Физический рычажок тумблера должен повернуться"); // Рычажок.
+            Assert.Less(van.Headlights[0].intensity, 0.05f, "Выключенные фары не светят"); // Свет.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // Включаем фары обратно.
+            Assert.IsTrue(van.HeadlightsOn, "Повторное E включает фары"); // Фары вкл.
+            VanInteriorInteractable toggleInt = van.ToggleInteriorInteractable; Assert.IsNotNull(toggleInt); // Тумблер света.
+            SetField(pl, "_vanLocal", new Vector3(-0.12f, 0.95f, 1.30f)); yield return null; yield return null; AimLook(world, toggleInt.AimPoint); yield return null; yield return null; // Наводим на тумблер света.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // Выключаем свет салона.
+            Assert.IsFalse(van.InteriorLightsOn, "Тумблер должен выключить внутреннее освещение"); // Свет выкл.
+            bool anyLightOn = false; foreach (Light l in van.InteriorLights) if (l != null && l.enabled && l.intensity > 0.05f) anyLightOn = true; // Проверяем лампы.
+            Assert.IsFalse(anyLightOn, "Лампы салона должны погаснуть при выключенном тумблере"); // Погасли.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // Включаем свет обратно.
+            Assert.IsTrue(van.InteriorLightsOn, "Повторное E включает свет салона"); // Свет вкл.
+            Debug.Log($"[LunarVanTest] v0.17 dashboard controls ok: headlights={van.HeadlightsOn}, interior={van.InteriorLightsOn}, click SFX ok"); // Лог.
+
+            // 3.4 Индикатор герметичности: все шторки закрыты — зелёный ровный; открыли окно — красный мигающий + писк.
+            Assert.IsTrue(van.CabinHermetic, "Все бронешторки закрыты — кабина герметична"); // Герметично.
+            Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name, "Индикатор герметичности должен гореть зелёным при закрытых шторках"); // Зелёный.
+            PulseGlow hp = van.HermeticLed.GetComponent<PulseGlow>(); Assert.IsNotNull(hp); Assert.Greater(hp.MinIntensity, 0.5f, "Зелёный индикатор горит ровно, без мигания"); // Ровно.
+            van.ArmorWindows[0].SetOpen(true); yield return null; yield return null; // Открываем одну шторку.
+            Assert.IsFalse(van.CabinHermetic, "С открытой шторкой кабина не герметична"); // Не герметично.
+            Assert.AreEqual("DashHermeticOff", van.HermeticLed.sharedMaterial.name, "Индикатор должен переключиться на красный"); // Красный.
+            Assert.Greater(hp.Speed, 3f, "Красный индикатор должен тревожно мигать"); Assert.Less(hp.MinIntensity, 0.2f, "Мигание с паузами"); // Мигание.
+            yield return new WaitForSecondsRealtime(1.9f); // Ждём тихий писк (раз в 1.6 с).
+            Assert.Less(van.HermeticAlarmPhase, 1.0f, "Тихий писк герметичности должен периодически срабатывать и сбрасывать таймер"); // Писк.
+            van.ArmorWindows[0].SetOpen(false); yield return null; yield return null; // Закрываем шторку.
+            Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name, "После закрытия шторки индикатор снова зелёный"); // Зелёный.
+            Assert.Greater(hp.MinIntensity, 0.5f, "Зелёный индикатор снова горит ровно"); // Ровно.
+            Debug.Log("[LunarVanTest] v0.17 hermetic indicator ok: green steady -> red blinking + beep -> green"); // Лог.
+
+            // 3.5 Детектор радиации/бури: стрелка реагирует на приближение 20-минутной бури и показывает фон.
+            LunarStormManager sm = world.StormManager; Assert.IsNotNull(sm); // Менеджер бури.
+            float calmGeiger = van.GeigerLevel; float calmNeedle = van.GeigerNeedleAngle; // В покое.
+            Assert.Less(calmGeiger, 0.12f, "В спокойную погоду стрелка детектора у нуля"); // Покой.
+            float nextStormAt = Field<float>(sm, "_nextStormAt"); SetField(sm, "_expeditionTime", nextStormAt - 20f); SetField(sm, "_stormWarned", false); // За 20 с до пика (фаза приближения).
+            yield return new WaitForSecondsRealtime(0.8f); // Приборка обновляется.
+            Assert.IsTrue(world.StormWarning, "Должна идти фаза приближения бури"); // Приближение.
+            Assert.Greater(van.GeigerLevel, calmGeiger + 0.10f, $"Стрелка детектора должна реагировать уже при приближении бури (покой {calmGeiger:0.00} → сейчас {van.GeigerLevel:0.00})"); // Реакция.
+            Assert.Greater(Mathf.Abs(van.GeigerNeedleAngle - calmNeedle), 12f, "Стрелка детектора должна заметно отклониться при приближении бури"); // Стрелка.
+            sm.ForceStorm(40f); world.StormIntensity = 1f; // Пик бури.
+            yield return new WaitForSecondsRealtime(0.8f); world.StormIntensity = 1f; yield return null; // Пик.
+            Assert.Greater(van.GeigerLevel, 0.45f, "На пике бури детектор показывает высокий фон снаружи"); // Пик.
+            Debug.Log($"[LunarVanTest] v0.17 geiger detector ok: calm={calmGeiger:0.00}, approach={van.GeigerLevel:0.00}, needle={van.GeigerNeedleAngle:0}°"); // Лог.
+
+            // 3.6 Генератор: E с кристаллом в инвентаре заряжает батарею, кристалл расходуется, звук в SFX и подсветка.
+            VanInteriorInteractable genIt = van.GeneratorInteractable; Assert.IsNotNull(genIt); // Энергоприёмник.
+            power.chargePercent = 20f; inv.Add("crystal", "Кристалл", 2, 60, true); // Разряженная батарея + 2 кристалла.
+            int crystalsBefore = inv.Count("crystal"); // До.
+            SetField(pl, "_vanLocal", new Vector3(0.70f, 0.95f, -1.35f)); yield return null; yield return null; // Встаём в проходе перед генератором.
+            AimLook(world, genIt.AimPoint); yield return null; yield return null; // Наводим на энергоприёмник.
+            Ray genRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч.
+            Assert.IsTrue(Physics.Raycast(genRay, out RaycastHit genHit, 3.4f, 1 << Layers.Interactable, QueryTriggerInteraction.Collide), "Raycast не попадает в энергоприёмник"); // Raycast.
+            Assert.AreEqual(VanInteractKind.Generator, genHit.collider.GetComponentInParent<VanInteriorInteractable>().Kind); // Тип.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("кристалл"), "Подсказка у генератора должна предлагать зарядку кристаллом: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            CaptureCamera(pl.PlayerCamera, "Logs/van_v017_generator.png"); // Скриншот генератора и щитка.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — заряжаем.
+            Assert.AreEqual(20f + power.crystalChargePercent, power.chargePercent, 0.5f, "Один кристалл должен зарядить батарею на +35%"); // Заряд.
+            Assert.AreEqual(crystalsBefore - 1, inv.Count("crystal"), "Один кристалл должен израсходоваться"); // Расход.
+            Assert.Greater(power.GeneratorGlow, 0.4f, "Энергоприёмник должен подсветиться после подпитки"); // Подсветка.
+            Assert.AreEqual("GenCoreOn", van.GeneratorCoreRenderer.sharedMaterial.name, "Кристалл приёмника должен светиться при зарядке"); // Кристалл.
+            GameObject gs = GameObject.Find("Sfx_GeneratorCharge"); Assert.IsNotNull(gs, "Звук энергетической подпитки должен быть создан"); AudioSource gsa = gs.GetComponent<AudioSource>(); Assert.IsNotNull(gsa); Assert.AreEqual(AudioManager.SfxGroup, gsa.outputAudioMixerGroup, "Звук генератора должен идти в группу SFX"); // SFX.
+            Debug.Log($"[LunarVanTest] v0.17 generator ok: charge=20→{power.chargePercent:0}%, crystal {crystalsBefore}→{inv.Count("crystal")}, glow={power.GeneratorGlow:0.00}"); // Лог.
+
+            // 3.7 Источник питания, расход и отказ защиты при нуле: фары/свет/герметизация тратят заряд; при 0% фары гаснут, защита салона пропадает.
+            VanInteriorInteractable fuseIt = van.FusePanelInteractable; Assert.IsNotNull(fuseIt); // Щиток.
+            power.chargePercent = 60f; // Задаём заряд для замера расхода.
+            float chargeBefore = power.chargePercent; yield return new WaitForSecondsRealtime(1.0f); world.StormIntensity = 1f; yield return null; // Секунда под бурей с включёнными фарами и светом.
+            float chargeAfter = power.chargePercent; // После.
+            Assert.Less(chargeAfter, chargeBefore - 0.20f, $"Фары, свет салона и герметизация в бурю должны расходовать заряд ({chargeBefore:0.00}% → {chargeAfter:0.00}%)"); // Расход.
+            Assert.IsTrue(power.SealingActive, "Система герметизации/фильтрации должна работать в бурю при заряде"); // Герметизация.
+            Assert.Greater(power.LastDrainPerSecond, 0.28f, "Суммарный расход в бурю включает герметизацию (+фары+свет)"); // Расход/с.
+            // Садимся в кабину, закрываем шторки, ставим заряд 0 — защита салона от радиации пропадает.
+            van.TrySetSideDoor(true); power.chargePercent = 0f; van.TrySetSideDoor(true); yield return null; yield return null; world.StormIntensity = 1f; yield return new WaitForSecondsRealtime(0.4f); world.StormIntensity = 1f; yield return null; // Кабина герметична, но батарея мертва.
+            Assert.IsFalse(power.HasPower, "Батарея разряжена"); // Ноль.
+            Assert.Less(power.HeadlightFactor, 0.01f, "При нуле заряда фары отключаются"); // Фары.
+            Assert.Less(van.Headlights[0].intensity, 0.05f, "Фары не светят при нулевом заряде"); // Свет.
+            bool anyIntOn = false; foreach (Light l in van.InteriorLights) if (l != null && l.enabled && l.intensity > 0.05f) anyIntOn = true; Assert.IsFalse(anyIntOn, "Свет салона гаснет при нулевом заряде"); // Свет.
+            Assert.Greater(power.CabinProtectionLeak, 0.35f, "При нуле заряда защита салона от радиации перестаёт работать"); // Утечка.
+            Assert.Greater(pl.Health.RadiationRaw, 0.15f, $"При нулевом заряде радиация в герметичной кабине должна пробиваться (RAD raw={pl.Health.RadiationRaw * 100f:0}%)"); // Радиация.
+            // Заряжаем батарею — защита возвращается (RAD в герметичной кабине снова 0).
+            power.chargePercent = 60f; yield return new WaitForSecondsRealtime(0.35f); yield return null; // Восстановили питание.
+            Assert.Less(pl.Health.RadiationRaw, 0.02f, "С зарядом батареи герметичная кабина снова защищает от радиации"); // Защита.
+            Debug.Log($"[LunarVanTest] v0.17 power ok: drain={power.LastDrainPerSecond:0.00}%/s, zero-charge leak={power.CabinProtectionLeak:0.00}, protection restored"); // Лог.
+
+            // 3.8 Сбои (Quirks) и щиток предохранителей: мерцание света, просадка фар, приоткрытая шторка; сброс ремкомплектом и удержанием E.
+            power.chargePercent = 70f; SetField(pl, "_vanLocal", new Vector3(0.80f, 0.95f, -2.35f)); yield return null; yield return null; // Встаём у щитка.
+            AimLook(world, fuseIt.AimPoint); yield return null; yield return null; // Наводим на щиток.
+            Ray fuseRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч.
+            Assert.IsTrue(Physics.Raycast(fuseRay, out RaycastHit fuseHit, 3.4f, 1 << Layers.Interactable, QueryTriggerInteraction.Collide), "Raycast не попадает в щиток предохранителей"); // Raycast.
+            Assert.AreEqual(VanInteractKind.FusePanel, fuseHit.collider.GetComponentInParent<VanInteriorInteractable>().Kind); // Тип.
+            CaptureCamera(pl.PlayerCamera, "Logs/van_v017_workbench.png"); // Скриншот рабочей зоны (верстак + щиток).
+            // Сбой 1: мерцание света салона.
+            Assert.IsTrue(power.ForceQuirk(VehicleQuirk.InteriorFlicker), "Принудительный сбой мерцания света должен запуститься"); // Запуск.
+            yield return null; yield return null; yield return null; // Несколько кадров мерцания.
+            Assert.IsTrue(power.QuirkActive && power.ActiveQuirk == VehicleQuirk.InteriorFlicker, "Активен сбой мерцания света"); // Сбой.
+            Assert.AreEqual("DashFuseBad", van.FuseLed.sharedMaterial.name, "Щиток должен показать сбой янтарным индикатором"); // Индикатор.
+            float minFlicker = 99f, maxFlicker = 0f; for (int i = 0; i < 10; i++) { Light l0 = van.InteriorLights[0]; if (l0 != null) { minFlicker = Mathf.Min(minFlicker, l0.intensity); maxFlicker = Mathf.Max(maxFlicker, l0.intensity); } yield return new WaitForSecondsRealtime(0.06f); } // Сэмплы яркости во времени.
+            Assert.Greater(maxFlicker - minFlicker, 0.2f, $"Свет в салоне должен заметно мерцать при сбое ({minFlicker:0.00}…{maxFlicker:0.00})"); // Мерцание.
+            // Сброс ремкомплектом (1 шт.): одно нажатие E.
+            inv.Add("repair_kit", "Ремкомплект", 1, 5, false); yield return null; // Ремкомплект в рюкзаке.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — используем ремкомплект.
+            Assert.IsFalse(power.QuirkActive, "Ремкомплект должен сбросить сбой"); // Сброшено.
+            Assert.AreEqual(0, inv.Count("repair_kit"), "Ремкомплект должен израсходоваться"); // Расход.
+            Assert.AreEqual("DashFuseOk", van.FuseLed.sharedMaterial.name, "Индикатор щитка снова зелёный"); // Норма.
+            Assert.IsTrue(GameObject.Find("Sfx_FuseReset") != null, "Сброс на щитке должен звучать через SFX"); // Звук.
+            // Сбой 2: самопроизвольно приоткрывается одна закрытая бронешторка; закрываем удержанием E 1.2 с.
+            Assert.IsTrue(power.ForceQuirk(VehicleQuirk.ShutterOpen), "Принудительный сбой шторки должен запуститься"); yield return null; // Шторка открыта.
+            int openedByQuirk = van.OpenWindowCount; Assert.GreaterOrEqual(openedByQuirk, 1, "Сбой должен приоткрыть одну из бронешторок"); // Шторка.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("Удерживайте"), "Подсказка у щитка должна просить удержать E для сброса: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            SetHeld(GameAction.Interact); // Зажимаем E.
+            yield return new WaitForSecondsRealtime(1.35f); // Держим 1.35 с (>1.2 с).
+            SetHeld(); yield return null; // Отпускаем.
+            Assert.IsFalse(power.QuirkActive, "Удержание E 1.2 с на щитке должно сбросить сбой"); // Сброс.
+            Assert.AreEqual(0, van.OpenWindowCount, "Сброс сбоя должен вернуть самопроизвольно открытую шторку в закрытое положение"); // Закрылась.
+            // Сбой 3: временно падает мощность фар.
+            SetField(pl, "_vanLocal", new Vector3(0.0f, 0.95f, 1.30f)); yield return null; yield return null; // В салон (камера снова на игроке).
+            Assert.IsTrue(power.ForceQuirk(VehicleQuirk.HeadlightDrop), "Принудительный сбой просадки фар должен запуститься"); yield return null; yield return null; // Кадры.
+            Assert.That(van.Headlights[0].intensity, Is.LessThan(2.6f * 0.75f), $"При сбое мощность фар должна временно упасть (сейчас {van.Headlights[0].intensity:0.00})"); // Просадка.
+            // Удар: уведомление о сильном ударе с шансом 1 запускает сбой.
+            power.ResetQuirks(); power.quirkChanceOnImpact = 1f; power.resetImmunitySeconds = 0f; power.quirkDurationSeconds = 8f; power.ResetQuirks(); // Иммунитет 20 с — обнулим через повторную настройку.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 70f, headlightsOn = true, interiorLightsOn = true, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Чистое состояние без иммунитета.
+            // Обнуляем иммунитет напрямую (после сброса он 20 с), затем проверяем удар.
+            typeof(VehiclePowerSystem).GetField("_immunity", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(power, 0f); // Снимаем иммунитет для теста удара.
+            Assert.IsTrue(van.NotifyHardImpact(5f), "Сильный удар (5 м/с) с шансом 1 должен вызвать сбой электроники"); // Удар.
+            Assert.IsTrue(power.QuirkActive, "После удара активен сбой"); // Сбой.
+            Debug.Log($"[LunarVanTest] v0.17 quirks ok: flicker {minFlicker:0.00}…{maxFlicker:0.00}, shutter reset hold ok, headlight drop {van.Headlights[0].intensity:0.00}, impact quirk count={power.QuirkCount}"); // Лог.
+
+            // 3.9 Сетевая синхронизация и сохранение: заряд, тумблеры, сбой и шторки восстанавливаются из снимка.
+            van.ResetElectronics(); yield return null; foreach (ArmorWindow aw in van.ArmorWindows) aw.SetOpen(false); yield return null; // Чистое состояние перед снимком.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 42f, headlightsOn = false, interiorLightsOn = false, activeQuirk = 0, quirkTimeLeft = 0f, generatorGlow = 0f }); // Задаём состояние.
+            van.ArmorWindows[1].SetOpen(true); // Откроем шторку для проверки синхронизации.
+            VanRig.VehicleNetworkState snap = van.CaptureVehicleNetworkState(); // Снимок хоста.
+            Assert.AreEqual(42f, snap.power.chargePercent, 0.1f); Assert.IsFalse(snap.power.headlightsOn); Assert.IsFalse(snap.power.interiorLightsOn); Assert.IsTrue(snap.windowsOpen[1]); // Содержимое.
+            // Искажаем локальное состояние.
+            power.ApplyState(new VehiclePowerSystem.PowerNetworkState { chargePercent = 95f, headlightsOn = true, interiorLightsOn = true, activeQuirk = 2, quirkTimeLeft = 5f, generatorGlow = 1f }); van.ArmorWindows[1].SetOpen(false); yield return null; // Искажено.
+            van.ApplyVehicleNetworkState(snap); yield return null; // Применяем снимок хоста.
+            Assert.AreEqual(42f, power.chargePercent, 0.1f, "Сетевая синхронизация должна восстановить заряд батареи"); // Заряд.
+            Assert.IsFalse(power.HeadlightsOn || power.InteriorLightsOn, "Сетевая синхронизация должна восстановить тумблеры"); // Тумблеры.
+            Assert.IsFalse(power.QuirkActive, "Сетевая синхронизация должна восстановить отсутствие сбоя"); // Сбой.
+            Assert.IsTrue(van.ArmorWindows[1].IsOpen, "Сетевая синхронизация должна восстановить состояние бронешторок"); // Шторки.
+            van.ArmorWindows[1].SetOpen(false); // Закрываем обратно.
+            SaveData save = world.CreateSaveData(); // Проверяем сохранение бортовых систем.
+            Assert.AreEqual(42f, save.van.batteryCharge, 0.2f, "В сохранение должен попасть заряд батареи"); // Сейв.
+            Assert.IsFalse(save.van.headlightsOn, "В сохранение должен попасть тумблер фар"); // Сейв.
+            Assert.IsNotNull(save.van.windowsOpen, "В сохранение должны попасть состояния бронешторок"); // Сейв.
+            Debug.Log($"[LunarVanTest] v0.17 network/save ok: charge={snap.power.chargePercent:0}%, toggles={snap.power.headlightsOn}/{snap.power.interiorLightsOn}, windows={snap.windowsOpen.Length}"); // Лог.
+
+            // Завершаем бури, возвращаем тумблеры/заряд и уводим расписание.
+            van.TrySetSideDoor(true); // Дверь закрыта.
+            sm.ForceStorm(0.1f); yield return new WaitForSecondsRealtime(1.3f); // Короткая буря заканчивается.
+            world.StormIntensity = 0f; SetField(sm, "_nextStormAt", sm.ExpeditionTime + 500f); SetField(sm, "_stormWarned", false); // Спокойно.
+            yield return new WaitForSecondsRealtime(0.25f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария интерьера/энергосистемы v0.17 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         [UnityTest]

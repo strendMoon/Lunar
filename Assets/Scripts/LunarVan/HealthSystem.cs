@@ -118,7 +118,8 @@ namespace LunarVan // Пространство имён игры.
             InVan = inVan; DoorClosed = doorClosed; HasJacket = hasJacket; HasBackpack = hasBackpack; // Состояние для HUD/тестов.
 
             // --- 1. Радиация вокруг/в кабине ---
-            float radInside = inVan && van != null ? Mathf.Clamp01(stormIntensity * van.WindowRadiationFraction) : 0f; // В салоне: доля открытых шторок × интенсивность.
+            // В салоне: доля открытых шторок × интенсивность + утечка при полностью разряженной батарее (защита салона перестаёт работать).
+            float radInside = inVan && van != null ? Mathf.Clamp01(stormIntensity * (van.WindowRadiationFraction + van.CabinPowerLeak)) : 0f; // Шторки + отказ энергозащиты при 0% заряда.
             if (inVan && !stormActive && stormIntensity <= 0.001f) radInside = 0f; // В спокойную погоду радиации в салоне нет даже с открытыми шторками.
             float radOutside = !inVan ? Mathf.Clamp01(stormIntensity * OutdoorRadiationFactor) : 0f; // На улице во время бури.
             float radRaw = inVan ? radInside : radOutside; // Мгновенная радиация вокруг игрока.

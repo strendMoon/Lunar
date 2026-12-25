@@ -2122,15 +2122,18 @@ namespace LunarVan // Пространство имён игры.
         public SaveData CreateSaveData()
         {
             SaveData data = new SaveData(); // Новый снимок.
-            data.version = 1; // Версия формата.
+            data.version = 2; // Версия формата (v0.17: добавлены бортовые системы и шторки).
             data.seed = CurrentSeed; // Сид планеты.
             data.expeditionIndex = ExpeditionIndex; // Номер экспедиции.
             data.players.Clear(); // Список игроков.
             data.players.Add(Player.CapturePlayerSave("host", true)); // Сейчас в одиночной игре один игрок-хост; в мультиплеере здесь будут записи всех клиентов.
+            VanRig.VehicleNetworkState vs = Van != null ? Van.CaptureVehicleNetworkState() : default; // Снимок бортовых систем (заряд, тумблеры, сбои, шторки).
             data.van = new VanSave // Снимок фургона.
             {
                 position = Van.transform.position, forward = Van.transform.forward, fuelLoaded = Van.FuelLoaded,
-                sideDoorClosed = Van.SideDoorClosed, orbitalModuleInstalled = Van.OrbitalModuleInstalled
+                sideDoorClosed = Van.SideDoorClosed, orbitalModuleInstalled = Van.OrbitalModuleInstalled,
+                batteryCharge = vs.power.chargePercent, headlightsOn = vs.power.headlightsOn, interiorLightsOn = vs.power.interiorLightsOn,
+                powerQuirk = vs.power.activeQuirk, powerQuirkTimeLeft = vs.power.quirkTimeLeft, windowsOpen = vs.windowsOpen
             };
             data.checkpoints = new List<bool>(_checkpointOn); // Активные чекпоинты.
             data.lastCheckpoint = _lastCheckpoint; // Последний активный.
@@ -2153,6 +2156,18 @@ namespace LunarVan // Пространство имён игры.
             Van.OrbitalModuleInstalled = data.van.orbitalModuleInstalled; // Модуль.
             Van.FuelLoaded = data.van.fuelLoaded; // Топливо.
             Van.TrySetSideDoor(data.van.sideDoorClosed); // Дверь.
+            // Восстанавливаем бортовые системы v0.17 (старые сохранения v1 получают полный заряд и включённые тумблеры).
+            VanRig.VehicleNetworkState vs = new VanRig.VehicleNetworkState // Снимок из сохранения.
+            {
+                power = new VehiclePowerSystem.PowerNetworkState
+                {
+                    chargePercent = data.version >= 2 ? data.van.batteryCharge : 100f, headlightsOn = data.version >= 2 ? data.van.headlightsOn : true,
+                    interiorLightsOn = data.version >= 2 ? data.van.interiorLightsOn : true, activeQuirk = data.version >= 2 ? data.van.powerQuirk : 0,
+                    quirkTimeLeft = data.version >= 2 ? data.van.powerQuirkTimeLeft : 0f, generatorGlow = 0f
+                },
+                windowsOpen = data.version >= 2 ? data.van.windowsOpen : null
+            };
+            Van.ApplyVehicleNetworkState(vs); // Заряд, тумблеры, сбои и шторки.
             // Восстанавливаем игрока (хоста). В мультиплеере здесь будет цикл по data.players.
             PlayerSave ps = data.players[0]; // Первый игрок — хост.
             Vector3 focus = ps.mode == (int)PlayerMode.OnFoot ? ps.position : data.van.position; // Где строить чанки: у игрока или у фургона.

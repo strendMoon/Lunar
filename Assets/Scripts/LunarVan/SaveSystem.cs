@@ -49,6 +49,13 @@ namespace LunarVan // Пространство имён игры.
         public bool fuelLoaded; // Заправлен ли модуль.
         public bool sideDoorClosed = true; // Закрыта ли боковая дверь.
         public bool orbitalModuleInstalled = true; // Установлен ли орбитальный модуль.
+        // --- Бортовые системы v0.17 (энергия, тумблеры, сбои, бронешторки) ---
+        public float batteryCharge = 100f; // Заряд батареи 0–100%.
+        public bool headlightsOn = true; // Тумблер внешних фар.
+        public bool interiorLightsOn = true; // Тумблер света салона.
+        public int powerQuirk; // Активный сбой электроники (VehicleQuirk).
+        public float powerQuirkTimeLeft; // Остаток сбоя, сек.
+        public bool[] windowsOpen; // Состояния бронешторок (true — открыта).
     }
 
     /// <summary>Полное сохранение хоста.</summary>

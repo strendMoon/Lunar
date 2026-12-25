@@ -690,8 +690,7 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 fwd = van.transform.forward; fwd.y = 0f; if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward; fwd.Normalize(); // Горизонтальный перед.
                 if (_stormHeadlight != null) { _stormHeadlight.transform.position = van.transform.position + Vector3.up * 1.75f + fwd * 5.8f; _stormHeadlight.transform.rotation = Quaternion.LookRotation(fwd, Vector3.up); } // Впереди фар.
                 if (_stormSparks != null) { _stormSparks.transform.position = van.transform.position + Vector3.up * 2.0f; _stormSparks.transform.rotation = van.transform.rotation; } // По корпусу и антеннам.
-                Light[] hls = van.Headlights; // Фары.
-                if (hls != null) for (int i = 0; i < hls.Length; i++) { Light hl = hls[i]; if (hl == null) continue; hl.intensity = Mathf.Lerp(2.6f, 6.2f, visual); hl.range = Mathf.Lerp(30f, 44f, visual); } // В бурю фары пробивают пыль мощнее.
+                // Яркостью/дальностью фар управляет VanRig.UpdateVehicleSystems с учётом энергосистемы и сбоев.
             }
             // --- Густой объёмный туман: Exp2, видимость ~3 м на пике, ОДИНАКОВАЯ на всех пресетах ---
             bool fogOn = visual > 0.01f; // Туман появляется уже в фазе приближения и плавно стихает.

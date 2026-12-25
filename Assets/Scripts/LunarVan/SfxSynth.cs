@@ -13,7 +13,8 @@ namespace LunarVan // Пространство имён игры.
         UiOpen, UiClose, UiClick, CraftOpen, CraftClose, // Интерфейс и инвентарь.
         FootstepRegolith, FootstepMetal, FootstepVan, // Шаги.
         EngineLoop, SuspensionLoop, StairsServo, Shutter, // Броневик.
-        StormWarningWind, StormRoar, StormDust, StormSand // Слои лунной бури.
+        StormWarningWind, StormRoar, StormDust, StormSand, // Слои лунной бури.
+        ToggleClick, HermeticBeep, GeigerTick, GeneratorCharge, FuseReset, QuirkZap // Приборка/энергосистема/сбои (v0.17).
     }
 
     /// <summary>
@@ -127,6 +128,12 @@ namespace LunarVan // Пространство имён игры.
                 case SfxId.StormRoar: return BuildStormRoar(); // Основной рёв бури.
                 case SfxId.StormDust: return BuildStormDust(); // Свист пыли.
                 case SfxId.StormSand: return BuildStormSand(); // Скрежет песка по обшивке.
+                case SfxId.ToggleClick: return BuildToggleClick(); // Щелчок физического тумблера.
+                case SfxId.HermeticBeep: return BuildHermeticBeep(); // Тихий писк индикатора герметичности.
+                case SfxId.GeigerTick: return BuildGeigerTick(); // Треск счётчика Гейгера.
+                case SfxId.GeneratorCharge: return BuildGeneratorCharge(); // Энергетическая подпитка от кристалла.
+                case SfxId.FuseReset: return BuildFuseReset(); // Сброс предохранителей/перезапуск.
+                case SfxId.QuirkZap: return BuildQuirkZap(); // Короткий электрический сбой/искра.
                 default: return null; // Неизвестный id.
             }
         }
@@ -373,6 +380,85 @@ namespace LunarVan // Пространство имён игры.
                 float env = 0.35f + 0.25f * Mathf.Sin(2f * Mathf.PI * 0.5f * t) + hit; // Наплывы.
                 return (hp * grain * env * 0.9f + lp * 0.15f) * 0.55f;
             }, true);
+        }
+
+        // ---------- Приборная панель, энергосистема и сбои (v0.17) ----------
+        static AudioClip BuildToggleClick() // Чёткий механический щелчок тумблера (SFX, 3D на приборке).
+        {
+            uint s = 1717; float lp = 0f;
+            return Build("ToggleClick", 0.095f, t =>
+            {
+                lp += (White(ref s) - lp) * 0.35f; // Короткий щелчок контакта.
+                float clack = lp * 0.55f * Mathf.Exp(-t * 95f); // Шумовой контакт.
+                float body = (Mathf.Sin(2f * Mathf.PI * 820f * t) * 0.22f + Mathf.Sin(2f * Mathf.PI * 310f * t) * 0.18f) * Mathf.Exp(-t * 62f); // Металлический корпус.
+                return (clack + body) * Mathf.Clamp01(t / 0.002f) * 0.8f;
+            });
+        }
+
+        static AudioClip BuildHermeticBeep() // Тихий предупреждающий писк разгерметизации (короткий, приглушённый).
+        {
+            return Build("HermeticBeep", 0.20f, t =>
+            {
+                float env = Mathf.Clamp01(t / 0.012f) * Mathf.Clamp01((0.20f - t) / 0.04f); // Мягкие края.
+                float f = t < 0.09f ? 880f : 740f; // Две ноты.
+                float tone = Mathf.Sin(2f * Mathf.PI * f * t) * 0.16f + Mathf.Sin(2f * Mathf.PI * f * 2f * t) * 0.04f; // Тихий бип.
+                return tone * env * 0.62f;
+            });
+        }
+
+        static AudioClip BuildGeigerTick() // Одиночный сухой треск счётчика Гейгера.
+        {
+            uint s = 1818; float hp = 0f;
+            return Build("GeigerTick", 0.055f, t =>
+            {
+                float n = White(ref s); hp = n - hp * 0.2f; // Высокочастотный щелчок.
+                float click = (Mathf.Sin(2f * Mathf.PI * 2100f * t) * 0.28f + Mathf.Sin(2f * Mathf.PI * 3400f * t) * 0.16f) * Mathf.Exp(-t * 140f); // Резонанс трубки.
+                float crackle = hp * 0.5f * Mathf.Exp(-t * 220f); // Сухой шум.
+                return (click + crackle) * Mathf.Clamp01(t / 0.0015f) * 0.7f;
+            });
+        }
+
+        static AudioClip BuildGeneratorCharge() // Энергетическая подпитка от кристалла: нарастающий холодный гул и шиммер.
+        {
+            uint s = 1919; float lp = 0f;
+            return Build("GeneratorCharge", 0.95f, t =>
+            {
+                float env = Mathf.Clamp01(t / 0.05f) * Mathf.Clamp01((0.95f - t) / 0.18f); // Плавное нарастание/спад.
+                float rise = Mathf.Clamp01(t / 0.6f); // Разгон частоты.
+                float f = Mathf.Lerp(140f, 430f, rise); // Подъём тона.
+                float hum = Mathf.Sin(2f * Mathf.PI * f * t) * 0.22f + Mathf.Sin(2f * Mathf.PI * f * 1.5f * t) * 0.10f + Mathf.Sin(2f * Mathf.PI * f * 2.01f * t) * 0.06f; // Гармоники.
+                float shimmer = Mathf.Sin(2f * Mathf.PI * (920f + 180f * Mathf.Sin(2f * Mathf.PI * 7f * t)) * t) * 0.06f * rise; // Кристальный шиммер.
+                lp += (White(ref s) - lp) * 0.18f; // Энергетический шум.
+                float crackle = lp * 0.18f * (0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * 16f * t)); // Потрескивание.
+                return (hum + shimmer + crackle) * env * 0.72f;
+            });
+        }
+
+        static AudioClip BuildFuseReset() // Сброс на щитке: щелчок реле, короткий перезапуск и подтверждающий тон.
+        {
+            uint s = 2020; float lp = 0f;
+            return Build("FuseReset", 0.55f, t =>
+            {
+                float relay = t < 0.08f ? Mathf.Sin(2f * Mathf.PI * 240f * t) * 0.25f * Mathf.Exp(-t * 55f) + White(ref s) * 0.2f * Mathf.Exp(-t * 90f) : 0f; // Щелчок реле.
+                float sweep = 0f; // Перезапуск.
+                if (t > 0.10f && t < 0.34f) { float u = (t - 0.10f) / 0.24f; sweep = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(260f, 620f, u) * t) * 0.15f * Mathf.Sin(u * Mathf.PI); } // Короткий подъём.
+                float ok = t > 0.36f ? Mathf.Sin(2f * Mathf.PI * 880f * (t - 0.36f)) * 0.14f * Mathf.Exp(-(t - 0.36f) * 14f) : 0f; // Тон «готово».
+                lp += (White(ref s) - lp) * 0.2f; // Остаточный щелчок.
+                return (relay + sweep + ok + lp * 0.05f * Mathf.Clamp01((0.55f - t) / 0.1f)) * 0.78f;
+            });
+        }
+
+        static AudioClip BuildQuirkZap() // Короткий электрический сбой: треск статики и просадка тона.
+        {
+            uint s = 2121; float lp = 0f;
+            return Build("QuirkZap", 0.30f, t =>
+            {
+                float env = Mathf.Clamp01(t / 0.006f) * Mathf.Clamp01((0.30f - t) / 0.08f); // Быстрая атака.
+                float n = White(ref s); float hp = n - lp; lp += (n - lp) * 0.25f; // Искры.
+                float gate = Mathf.Abs(Mathf.Sin(2f * Mathf.PI * 34f * t)) > 0.45f ? 1f : 0.15f; // Прерывистый треск.
+                float buzz = Mathf.Sin(2f * Mathf.PI * (150f - 80f * t) * t) * 0.16f; // Просевший тон.
+                return ((hp * 0.5f + lp * 0.3f) * gate + buzz) * env * 0.72f;
+            });
         }
     }
 
