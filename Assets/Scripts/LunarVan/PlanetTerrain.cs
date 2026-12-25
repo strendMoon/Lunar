@@ -1,256 +1,295 @@
 using System.Collections.Generic; // Списки, словари, очереди.
 using UnityEngine; // Unity API.
-using UnityEngine.Rendering; // ShadowCastingMode.
+using UnityEngine.Rendering; // ShadowCastingMode, IndexFormat.
 
 namespace LunarVan // Пространство имён игры.
 {
     /// <summary>
-    /// Сферическая мини-планета: детерминированный рельеф, дорога экспедиции и потоковая генерация чанков.
-    /// Класс не является MonoBehaviour: его создаёт и обновляет WorldBootstrap.
+    /// Плоская Луна: детерминированный рельеф (XZ-плоскость, высота — Y), кратеры, дорога экспедиции и потоковые чанки вокруг игрока.
+    /// Класс не является MonoBehaviour: его создаёт и обновляет WorldBootstrap. Нормаль мира везде Vector3.up.
     /// </summary>
     public class PlanetTerrain
     {
-        // --- Публичные настройки планеты ---
-        public Vector3 Center = Vector3.zero; // Центр планеты в мировых координатах (для прототипа — 0,0,0).
-        public float Radius = 2400f; // Средний радиус Луны из ТЗ v0.2.
+        // --- Публичные настройки/данные ---
+        public Vector3 Center = Vector3.zero; // Не используется в плоском мире, оставлен для совместимости.
+        public float Radius = 2400f; // Справочный радиус Луны (в плоской геометрии не применяется).
         public int Seed = 1969; // Сид генерации: рельеф, кратеры и маршрут.
-        public float RouteLength = 650f; // Длина демо-маршрута (в продакшене 1200–4000 м; здесь короче для быстрых тестов).
-        public Transform ChunksRoot; // Родитель всех чанков (создаётся в конструкторе).
-        public Material TerrainMaterial; // Материал поверхности (серый реголит).
-        public Material RoadMaterial; // Материал дороги (тёмный укатанный реголит).
+        public float RouteLength = 660f; // Длина маршрута в метрах (шаг точек 4 м).
+        public Transform ChunksRoot; // Родитель всех чанков.
+        public Material TerrainMaterial; // Материал поверхности (реголит с процедурной текстурой).
+        public Material RoadMaterial; // Материал дороги.
 
         // --- Данные маршрута (заполняются BuildRoute) ---
-        public Vector3[] RouteDirs; // Направления из центра планеты к точкам маршрута (единичные векторы).
-        public float[] RouteRadii; // Высота (радиус от центра) дороги в каждой точке маршрута.
-        public float[] RouteArc; // Пройденное расстояние вдоль маршрута в метрах.
-        public float RouteActualLength; // Фактическая длина маршрута после округления шага.
+        public Vector3[] RouteDirs; // Нормаль плоскости в каждой точке (всегда Vector3.up) — совместимость со старым кодом.
+        public Vector3[] RoutePoints; // Точки маршрута в плане (X, 0, Z).
+        public float[] RouteRadii; // Высота дороги (Y) в каждой точке.
+        public float[] RouteArc; // Пройденное расстояние вдоль маршрута.
+        public float RouteActualLength; // Фактическая длина маршрута.
 
-        const int ChunksPerFace = 24; // Сколько чанков вдоль ребра каждой грани куба.
-        const int BaseResolution = 32; // Число квадов вдоль стороны чанка для LOD0 (самый подробный).
-        const float StepMeters = 4f; // Шаг точек маршрута в метрах.
+        // --- Настройки чанков (плоская сетка 64×64 м вокруг игрока) ---
+        const float ChunkSize = 64f; // Сторона квадратного чанка в метрах.
+        const int Lod0Res = 32; // LOD0: 32×32 квада (шаг 2 м), с коллайдером.
+        const int Lod1Res = 16; // LOD1: 16×16 квадов (шаг 4 м).
+        const int Lod2Res = 8; // LOD2: 8×8 квадов (шаг 8 м).
+        const float Lod0Radius = 128f; // Ближняя зона подробного рельефа с коллайдером.
+        const float Lod1Radius = 288f; // Средняя зона.
+        const float ActiveRadius = 576f; // Дальняя зона (горизонт вокруг игрока).
+        const float StepMeters = 4f; // Шаг точек маршрута.
         const float RoadHalfWidth = 4.5f; // Половина ширины дорожного полотна.
         const float RoadShoulder = 8f; // Ширина плавного перехода от дороги к дикому рельефу.
-        const float Lod0Radius = 230f; // До этого расстояния чанк строится в LOD0 и получает коллайдер.
-        const float Lod1Radius = 390f; // До этого — LOD1.
-        const float ActiveRadius = 580f; // Дальше чанки не создаются.
+        const float TextureTile = 32f; // Через сколько метров повторяется текстура реголита.
 
         // --- Внутреннее состояние ---
-        struct Crater { public Vector3 Dir; public float Radius; public float Depth; } // Описание кратера на сфере.
-        readonly List<Crater> _craters = new List<Crater>(); // Список кратеров планеты.
-        class Chunk { public GameObject Go; public Mesh Mesh; public int Lod; public Vector3 CenterDir; } // Данные одного чанка.
+        struct Crater { public Vector2 Center; public float Radius; public float Depth; } // Кратер в плане (X,Z).
+        class Chunk { public GameObject Go; public Mesh Mesh; public int Lod; public int Cx; public int Cz; } // Данные одного чанка.
+        readonly List<Crater> _craters = new List<Crater>(); // Список кратеров.
         readonly Dictionary<int, Chunk> _chunks = new Dictionary<int, Chunk>(); // Ключ чанка → данные.
         readonly Dictionary<int, int> _desired = new Dictionary<int, int>(); // Какие чанки и в каком LOD нужны сейчас.
         readonly Queue<int> _queue = new Queue<int>(); // Очередь асинхронной сборки (LOD1/2).
         readonly HashSet<int> _queued = new HashSet<int>(); // Защита от дублей в очереди.
-        Vector3 _lastFocus = new Vector3(999999f, 999999f, 999999f); // Где мы строили чанки в прошлый раз.
+        Vector3 _lastFocus = new Vector3(999999f, 0f, 999999f); // Где строили чанки в прошлый раз.
+        Vector2 _routeMin, _routeMax; // Границы маршрута в плане (для расстановки кратеров).
 
-        // Базисы шести граней куба: нормаль, касательная U, касательная V.
-        static readonly Vector3[] FaceN = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
-        static readonly Vector3[] FaceT = { Vector3.forward, Vector3.back, Vector3.right, Vector3.right, Vector3.left, Vector3.right };
-        static readonly Vector3[] FaceB = { Vector3.up, Vector3.up, Vector3.forward, Vector3.back, Vector3.up, Vector3.up };
-
+        // Конструктор: строит маршрут, кратеры, высоты и контейнер чанков.
         public PlanetTerrain(Transform parent, int seed, float radius, Material terrainMaterial, Material roadMaterial)
         {
-            Seed = seed; // Запоминаем сид.
-            Radius = radius; // Запоминаем радиус.
+            Seed = seed; // Сид.
+            Radius = radius; // Справочный радиус (не используется в плоской геометрии).
             TerrainMaterial = terrainMaterial; // Материал рельефа.
             RoadMaterial = roadMaterial; // Материал дороги.
-            ChunksRoot = RuntimeKit.Empty("PlanetChunks", parent).transform; // Создаём контейнер чанков.
-            GenerateCraters(); // Генерируем кратеры до расчёта высот.
-            BuildRoute(); // Строим маршрут экспедиции и высоты дороги.
+            ChunksRoot = RuntimeKit.Empty("PlanetChunks", parent).transform; // Контейнер чанков.
+            BuildRoutePath(); // 1) Трасса дороги в плане (X,Z).
+            GenerateCraters(); // 2) Кратеры вокруг маршрута.
+            ComputeRouteHeights(); // 3) Высоты дороги с учётом рельефа и кратеров.
         }
 
-        // Генерация кратеров по сфере: 28 случайных чаш разного размера.
+        // Строит трассу в плане: интегрируем курс с плавными поворотами; старт в (0,0), общее направление — +Z.
+        void BuildRoutePath()
+        {
+            int count = Mathf.CeilToInt(RouteLength / StepMeters) + 1; // Число точек.
+            RoutePoints = new Vector3[count]; // Точки в плане.
+            RouteDirs = new Vector3[count]; // Нормали (up).
+            RouteRadii = new float[count]; // Высоты (пока нули, заполним позже).
+            RouteArc = new float[count]; // Дуги.
+            float x = 0f, z = 0f; // Старт маршрута.
+            float heading = 0.02f; // Небольшой начальный доворот, чтобы дорога уходила вправо.
+            for (int i = 0; i < count; i++) // По точкам.
+            {
+                RoutePoints[i] = new Vector3(x, 0f, z); // Запоминаем точку.
+                RouteDirs[i] = Vector3.up; // Плоская нормаль.
+                RouteArc[i] = i * StepMeters; // Пройденный путь.
+                float s = i * StepMeters; // Расстояние от старта.
+                // Курс: несколько плавных S-образных поворотов, как грунтовая дорога через кратерное поле.
+                float yaw = Mathf.Sin(s * 0.0115f + Seed * 0.013f) * 0.022f + Mathf.Sin(s * 0.026f + 1.7f) * 0.010f + Mathf.Sin(s * 0.051f + 0.4f) * 0.004f;
+                heading += yaw * (StepMeters / 4f); // Меняем курс (на шаг 4 м — как раньше).
+                heading = Mathf.Clamp(heading, -1.15f, 1.15f); // Не даём дороге развернуться назад (±66°).
+                x += Mathf.Sin(heading) * StepMeters; // Шаг вперёд по X.
+                z += Mathf.Cos(heading) * StepMeters; // Шаг вперёд по Z.
+            }
+            RouteActualLength = RouteArc[count - 1]; // Фактическая длина = (count-1)*4.
+            _routeMin = new Vector2(float.MaxValue, float.MaxValue); _routeMax = new Vector2(float.MinValue, float.MinValue); // Границы.
+            for (int i = 0; i < count; i++) // Считаем габариты трассы.
+            {
+                _routeMin = Vector2.Min(_routeMin, new Vector2(RoutePoints[i].x, RoutePoints[i].z)); // Минимум.
+                _routeMax = Vector2.Max(_routeMax, new Vector2(RoutePoints[i].x, RoutePoints[i].z)); // Максимум.
+            }
+        }
+
+        // Генерирует кратеры: несколько крупных «героев» у трассы + случайные кратеры вокруг, не перекрывающие дорогу и площадки.
         void GenerateCraters()
         {
-            uint state = (uint)(Seed * 2654435761u + 17u); // Инициализируем xorshift сидом планеты.
-            if (state == 0) state = 1; // Ноль — плохое состояние для xorshift.
-            for (int i = 0; i < 28; i++) // Создаём 28 кратеров.
+            // Крупные кратеры по сторонам маршрута: (s вдоль дороги, боковое смещение, радиус, глубина).
+            (float s, float lat, float radius, float depth)[] heroes =
             {
-                Vector3 dir = LunarMath.RandomDirection(ref state); // Случайное направление на сфере.
-                float r = Mathf.Lerp(18f, 90f, Mathf.Pow(LunarMath.Next01(ref state), 2.2f)); // Радиус: маленьких больше, больших меньше.
-                float depth = r * Mathf.Lerp(0.12f, 0.24f, LunarMath.Next01(ref state)); // Глубина пропорциональна радиусу.
-                _craters.Add(new Crater { Dir = dir, Radius = r, Depth = depth }); // Добавляем кратер в список.
+                (95f, -48f, 34f, 7.5f), (150f, 52f, 22f, 4.8f), (245f, 62f, 46f, 10.5f),
+                (330f, -56f, 28f, 6.2f), (430f, 58f, 38f, 8.8f), (515f, -64f, 50f, 11.5f),
+                (600f, 50f, 24f, 5.2f), (70f, 46f, 18f, 3.8f)
+            };
+            foreach (var h in heroes) // Расставляем героев.
+            {
+                Vector3 c = RoutePointXZ(h.s, h.lat); // Точка в плане со смещением от дороги.
+                _craters.Add(new Crater { Center = new Vector2(c.x, c.z), Radius = h.radius, Depth = h.depth }); // Добавляем кратер.
             }
-        }
-
-        // Базовый рельеф без учёта дороги и площадок: шум + кратеры.
-        public float BaseRadius(Vector3 dir)
-        {
-            dir.Normalize(); // Гарантируем единичную длину.
-            Vector3 p = dir * 2.1f + new Vector3(13.1f, 7.7f, 3.3f); // Смещение, чтобы шум не был симметричным.
-            float macro = LunarMath.Fbm(p, Seed, 5, 1f, 2.03f, 0.5f); // Крупный рельеф: 5 октав.
-            float ridge = 1f - Mathf.Abs(LunarMath.Fbm(p * 2.6f + Vector3.one * 5f, Seed + 911, 3, 1f, 2.1f, 0.5f) * 2f - 1f); // «Хребты» из модуля шума.
-            float detail = LunarMath.Fbm(p * 7.5f, Seed + 333, 3, 1f, 2f, 0.5f); // Мелкая рябь.
-            float height = (macro - 0.5f) * 150f + (ridge - 0.5f) * 42f + (detail - 0.5f) * 10f; // Собираем высоту в метрах (до ±100 м).
-            foreach (Crater c in _craters) // Проходим по всем кратерам.
+            uint state = (uint)(Seed * 2654435761u + 17u); // Детерминированный xorshift.
+            if (state == 0) state = 1; // Ноль — плохое состояние.
+            int made = 0, tries = 0; // Счётчики.
+            while (made < 26 && tries < 400) // До 26 случайных кратеров.
             {
-                float dot = Vector3.Dot(dir, c.Dir); // Косинус угла между направлением вершины и центром кратера.
-                if (dot < 0.9f) continue; // Если кратер далеко (угол > ~25°), быстро пропускаем.
-                float angle = Mathf.Acos(Mathf.Clamp(dot, -1f, 1f)); // Угловое расстояние в радианах.
-                float arc = angle * Radius; // Переводим угол в метры по поверхности.
-                if (arc > c.Radius * 1.35f) continue; // За пределами чаши и вала кратера ничего не меняем.
-                float x = arc / c.Radius; // Нормированное расстояние от центра кратера (0 — центр, 1 — кромка).
-                float bowl = 1f - LunarMath.Smooth(0.05f, 1f, x); // Чаша: в центре 1, к кромке 0.
-                height -= c.Depth * bowl; // Вычитаем глубину чаши.
-                float rim = Mathf.Exp(-Mathf.Pow((x - 0.95f) / 0.12f, 2f)); // Гауссов вал чуть снаружи кромки.
-                height += c.Depth * 0.22f * rim; // Приподнимаем вал.
-            }
-            return Radius + height; // Возвращаем радиус от центра планеты.
-        }
-
-        // Строит маршрут по сфере: интегрируем движение по геодезической с плавными поворотами.
-        void BuildRoute()
-        {
-            Vector3 p = new Vector3(0.45f, 0.22f, 0.86f).normalized; // Стартовая точка «Море Тишины» на сфере.
-            Vector3 axis = Vector3.Cross(p, Vector3.up); // Горизонтальная ось, перпендикулярная радиусу старта.
-            if (axis.sqrMagnitude < 0.001f) axis = Vector3.Cross(p, Vector3.right); // Защита от вырожденного случая.
-            axis.Normalize(); // Нормируем ось.
-            Vector3 t = Vector3.Cross(axis, p).normalized; // Начальное направление движения — касательная к сфере.
-            int count = Mathf.CeilToInt(RouteLength / StepMeters) + 1; // Число точек маршрута.
-            RouteDirs = new Vector3[count]; // Выделяем массивы.
-            RouteRadii = new float[count];
-            RouteArc = new float[count];
-            for (int i = 0; i < count; i++) // Проходим по точкам.
-            {
-                RouteDirs[i] = p; // Сохраняем направление.
-                RouteRadii[i] = BaseRadius(p); // Пока без сглаживания — базовый рельеф под дорогой.
-                RouteArc[i] = i * StepMeters; // Пройденный путь.
-                float s = i * StepMeters; // Текущая длина для формул поворотов.
-                float yaw = Mathf.Sin(s * 0.0105f + Seed * 0.013f) * 0.016f + Mathf.Sin(s * 0.027f + 1.7f) * 0.006f; // Плавные S-образные повороты (рад на шаг).
-                float a = StepMeters / Radius; // Угол шага по сфере.
-                Vector3 pNext = (p * Mathf.Cos(a) + t * Mathf.Sin(a)).normalized; // Переносим точку вдоль геодезической.
-                Vector3 tNext = (-p * Mathf.Sin(a) + t * Mathf.Cos(a)).normalized; // Параллельно переносим касательную.
-                tNext = Quaternion.AngleAxis(yaw * Mathf.Rad2Deg, pNext) * tNext; // Поворачиваем касательную вокруг нормали — получаем изгиб маршрута.
-                pNext = pNext.normalized; // Ещё раз нормируем на всякий случай.
-                tNext = LunarMath.Tangent(tNext, pNext).normalized; // Убеждаемся, что касательная перпендикулярна радиусу.
-                p = pNext; // Переходим к следующей точке.
-                t = tNext;
-            }
-            // Сглаживаем высоты дороги: усредняем по 7 соседним точкам, чтобы полотно не «прыгало» по шуму.
-            float[] smooth = new float[count]; // Массив сглаженных высот.
-            for (int i = 0; i < count; i++) // Для каждой точки.
-            {
-                float sum = 0f; int n = 0; // Сумма и количество соседей.
-                for (int k = -3; k <= 3; k++) // Окно ±3 точки.
+                tries++; // Попытка.
+                float s = LunarMath.Next01(ref state) * RouteActualLength; // Случайная точка вдоль трассы.
+                float side = LunarMath.Next01(ref state) < 0.5f ? -1f : 1f; // Сторона.
+                float lat = side * Mathf.Lerp(22f, 150f, Mathf.Pow(LunarMath.Next01(ref state), 0.8f)); // Смещение от дороги.
+                float r = Mathf.Lerp(7f, 26f, Mathf.Pow(LunarMath.Next01(ref state), 1.8f)); // Радиус.
+                Vector3 c = RoutePointXZ(s, lat); // Центр в плане.
+                float dStart = Vector2.Distance(new Vector2(c.x, c.z), new Vector2(RoutePoints[0].x, RoutePoints[0].z)); // До старта.
+                float dEnd = Vector2.Distance(new Vector2(c.x, c.z), new Vector2(RoutePoints[RoutePoints.Length - 1].x, RoutePoints[RoutePoints.Length - 1].z)); // До финиша.
+                if (dStart < 45f + r || dEnd < 50f + r) continue; // Не трогаем стартовую и финишную площадки.
+                if (NearestRouteDistance(c.x, c.z) < r * 0.55f + 18f) continue; // Не наезжаем на дорогу.
+                bool overlap = false; // Проверка пересечения с уже созданными.
+                for (int i = 0; i < _craters.Count; i++) // По существующим кратерам.
                 {
-                    int j = Mathf.Clamp(i + k, 0, count - 1); // Не выходим за границы массива.
-                    sum += BaseRadius(RouteDirs[j]); n++; // Копим базовую высоту соседа.
+                    if (Vector2.Distance(_craters[i].Center, new Vector2(c.x, c.z)) < (_craters[i].Radius + r) * 0.75f) { overlap = true; break; } // Пересекается.
                 }
-                smooth[i] = sum / n; // Среднее.
+                if (overlap) continue; // Пропускаем.
+                float depth = r * Mathf.Lerp(0.14f, 0.26f, LunarMath.Next01(ref state)); // Глубина.
+                _craters.Add(new Crater { Center = new Vector2(c.x, c.z), Radius = r, Depth = depth }); // Добавляем.
+                made++; // Ещё один готов.
             }
-            RouteRadii = smooth; // Заменяем высоты дороги сглаженными.
-            RouteActualLength = RouteArc[count - 1]; // Фактическая длина.
         }
 
-        // Возвращает индекс ближайшей к направлению dir точки маршрута (по максимальному скалярному произведению).
-        public int NearestRouteIndex(Vector3 dir)
+        // Высоты дороги: базовый рельеф в точках трассы, сглаженный по 9 соседям, чтобы полотно не «прыгало».
+        void ComputeRouteHeights()
         {
-            int best = 0; float bestDot = -2f; // Лучший индекс и косинус.
-            for (int i = 0; i < RouteDirs.Length; i++) // Перебираем все точки.
+            int count = RoutePoints.Length; // Число точек.
+            float[] raw = new float[count]; // Сырые высоты.
+            for (int i = 0; i < count; i++) raw[i] = BaseHeight(RoutePoints[i].x, RoutePoints[i].z); // Считаем базовый рельеф.
+            for (int i = 0; i < count; i++) // Сглаживаем.
             {
-                float d = Vector3.Dot(dir, RouteDirs[i]); // Косинус угла.
-                if (d > bestDot) { bestDot = d; best = i; } // Запоминаем максимум.
+                float sum = 0f; int n = 0; // Сумма и количество.
+                for (int k = -4; k <= 4; k++) // Окно ±4 точки (32 м).
+                {
+                    int j = Mathf.Clamp(i + k, 0, count - 1); // Не выходим за границы.
+                    sum += raw[j]; n++; // Копим.
+                }
+                RouteRadii[i] = sum / n; // Среднее — высота дороги.
             }
-            return best; // Возвращаем индекс.
         }
 
-        // Вектор направления к точке маршрута на расстоянии s метров от старта.
-        public Vector3 RouteDirAt(float s)
+        // Базовый рельеф без дороги и площадок: пологие холмы + кратеры (координаты в метрах, высота — Y).
+        public float BaseHeight(float x, float z)
         {
-            int i = Mathf.Clamp(Mathf.RoundToInt(s / StepMeters), 0, RouteDirs.Length - 1); // Переводим метры в индекс.
-            return RouteDirs[i]; // Направление из центра.
+            Vector3 p = new Vector3(x * 0.0042f + 13.1f, z * 0.0042f + 7.7f, 3.3f); // Масштабированные координаты для крупного шума.
+            float macro = LunarMath.Fbm(p, Seed, 5, 1f, 2.03f, 0.5f); // Крупные «моря» и поднятия.
+            float ridge = 1f - Mathf.Abs(LunarMath.Fbm(new Vector3(x * 0.011f, z * 0.011f, 5f), Seed + 911, 3, 1f, 2.1f, 0.5f) * 2f - 1f); // Гряды.
+            float detail = LunarMath.Fbm(new Vector3(x * 0.045f, z * 0.045f, 0.7f), Seed + 333, 3, 1f, 2f, 0.5f); // Мелкая рябь.
+            float h = (macro - 0.5f) * 22f + (ridge - 0.5f) * 9f + (detail - 0.5f) * 1.4f; // Высота в метрах (примерно ±16 м).
+            for (int i = 0; i < _craters.Count; i++) // Кратеры.
+            {
+                Crater c = _craters[i]; // Текущий кратер.
+                float dx = x - c.Center.x, dz = z - c.Center.y; // Смещение от центра.
+                float dist = Mathf.Sqrt(dx * dx + dz * dz); // Расстояние в плане.
+                float maxR = c.Radius * 1.4f; // Внешний радиус вала.
+                if (dist > maxR) continue; // Далеко — пропускаем.
+                float t = dist / c.Radius; // Нормированное расстояние (0 — центр, 1 — кромка).
+                float bowl = 1f - LunarMath.Smooth(0.08f, 1f, t); // Чаша.
+                h -= c.Depth * bowl; // Углубляем чашу.
+                float rim = Mathf.Exp(-Mathf.Pow((t - 0.96f) / 0.13f, 2f)); // Гауссов вал у кромки.
+                h += c.Depth * 0.24f * rim; // Приподнимаем вал.
+                if (c.Radius > 30f && t < 0.3f) h += c.Depth * 0.35f * (1f - LunarMath.Smooth(0f, 0.3f, t)); // Центральная горка у больших кратеров.
+            }
+            return h; // Итоговая высота Y.
         }
 
-        // Мировой радиус (высоту) дороги в точке s метров от старта.
-        public float RouteRadiusAt(float s)
+        // Итоговая высота поверхности в точке (x,z): рельеф + плоские площадки + дорожная полка.
+        public float SurfaceHeight(float x, float z)
         {
-            int i = Mathf.Clamp(Mathf.RoundToInt(s / StepMeters), 0, RouteDirs.Length - 1); // Индекс точки.
-            return RouteRadii[i]; // Сглаженная высота.
+            float h = BaseHeight(x, z); // Дикий рельеф.
+            int last = RoutePoints.Length - 1; // Последняя точка.
+            float dStart = Vector2.Distance(new Vector2(x, z), new Vector2(RoutePoints[0].x, RoutePoints[0].z)); // До старта.
+            float wStart = 1f - LunarMath.Smooth(10f, 24f, dStart); // Вес стартовой площадки (ровная зона радиус 10, переход до 24).
+            if (wStart > 0f) h = Mathf.Lerp(h, RouteRadii[0], wStart); // Приплюснуть старт.
+            float dEnd = Vector2.Distance(new Vector2(x, z), new Vector2(RoutePoints[last].x, RoutePoints[last].z)); // До финиша.
+            float wEnd = 1f - LunarMath.Smooth(14f, 32f, dEnd); // Вес финальной площадки.
+            if (wEnd > 0f) h = Mathf.Lerp(h, RouteRadii[last], wEnd); // Приплюснуть финиш.
+            int best; float dist; // Ближайшая точка трассы и расстояние до неё.
+            NearestRoute(x, z, out best, out dist); // Ищем.
+            if (dist < RoadHalfWidth + RoadShoulder) // Если точка в зоне влияния дороги.
+            {
+                float w = 1f - LunarMath.Smooth(RoadHalfWidth, RoadHalfWidth + RoadShoulder, dist); // 1 на полотне, 0 за плечом.
+                if (w > 0f) h = Mathf.Lerp(h, RouteRadii[best], w); // Выравниваем рельеф под дорогу.
+            }
+            return h; // Высота Y.
         }
 
-        // Мировая точка на дороге на расстоянии s метров от старта (по направлению из центра).
+        // Высота поверхности по мировой точке (используются только X и Z).
+        public float HeightAt(Vector3 world) => SurfaceHeight(world.x, world.z); // Удобная перегрузка.
+
+        // Мировая точка на поверхности в плане (x,z) с подъёмом lift по вертикали.
+        public Vector3 PointOnSurface(float x, float z, float lift = 0f) => new Vector3(x, SurfaceHeight(x, z) + lift, z); // Точка на рельефе.
+
+        // Мировая точка на поверхности под произвольной мировой точкой (берём её X,Z).
+        public Vector3 WorldPoint(Vector3 world) => PointOnSurface(world.x, world.z); // Проекция вниз.
+
+        // То же для произвольной мировой точки (совместимость со старым именем).
+        public Vector3 WorldPointFromWorld(Vector3 world) => PointOnSurface(world.x, world.z); // Проекция вниз.
+
+        // Индекс точки маршрута по расстоянию s.
+        public int RouteIndex(float s) => Mathf.Clamp(Mathf.RoundToInt(s / StepMeters), 0, RoutePoints.Length - 1); // Ограниченный индекс.
+
+        // Точка трассы в плане (X,0,Z) на расстоянии s метров и смещении lateral вправо от направления движения.
+        Vector3 RoutePointXZ(float s, float lateral)
+        {
+            int i = RouteIndex(s); // Индекс.
+            Vector3 f = RouteForwardAt(s); // Вперёд.
+            Vector3 r = Vector3.Cross(Vector3.up, f).normalized; // Вправо.
+            return RoutePoints[i] + r * lateral; // Точка в плане (Y=0).
+        }
+
+        // Мировая точка на поверхности со смещением lateral метров вправо от дороги в точке s (с высотой рельефа).
+        public Vector3 RoutePointAt(float s, float lateralMeters, float lift = 0f)
+        {
+            Vector3 c = RoutePointXZ(s, lateralMeters); // Плановая точка.
+            return PointOnSurface(c.x, c.z, lift); // Поднимаем на рельеф.
+        }
+
+        // Единичное направление «вперёд» вдоль дороги в точке s (в плоскости XZ).
+        public Vector3 RouteForwardAt(float s)
+        {
+            int i = RouteIndex(s); // Индекс.
+            int a = Mathf.Max(i - 2, 0), b = Mathf.Min(i + 2, RoutePoints.Length - 1); // Соседи для сглаженного направления.
+            Vector3 d = RoutePoints[b] - RoutePoints[a]; // Разность точек.
+            d.y = 0f; // Строго горизонтально.
+            if (d.sqrMagnitude < 1e-5f) return Vector3.forward; // Защита от вырождения.
+            return d.normalized; // Единичный вектор.
+        }
+
+        // Единичное направление «вправо» вдоль дороги в точке s.
+        public Vector3 RouteRightAt(float s) => Vector3.Cross(Vector3.up, RouteForwardAt(s)).normalized; // Up × Forward = Right (проверено: +Z → +X).
+
+        // Направление-заглушка (в плоском мире всегда Vector3.up) — совместимость.
+        public Vector3 RouteDirAt(float s) => Vector3.up; // Нормаль плоскости.
+
+        // Высота дороги в точке s.
+        public float RouteRadiusAt(float s) => RouteRadii[RouteIndex(s)]; // Y дороги.
+
+        // Мировая точка на осевой линии дороги на расстоянии s с подъёмом lift.
         public Vector3 RouteWorldAt(float s, float lift = 0f)
         {
-            int i = Mathf.Clamp(Mathf.RoundToInt(s / StepMeters), 0, RouteDirs.Length - 1); // Индекс.
-            return Center + RouteDirs[i] * (RouteRadii[i] + lift); // Центр + направление × (высота + подъём).
+            int i = RouteIndex(s); // Индекс.
+            Vector3 p = RoutePoints[i]; // Плановая точка.
+            return new Vector3(p.x, RouteRadii[i] + lift, p.z); // Высота дороги + подъём.
         }
 
-        // Сила «приплюснуть» рельеф к высоте площадки: возвращает w в [0..1].
-        float PadWeight(Vector3 dir, int routeIndex, float inner, float outer)
+        // Ближайшая точка маршрута в плане: возвращает индекс и расстояние.
+        void NearestRoute(float x, float z, out int best, out float dist)
         {
-            float dot = Mathf.Clamp(Vector3.Dot(dir, RouteDirs[routeIndex]), -1f, 1f); // Косинус угла до центра площадки.
-            float dist = Mathf.Acos(dot) * Radius; // Расстояние по поверхности в метрах.
-            return 1f - LunarMath.Smooth(inner, outer, dist); // Внутри inner — 1, снаружи outer — 0.
-        }
-
-        // Итоговая высота поверхности в направлении dir: рельеф + плоские площадки + дорожная полка.
-        public float SurfaceHeight(Vector3 dir)
-        {
-            dir.Normalize(); // Единичное направление.
-            float r = BaseRadius(dir); // Начинаем с дикого рельефа.
-            int last = RouteDirs.Length - 1; // Индекс финальной точки.
-            float wStart = PadWeight(dir, 0, 10f, 22f); // Вес стартовой площадки (радиус 10 м, плавный переход до 22 м).
-            if (wStart > 0f) r = Mathf.Lerp(r, RouteRadii[0], wStart); // Приплюснуть к высоте старта.
-            float wEnd = PadWeight(dir, last, 14f, 26f); // Вес финальной площадки (радиус 14 м, переход до 26 м).
-            if (wEnd > 0f) r = Mathf.Lerp(r, RouteRadii[last], wEnd); // Приплюснуть к высоте финиша.
-            // Дорожная полка: ищем ближайшую точку маршрута и плавно выравниваем полосу вдоль неё.
-            float bestDot = -2f; int best = 0; // Лучший косинус и индекс.
-            for (int i = 0; i < RouteDirs.Length; i++) // Перебираем точки маршрута.
+            best = 0; float bestSq = float.MaxValue; // Лучший результат.
+            for (int i = 0; i < RoutePoints.Length; i++) // По всем точкам трассы.
             {
-                float d = Vector3.Dot(dir, RouteDirs[i]); // Косинус угла.
-                if (d > bestDot) { bestDot = d; best = i; } // Запоминаем максимум.
+                float dx = x - RoutePoints[i].x, dz = z - RoutePoints[i].z; // Смещение.
+                float sq = dx * dx + dz * dz; // Квадрат расстояния.
+                if (sq < bestSq) { bestSq = sq; best = i; } // Запоминаем минимум.
             }
-            if (bestDot > 0.955f) // Если направление достаточно близко к маршруту (≈17° на R=2400).
-            {
-                float arc = Mathf.Acos(Mathf.Clamp(bestDot, -1f, 1f)) * Radius; // Расстояние до ближайшей точки дороги.
-                float w = 1f - LunarMath.Smooth(RoadHalfWidth, RoadHalfWidth + RoadShoulder, arc); // 1 на полотне, 0 за плечом.
-                if (w > 0f) r = Mathf.Lerp(r, RouteRadii[best], w); // Поднимаем/опускаем рельеф к высоте дороги.
-            }
-            return r; // Итоговый радиус от центра планеты.
+            dist = Mathf.Sqrt(bestSq); // Расстояние в метрах.
         }
 
-        // Мировая точка на поверхности (с учётом дороги) по направлению dir.
-        public Vector3 WorldPoint(Vector3 dir)
+        // Расстояние от точки (x,z) до ближайшей точки трассы.
+        float NearestRouteDistance(float x, float z)
         {
-            dir.Normalize(); // На всякий случай.
-            return Center + dir * SurfaceHeight(dir); // Центр + направление × высота.
+            int best; float dist; // Результат.
+            NearestRoute(x, z, out best, out dist); // Ищем.
+            return dist; // Расстояние.
         }
 
-        // Мировая точка на поверхности для произвольной мировой точки (берём её направление от центра).
-        public Vector3 WorldPointFromWorld(Vector3 world)
-        {
-            return WorldPoint((world - Center).normalized); // Направление = (точка − центр).
-        }
-
-        // Перевод кубических координат грани в точку на сфере (cube-to-sphere, более равномерное распределение).
-        static Vector3 CubeToSphere(Vector3 c)
-        {
-            float x2 = c.x * c.x, y2 = c.y * c.y, z2 = c.z * c.z; // Квадраты координат.
-            float sx = c.x * Mathf.Sqrt(Mathf.Max(0f, 1f - y2 * 0.5f - z2 * 0.5f + y2 * z2 / 3f)); // Формула для X.
-            float sy = c.y * Mathf.Sqrt(Mathf.Max(0f, 1f - z2 * 0.5f - x2 * 0.5f + z2 * x2 / 3f)); // Для Y.
-            float sz = c.z * Mathf.Sqrt(Mathf.Max(0f, 1f - x2 * 0.5f - y2 * 0.5f + x2 * y2 / 3f)); // Для Z.
-            return new Vector3(sx, sy, sz).normalized; // Нормируем результат.
-        }
-
-        // Ключ чанка из индекса грани и координат внутри грани.
-        public static int ChunkKey(int face, int cx, int cy) => (face * ChunksPerFace + cy) * ChunksPerFace + cx; // Упаковываем три числа в одно.
-
-        // Центральное направление чанка (для расчёта расстояний и пивота).
-        Vector3 ChunkCenterDir(int face, int cx, int cy)
-        {
-            float u = -1f + 2f * (cx + 0.5f) / ChunksPerFace; // Центр чанка по U в диапазоне [-1..1].
-            float v = -1f + 2f * (cy + 0.5f) / ChunksPerFace; // Центр по V.
-            Vector3 cube = FaceN[face] + FaceT[face] * u + FaceB[face] * v; // Точка на грани куба.
-            return CubeToSphere(cube); // Направление на сфере.
-        }
+        // Kлюч чанка по координатам сетки (cx, cz) — упаковка двух 16-битных чисел.
+        static int ChunkKey(int cx, int cz) => ((cx + 32768) & 0xFFFF) | (((cz + 32768) & 0xFFFF) << 16); // Уникальный ключ.
 
         // Выбирает LOD по расстоянию от фокуса; −1 означает «чанк не нужен».
         static int LodForDistance(float dist)
         {
-            if (dist <= Lod0Radius) return 0; // Близко — самый подробный LOD с коллайдером.
-            if (dist <= Lod1Radius) return 1; // Средняя зона — 16 квадов.
-            if (dist <= ActiveRadius) return 2; // Дальняя зона — 8 квадов.
+            if (dist <= Lod0Radius) return 0; // Близко — подробный LOD с коллайдером.
+            if (dist <= Lod1Radius) return 1; // Средняя зона.
+            if (dist <= ActiveRadius) return 2; // Дальняя зона.
             return -1; // Дальше — не строим.
         }
 
@@ -259,188 +298,192 @@ namespace LunarVan // Пространство имён игры.
         {
             _lastFocus = focus; // Запоминаем фокус.
             _desired.Clear(); // Сбрасываем желаемый набор.
-            for (int face = 0; face < 6; face++) // По всем граням куба.
+            int minCx = Mathf.FloorToInt((focus.x - ActiveRadius) / ChunkSize); // Левый нижний индекс по X.
+            int maxCx = Mathf.FloorToInt((focus.x + ActiveRadius) / ChunkSize); // Правый верхний по X.
+            int minCz = Mathf.FloorToInt((focus.z - ActiveRadius) / ChunkSize); // По Z.
+            int maxCz = Mathf.FloorToInt((focus.z + ActiveRadius) / ChunkSize); // По Z.
+            for (int cz = minCz; cz <= maxCz; cz++) // По Z.
             {
-                for (int cy = 0; cy < ChunksPerFace; cy++) // По V.
+                for (int cx = minCx; cx <= maxCx; cx++) // По X.
                 {
-                    for (int cx = 0; cx < ChunksPerFace; cx++) // По U.
-                    {
-                        int key = ChunkKey(face, cx, cy); // Ключ чанка.
-                        Vector3 dir = ChunkCenterDir(face, cx, cy); // Центр чанка на сфере.
-                        Vector3 world = Center + dir * Radius; // Приблизительная мировая позиция (по среднему радиусу).
-                        float dist = Vector3.Distance(world, focus); // Расстояние до фокуса.
-                        if (dist > ActiveRadius + 100f) continue; // Быстрый отсев заведомо далёких чанков.
-                        int lod = LodForDistance(dist); // Нужный LOD.
-                        if (lod >= 0) _desired[key] = lod; // Запоминаем.
-                    }
+                    float wx = (cx + 0.5f) * ChunkSize, wz = (cz + 0.5f) * ChunkSize; // Центр чанка в плане.
+                    float dx = wx - focus.x, dz = wz - focus.z; // Смещение от фокуса.
+                    float dist = Mathf.Sqrt(dx * dx + dz * dz); // Расстояние по горизонтали.
+                    int lod = LodForDistance(dist); // Нужный LOD.
+                    if (lod >= 0) _desired[ChunkKey(cx, cz)] = lod; // Запоминаем.
                 }
             }
             // Удаляем чанки, которых нет в желаемом наборе или у которых изменился LOD.
             List<int> remove = new List<int>(); // Список на удаление.
-            foreach (KeyValuePair<int, Chunk> kv in _chunks) // Проходим по построенным.
+            foreach (KeyValuePair<int, Chunk> kv in _chunks) // По построенным.
             {
-                if (!_desired.TryGetValue(kv.Key, out int lod) || lod != kv.Value.Lod) remove.Add(kv.Key); // Помечаем на удаление.
+                if (!_desired.TryGetValue(kv.Key, out int lod) || lod != kv.Value.Lod) remove.Add(kv.Key); // Помечаем.
             }
-            foreach (int key in remove) // Удаляем помеченные.
+            foreach (int key in remove) // Удаляем.
             {
                 if (_chunks.TryGetValue(key, out Chunk ch)) // Если есть.
                 {
                     _chunks.Remove(key); // Убираем из словаря.
-                    if (ch.Go != null) Object.Destroy(ch.Go); // Уничтожаем GameObject (и его коллайдер).
+                    if (ch.Go != null) Object.Destroy(ch.Go); // Уничтожаем объект и коллайдер.
                 }
             }
-            // Строим отсутствующие: LOD0 — сразу (чтобы под игроком всегда была земля), остальные — в очередь.
-            List<KeyValuePair<int, int>> missing = new List<KeyValuePair<int, int>>(); // Список недостающих.
-            foreach (KeyValuePair<int, int> kv in _desired) // По желаемому набору.
-            {
-                if (!_chunks.ContainsKey(kv.Key)) missing.Add(kv); // Если ещё не построен.
-            }
+            // Строим отсутствующие: LOD0 — сразу (под игроком всегда есть земля), остальные — в очередь.
+            List<KeyValuePair<int, int>> missing = new List<KeyValuePair<int, int>>(); // Недостающие.
+            foreach (KeyValuePair<int, int> kv in _desired) if (!_chunks.ContainsKey(kv.Key)) missing.Add(kv); // Собираем.
             missing.Sort((a, b) => ChunkDistance(a.Key, focus).CompareTo(ChunkDistance(b.Key, focus))); // Сортируем по близости.
             foreach (KeyValuePair<int, int> kv in missing) // В порядке близости.
             {
-                if (kv.Value == 0) // LOD0 нужен срочно.
-                {
-                    BuildChunk(kv.Key, kv.Value); // Строим синхронно.
-                }
-                else if (_queued.Add(kv.Key)) // Иначе — в очередь, если ещё не там.
-                {
-                    _queue.Enqueue(kv.Key); // Добавляем ключ в очередь.
-                }
+                if (kv.Value == 0) BuildChunk(kv.Key, kv.Value); // LOD0 — срочно и синхронно.
+                else if (_queued.Add(kv.Key)) _queue.Enqueue(kv.Key); // Остальные — в очередь.
             }
         }
 
-        // Вызывается каждый кадр: при смещении фокуса больше 6 м пересобирает набор чанков и строит очередь по 2 чанка за кадр.
+        // Каждый кадр: при смещении фокуса больше 6 м пересобирает набор чанков; строит очередь по несколько чанков за кадр.
         public void UpdateStreaming(Vector3 focus)
         {
-            if ((focus - _lastFocus).sqrMagnitude > 36f) Refresh(focus); // 6² = 36: игрок/фургон сдвинулись на 6 метров.
-            ProcessQueue(2); // Два фоновых чанка за кадр (LOD1/2).
+            float dx = focus.x - _lastFocus.x, dz = focus.z - _lastFocus.z; // Смещение в плане.
+            if (dx * dx + dz * dz > 36f) Refresh(focus); // 6² = 36: сдвинулись больше чем на 6 м.
+            ProcessQueue(4); // До четырёх фоновых чанков за кадр.
         }
 
-        // Расстояние от центра чанка до фокуса (для сортировки очереди).
+        // Расстояние от центра чанка до фокуса в плане (для сортировки очереди).
         float ChunkDistance(int key, Vector3 focus)
         {
-            int cx = key % ChunksPerFace; // Восстанавливаем cx.
-            int rest = key / ChunksPerFace; // Остаток.
-            int cy = rest % ChunksPerFace; // Восстанавливаем cy.
-            int face = rest / ChunksPerFace; // Восстанавливаем грань.
-            Vector3 dir = ChunkCenterDir(face, cx, cy); // Направление центра.
-            return Vector3.Distance(Center + dir * Radius, focus); // Расстояние до фокуса.
+            int cx = (key & 0xFFFF) - 32768; // Восстанавливаем cx (без знакового расширения).
+            int cz = ((key >> 16) & 0xFFFF) - 32768; // Восстанавливаем cz.
+            float dx = (cx + 0.5f) * ChunkSize - focus.x, dz = (cz + 0.5f) * ChunkSize - focus.z; // Смещение.
+            return Mathf.Sqrt(dx * dx + dz * dz); // Расстояние.
         }
 
         // Асинхронная часть: строит по несколько чанков из очереди за кадр.
-        public void ProcessQueue(int maxPerFrame = 2)
+        public void ProcessQueue(int maxPerFrame = 4)
         {
-            int built = 0; // Сколько построили за этот вызов.
+            int built = 0; // Сколько построили.
             while (_queue.Count > 0 && built < maxPerFrame) // Пока есть очередь и не исчерпан лимит.
             {
                 int key = _queue.Dequeue(); // Берём следующий ключ.
-                _queued.Remove(key); // Снимаем пометку очереди.
-                if (_chunks.ContainsKey(key)) continue; // Уже построен другим путём.
-                if (!_desired.TryGetValue(key, out int lod)) continue; // Может быть, уже не нужен.
-                if (_chunks.TryGetValue(key, out Chunk existing) && existing.Lod == lod) continue; // Уже с нужным LOD.
+                _queued.Remove(key); // Снимаем пометку.
+                if (_chunks.ContainsKey(key)) continue; // Уже построен.
+                if (!_desired.TryGetValue(key, out int lod)) continue; // Уже не нужен.
                 BuildChunk(key, lod); // Строим.
-                built++; // Увеличиваем счётчик.
+                built++; // Счётчик.
             }
         }
 
-        // Строит один чанк: меш с плоскими нормалями, при LOD0 — ещё и MeshCollider.
+        // Строит один чанк: сетка высот (X,Z) → меш с плавными нормалями; LOD0 получает MeshCollider.
         void BuildChunk(int key, int lod)
         {
             if (_chunks.TryGetValue(key, out Chunk old)) // Если на этом месте уже есть чанк.
             {
-                _chunks.Remove(key); // Удаляем старую запись.
+                _chunks.Remove(key); // Убираем старую запись.
                 if (old.Go != null) Object.Destroy(old.Go); // Уничтожаем старый объект.
             }
-            int cx = key % ChunksPerFace; // Восстанавливаем координаты.
-            int rest = key / ChunksPerFace;
-            int cy = rest % ChunksPerFace;
-            int face = rest / ChunksPerFace;
-            Vector3 centerDir = ChunkCenterDir(face, cx, cy); // Центр чанка.
-            float pivotRadius = SurfaceHeight(centerDir); // Высота в центре чанка.
-            Vector3 pivot = Center + centerDir * pivotRadius; // Мировая точка пивота.
-            int res = BaseResolution >> lod; // Разрешение сетки: 32 / 16 / 8.
-            int side = res + 1; // Число вершин вдоль стороны.
-            Vector3[] gridDir = new Vector3[side * side]; // Направления для каждой вершины сетки.
-            float[] gridHeight = new float[side * side]; // Высоты для каждой вершины.
-            float u0 = -1f + 2f * cx / ChunksPerFace; // Левый край чанка по U.
-            float u1 = -1f + 2f * (cx + 1) / ChunksPerFace; // Правый край.
-            float v0 = -1f + 2f * cy / ChunksPerFace; // Нижний край по V.
-            float v1 = -1f + 2f * (cy + 1) / ChunksPerFace; // Верхний край.
-            for (int j = 0; j < side; j++) // Строки сетки.
+            int cx = (key & 0xFFFF) - 32768; // Координата чанка по X.
+            int cz = ((key >> 16) & 0xFFFF) - 32768; // Координата чанка по Z.
+            float baseX = cx * ChunkSize, baseZ = cz * ChunkSize; // Мировой левый-нижний угол чанка.
+            float pivotY = SurfaceHeight(baseX + ChunkSize * 0.5f, baseZ + ChunkSize * 0.5f); // Высота в центре — пивот по Y.
+            int res = lod == 0 ? Lod0Res : (lod == 1 ? Lod1Res : Lod2Res); // Разрешение сетки.
+            int side = res + 1; // Вершин вдоль стороны.
+            Vector3[] verts = new Vector3[side * side]; // Вершины.
+            Vector2[] uvs = new Vector2[side * side]; // UV (мировые X,Z / размер тайла).
+            for (int j = 0; j < side; j++) // Строки по Z.
             {
-                for (int i = 0; i < side; i++) // Столбцы.
+                float z = baseZ + ChunkSize * j / res; // Мировая Z.
+                for (int i = 0; i < side; i++) // Столбцы по X.
                 {
-                    float u = Mathf.Lerp(u0, u1, (float)i / res); // U вершины.
-                    float v = Mathf.Lerp(v0, v1, (float)j / res); // V вершины.
-                    Vector3 cube = FaceN[face] + FaceT[face] * u + FaceB[face] * v; // Точка на грани куба.
-                    Vector3 dir = CubeToSphere(cube); // Направление на сфере.
-                    gridDir[j * side + i] = dir; // Запоминаем направление.
-                    gridHeight[j * side + i] = SurfaceHeight(dir); // Считаем высоту с учётом дороги.
+                    float x = baseX + ChunkSize * i / res; // Мировая X.
+                    int vi = j * side + i; // Индекс вершины.
+                    verts[vi] = new Vector3(x - baseX, SurfaceHeight(x, z) - pivotY, z - baseZ); // Локальные координаты (пивот — угол чанка на высоте центра).
+                    uvs[vi] = new Vector2(x / TextureTile, z / TextureTile); // UV в мировых метрах / тайл.
                 }
             }
-            int triCount = res * res * 2; // Два треугольника на каждый квад.
-            Vector3[] verts = new Vector3[triCount * 3]; // Плоская заливка: 3 уникальные вершины на треугольник.
-            Vector3[] normals = new Vector3[triCount * 3]; // Нормали (по одной на треугольник).
-            int[] tris = new int[triCount * 3]; // Индексы (просто 0,1,2,3...).
-            int w = 0; // Пишущий курсор.
-            for (int j = 0; j < res; j++) // Квады по строкам.
+            int[] tris = new int[res * res * 6]; // Треугольники.
+            int ti = 0; // Курсор.
+            for (int j = 0; j < res; j++) // Квады по Z.
             {
-                for (int i = 0; i < res; i++) // Квады по столбцам.
+                for (int i = 0; i < res; i++) // Квады по X.
                 {
-                    int a = j * side + i, b = a + 1, c = a + side, d = c + 1; // Четыре угла квада.
-                    AddTriangle(gridDir[a], gridHeight[a], gridDir[b], gridHeight[b], gridDir[c], gridHeight[c], pivot, verts, normals, tris, ref w, centerDir); // Первый треугольник.
-                    AddTriangle(gridDir[b], gridHeight[b], gridDir[d], gridHeight[d], gridDir[c], gridHeight[c], pivot, verts, normals, tris, ref w, centerDir); // Второй треугольник.
-                    // Координаты внутри AddTriangle добавляют Center, чтобы меш работал и при центре планеты не в нуле.
+                    int a = j * side + i, b = a + 1, c = a + side, d = c + 1; // Четыре угла.
+                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = b; // Первый треугольник (нормаль вверх).
+                    tris[ti++] = b; tris[ti++] = c; tris[ti++] = d; // Второй треугольник.
                 }
             }
-            Mesh mesh = new Mesh { name = $"Chunk_{face}_{cx}_{cy}_L{lod}" }; // Создаём меш.
-            mesh.indexFormat = IndexFormat.UInt16; // Вершин меньше 65535 — хватит 16-битных индексов.
-            mesh.vertices = verts; // Записываем вершины.
-            mesh.normals = normals; // Записываем нормали.
-            mesh.triangles = tris; // Записываем треугольники.
-            mesh.RecalculateBounds(); // Пересчитываем границы для отсечения.
-            GameObject go = new GameObject($"Chunk_f{face}_{cx}_{cy}_L{lod}"); // Создаём GameObject чанка.
-            go.transform.SetParent(ChunksRoot, false); // В контейнер чанков.
-            go.transform.position = pivot; // Пивот — центр чанка на поверхности.
+            Mesh mesh = new Mesh { name = $"Chunk_{cx}_{cz}_L{lod}" }; // Создаём меш.
+            mesh.indexFormat = IndexFormat.UInt16; // Вершин < 65535.
+            mesh.vertices = verts; // Вершины.
+            mesh.uv = uvs; // UV.
+            mesh.triangles = tris; // Треугольники.
+            mesh.RecalculateNormals(); // Плавные нормали.
+            mesh.RecalculateBounds(); // Границы.
+            GameObject go = new GameObject($"Chunk_{cx}_{cz}_L{lod}"); // Объект чанка.
+            go.transform.SetParent(ChunksRoot, false); // В контейнер.
+            go.transform.position = new Vector3(baseX, pivotY, baseZ); // Пивот — угол чанка на высоте центра.
             go.layer = Layers.Terrain; // Слой земли.
             go.AddComponent<MeshFilter>().sharedMesh = mesh; // Меш.
             MeshRenderer mr = go.AddComponent<MeshRenderer>(); // Рендерер.
-            mr.sharedMaterial = TerrainMaterial; // Серый реголит.
-            mr.shadowCastingMode = ShadowCastingMode.On; // Тени от рельефа.
-            if (lod == 0) // Только ближайшие чанки получают физический коллайдер.
+            mr.sharedMaterial = TerrainMaterial; // Материал реголита.
+            mr.shadowCastingMode = ShadowCastingMode.On; // Тени.
+            if (lod == 0) // Коллайдер только у ближайших подробных чанков.
             {
-                MeshCollider mc = go.AddComponent<MeshCollider>(); // Коллайдер по мешу.
-                mc.sharedMesh = mesh; // Тот же меш.
+                MeshCollider mc = go.AddComponent<MeshCollider>(); // Коллайдер.
+                mc.sharedMesh = mesh; // По тому же мешу.
             }
-            _chunks[key] = new Chunk { Go = go, Mesh = mesh, Lod = lod, CenterDir = centerDir }; // Запоминаем чанк.
-        }
-
-        // Добавляет один плоский треугольник: вычисляет мировые позиции, нормаль и при необходимости разворачивает обход.
-        void AddTriangle(Vector3 da, float ha, Vector3 db, float hb, Vector3 dc, float hc, Vector3 pivot,
-            Vector3[] verts, Vector3[] normals, int[] tris, ref int w, Vector3 centerDir)
-        {
-            Vector3 wa = Center + da * ha, wb = Center + db * hb, wc = Center + dc * hc; // Мировые позиции (с учётом центра планеты).
-            Vector3 n = Vector3.Cross(wb - wa, wc - wa); // Нормаль по правилу правой руки.
-            if (n.sqrMagnitude > 1e-8f) n.Normalize(); else n = centerDir; // У вырожденного треугольника берём радиальную нормаль, чтобы не сбить индексацию.
-            if (Vector3.Dot(n, centerDir) < 0f) // Если нормаль смотрит внутрь планеты.
-            {
-                (wb, wc) = (wc, wb); // Меняем местами две вершины.
-                n = -n; // Разворачиваем нормаль наружу.
-            }
-            int baseIndex = w; // Индекс первой вершины в массиве.
-            verts[w] = wa - pivot; normals[w] = n; tris[w] = baseIndex; w++; // Первая вершина (локально относительно пивота).
-            verts[w] = wb - pivot; normals[w] = n; tris[w] = baseIndex + 1; w++; // Вторая.
-            verts[w] = wc - pivot; normals[w] = n; tris[w] = baseIndex + 2; w++; // Третья.
+            _chunks[key] = new Chunk { Go = go, Mesh = mesh, Lod = lod, Cx = cx, Cz = cz }; // Запоминаем.
         }
 
         // Уничтожает все чанки (используется при перелёте на новую планету).
         public void Destroy()
         {
-            if (ChunksRoot != null) Object.Destroy(ChunksRoot.gameObject); // Уничтожаем контейнер вместе с детьми.
+            if (ChunksRoot != null) Object.Destroy(ChunksRoot.gameObject); // Уничтожаем контейнер с детьми.
             _chunks.Clear(); // Чистим словарь.
             _queue.Clear(); // Чистим очередь.
             _queued.Clear(); // Чистим множество.
             _desired.Clear(); // Чистим желаемый набор.
+        }
+
+        // Создаёт процедурную текстуру лунного реголита (мраморные пятна, крапинки, мелкие кратеры) и назначает её материалу.
+        public static void ApplyRegolithTexture(Material mat, int seed, Color tint)
+        {
+            if (mat == null) return; // Нет материала.
+            const int size = 256; // Размер текстуры.
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGB24, true) { name = $"Regolith_{seed}", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, anisoLevel = 4 }; // Текстура.
+            Color dark = new Color(0.30f, 0.32f, 0.37f) * tint; // Тёмные «моря» (холодный серо-синий).
+            Color mid = new Color(0.52f, 0.54f, 0.59f) * tint; // Основной реголит.
+            Color light = new Color(0.76f, 0.77f, 0.80f) * tint; // Светлые возвышенности и выбросы.
+            Color[] px = new Color[size * size]; // Пиксели.
+            uint grainState = (uint)(seed * 7919 + 31); if (grainState == 0) grainState = 1; // Отдельное состояние для крапинок.
+            // Бесшовный шум на торе: смешиваем 4 сдвинутые копии (u,v), (u-1,v), (u,v-1), (u-1,v-1), поэтому края текстуры совпадают.
+            float Tile(float u, float v, float freq, float zOff, int off, int oct)
+            {
+                float a = LunarMath.Fbm(new Vector3(u * freq, v * freq, zOff), off, oct, 1f, 2.05f, 0.5f); // Основная копия.
+                float b = LunarMath.Fbm(new Vector3((u - 1f) * freq, v * freq, zOff), off, oct, 1f, 2.05f, 0.5f); // Сдвиг по U.
+                float c = LunarMath.Fbm(new Vector3(u * freq, (v - 1f) * freq, zOff), off, oct, 1f, 2.05f, 0.5f); // Сдвиг по V.
+                float d = LunarMath.Fbm(new Vector3((u - 1f) * freq, (v - 1f) * freq, zOff), off, oct, 1f, 2.05f, 0.5f); // Сдвиг по обоим.
+                return Mathf.Lerp(Mathf.Lerp(a, b, u), Mathf.Lerp(c, d, u), v); // Билинейное смешивание копий.
+            }
+            for (int y = 0; y < size; y++) // По Y.
+            {
+                for (int x = 0; x < size; x++) // По X.
+                {
+                    float u = x / (float)size, v = y / (float)size; // Нормированные координаты.
+                    float n = Tile(u, v, 4.2f, seed * 0.017f, seed + 5, 3); // Крупные «моря» и пятна.
+                    float n2 = Tile(u, v, 9.5f, seed * 0.031f, seed + 77, 2); // Средние пятна.
+                    float grain = Tile(u, v, 27f, seed * 0.011f, seed + 191, 1); // Мелкая зернистость.
+                    float k = Mathf.Clamp01(n * 0.55f + n2 * 0.30f + grain * 0.15f + 0.04f); // Смешиваем слои.
+                    Color c = k < 0.46f ? Color.Lerp(dark, mid, k / 0.46f) : Color.Lerp(mid, light, (k - 0.46f) / 0.54f); // Градиент тёмные моря → светлые возвышенности.
+                    float sp = LunarMath.Next01(ref grainState); // Псевдослучайное число для мелких кратеров-точек.
+                    if (sp > 0.9982f) c = Color.Lerp(c, dark * 0.62f, 0.6f); // Редкая тёмная точка-кратер.
+                    else if (sp < 0.0012f) c = Color.Lerp(c, light * 1.12f, 0.5f); // Редкая светлая крупинка.
+                    px[y * size + x] = c; // Записываем пиксель.
+                }
+            }
+            tex.SetPixels(px); // Применяем пиксели.
+            tex.Apply(true); // С мип-уровнями.
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex); // URP Lit.
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex); // Запасное свойство.
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white); // Цвет уже в текстуре.
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.08f); // Реголит почти матовый.
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f); // Без металличности.
         }
     }
 }

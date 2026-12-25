@@ -48,8 +48,8 @@ namespace LunarVan // Общее пространство имён игры.
         public static Font UiFont()
         {
             if (_uiFont != null) return _uiFont; // Уже создан.
-            _uiFont = Font.CreateDynamicFontFromOSFont(new[] { "Arial", "Helvetica", "Segoe UI", "Liberation Sans" }, 22); // Системный шрифт с кириллицей.
-            if (_uiFont == null) _uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); // Запасной встроенный шрифт.
+            _uiFont = Resources.Load<Font>("Prototype/Fonts/BoldPixels"); // Пиксельный шрифт BoldPixels (YukiPixels, CC BY-SA 4.0, кириллица).
+            if (_uiFont == null) _uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); // Запасной встроенный шрифт, если файл шрифта не найден.
             return _uiFont; // Отдаём.
         }
 

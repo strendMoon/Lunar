@@ -69,10 +69,11 @@ namespace LunarVan // Пространство имён игры.
             GameObject earth = RuntimeKit.Primitive(PrimitiveType.Sphere, "MenuEarth", transform, new Vector3(38f, 24f, 58f), Vector3.one * 9.5f, earthMat, 0, false); // Земля справа-сверху.
             earth.transform.rotation = Quaternion.Euler(18f, 35f, -22f); // Ракурс.
             earth.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; // Без теней.
-            // Лунный горизонт: большой серый шар, камера стоит чуть выше его поверхности.
-            Material moonMat = RuntimeKit.Lit("MenuMoon", new Color(0.62f, 0.62f, 0.65f), 0f, 0.08f); // Серый реголит.
-            GameObject moon = RuntimeKit.Primitive(PrimitiveType.Sphere, "MenuMoon", transform, new Vector3(0f, -598f, 0f), Vector3.one * 1200f, moonMat, 0, false); // Огромная сфера-горизонт.
-            moon.transform.rotation = Quaternion.Euler(0f, 0f, 90f); // Поворачиваем полюс сферы в сторону, чтобы горизонт не «скалывался» в пик.
+            // Плоская Луна: ровная поверхность с процедурным реголитом (верх плоскости на y=2, как раньше у сферы).
+            Material moonMat = RuntimeKit.Lit("MenuMoon", Color.white, 0f, 0.08f); // Материал реголита (цвет — в текстуре).
+            PlanetTerrain.ApplyRegolithTexture(moonMat, 1969, new Color(0.66f, 0.68f, 0.72f)); // Та же процедурная лунная текстура, что и в игре.
+            if (moonMat.HasProperty("_BaseMap")) moonMat.SetTextureScale("_BaseMap", new Vector2(14f, 12f)); // Тайлинг на большой плоскости.
+            GameObject moon = RuntimeKit.Primitive(PrimitiveType.Cube, "MenuMoon", transform, new Vector3(0f, 1.5f, 40f), new Vector3(260f, 1f, 220f), moonMat, 0, false); // Плоская плита-горизонт.
             moon.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; // Тени не нужны.
             // Пара камней Kenney у горизонта для силуэта.
             RuntimeKit.Kenney("SpaceKit", "rock_largeA", transform, new Vector3(-7f, 1.98f, 6f), 2.5f, Quaternion.Euler(0f, 35f, 0f)); // Камень слева на поверхности.
@@ -95,7 +96,7 @@ namespace LunarVan // Пространство имён игры.
             _mainPanel = RuntimeKit.UiPanel("MainPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(92f, -90f), new Vector2(560f, 900f)); // Колонка меню.
             RuntimeKit.UiText("Kicker", _mainPanel, "КООПЕРАТИВНАЯ ЭКСПЕДИЦИЯ · UNITY 6.7 LTS", RuntimeKit.UiFont(), 18, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -56f), new Vector2(600f, -20f)); // Надзаголовок.
             RuntimeKit.UiText("Title", _mainPanel, "ЛУННЫЙ\nФУРГОН", RuntimeKit.UiFont(), 72, new Color(0.98f, 0.95f, 0.88f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -214f), new Vector2(620f, -68f), true); // Заголовок.
-            RuntimeKit.UiText("Subtitle", _mainPanel, "Мини-планеты, дорога с чекпоинтами, обычный фургон,\nкоторый летает в космос. Один экипаж. Одна дорога.", RuntimeKit.UiFont(), 20, new Color(0.82f, 0.86f, 0.92f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -286f), new Vector2(560f, -226f)); // Подзаголовок.
+            RuntimeKit.UiText("Subtitle", _mainPanel, "Плоская Луна, дорога с чекпоинтами, обычный фургон,\nкоторый летает в космос. Один экипаж. Одна дорога.", RuntimeKit.UiFont(), 20, new Color(0.82f, 0.86f, 0.92f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -286f), new Vector2(560f, -226f)); // Подзаголовок.
             // Кнопки. Если есть сохранение — первой показываем «Продолжить».
             float y = 370f; // Стартовая Y кнопок.
             if (SaveSystem.HasSave()) // Есть сохранение.
@@ -110,7 +111,7 @@ namespace LunarVan // Пространство имён игры.
             UiWidgets.MakeButton(_mainPanel, "НАСТРОЙКИ", 0f, y, 460f, 60f, OpenSettings, 24); // Настройки.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "ВЫЙТИ", 0f, y, 460f, 60f, () => Application.Quit(), 24); // Выход.
-            RuntimeKit.UiText("Footer", _mainPanel, "v0.3 · прототип · 1–4 игрока · сеть и Steam — следующий этап", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
+            RuntimeKit.UiText("Footer", _mainPanel, "v0.6.0 · прототип · 1–4 игрока · сеть и Steam — следующий этап", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
 
             // Панель «Создать игру».
             _roomPanel = RuntimeKit.UiPanel("RoomPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.

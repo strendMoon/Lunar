@@ -130,13 +130,9 @@ namespace LunarVan // Пространство имён игры.
             RenderSettings.ambientMode = AmbientMode.Flat; // Плоский ambient.
             RenderSettings.ambientLight = new Color(0.21f, 0.23f, 0.28f); // Холодный заполняющий свет (чуть ярче, чтобы тени читались).
             // --- Солнце: направленный свет + видимый диск ---
-            // Строим базис стартовой площадки так же, как в PlanetTerrain.BuildRoute: нормаль, «вперёд» по дороге, «вправо».
-            Vector3 sdir = PlanetStartDir(); // Стартовая нормаль.
-            Vector3 saxis = Vector3.Cross(sdir, Vector3.up).normalized; // Ось поворота из BuildRoute.
-            Vector3 sfwd = Vector3.Cross(saxis, sdir).normalized; // Направление дороги на старте.
-            Vector3 sright = Vector3.Cross(sdir, sfwd).normalized; // Правая сторона.
+            // Плоская Луна: старт смотрит вдоль +Z, справа +X, сверху +Y (без сферического базиса).
             // Солнце — справа-сверху по курсу, чтобы стартовая площадка была ярко освещена тёплым светом.
-            Vector3 sunDir = (sdir * 0.50f + sfwd * 0.35f + sright * 0.60f).normalized;
+            Vector3 sunDir = new Vector3(0.60f, 0.50f, 0.35f).normalized;
             GameObject sunGo = new GameObject("SunLight"); // Объект солнца.
             sunGo.transform.SetParent(_skyRoot, false); // В небо.
             sunGo.transform.rotation = Quaternion.LookRotation(-sunDir, Vector3.up); // Свет светит от Солнца к планете.
@@ -151,7 +147,7 @@ namespace LunarVan // Пространство имён игры.
             sunDisc.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; // Солнце не должно ловить тени.
             // --- Земля: сфера с текстурой NASA Blue Marble (public domain) ---
             // Земля — слева-сверху по курсу, чтобы быть видимой в начале игры и не сливаться с Солнцем.
-            Vector3 earthDir = (sdir * 0.46f + sfwd * 0.55f - sright * 0.36f).normalized; // Примерно 34° над горизонтом слева по курсу.
+            Vector3 earthDir = new Vector3(-0.38f, 0.30f, 0.65f).normalized; // Примерно 22° над горизонтом слева по курсу — хорошо видна на старте.
             Texture2D earthTex = Resources.Load<Texture2D>("Prototype/earth_albedo"); // Текстура Земли.
             Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit"); // Unlit-шейдер, чтобы Земля всегда была яркой.
             Material earthMat = unlitShader != null ? new Material(unlitShader) : new Material(sunMat); // Материал Земли.
@@ -217,9 +213,10 @@ namespace LunarVan // Пространство имён игры.
             // Цвет рельефа зависит от номера экспедиции: Луна серая, дальше — лёгкие оттенки.
             Color[] tints = { new Color(0.62f, 0.62f, 0.64f), new Color(0.62f, 0.72f, 0.78f), new Color(0.70f, 0.55f, 0.46f), new Color(0.58f, 0.55f, 0.70f) }; // Палитра биомов.
             Color tint = tints[Mathf.Abs(index - 1) % tints.Length]; // Выбираем оттенок.
-            _terrainMat = RuntimeKit.Lit($"Terrain_{seed}", tint, 0f, 0.1f); // Материал рельефа.
-            _roadMat = RuntimeKit.Lit("RoadMaterial", new Color(0.22f, 0.23f, 0.27f), 0f, 0.22f); // Материал дороги.
-            Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat); // Создаём планету (рельеф + маршрут).
+            _terrainMat = RuntimeKit.Lit($"Terrain_{seed}", Color.white, 0f, 0.08f); // Материал рельефа (цвет — в процедурной текстуре).
+            PlanetTerrain.ApplyRegolithTexture(_terrainMat, seed, tint); // Процедурный реголит: пятна, крапинки, мелкие кратеры.
+            _roadMat = RuntimeKit.Lit("RoadMaterial", new Color(0.16f, 0.18f, 0.23f), 0f, 0.28f); // Материал дороги — тёмный укатанный базальт.
+            Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat); // Создаём плоскую Луну (рельеф + маршрут).
             _pickups.Clear(); // Чистим список предметов.
             _checkpointArc.Clear(); _checkpointPos.Clear(); _checkpointTops.Clear(); _checkpointOn.Clear(); // Чистим чекпоинты.
             _lastCheckpoint = 0; // Сбрасываем прогресс.
@@ -232,16 +229,17 @@ namespace LunarVan // Пространство имён игры.
             BuildPickups(); // Ресурсы вдоль маршрута.
             BuildSceneryProps(); // Камни, бочки, ровер, генератор (Kenney).
             // --- Ставим фургон и игрока ---
-            int finalIdx = Planet.RouteDirs.Length - 1; // Индекс финальной точки.
-            Vector3 padDir = Planet.RouteDirs[finalIdx]; // Направление финала.
-            _padCenter = Planet.Center + padDir * (Planet.RouteRadii[finalIdx] + 0.14f); // Центр финальной площадки.
-            _padUp = padDir; // Нормаль площадки.
-            Vector3 startDir = Planet.RouteDirs[0]; // Старт.
-            Vector3 startPos = Planet.Center + startDir * (Planet.RouteRadii[0] + 0.08f); // Стартовая точка на земле.
+            int finalIdx = Planet.RoutePoints.Length - 1; // Индекс финальной точки.
+            Vector3 padP = Planet.RoutePoints[finalIdx]; // Точка финиша в плане.
+            _padCenter = new Vector3(padP.x, Planet.RouteRadii[finalIdx] + 0.14f, padP.z); // Центр финальной площадки на плоской Луне.
+            _padUp = Vector3.up; // Нормаль плоскости.
+            Vector3 startP = Planet.RoutePoints[0]; // Старт в плане.
+            Vector3 startPos = new Vector3(startP.x, Planet.RouteRadii[0] + 0.08f, startP.z); // Стартовая точка на дороге.
             Vector3 fwdStart = RoadForwardAt(3f); // Направление дороги на старте.
-            // Фургон паркуем на правой обочине в 14 метрах от старта.
-            Vector3 vanDir = OffsetDir(Planet.RouteDirAt(14f), fwdStart, 4.3f); // Большой фургон паркуем правее, на обочине (смещение 4,3 м).
-            Vector3 vanPos = Planet.WorldPoint(vanDir) + vanDir * 0.12f; // Чуть выше грунта.
+            // Фургон паркуем на правой обочине в 14 метрах от старта (смещение 4,3 м вправо от дороги).
+            Vector3 vanGround = Planet.RoutePointAt(14f, 4.3f); // Точка на грунте справа от дороги.
+            Vector3 vanPos = vanGround + Vector3.up * 0.12f; // Чуть выше грунта.
+            Vector3 vanDir = Vector3.up; // Верх фургона — мировая вертикаль.
             Vector3 vanFwd = RoadForwardAt(16f); // Смотрит вдоль дороги.
             if (Van == null) // Первый запуск — создаём фургон.
             {
@@ -256,8 +254,9 @@ namespace LunarVan // Пространство имён игры.
             Van.TrySetSideDoor(true); // Дверь закрыта.
             // Игрок появляется на дороге в 8 метрах от стартовой площадки, лицом вдоль дороги к фургону и перевалу.
             int spawnIdx = RouteIndex(8f); // Индекс точки маршрута.
-            Vector3 spawnDir = Planet.RouteDirs[spawnIdx]; // Нормаль в точке появления.
-            Vector3 spawnPos = Planet.Center + spawnDir * (Planet.RouteRadii[spawnIdx] + 0.08f); // Ноги на дороге.
+            Vector3 spawnP = Planet.RoutePoints[spawnIdx]; // Точка появления в плане.
+            Vector3 spawnDir = Vector3.up; // Нормаль плоскости.
+            Vector3 spawnPos = new Vector3(spawnP.x, Planet.RouteRadii[spawnIdx] + 0.08f, spawnP.z); // Ноги на дороге.
             Vector3 spawnFwd = RoadForwardAt(10f); // Взгляд вдоль дороги.
             if (Player == null) // Первый запуск — создаём игрока.
             {
@@ -279,101 +278,86 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Возвращает индекс точки маршрута по расстоянию s (с ограничением).
-        int RouteIndex(float s)
-        {
-            return Mathf.Clamp(Mathf.RoundToInt(s / 4f), 0, Planet.RouteDirs.Length - 1); // Шаг маршрута — 4 м.
-        }
+        int RouteIndex(float s) => Planet.RouteIndex(s); // Шаг точек маршрута — 4 м, индекс ограничен.
 
-        // Единичное направление «вперёд» вдоль дороги в точке s.
-        Vector3 RoadForwardAt(float s)
-        {
-            int i = RouteIndex(s); // Индекс.
-            int j = Mathf.Min(i + 2, Planet.RouteDirs.Length - 1); // Чуть впереди.
-            int k = Mathf.Max(j - 4, 0); // Чуть позади.
-            Vector3 d = Planet.RouteDirs[j] - Planet.RouteDirs[k]; // Разность направлений.
-            return LunarMath.Tangent(d, Planet.RouteDirs[i]).normalized; // Проецируем на касательную плоскость.
-        }
+        // Единичное направление «вперёд» вдоль дороги в точке s (в плоскости XZ).
+        Vector3 RoadForwardAt(float s) => Planet.RouteForwardAt(s); // Делегируем плоской планете.
 
         // Единичное направление «вправо» вдоль дороги в точке s.
-        Vector3 RoadRightAt(float s)
-        {
-            return Vector3.Cross(Planet.RouteDirs[RouteIndex(s)], RoadForwardAt(s)).normalized; // Нормаль × вперёд = вправо.
-        }
+        Vector3 RoadRightAt(float s) => Planet.RouteRightAt(s); // Up × Forward = Right.
 
-        // Направление точки на поверхности со смещением lateral метров вправо от дороги в точке s.
-        Vector3 OffsetDir(Vector3 baseDir, Vector3 forward, float lateralMeters)
-        {
-            Vector3 up = baseDir.normalized; // Нормаль.
-            Vector3 right = Vector3.Cross(up, forward.normalized).normalized; // Вправо.
-            return (up + right * (lateralMeters / planetRadius)).normalized; // Малое смещение по дуге → новое направление.
-        }
+        // Мировая точка на грунте со смещением lateral метров вправо от дороги в точке s.
+        Vector3 RouteOffsetDir(float s, float lateralMeters) => Planet.RoutePointAt(s, lateralMeters); // Точка на поверхности с учётом рельефа.
 
-        // Направление точки со смещением от дороги в точке s.
-        Vector3 RouteOffsetDir(float s, float lateralMeters)
+        // Создаёт поверхностный фрейм (позиция на рельефе + ориентация по вертикали) для установки объектов.
+        // groundPos — приблизительная мировая точка (важны X и Z); высота Y берётся из рельефа + lift.
+        Transform MakeSurfaceFrame(string name, Vector3 groundPos, Vector3 forward, Transform parent, float lift = 0f)
         {
-            return OffsetDir(Planet.RouteDirAt(s), RoadForwardAt(s), lateralMeters); // Используем базовое направление и «вперёд».
-        }
-
-        // Создаёт поверхностный фрейм (позиция + ориентация по нормали) для установки объектов.
-        Transform MakeSurfaceFrame(string name, Vector3 dir, Vector3 forward, Transform parent, float lift = 0f)
-        {
-            Vector3 up = dir.normalized; // Нормаль.
-            Vector3 fwd = LunarMath.Tangent(forward, up).normalized; // Перед в касательной плоскости.
-            Vector3 pos = Planet.Center + up * (Planet.SurfaceHeight(up) + lift); // Точка на поверхности с подъёмом.
+            Vector3 up = Vector3.up; // Нормаль плоской Луны.
+            Vector3 fwd = LunarMath.Tangent(forward, up).normalized; // Перед в горизонтальной плоскости.
+            if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward; // Защита от вырождения.
+            Vector3 pos = new Vector3(groundPos.x, Planet.SurfaceHeight(groundPos.x, groundPos.z) + lift, groundPos.z); // Точка на рельефе с подъёмом.
             Transform frame = RuntimeKit.Child(name, parent, pos, Quaternion.LookRotation(fwd, up)); // Создаём и ориентируем.
-            frame.position = pos; // Явно ставим мировую позицию (родитель в нуле, но на всякий случай).
+            frame.position = pos; // Явно ставим мировую позицию.
             return frame; // Возвращаем.
         }
 
-        // Строит дорожное полотно, стартовую и финальную площадки, разметку.
+        // Строит дорожное полотно, разметку, стартовую и финальную площадки на плоской Луне.
         void BuildRoadAndPads()
         {
-            // --- Дорога: лента-меш вдоль маршрута ---
-            int n = Planet.RouteDirs.Length; // Число точек маршрута.
-            int steps = Mathf.Max(2, Mathf.CeilToInt(Planet.RouteActualLength / 4f)); // Шаг 4 м.
-            Vector3[] verts = new Vector3[steps * 2]; // По две вершины (лево/право) на шаг.
-            Vector3[] norms = new Vector3[steps * 2]; // Нормали.
+            // --- Дорога: лента-меш вдоль маршрута (по две вершины на точку) ---
+            int n = Planet.RoutePoints.Length; // Число точек маршрута.
+            Vector3[] verts = new Vector3[n * 2]; // Левая и правая кромки.
+            Vector3[] norms = new Vector3[n * 2]; // Нормали вверх.
             float half = 2.45f; // Половина ширины полотна (дорога ~4,9 м).
-            for (int k = 0; k < steps; k++) // По шагам.
+            for (int k = 0; k < n; k++) // По точкам.
             {
                 float s = k * 4f; // Расстояние от старта.
-                int i = RouteIndex(s); // Индекс точки.
-                Vector3 up = Planet.RouteDirs[i]; // Нормаль.
+                Vector3 up = Vector3.up; // Нормаль плоскости.
                 Vector3 fwd = RoadForwardAt(s); // Вперёд.
                 Vector3 right = Vector3.Cross(up, fwd).normalized; // Вправо.
-                Vector3 center = Planet.Center + up * (Planet.RouteRadii[i] + 0.07f); // Центр полотна чуть выше дороги.
+                Vector3 center = Planet.RouteWorldAt(s, 0.07f); // Центр полотна чуть выше дороги.
                 verts[k * 2] = center - right * half; // Левая кромка.
                 verts[k * 2 + 1] = center + right * half; // Правая кромка.
                 norms[k * 2] = up; norms[k * 2 + 1] = up; // Нормали вверх.
             }
-            int[] tris = new int[(steps - 1) * 12]; // Два треугольника в одну сторону + два в обратную (двусторонняя лента).
+            int[] tris = new int[(n - 1) * 12]; // Два треугольника в одну сторону + два в обратную (двусторонняя лента).
             int t = 0; // Курсор.
-            for (int k = 0; k < steps - 1; k++) // По сегментам.
+            for (int k = 0; k < n - 1; k++) // По сегментам.
             {
                 int a = k * 2, b = a + 1, c = a + 2, d = a + 3; // Четыре вершины.
-                // Лицевая сторона.
-                tris[t++] = a; tris[t++] = c; tris[t++] = b; tris[t++] = b; tris[t++] = c; tris[t++] = d;
-                // Обратная сторона (чтобы дорогу было видно с любой стороны).
-                tris[t++] = a; tris[t++] = b; tris[t++] = c; tris[t++] = b; tris[t++] = d; tris[t++] = c;
+                tris[t++] = a; tris[t++] = c; tris[t++] = b; tris[t++] = b; tris[t++] = c; tris[t++] = d; // Лицевая сторона.
+                tris[t++] = a; tris[t++] = b; tris[t++] = c; tris[t++] = b; tris[t++] = d; tris[t++] = c; // Обратная сторона.
             }
             Mesh road = new Mesh { name = "RoadRibbon" }; // Меш дороги.
             road.vertices = verts; road.normals = norms; road.triangles = tris; road.RecalculateBounds(); // Заполняем.
             RuntimeKit.MeshObject("Road", _worldRoot, road, _roadMat, Layers.Terrain, false); // Создаём объект (без коллайдера: едем по рельефу под ним).
+            // --- Прерывистая осевая разметка (светящиеся ледяные штрихи) ---
+            Material dashMat = RuntimeKit.Lit("RoadDash", new Color(0.55f, 0.85f, 1f), 0f, 0.3f, new Color(0.22f, 0.5f, 0.68f)); // Холодные светящиеся штрихи.
+            for (float s = 6f; s < Planet.RouteActualLength - 5f; s += 10f) // Каждые 10 м.
+            {
+                Vector3 p = Planet.RouteWorldAt(s, 0.088f); // Чуть выше полотна.
+                Vector3 f = RoadForwardAt(s); // Вдоль дороги.
+                Transform dash = RuntimeKit.Child("RoadDash", _worldRoot, p, Quaternion.LookRotation(f, Vector3.up)); // Фрейм штриха.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Stripe", dash, Vector3.zero, new Vector3(0.16f, 0.012f, 2.4f), dashMat, Layers.Terrain, false); // Штрих.
+            }
             // --- Стартовая площадка ---
-            Vector3 startUp = Planet.RouteDirs[0]; // Нормаль старта.
-            Vector3 startPos = Planet.Center + startUp * (Planet.RouteRadii[0] + 0.11f); // Центр.
+            Vector3 startUp = Vector3.up; // Нормаль старта.
+            Vector3 sP = Planet.RoutePoints[0]; // Старт в плане.
+            Vector3 startPos = new Vector3(sP.x, Planet.RouteRadii[0] + 0.11f, sP.z); // Центр стартовой площадки.
             Transform startPad = RuntimeKit.Child("StartPad", _worldRoot, startPos, Quaternion.LookRotation(RoadForwardAt(1f), startUp)); // Фрейм площадки.
-            RuntimeKit.Primitive(PrimitiveType.Cylinder, "PadBase", startPad, Vector3.zero, new Vector3(14f, 0.05f, 14f), RuntimeKit.Lit("PadMat", new Color(0.15f, 0.16f, 0.19f), 0.25f, 0.32f), Layers.Terrain, false); // Тёмный бетон (радиус 7 м).
-            BuildPadRing(startPad, 5.2f, 18, 0.065f); // Оранжевая пунктирная кольцевая разметка.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "PadBase", startPad, Vector3.zero, new Vector3(16f, 0.05f, 16f), RuntimeKit.Lit("PadMat", new Color(0.13f, 0.15f, 0.19f), 0.25f, 0.32f), Layers.Terrain, false); // Тёмный базальт (радиус 8 м).
+            BuildPadRing(startPad, 5.8f, 20, 0.065f); // Ледяная пунктирная кольцевая разметка.
             // --- Финальная площадка ---
             int last = n - 1; // Последняя точка.
-            Vector3 endUp = Planet.RouteDirs[last]; // Нормаль финала.
-            Vector3 endPos = Planet.Center + endUp * (Planet.RouteRadii[last] + 0.12f); // Центр финальной площадки.
+            Vector3 endUp = Vector3.up; // Нормаль финала.
+            Vector3 eP = Planet.RoutePoints[last]; // Финиш в плане.
+            Vector3 endPos = new Vector3(eP.x, Planet.RouteRadii[last] + 0.12f, eP.z); // Центр финальной площадки.
             Transform endPad = RuntimeKit.Child("LaunchPad", _worldRoot, endPos, Quaternion.LookRotation(RoadForwardAt(Planet.RouteActualLength), endUp)); // Фрейм финальной площадки.
-            RuntimeKit.Primitive(PrimitiveType.Cylinder, "PadBase", endPad, Vector3.zero, new Vector3(26f, 0.07f, 26f), RuntimeKit.Lit("PadMat", new Color(0.15f, 0.16f, 0.19f), 0.25f, 0.32f), Layers.Terrain, false); // Большая площадка под взлёт (радиус 13 м).
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "PadBase", endPad, Vector3.zero, new Vector3(26f, 0.07f, 26f), RuntimeKit.Lit("PadMat", new Color(0.13f, 0.15f, 0.19f), 0.25f, 0.32f), Layers.Terrain, false); // Большая площадка под взлёт (радиус 13 м).
             BuildPadRing(endPad, 9.6f, 28, 0.085f); // Внешнее пунктирное кольцо.
             BuildPadRing(endPad, 4.2f, 14, 0.085f); // Внутреннее кольцо.
-            Material padMarker = RuntimeKit.Lit("PadMarker", new Color(0.95f, 0.9f, 0.8f), 0f, 0.2f, new Color(0.4f, 0.35f, 0.25f)); // Светлая разметка.
+            Material padMarker = RuntimeKit.Lit("PadMarker", new Color(0.80f, 0.92f, 1f), 0f, 0.2f, new Color(0.25f, 0.45f, 0.55f)); // Светлая холодная разметка.
             RuntimeKit.Primitive(PrimitiveType.Cube, "PadArrowStem", endPad, new Vector3(0f, 0.095f, 1.4f), new Vector3(0.42f, 0.025f, 2.0f), padMarker, Layers.Terrain, false); // Стержень стрелки взлёта.
             RuntimeKit.Primitive(PrimitiveType.Cube, "PadArrowL", endPad, new Vector3(-0.42f, 0.095f, 2.45f), new Vector3(0.42f, 0.025f, 1.1f), padMarker, Layers.Terrain, false, 0.2f, new Vector3(0f, 42f, 0f)); // Левая часть острия.
             RuntimeKit.Primitive(PrimitiveType.Cube, "PadArrowR", endPad, new Vector3(0.42f, 0.095f, 2.45f), new Vector3(0.42f, 0.025f, 1.1f), padMarker, Layers.Terrain, false, 0.2f, new Vector3(0f, -42f, 0f)); // Правая часть острия.
@@ -383,7 +367,7 @@ namespace LunarVan // Пространство имён игры.
         // Рисует пунктирное кольцо из оранжевых сегментов на площадке (разметка, не залитая оранжевым кругом).
         void BuildPadRing(Transform parent, float radius, int segments, float y)
         {
-            Material orange = RuntimeKit.Lit("PadOrange", new Color(0.90f, 0.48f, 0.20f), 0.05f, 0.3f, new Color(0.35f, 0.14f, 0.03f)); // Оранжевая краска.
+            Material orange = RuntimeKit.Lit("PadIce", new Color(0.45f, 0.80f, 0.95f), 0.05f, 0.3f, new Color(0.18f, 0.5f, 0.7f)); // Ледяная светящаяся разметка (лунная станция).
             float step = 360f / segments; // Угол между сегментами.
             for (int i = 0; i < segments; i++) // По сегментам кольца.
             {
@@ -420,8 +404,8 @@ namespace LunarVan // Пространство имён игры.
             // Флаг экспедиции на стойке.
             Transform flag = RuntimeKit.Child("Flag", site, new Vector3(3.2f, 0f, 2.0f), Quaternion.Euler(0f, -20f, 0f)); // Фрейм флага.
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "Pole", flag, new Vector3(0f, 1.65f, 0f), new Vector3(0.07f, 1.65f, 0.07f), grey, Layers.Prop, false); // Стойка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Cloth", flag, new Vector3(0.65f, 2.85f, 0f), new Vector3(1.3f, 0.78f, 0.025f), RuntimeKit.Lit("FlagOrange", new Color(0.9f, 0.42f, 0.16f), 0f, 0.2f), Layers.Prop, false, 0.2f, new Vector3(0f, 0f, -3f)); // Оранжевое полотнище.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "ClothStripe", flag, new Vector3(0.65f, 2.85f, -0.02f), new Vector3(1.3f, 0.14f, 0.01f), RuntimeKit.Lit("FlagCream", new Color(0.92f, 0.88f, 0.78f), 0f, 0.2f), Layers.Prop, false, 0.2f, new Vector3(0f, 0f, -3f)); // Кремовая полоса.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Cloth", flag, new Vector3(0.65f, 2.85f, 0f), new Vector3(1.3f, 0.78f, 0.025f), RuntimeKit.Lit("FlagBlue", new Color(0.16f, 0.45f, 0.78f), 0f, 0.2f), Layers.Prop, false, 0.2f, new Vector3(0f, 0f, -3f)); // Оранжевое полотнище.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ClothStripe", flag, new Vector3(0.65f, 2.85f, -0.02f), new Vector3(1.3f, 0.14f, 0.01f), RuntimeKit.Lit("FlagWhite", new Color(0.86f, 0.91f, 0.95f), 0f, 0.2f), Layers.Prop, false, 0.2f, new Vector3(0f, 0f, -3f)); // Кремовая полоса.
             // Табличка-парафраз на подставке.
             Transform plaque = RuntimeKit.Child("Plaque", site, new Vector3(-1.4f, 0f, 3.4f), Quaternion.Euler(-55f, 0f, 0f)); // Наклонённая табличка.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Plate", plaque, new Vector3(0f, 1.2f, 0f), new Vector3(1.5f, 0.8f, 0.06f), gold, Layers.Prop, false); // Металлическая пластина.
@@ -435,16 +419,15 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Kenney("SpaceKit", "craft_cargoA", site, new Vector3(2.1f, 0.15f, -2.0f), 1.3f, Quaternion.Euler(0f, 60f, 0f)); // Грузовой контейнер.
             // Следы «след в след» от лендера к фургону: статичные тёмные вдавленные прямоугольники.
             Material printMat = RuntimeKit.Lit("BootPrint", new Color(0.12f, 0.12f, 0.14f), 0f, 0.05f); // Тёмные следы.
-            Vector3 landerWorld = Planet.Center + dir * Planet.SurfaceHeight(dir); // Мировая точка лендера.
-            Vector3 vanDoorDir = RouteOffsetDir(11.0f, 5.6f); // Точка у боковой двери большого фургона.
-            Vector3 vanWorld = Planet.Center + vanDoorDir * Planet.SurfaceHeight(vanDoorDir); // Мировая точка фургона.
+            Vector3 landerWorld = site.position; // Мировая точка лендера (на поверхности).
+            Vector3 vanWorld = RouteOffsetDir(11.0f, 5.6f); // Точка на грунте у боковой двери большого фургона.
             for (int i = 0; i < 16; i++) // 16 следов.
             {
                 float f = (i + 0.5f) / 16f; // Прогресс от лендера к фургону.
-                Vector3 p = Vector3.Lerp(landerWorld, vanWorld, f); // Точка на прямой.
-                Vector3 sd = (p - Planet.Center).normalized; // Нормаль в этой точке.
-                Vector3 sf = (vanWorld - landerWorld); sf = LunarMath.Tangent(sf, sd).normalized; // Направление шага.
-                Vector3 walkPos = Planet.WorldPoint(sd) + sd * 0.045f; // На поверхности.
+                Vector3 p = Vector3.Lerp(landerWorld, vanWorld, f); // Точка на прямой в плане.
+                Vector3 sd = Vector3.up; // Нормаль плоской Луны.
+                Vector3 sf = vanWorld - landerWorld; sf.y = 0f; sf = sf.normalized; // Горизонтальное направление шага.
+                Vector3 walkPos = new Vector3(p.x, Planet.SurfaceHeight(p.x, p.z) + 0.045f, p.z); // На поверхности.
                 Vector3 side = Vector3.Cross(sd, sf) * (i % 2 == 0 ? 0.16f : -0.16f); // Чередуем левую/правую ногу.
                 Transform footprint = RuntimeKit.Child("Footprint" + i, _worldRoot, walkPos + side, Quaternion.LookRotation(sf, sd)); // Ориентируем по ходу.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Print", footprint, Vector3.zero, new Vector3(0.16f, 0.025f, 0.36f), printMat, Layers.Terrain, false); // Сам след.
@@ -468,12 +451,12 @@ namespace LunarVan // Пространство имён игры.
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "Base", frame, new Vector3(0f, 0.15f, 0f), new Vector3(1.3f, 0.15f, 1.3f), dark, Layers.Prop, false); // Основание.
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "Mast", frame, new Vector3(0f, 1.9f, 0f), new Vector3(0.32f, 1.9f, 0.32f), metal, Layers.Prop, false); // Мачта.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Panel", frame, new Vector3(0f, 2.3f, 0.02f), new Vector3(1.0f, 0.55f, 0.05f), dark, Layers.Prop, false); // Панель-табло.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "PanelGlow", frame, new Vector3(0f, 2.3f, -0.02f), new Vector3(0.82f, 0.36f, 0.025f), RuntimeKit.Lit("CheckpointPanel", new Color(0.95f, 0.62f, 0.25f), 0f, 0.2f, new Color(1.2f, 0.65f, 0.2f)), Layers.Prop, false); // Светящаяся вставка.
-                Material topMat = new Material(RuntimeKit.Lit("CheckpointTop", new Color(1f, 0.55f, 0.2f), 0f, 0.25f, new Color(2.2f, 1.0f, 0.25f))); // Уникальный материал верхушки (оранжевый).
+                RuntimeKit.Primitive(PrimitiveType.Cube, "PanelGlow", frame, new Vector3(0f, 2.3f, -0.02f), new Vector3(0.82f, 0.36f, 0.025f), RuntimeKit.Lit("CheckpointPanel", new Color(0.30f, 0.70f, 0.88f), 0f, 0.2f, new Color(0.3f, 0.85f, 1.15f)), Layers.Prop, false); // Светящаяся вставка.
+                Material topMat = new Material(RuntimeKit.Lit("CheckpointTop", new Color(0.95f, 0.80f, 0.28f), 0f, 0.25f, new Color(2.0f, 1.35f, 0.35f))); // Уникальный материал верхушки (оранжевый).
                 GameObject top = RuntimeKit.Primitive(PrimitiveType.Cube, "BeaconTop", frame, new Vector3(0f, 4.05f, 0f), new Vector3(0.55f, 0.55f, 0.55f), topMat, Layers.Prop, false, 0.25f, new Vector3(45f, 45f, 0f)); // Верхний ромб-маяк.
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "Antenna", frame, new Vector3(0f, 4.8f, 0f), new Vector3(0.05f, 0.55f, 0.05f), metal, Layers.Prop, false); // Антенна.
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "FlagStick", frame, new Vector3(0.5f, 2.9f, 0f), new Vector3(0.04f, 0.7f, 0.04f), metal, Layers.Prop, false, 0.25f, new Vector3(0f, 0f, -12f)); // Флажок.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "Flag", frame, new Vector3(0.78f, 3.35f, 0f), new Vector3(0.55f, 0.32f, 0.025f), RuntimeKit.Lit("FlagCream", new Color(0.92f, 0.88f, 0.78f), 0f, 0.2f), Layers.Prop, false); // Полотнище.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Flag", frame, new Vector3(0.78f, 3.35f, 0f), new Vector3(0.55f, 0.32f, 0.025f), RuntimeKit.Lit("FlagWhite", new Color(0.86f, 0.91f, 0.95f), 0f, 0.2f), Layers.Prop, false); // Полотнище.
                 _checkpointArc.Add(s); // Запоминаем дугу.
                 _checkpointPos.Add(frame.position + frame.up * 1.2f); // Позиция для проверки близости.
                 _checkpointTops.Add(top.GetComponent<Renderer>()); // Рендерер верхушки для смены цвета.
@@ -483,9 +466,9 @@ namespace LunarVan // Пространство имён игры.
             Vector3 termDir = RouteOffsetDir(Planet.RouteActualLength - 1f, 5.2f); // Слева/справа от финальной площадки (по направлению движения — правее).
             Transform term = MakeSurfaceFrame("FuelTerminal", termDir, RoadForwardAt(Planet.RouteActualLength - 1f), _worldRoot); // Фрейм терминала.
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "Pedestal", term, new Vector3(0f, 0.45f, 0f), new Vector3(0.9f, 0.45f, 0.9f), dark, Layers.Prop, false); // Тумба.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Screen", term, new Vector3(0f, 1.05f, 0f), new Vector3(0.75f, 0.5f, 0.12f), RuntimeKit.Lit("FuelScreen", new Color(0.95f, 0.58f, 0.2f), 0f, 0.25f, new Color(1.8f, 0.8f, 0.2f)), Layers.Prop, false); // Экран.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Screen", term, new Vector3(0f, 1.05f, 0f), new Vector3(0.75f, 0.5f, 0.12f), RuntimeKit.Lit("FuelScreen", new Color(0.30f, 0.78f, 0.95f), 0f, 0.25f, new Color(0.3f, 0.9f, 1.2f)), Layers.Prop, false); // Экран.
             RuntimeKit.Kenney("SpaceKit", "machine_generator", term, new Vector3(1.1f, 0.05f, -0.8f), 1.2f, Quaternion.Euler(0f, 35f, 0f)); // Генератор рядом.
-            RuntimeKit.Primitive(PrimitiveType.Cylinder, "FuelTank", term, new Vector3(-1.05f, 0.75f, -0.6f), new Vector3(0.85f, 1.05f, 0.85f), RuntimeKit.Lit("FuelTankMat", new Color(0.86f, 0.44f, 0.18f), 0.25f, 0.35f), Layers.Prop, false); // Оранжевый бак с топливом.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "FuelTank", term, new Vector3(-1.05f, 0.75f, -0.6f), new Vector3(0.85f, 1.05f, 0.85f), RuntimeKit.Lit("FuelTankMat", new Color(0.86f, 0.76f, 0.28f), 0.3f, 0.4f), Layers.Prop, false); // Оранжевый бак с топливом.
             _terminalPos = term.position + term.up * 0.8f; // Точка взаимодействия.
             // Декор площадки: бочки и ящик.
             RuntimeKit.Kenney("SpaceKit", "barrel", term, new Vector3(2.3f, 0.05f, 1.4f), 0.9f, Quaternion.Euler(0f, 10f, 0f)); // Бочка.
@@ -506,7 +489,7 @@ namespace LunarVan // Пространство имён игры.
         void BuildRoadsideBeacons()
         {
             Material post = RuntimeKit.Lit("BeaconPost", new Color(0.16f, 0.17f, 0.20f), 0.3f, 0.3f); // Тёмный столбик.
-            Material glow = RuntimeKit.Lit("BeaconGlow", new Color(1f, 0.62f, 0.25f), 0f, 0.25f, new Color(1.7f, 0.75f, 0.2f)); // Оранжевый огонёк.
+            Material glow = RuntimeKit.Lit("BeaconGlow", new Color(0.45f, 0.85f, 1f), 0f, 0.25f, new Color(0.4f, 1.0f, 1.4f)); // Оранжевый огонёк.
             for (float s = 20f; s < Planet.RouteActualLength - 16f; s += 36f) // Шаг 36 м.
             {
                 for (int side = -1; side <= 1; side += 2) // Левая и правая сторона.
@@ -845,8 +828,8 @@ namespace LunarVan // Пространство имён игры.
             UI.CloseAllModals(); // Закрываем окна.
             BuildExpedition(data.seed, data.expeditionIndex); // Строим ту же планету (сид + номер экспедиции детерминируют мир).
             // Восстанавливаем фургон.
-            Vector3 vanUp = (data.van.position - Planet.Center).normalized; // Нормаль под фургоном.
-            Vector3 vanFwd = LunarMath.Tangent(data.van.forward, vanUp); // Направление вперёд в касательной плоскости.
+            Vector3 vanUp = Vector3.up; // Плоская Луна: верх — мировая вертикаль.
+            Vector3 vanFwd = LunarMath.Tangent(data.van.forward, vanUp); // Направление вперёд в горизонтальной плоскости.
             if (vanFwd.sqrMagnitude < 0.001f) vanFwd = RoadForwardAt(14f); // Запасное направление.
             Van.Teleport(data.van.position, vanUp, vanFwd.normalized); // Ставим фургон.
             Van.OrbitalModuleInstalled = data.van.orbitalModuleInstalled; // Модуль.
@@ -859,7 +842,7 @@ namespace LunarVan // Пространство имён игры.
             Player.RestoreFromSave(ps, Van); // Ставим игрока в сохранённое состояние (режим, инвентарь, HP, шлем).
             // Восстанавливаем чекпоинты.
             Material activeMat = RuntimeKit.Lit("CheckpointActive", new Color(0.3f, 0.9f, 0.45f), 0f, 0.25f, new Color(0.4f, 2.2f, 0.6f)); // Зелёный.
-            Material idleMat = RuntimeKit.Lit("CheckpointTop", new Color(1f, 0.55f, 0.2f), 0f, 0.25f, new Color(2.2f, 1.0f, 0.25f)); // Оранжевый.
+            Material idleMat = RuntimeKit.Lit("CheckpointTop", new Color(0.95f, 0.80f, 0.28f), 0f, 0.25f, new Color(2.0f, 1.35f, 0.35f)); // Оранжевый.
             for (int i = 0; i < _checkpointOn.Count; i++) // По чекпоинтам.
             {
                 bool on = i < data.checkpoints.Count && data.checkpoints[i]; // Состояние из сейва.

@@ -153,16 +153,18 @@ namespace LunarVan.EditorTools // Отдельное пространство и
                 float len = terrain.RouteActualLength; // Длина маршрута.
                 Vector3 p0 = terrain.RouteWorldAt(0f); // Старт.
                 Vector3 pEnd = terrain.RouteWorldAt(len); // Финиш.
-                float r0 = (p0 - terrain.Center).magnitude; // Радиус старта.
-                float rEnd = (pEnd - terrain.Center).magnitude; // Радиус финиша.
-                Vector3 up = terrain.RouteDirs[0]; // Нормаль старта.
-                float hStart = terrain.SurfaceHeight(up); // Высота поверхности в старте.
+                float span = new Vector2(pEnd.x - p0.x, pEnd.z - p0.z).magnitude; // Протяжённость плоской трассы в плане.
+                float hStart = terrain.SurfaceHeight(p0.x, p0.z); // Высота поверхности в старте.
                 terrain.Refresh(p0); // Генерируем чанки вокруг старта.
+                terrain.ProcessQueue(1000); // Сразу достраиваем очередь (для самотеста).
                 int chunkCount = temp.GetComponentsInChildren<MeshFilter>(true).Length; // Сколько мешей построено.
                 int colliderCount = temp.GetComponentsInChildren<MeshCollider>(true).Length; // Сколько коллайдеров.
-                float roadFlat = Mathf.Abs(terrain.SurfaceHeight(terrain.RouteDirAt(100f)) - terrain.RouteRadiusAt(100f)); // Насколько ровно полотно на 100 м.
-                Debug.Log($"[LunarVan] SelfTest: len={len:0.0} m, r0={r0:0.0}, rEnd={rEnd:0.0}, hStart={hStart:0.0}, chunks={chunkCount}, colliders={colliderCount}, roadFlat={roadFlat:0.000}"); // Диагностика.
-                bool ok = len > 600f && Mathf.Abs(r0 - 2400f) < 300f && Mathf.Abs(rEnd - 2400f) < 300f && chunkCount >= 5 && colliderCount >= 1 && roadFlat < 0.05f; // Проверки.
+                int routeIdx = terrain.RouteIndex(100f); // Точка дороги на 100 м.
+                Vector3 rp = terrain.RoutePoints[routeIdx]; // Плановая точка.
+                float roadFlat = Mathf.Abs(terrain.SurfaceHeight(rp.x, rp.z) - terrain.RouteRadiusAt(100f)); // Насколько ровно полотно на 100 м.
+                float craters = terrain.BaseHeight(rp.x, rp.z) - terrain.SurfaceHeight(rp.x, rp.z); // Насколько дорога сглаживает рельеф (не обязана быть > 0).
+                Debug.Log($"[LunarVan] SelfTest: len={len:0.0} m, flatSpan={span:0.0}, hStart={hStart:0.0}, chunks={chunkCount}, colliders={colliderCount}, roadFlat={roadFlat:0.000}"); // Диагностика.
+                bool ok = len > 600f && span > 300f && chunkCount >= 9 && colliderCount >= 1 && roadFlat < 0.05f; // Проверки плоской Луны.
                 return ok; // Результат.
             }
             catch (System.Exception e) // Любое исключение — провал теста.

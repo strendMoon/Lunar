@@ -622,3 +622,34 @@
 - **Зеркала (`BuildMirrorQuadMesh`, `BuildMirrors`)**: вместо кубов — плоские меши с UV `(1,0),(0,0),(1,1),(0,1)`, то есть по X UV развёрнуты (`u → 1−u`), нормаль −Z к водителю, треугольники `0,2,1, 2,3,1`. Камеры зеркал исключают слой Preview. Салонный экран перенесён с z=3,388 на z=3,368 (перед передней гранью корпуса 3,375), иначе корпус его закрывал. Материалы/меши сохранены в `_mirrorScreenMats`/`_mirrorScreenMeshes` для теста.
 - **Ступени (`SyncStairs`)**: `hidden = 1 − _stepsExtend`, `slide = 1.56f * hidden`, `drop = 0.09f * hidden`, `_stairsRoot` ставится в `TransformPoint(-slide, -drop, 0)`. В убранном виде порожек имеет верх 0,86 (ниже пола 0,95) и центр x ≈ −0,10 — не накладывается на пол; при выдвижении снова ровно на уровне пола. Коллайдеры включаются при `_stepsExtend > 0.82`.
 - **Тесты (`WorldSmokeTests`)**: три PlayMode-теста — `Inventory_Cursor_Preview_Stairs_Body_Mirrors_And_SteeringArms` (новый: убранные ступени ниже пола, курсор в рюкзаке, клики/экипировка/обмен/снятие, предпросмотр персонажа, тело при взгляде вниз, прыжок ~1,0 м, руки на руле с перехватом 115°, развёрнутые UV зеркал), `PrototypeScene_Boots_LaunchFlow_And_NextPlanet`, `Van_Door_Steps_SeamlessEntry_CameraMovement_And_Drive` — 3/3 пройдены. Скриншоты: `Logs/player_preview.png`, `Logs/body_look_down.png`, `Logs/van_cockpit.png`, `Logs/van_cockpit_steer.png`.
+
+
+---
+
+## 19. v0.6.0 — плоская Луна, оригинальная карта и шрифт BoldPixels
+
+### Шрифт
+- `BoldPixels.ttf` (Yūki / @YukiPixels, CC BY-SA 4.0, кириллица) лежит в `Assets/Resources/Prototype/Fonts/`; лицензия продублирована в `docs/third-party/`.
+- `RuntimeKit.UiFont()`: `Resources.Load<Font>("Prototype/Fonts/BoldPixels")`, при отсутствии — `LegacyRuntime.ttf`. Весь UI (`GameUI`, `SettingsPanel`, `PauseMenu`, `MainMenuController`, `UiWidgets`) уже берёт шрифт через `RuntimeKit.UiFont()`, поэтому замена прошла в одном месте. Шрифт не модифицировался.
+
+### Плоская Луна (`PlanetTerrain.cs` переписан)
+- Мир — плоскость XZ, высота Y; `LunarMath.Up()` теперь всегда `Vector3.up`. `PlanetTerrain.Center` оставлен для совместимости, `Radius` — справочный.
+- **API:** `BaseHeight(x,z)`, `SurfaceHeight(x,z)`, `HeightAt(Vector3)`, `PointOnSurface(x,z,lift)`, `WorldPoint(WorldPointFromWorld)`, `RoutePoints[]` (X,0,Z), `RouteRadii[]` (Y), `RouteDirs[]` (всегда up), `RouteArc[]`, `RouteForwardAt(s)`, `RouteRightAt(s)`, `RoutePointAt(s, lateral, lift)` (точка на рельефе со смещением вправо от дороги), `RouteWorldAt(s, lift)` (осевая линия), `RouteIndex(s)`, `RouteRadiusAt(s)`, `NearestRoute(x,z,out best,out dist)`.
+- **Маршрут:** `BuildRoutePath()` интегрирует курс `heading += yaw*Step/4`, `yaw = sin(s*0.0115+seed*0.013)*0.022 + sin(s*0.026+1.7)*0.010 + sin(s*0.051+0.4)*0.004`, ограничение `heading ∈ [-1.15,1.15]`; старт (0,0), 660 м, шаг 4 м. `ComputeRouteHeights()` усредняет `BaseHeight` по окну ±4 точки.
+- **Кратеры:** 8 «героев» вручную (`s`, `lateral`, радиус 18–50 м) + 26 случайных (радиус 7–26 м) с проверками: не наезжать на старт/финиш (`d < 45+r` / `50+r`) и на дорогу (`dist < r*0.55+18`), не пересекаться с другими (`< (R1+R2)*0.75`). `BaseHeight`: Fbm-холмы `±16 м`, чаша `-Depth*bowl`, вал `+0.24*Depth*rim`, центральная горка `+0.35*Depth` для `R>30` при `t<0.3`.
+- **Выравнивание:** `SurfaceHeight` приплюсовывает стартовую площадку (радиус 10, переход до 24), финальную (14→32) и дорогу (`RoadHalfWidth=4.5`, `RoadShoulder=8`) к `RouteRadii[best]`.
+- **Чанки:** квадратные 64×64 м вокруг фокуса; `Lod0Radius=128` (32×32, шаг 2 м, `MeshCollider`), `Lod1Radius=288` (16×16), `ActiveRadius=576` (8×8). Ключ `ChunkKey(cx,cz) = ((cx+32768)&0xFFFF) | (((cz+32768)&0xFFFF)<<16)`; распаковка БЕЗ приведения к `short` (иначе отрицательные/большие координаты ломаются). `Refresh` строит LOD0 синхронно, остальные в очередь; `ProcessQueue(4)` в `UpdateStreaming`. Меш: общие вершины `(x-baseX, SurfaceHeight(x,z)-pivotY, z-baseZ)`, UV `(x/32,z/32)`, треугольники `a,c,b` и `b,c,d` (нормаль вверх), `RecalculateNormals()`.
+- **Текстура реголита:** `ApplyRegolithTexture(mat, seed, tint)` — 256×256; бесшовный шум через `Tile(u,v)` (4 сдвинутые копии Fbm, билинейное смешивание), три слоя (4.2/9.5/27), градиент тёмные моря → светлые возвышенности, редкие крапинки; `wrapMode=Repeat`, UV уже в метрах/32.
+
+### WorldBootstrap / PlayerRig / меню
+- `BuildSky`: `sunDir=(0.60,0.50,0.35)`, `earthDir=(-0.38,0.30,0.65)` (Земля видна на старте слева-сверху), планеты — как были.
+- `BuildExpedition`: `_terrainMat` — белый Lit + `ApplyRegolithTexture`; фургон: `Planet.RoutePointAt(14, 4.3)+up*0.12`, `vanDir=up`, `vanFwd=RoadForwardAt(16)`; игрок: `RoutePoints[RouteIndex(8)]` + высота `RouteRadii[spawnIdx]+0.08`, `spawnDir=up`.
+- Хелперы: `RouteIndex/RoadForwardAt/RoadRightAt` делегируют в `PlanetTerrain`; `RouteOffsetDir(s,lat)` теперь возвращает **мировую точку на грунте** (`Planet.RoutePointAt(s,lat)`), а `MakeSurfaceFrame(name, groundPos, forward, parent, lift)` берёт X,Z из `groundPos`, Y = `Planet.SurfaceHeight(x,z)+lift`, ориентация `LookRotation(Tangent(forward, up), up)`, `up=Vector3.up`. Благодаря этому все POI/чекпоинты/камни/предметы автоматически легли на плоский рельеф.
+- `BuildRoadAndPads`: лента по всем точкам `RouteWorldAt(k*4, 0.07)` с кромками ±2.45 м; прерывистая осевая разметка `RoadDash` каждые 10 м; площадки 16 м и 26 м; кольца `PadIce` (ледяной синий). `BuildStartSiteAndFootprints`: следы между `site.position` и `RouteOffsetDir(11,5.6)` по прямой в плане с высотой рельефа. `ApplySaveData`: `vanUp=Vector3.up`. Цвета чекпоинтов/маяков/терминала/флагов переведены в холодную лунную палитру.
+- `PlayerRig`: аварийный возврат/выход из фургона используют `Vector3.up`; `RestoreFromSave` — `up=Vector3.up`. `VanRig` уже использует `LunarMath.Up`, поэтому физика и колёса без изменений работают на плоскости.
+- `MainMenuController`: вместо сферы-Луны — плоская плита 260×220 м (верх y=2) с той же процедурной текстурой; подзаголовок и футер обновлены (v0.6.0).
+- `PrototypeSetup.RunSelfTest` и `WorldSmokeTests` переведены на плоские проверки (высота Y, `SurfaceHeight(x,z)`), добавлена проверка протяжённости маршрута >300 м и ровной стартовой площадки.
+
+### Проверка
+- Unity SelfTest: `len=660.0 m, flatSpan=627.3, chunks=256, colliders=12, roadFlat=0.000`.
+- PlayMode: **3/3** теста (сквозной, дверь/ступени/вождение, рюкзак/тело/руки/зеркала) — все проходят на плоской Луне.

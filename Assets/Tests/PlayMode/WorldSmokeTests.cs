@@ -58,7 +58,7 @@ namespace LunarVan.Tests
         static void AimLook(WorldBootstrap world, Vector3 target) // Наводит взгляд игрока (OnFoot/InVan) на мировую точку.
         {
             PlayerRig pl = world.Player; // Игрок.
-            Vector3 up = pl.Mode == PlayerMode.OnFoot ? (pl.transform.position - world.Planet.Center).normalized : world.Van.transform.up; // Верх.
+            Vector3 up = pl.Mode == PlayerMode.OnFoot ? Vector3.up : world.Van.transform.up; // Верх (плоская Луна: +Y).
             Vector3 camPos = pl.transform.position + up * 1.62f; // Позиция глаз.
             Vector3 dir = (target - camPos).normalized; // Направление на цель.
             Vector3 flat = LunarMath.Tangent(dir, up).normalized; // Горизонтальная составляющая взгляда.
@@ -89,6 +89,9 @@ namespace LunarVan.Tests
             Assert.IsNotNull(world.Van, "Фургон не создан"); // Проверка.
             Assert.IsNotNull(world.UI, "UI не создан"); // Проверка.
             Assert.Greater(world.Planet.RouteActualLength, 600f, "Маршрут слишком короткий"); // Маршрут построен.
+            Vector3 flatA = world.Planet.RouteWorldAt(0f), flatB = world.Planet.RouteWorldAt(world.Planet.RouteActualLength); // Старт и финиш плоской трассы.
+            Assert.Greater(new Vector2(flatB.x - flatA.x, flatB.z - flatA.z).magnitude, 300f, "Плоский маршрут должен протягиваться по XZ"); // Плоская Луна.
+            Assert.AreEqual(0f, world.Planet.SurfaceHeight(world.Planet.RoutePoints[0].x, world.Planet.RoutePoints[0].z) - world.Planet.RouteRadiusAt(0f), 0.15f, "Стартовая площадка должна быть выровнена на плоской Луне"); // Плоская Луна.
             int colliders = UnityEngine.Object.FindObjectsByType<MeshCollider>(FindObjectsSortMode.None).Length; // Коллайдеры рельефа.
             Assert.GreaterOrEqual(colliders, 1, "Нет коллайдеров рельефа рядом со стартом"); // Хотя бы один чанк с коллайдером.
             Debug.Log($"[LunarVanTest] world ok: colliders={colliders}, player={world.Player.Mode}, van pos={world.Van.transform.position}"); // Диагностика.
@@ -113,12 +116,12 @@ namespace LunarVan.Tests
             // --- Проверка багов 1, 2, 4, 5: персонаж стоит на месте и не проваливается; фургон стоит и не прыгает ---
             yield return new WaitForSecondsRealtime(2.5f); // Итого ~5,8 с после старта игрок стоит неподвижно.
             Vector3 pp = world.Player.transform.position; // Позиция игрока.
-            Vector3 pup = (pp - world.Planet.Center).normalized; // Нормаль под игроком.
-            float playerR = Vector3.Distance(pp, world.Planet.Center); // Радиус от центра.
-            float surfaceR = world.Planet.SurfaceHeight(pup); // Аналитическая высота поверхности.
-            Assert.Less(Mathf.Abs(playerR - surfaceR), 3f, "Игрок провалился сквозь рельеф или улетел, стоя на месте"); // Не провалился.
+            float playerY = pp.y; // Высота игрока (плоская Луна: Y — вверх).
+            float surfaceY = world.Planet.SurfaceHeight(pp.x, pp.z); // Аналитическая высота рельефа под игроком.
+            Assert.Less(Mathf.Abs(playerY - surfaceY), 3f, "Игрок провалился сквозь рельеф или улетел, стоя на месте"); // Не провалился.
             Assert.Less(world.Van.SpeedMps, 0.6f, "Фургон продолжает прыгать/двигаться на старте"); // Фургон стоит.
-            Debug.Log($"[LunarVanTest] stability ok: player delta={playerR - surfaceR:0.00} m, van speed={world.Van.SpeedMps:0.00} m/s"); // Лог.
+            Assert.Less(Mathf.Abs(world.Van.transform.up.y - 1f), 0.2f, "Фургон должен стоять ровно на плоской Луне (верх +Y)"); // Плоская Луна.
+            Debug.Log($"[LunarVanTest] stability ok: player delta={playerY - surfaceY:0.00} m, van up={world.Van.transform.up}, speed={world.Van.SpeedMps:0.00} m/s"); // Лог.
 
             // --- Иконки инвентаря: открываем рюкзак и проверяем, что в занятых ячейках есть спрайты ---
             world.UI.SetInventoryOpen(true); // Открываем рюкзак.
@@ -145,9 +148,8 @@ namespace LunarVan.Tests
             SetHeld(); // Отпускаем всё.
             yield return new WaitForSecondsRealtime(2.2f); // Стоим после прыжка.
             Vector3 moveEnd = world.Player.transform.position; // Финиш.
-            Vector3 moveUp = (moveEnd - world.Planet.Center).normalized; // Нормаль.
-            float moveR = Vector3.Distance(moveEnd, world.Planet.Center); // Радиус.
-            float moveSurface = world.Planet.SurfaceHeight(moveUp); // Поверхность.
+            float moveR = moveEnd.y; // Высота игрока.
+            float moveSurface = world.Planet.SurfaceHeight(moveEnd.x, moveEnd.z); // Поверхность под ним.
             float moved = Vector3.Distance(moveStart, moveEnd); // Пройденный путь.
             Debug.Log($"[LunarVanTest] move+jump ok: moved={moved:0.0} m, player delta={moveR - moveSurface:0.00} m, mode={world.Player.Mode}"); // Лог.
             Assert.Less(Mathf.Abs(moveR - moveSurface), 3.5f, "После ходьбы/прыжка игрок провалился под рельеф"); // Не провалился.
@@ -348,7 +350,7 @@ namespace LunarVan.Tests
             Assert.Greater(localAfterExit.y, 0.8f, "После выхода игрок должен быть на высоте площадки, а не проваливаться"); // Площадка.
             Debug.Log($"[LunarVanTest] interior button exit ok: exited at {exitedAt:0.0}s, local={localAfterExit}"); // Лог.
             // Спускаемся по ступеням вправо и отходим — дверь и ступени сами убираются.
-            Vector3 pdir = (pl.transform.position - world.Planet.Center).normalized; // Нормаль под игроком.
+            Vector3 pdir = Vector3.up; // Плоская Луна: нормаль вверх.
             AimLook(world, pl.transform.position + LunarMath.Tangent(van.transform.right, pdir).normalized * 4f - pdir * 0.8f); // Смотрим вправо-вниз.
             SetHeld(GameAction.Forward); // Виртуально W — вправо по ступеням.
             yield return new WaitForSecondsRealtime(1.0f); // Спуск и отход.
@@ -484,7 +486,7 @@ namespace LunarVan.Tests
 
             // --- Баг 6: прыжок стал ниже и «привычнее» (высота ~1 м, не 2,4 м) ---
             Vector3 jumpBase = pl.transform.position; // Старт.
-            Vector3 jumpUp = (jumpBase - world.Planet.Center).normalized; // Нормаль.
+            Vector3 jumpUp = Vector3.up; // Плоская Луна: прыжок вверх по +Y.
             SetPressed(GameAction.Jump); // Прыжок.
             yield return null; // Кадр нажатия.
             SetPressed(); // Отпускаем.

@@ -292,7 +292,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 if (Van != null) // Если фургон есть.
                 {
-                    Vector3 d = (Van.transform.position - World.Planet.Center).normalized; // Нормаль под фургоном.
+                    Vector3 d = Vector3.up; // Плоская Луна: нормаль — вверх.
                     Vector3 p2 = World.Planet.WorldPointFromWorld(Van.transform.position + Van.transform.right * 2.6f); // Точка справа от фургона.
                     transform.position = p2 + d * 0.08f; _verticalSpeed = 0f; _velocity = Vector3.zero; _grounded = true; // Ставим рядом и прижимаем к земле.
                     if (TrySnapToGround(transform.position, d, 1.5f, out Vector3 rp, out _)) transform.position = rp; // Прилипаем к рельефу.
@@ -463,7 +463,7 @@ namespace LunarVan // Пространство имён игры.
         void ExitVan()
         {
             if (Van == null || !Van.DoorOpenForEntry) return; // Через закрытую дверь/убранные ступени нельзя.
-            Vector3 dir = (Van.transform.position - World.Planet.Center).normalized; // Нормаль планеты под фургоном.
+            Vector3 dir = Vector3.up; // Плоская Луна: нормаль — вверх.
             Vector3 camFwd = _camera.transform.forward; // Текущий взгляд.
             Mode = PlayerMode.OnFoot; // Пешком.
             Van.SetDrivingView(false); Van.InputEnabled = false; Van.SetParked(true); // Фургон остаётся на месте.
@@ -552,7 +552,7 @@ namespace LunarVan // Пространство имён игры.
             UI.RefreshHotbar(); // Обновляем HUD.
             _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = ps.helmetOn; _respawning = false; // HP и шлем.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _pitch = 0f; // Сбрасываем скорости.
-            Vector3 up = ps.up.sqrMagnitude > 0.01f ? ps.up.normalized : (ps.position - World.Planet.Center).normalized; // Нормаль.
+            Vector3 up = Vector3.up; // Плоская Луна: верх — всегда мировая вертикаль.
             Vector3 look = LunarMath.Tangent(ps.lookForward, up); // Горизонтальный взгляд.
             if (look.sqrMagnitude < 0.001f) look = LunarMath.Tangent(Vector3.forward, up); // Если вырожден — вперёд.
             look.Normalize(); // Нормируем.
