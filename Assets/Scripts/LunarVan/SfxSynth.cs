@@ -16,7 +16,8 @@ namespace LunarVan // Пространство имён игры.
         ToggleClick, HermeticBeep, GeigerTick, GeneratorCharge, FuseReset, QuirkZap, // Приборка/энергосистема/сбои.
         CraftAssembly, // Сборка на верстаке.
         Horn, // Громкий 3D-гудок броневика (v0.21, кнопка на приборке).
-        MiningLaserLoop, MiningLaserImpact, PickaxeHit, CrystalClink, CrystalBreak, DrillLoop // Добыча кристаллических жил (v0.23).
+        MiningLaserLoop, MiningLaserImpact, PickaxeHit, CrystalClink, CrystalBreak, DrillLoop, // Добыча кристаллических жил (v0.23).
+        FrontShutter // Тяжёлый механизм лобовых бронешторок (v0.24).
     }
 
     /// <summary>

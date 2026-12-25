@@ -29,6 +29,8 @@ namespace LunarVan // Пространство имён игры.
         public float interiorLightsDrainPerSecond = 0.05f;
         [Tooltip("Расход на систему фильтрации/герметизации во время бури (на пике), %/с.")]
         public float sealingDrainPerSecond = 0.25f;
+        [Tooltip("Расход на ретро-экран «Радар / Ночное видение» при работе, %/с (v0.24).")]
+        public float radarDrainPerSecond = 0.04f;
         [Tooltip("Сколько процентов заряда даёт один лунный кристалл.")]
         public float crystalChargePercent = 35f;
         [Tooltip("Порог низкого заряда: ниже него фары тускнеют, а при нуле защита салона пропадает.")]
@@ -103,6 +105,7 @@ namespace LunarVan // Пространство имён игры.
                 if (HeadlightsOn) drain += Mathf.Max(0f, headlightsDrainPerSecond); // Фары.
                 if (InteriorLightsOn) drain += Mathf.Max(0f, interiorLightsDrainPerSecond); // Свет салона.
                 if (stormLoad > 0.05f) drain += Mathf.Max(0f, sealingDrainPerSecond) * stormLoad; // Герметизация в бурю.
+                if (Van != null && Van.RadarScreenOn) drain += Mathf.Max(0f, radarDrainPerSecond); // Ретро-экран радара/ночного видения (v0.24).
                 chargePercent = Mathf.Clamp(chargePercent - drain * dt, 0f, 100f); // Списываем.
             }
             LastDrainPerSecond = drain; // Для тестов/отладки.

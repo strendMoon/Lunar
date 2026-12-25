@@ -1250,3 +1250,47 @@
 ### Тесты
 - `MiningV023_CrystalVeins_Tools_Drill_Crafting_And_Network`: 143 жилы (96 полей + 47 кластеров), состав/коллайдеры/искры; рецепты/иконки/тултипы; крафт стартового резака; Raycast-добыча (урон, тряска, искры, луч, SFX, рука, масштаб/Emission), откол на 75%, падение/Rigidbody/подбор осколка; полная выработка (4 осколка, только порода); усиленный резак (10 тиков, 8 осколков); кирка (9 урона); крафт и установка мини-буровой по E (заряд, вибрация, частицы, SFX, автооткол 4 осколков, остановка по заряду); сетевые снимки жил/буров и удалённая активная установка.
 - Обновлены проверки каталога в `Crafting_Workbench...` (11 рецептов, 8 снаряжения/инструментов, 11 карточек). Итого **19/19 PlayMode**; `SetupAndTest` OK.
+
+
+---
+
+## 38. v0.24.0 — Лобовые бронешторки, герметизация и ретро-экран «Радар / Ночное видение»
+
+### `FrontArmorShutter.cs`
+- `Init(VanRig, Moving, ClosedLocal, OpenLocal)`: по умолчанию `IsOpen=false`, `_anim=0`, створки в `ClosedLocal`; `OpenScale = (1, 0.07, 1)` — при подъёме створки подтягиваются/складываются в кожух крыши.
+- `Toggle()` → `SetOpen(!IsOpen, true)`; `SetOpen(open, playSound)` меняет состояние, звук `SfxId.FrontShutter` (3D, SFX, pitch 1.02/0.94), вызывает `Van.OnFrontShutterChanged()`; `SetOpenImmediate(open)` — без анимации (старт/телепорт).
+- `Update`: `_anim = MoveTowards(_anim, target, dt * 1.55)`, SmoothStep `k`, `Moving.localPosition = Lerp(ClosedLocal, OpenLocal, k)`, `Moving.localScale = Lerp(one, OpenScale, k)`.
+- Геометрия в `VanRig.BuildFrontArmorShutter`: корень `FrontArmorShutter` `(0, 2.62, 3.455)` с триггер-коллайдером `3.06×1.08×0.22` слоя `Window`; `ShutterLeaves/LeafL|LeafR` (плита 1.48×1.02, рёбра, 3 ламели, жёлтая полоса, болты, сварные швы); `ShutterHood`/`ShutterHoodCap`/`ShutterHoodStripe`/болты над стеклом.
+
+### `CockpitRadarScreen.cs` + `Resources/Shaders/RadarNightVision.shader`
+- `Setup(VanRig, monitorRoot, screenTransform, screenRenderer, compassArrow, statusLabel, powerButton)`: создаёт `RenderTexture 200×150 ARGB32` (`FilterMode.Point`, mip off), камеру `RadarBumperCamera` (child корпуса, local `(0,1.55,4.72)`, Euler `(8,0,0)`, `enabled=false`, `targetTexture=RT`, `fov=64`, `near=0.1`, `far=22`, `clearFlags=SolidColor`, `allowHDR/MSAA=false`, `cullingMask = Terrain|Prop|Default|Interactable`), материал `Resources.Load<Shader>("Shaders/RadarNightVision")` (fallback URP Unlit/Sprites).
+- `SetOn(on, playSound, fromNetwork, showToast)`: требует `Power.HasPower`, при включении сразу `RenderRadarFrame()`, `playSound` — `SfxId.ToggleClick` (SFX), уведомляет `Van.OnRadarScreenChanged()`, плавное питание `_power01`.
+- `Update`: при `IsOn && !Power.HasPower` выключается; `StormNoise → World.StormIntensity`; `_power01 → IsOn`; `UpdateCompass`; при `IsOn` таймер по `Time.unscaledDeltaTime`, один `RenderRadarFrame()` на `FrameInterval = 1/16 c`.
+- `RenderRadarFrame`: сохраняет `RenderSettings.fog/fogMode/fogDensity/fogColor/start/end`, ставит `fog=false`, вызывает `RadarCamera.Render()` в RT, восстанавливает туман; `FogBypassedInLastRender`, `LastBypassedFogDensity`, `RenderCount++`, `LastRenderTime`, `ActiveRenderFps`, `NoiseLevel = Clamp01(0.22 + 0.48*StormNoise + jitter)`; `ApplyMaterial` передаёт `_MainTex,_Tint(0.42,1,0.52), _Brightness 1.15, _NoiseAmount, _ScanStrength 0.40, _Storm, _Power, _Frame`.
+- `UpdateCompass`: `Van.World.TryGetNextCheckpointTarget(...)`; угол `-Atan2(local.x, local.z) * Rad2Deg`; `CompassArrow` (две светящиеся детали + центр) видна при `IsOn && HasCompassTarget`, `localRotation = Euler(0,0,CompassAngle)`.
+- Шейдер: бочкообразная дисторсия UV, яркость+контурный фильтр по соседям 1/200×1/150, scanlines (`sin(y*150 + t*3.5)`), ползущая полоса, зерно `hash(floor(uv*RT)+Frame*19)`, разрывы строк в бурю (`_Storm`), виньетка, затемнение промежутков scanlines, тёмная статика при `_Power=0`.
+
+### `VanRig.cs` / `VanInterior` / `CockpitInteractiveButton.cs` / `VehiclePowerSystem.cs`
+- Поля/свойства: `_frontShutter`, `_radarScreen`, `FrontShutter`, `FrontShutterOpen`, `FrontShutterOpenAmount`, `FrontShutterTransform`, `RadarScreen`, `RadarScreenOn`, `RadarCamera`, `RadarRenderTexture`, `RadarMonitorRoot`; `WindowCount = _armorWindows.Count + 1 = 7`, `OpenWindowCount` учитывает лобовые, `WindowRadiationFraction = OpenWindowCount / 7`, `CabinHermetic` без изменений (`OpenWindowCount == 0`).
+- `BuildVisuals` вызывает `BuildFrontArmorShutter` сразу после стёкол и `BuildRadarMonitor` после `BuildDashboard`/`BuildCockpitConsole`; в блоке восстановления слоёв `_frontShutter.gameObject.layer = Layers.Window`.
+- `BuildRadarMonitor`: `RadarMonitor` — child `_dashboardRoot` `(0.045, 0.182, -0.075)` (наклон 50° сохраняется); детали `Cabinet`, `BackCover`, `Bezel`, `ScreenRecess`, `Hood`, `BracketL/R`, `Vent0..3`, `ChinLed`, `Screen` (mesh `BuildRadarQuadMesh(0.253,0.19)`, нормаль −Z, прямые UV), `CompassArrow` (`Shaft`, `Tip`, `CenterDot`), `RadarStatus` (TextMesh), кнопка `CockpitButtonId.RadarPower` (`BuildCockpitConsoleButton`, hint `[ЛКМ] Экран радара / ночное видение`, label `РАДАР`, слой Cockpit). `AddCockpitLabel` теперь возвращает `TextMesh`.
+- `ExecuteCockpitButton`: `case RadarPower` → `PlayCockpitClick` + `ToggleRadarScreen()`. `UpdateCockpitButtonVisuals`: `RadarPower → RadarScreenOn`. `EmergencySealAllWindows`: закрывает все боковые + при необходимости `_frontShutter.SetOpen(false,true)`, счётчик `closed` включает лобовые; вызывает `UpdateCockpitButtonVisuals`.
+- `ToggleFrontShutter/SetFrontShutterOpen/OnFrontShutterChanged`, `ToggleRadarScreen/SetRadarScreenOn/OnRadarScreenChanged`.
+- `VehiclePowerSystem`: `radarDrainPerSecond = 0.04f`; в `Tick` при `Van.RadarScreenOn` добавляется к `drain` (учитывается в `LastDrainPerSecond`).
+- `VehicleNetworkState`: `v024Synced`, `frontShutterOpen`, `radarScreenOn`; `Capture` заполняет, `Apply` при `v024Synced` применяет `SetOpen(..., false)` и `SetOn(..., false, true, false)`. `VanSave`/`WorldBootstrap.CreateSaveData/ApplySaveData` сохраняют/восстанавливают эти поля.
+- `WorldBootstrap.TryGetNextCheckpointTarget(fromPos, out target)` — первый неактивный чекпоинт, иначе терминал/площадка.
+
+### `PlayerRig.cs`
+- `FindAimedFrontShutter()` — Raycast 6.5 м по `1<<Layers.Window`, `GetComponentInParent<FrontArmorShutter>()`; `FrontShutterPromptText` — «E — открыть/закрыть лобовые бронешторки».
+- `UpdateOnFoot`: ветка `aimedFront` перед боковыми окнами (снаружи).
+- `UpdateInVan`: приоритет `верстак → боковое окно → интерактивная точка (тумблеры/кресла/генератор/щиток) → водительское место → дверь → лобовые шторки` — чтобы E у приборки/двери не перехватывалось шторками позади; E по лобовому переключает `FrontArmorShutter.Toggle()`.
+- `ToggleHelmetInVan` и `CanRemoveGearNow`: требуют `Van.OpenWindowCount == 0` (все боковые и лобовые шторки закрыты), не только в бурю.
+
+### Ассеты/UI
+- `Assets/Audio/Vehicle/front_shutter.wav` (0.95 с, CC0-собственный: низкий гул механизма, скрежет, финальный металлический удар); `SfxId.FrontShutter` в `SfxSynth.cs`, `AudioAssetSetup.EnsureLibrary` (`sfx=31, missing=0`).
+- `Assets/Resources/Shaders/RadarNightVision.shader` — шейдер ночного видения/сканлайнов (лежит в Resources, чтобы попасть в билд).
+- `CockpitButtonId.RadarPower = 7`.
+
+### Тесты
+- Новый `CockpitV024_FrontArmorShutters_And_RadarNightVision_Screen_Network`: сохранность наклона 50°/руля 2.08/2.60/6 боковых окон; геометрия и закрытость лобовых шторок, слой/коллайдер/звук; вход в салон, Raycast-E по стеклу, открытие/подъём под козырёк, звук `FrontShutter` в SFX; герметичность 1/7, красный мигающий гермозамок, радиация/StormLeak/запрет снятия шлема, закрытие → зелёный/безопасно/шлем снимается; красная кнопка из-за руля закрывает боковые и лобовые; монитор на приборке, RT 200×150 Point, камера на бампере (z>4.4, far 22, маска без кузова/игрока, ручной рендер), шейдер/шум/сканлайны/зелёный тинт, кнопка `RadarPower`; включение ЛКМ, расход 0.04%/с, 16 FPS (≤20 кадров/с), обход тумана с восстановлением `RenderSettings.fog`, рост помех в бурю, стрелка-компас на следующий чекпоинт; выключение ЛКМ; сетевой снимок `v024Synced/frontShutterOpen/radarScreenOn` и восстановление.
+- Обновлены старые тесты: `ArmoredWindows...` (доля 2/7 и 1/7, всего 7 шторок), `CockpitV021...` (8 кнопок, добавлена `RadarPower`). Итого **20/20 PlayMode**; `SetupAndTest` OK.

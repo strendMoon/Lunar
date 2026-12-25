@@ -337,7 +337,14 @@ namespace LunarVan // Пространство имён игры.
                 }
                 float dx = vlp.x, dz = vlp.z - 1.0f; // Смещение от центра ступеней.
                 ArmorWindow aimedWindow = FindAimedWindow(); // Окно, на которое смотрит камера (Raycast по слою Window).
-                if (aimedWindow != null) // Приоритет: навели камеру на бронеокно и нажали E.
+                FrontArmorShutter aimedFront = FindAimedFrontShutter(); // v0.24: лобовые бронешторки под прицелом.
+                if (aimedFront != null) // Приоритет: навели камеру на лобовое стекло/шторки и нажали E.
+                {
+                    if (GameSettings.Pressed(GameAction.Interact)) aimedFront.Toggle(); // Плавно открыть/закрыть лобовые бронешторки (звук механизма в SFX).
+                    UI.ShowPrompt(FrontShutterPromptText(aimedFront)); // Подсказка E.
+                    CurrentPrompt = ""; // Мирные взаимодействия не запускаем.
+                }
+                else if (aimedWindow != null) // Приоритет: навели камеру на бронеокно и нажали E.
                 {
                     if (GameSettings.Pressed(GameAction.Interact)) aimedWindow.Toggle(); // Переключаем только это окно.
                     UI.ShowPrompt(WindowPromptText(aimedWindow)); // Подсказка для конкретного окна.
@@ -488,6 +495,22 @@ namespace LunarVan // Пространство имён игры.
             return hit.collider != null ? hit.collider.GetComponentInParent<ArmorWindow>() : null; // Скрипт конкретного окна.
         }
 
+        // Raycast по слою Window: возвращает лобовые бронешторки под прицелом (или null).
+        FrontArmorShutter FindAimedFrontShutter()
+        {
+            if (Van == null || _camera == null || !_camera.enabled) return null; // Нужна активная камера игрока (OnFoot/InVan).
+            Ray ray = new Ray(_camera.transform.position, _camera.transform.forward); // Луч из глаз по направлению взгляда.
+            if (!Physics.Raycast(ray, out RaycastHit hit, 6.5f, 1 << Layers.Window, QueryTriggerInteraction.Collide)) return null; // Ничего не задели.
+            return hit.collider != null ? hit.collider.GetComponentInParent<FrontArmorShutter>() : null; // Скрипт лобовых шторок.
+        }
+
+        // Подсказка для лобовых бронешторок под прицелом.
+        static string FrontShutterPromptText(FrontArmorShutter f)
+        {
+            string key = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия.
+            return f.IsOpen ? $"{key} — закрыть лобовые бронешторки" : $"{key} — открыть лобовые бронешторки"; // Состояние и действие.
+        }
+
         // Raycast от камеры игрока по слою верстака: возвращает верстак под прицелом (или null). Только внутри салона.
         Workbench FindAimedWorkbench()
         {
@@ -603,6 +626,7 @@ namespace LunarVan // Пространство имён игры.
             if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери и шторках).
             string key = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия.
             ArmorWindow aimedWindow = FindAimedWindow(); // Окно под прицелом (Raycast от камеры игрока).
+            FrontArmorShutter aimedFront = FindAimedFrontShutter(); // v0.24: лобовые бронешторки под прицелом.
             Workbench aimedWorkbench = FindAimedWorkbench(); // Верстак под прицелом (Raycast по слою Workbench).
             VanInteriorInteractable aimedVan = FindAimedVanInteractable(); // Новая интерактивная точка салона под прицелом.
             bool interactPressed = GameSettings.Pressed(GameAction.Interact); // E нажата в этом кадре.
@@ -615,7 +639,7 @@ namespace LunarVan // Пространство имён игры.
                 UI.ShowPrompt($"{key} — открыть верстак: крафт и рецепты"); // Подсказка.
                 if (interactPressed && World.Crafting != null) World.Crafting.Open(); // E открывает окно крафта (E/Esc закроют его).
             }
-            else if (aimedWindow != null) // Игрок смотрит на конкретное бронеокно.
+            else if (aimedWindow != null) // Игрок смотрит на конкретное боковое бронеокно.
             {
                 if (interactPressed) aimedWindow.Toggle(); // Открываем/закрываем только это окно.
                 UI.ShowPrompt(WindowPromptText(aimedWindow)); // Подсказка именно про это окно.
@@ -645,6 +669,11 @@ namespace LunarVan // Пространство имён игры.
                     UI.ShowPrompt($"{key} — закрыть дверь · идите вправо, чтобы выйти"); // Подсказка.
                     if (interactPressed) { Van.ToggleDoorFromInside(); UI.Toast("Дверь закрывается, ступени убираются…"); } // Закрываем кнопкой.
                 }
+            }
+            else if (aimedFront != null) // v0.24: игрок смотрит на лобовое стекло/лобовые бронешторки (не занят верстаком/окном/тумблером/дверью).
+            {
+                if (interactPressed) aimedFront.Toggle(); // Плавно открываем/закрываем лобовые шторки (звук механизма в SFX).
+                UI.ShowPrompt(FrontShutterPromptText(aimedFront)); // Подсказка E.
             }
             else UI.ShowPrompt("WASD — ходить по салону · E — взаимодействие · Q — радио · H — шлем · Tab — рюкзак"); // Общая подсказка.
         }
@@ -721,7 +750,7 @@ namespace LunarVan // Пространство имён игры.
             if (_helmetOn) // Шлем надет — хотим снять.
             {
                 if (!Van.SideDoorClosed) { UI.Toast("Закройте боковую дверь, чтобы снять шлем"); return; } // Нельзя при открытой двери.
-                if (World != null && World.StormActive && Van.OpenWindowCount > 0) { UI.Toast("Во время бури закройте все бронешторки (E), чтобы снять шлем: открытые окна пропускают радиацию."); return; } // Нельзя при открытых шторках в бурю.
+                if (Van.OpenWindowCount > 0) { UI.Toast("Закройте все бронешторки — боковые и лобовые (E), чтобы снять шлем: открытые шторки нарушают герметичность кабины."); return; } // v0.24: герметичность только при закрытых боковых и лобовых шторках.
                 if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Шлем надет как предмет экипировки.
                 {
                     if (!Inventory.TryUnequip((int)EquipmentSlot.Head, out _)) { UI.Toast("В рюкзаке нет места, чтобы снять шлем"); return; } // Нет места в рюкзаке.
@@ -760,7 +789,7 @@ namespace LunarVan // Пространство имён игры.
         {
             bool inVan = Mode == PlayerMode.InVan || Mode == PlayerMode.Driving; // Игрок в броневике.
             if (Van == null || !inVan || !Van.SideDoorClosed) return false; // Нужна закрытая дверь изнутри.
-            if (World != null && World.StormActive && Van.OpenWindowCount > 0) return false; // В бурю с открытыми шторками снимать нельзя.
+            if (Van.OpenWindowCount > 0) return false; // v0.24: снимать снаряжение можно только когда закрыты все боковые и лобовые бронешторки.
             return true; // Герметичная кабина.
         }
 

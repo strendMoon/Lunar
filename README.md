@@ -1,17 +1,18 @@
 # «Лунный фургон» — история версий
 
-Текущая версия: **v0.23.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.23.0](https://github.com/strendMoon/Lunar/releases/download/v0.23.0/LunarVan_Windows_x64_v0.23.0.zip)
+Текущая версия: **v0.24.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.24.0](https://github.com/strendMoon/Lunar/releases/download/v0.24.0/LunarVan_Windows_x64_v0.24.0.zip)
 
-## Скриншоты актуальной версии (v0.23.0)
+## Скриншоты актуальной версии (v0.24.0)
 
 | | |
 |---|---|
-| ![Старт v0.23: лавандовый реголит, броневик и инструмент в руке от первого лица](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
+| ![Старт v0.24: лавандовый реголит, броневик и инструмент в руке от первого лица](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
 | ![HUD жизнеобеспечения: HP, кислород, RAD, фильтр, датчик бури](docs/screenshots/hud_calm.png) | ![HUD: предупреждение о буре](docs/screenshots/hud_storm_warning.png) |
 | ![HUD: буря, радиация и активный фильтр](docs/screenshots/hud_storm_filter.png) | ![HUD: низкое здоровье и виньетка](docs/screenshots/hud_low_hp.png) |
 | ![Рюкзак: 5 слотов экипировки и превью персонажа](docs/screenshots/inventory_equipment.png) | ![Рюкзак: снятый шлем в герметичной кабине](docs/screenshots/inventory_no_helmet.png) |
 | ![Верстак-терминал в салоне](docs/screenshots/workbench_inside.png) | ![Окно крафта: каталог рецептов](docs/screenshots/crafting_ui.png) |
 | ![Добыча кристаллической жилы ручным лазерным резаком v0.23: луч, искры и уменьшение жилы](docs/screenshots/van_v023_mining.png) | ![Переносная мини-буровая установка v0.23 сама стачивает кристаллическую жилу](docs/screenshots/van_v023_drill.png) |
+| ![Кабина v0.24: закрытые лобовые бронешторки и ретро-экран «Радар / Ночное видение» в бурю](docs/screenshots/van_v024_radar_storm.png) | ![Открытые лобовые бронешторки v0.24 уехали под козырёк крыши, обзор свободен](docs/screenshots/van_v024_front_shutter_open.png) |
 | ![Сборка предмета на верстаке](docs/screenshots/crafting_progress.png) | ![Салон v0.17: приборка, тумблеры и индикаторы](docs/screenshots/van_dashboard.png) |
 | ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_generator.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
 | ![Руки на руле v0.20: поворот и перехват, приборы читаются](docs/screenshots/van_cockpit_steer.png) | ![Открытая боковая дверь и выдвижные ступени](docs/screenshots/van_door_open.png) |
@@ -24,6 +25,32 @@
 ---
 
 ## История версий
+
+### v0.24.0 — Лобовые бронешторки, герметизация кабины и ретро-экран «Радар / Ночное видение»
+**Добавлено:**
+- `FrontArmorShutter` + геометрия на лобовом стекле: две массивные металлические створки (`LeafL`/`LeafR`) с рёбрами жёсткости, ламелями-жалюзи, жёлтыми полосами, болтами и сварными швами; бронекожух-козырёк `ShutterHood` над стеклом. По умолчанию шторки закрыты; при открытии плавно уезжают вверх и складываются в кожух под козырьком крыши (`OpenAmount 0→1`), при закрытии опускаются обратно.
+- Управление лобовыми шторками по **E**: наведение камеры на лобовое стекло/шторки (слой `Window`, триггер-коллайдер, `PlayerRig.FindAimedFrontShutter`) и E из салона/снаружи; звук тяжёлого металлического механизма `SfxId.FrontShutter` (`Assets/Audio/Vehicle/front_shutter.wav`) через группу SFX.
+- Красная кнопка **«Аварийная герметизация»** (ЛКМ из-за руля/пассажира) теперь синхронно закрывает и боковые, и лобовые бронешторки; LED кнопки и гермозамок обновляются сразу.
+- Герметичность кабины учитывает лобовые шторки: `WindowCount = 7` (6 боковых + лобовая система), `OpenWindowCount`, `WindowRadiationFraction`, `CabinHermetic = OpenWindowCount == 0`. Открытые лобовые шторки в бурю пропускают радиацию (`HealthSystem`), создают `StormLeak`, отключают безопасную зону и снятие шлема/снаряжения (`CanRemoveGearNow`, `ToggleHelmetInVan`), гермозамок горит красным и мигает (`HermeticPulse`), а при закрытии всех шторок — ровный зелёный, радиация 0, шлем снимается. `StormAudio` также считает кабину герметичной только при закрытых боковых и лобовых шторках.
+- `CockpitRadarScreen` — ретро-экран **«Радар / Ночное видение»** на наклонённой приборной панели (тот же наклон 50°, монтаж над щитком перед водителем): ЭЛТ-корпус с козырьком, экран-плоскость, подпись статуса, стрелка-компас и жёлтая кнопка питания на корпусе (`CockpitButtonId.RadarPower`, слой `Cockpit`, ЛКМ-Raycast).
+  - Вспомогательная `RadarCamera` закреплена на переднем бампере (`local (0, 1.55, 4.72)`, взгляд вперёд с наклоном 8°), рендерит в `RenderTexture 200×150` с `FilterMode.Point`, `farClipPlane = 22 м`, маска без кузова/игрока (рельеф, дорога, вешки, кристаллы, чекпоинты).
+  - Камера радара игнорирует густой туман бури: на время `Camera.Render()` временно отключается `RenderSettings.fog` и восстанавливается после кадра (`FogBypassedInLastRender`, `LastBypassedFogDensity`). Рендер идёт вручную с частотой **16 FPS** (`TargetFps`, один кадр на `1/16` с по unscaled-времени), чтобы получить грубую пиксельную ретро-картинку.
+  - Шейдер `Assets/Resources/Shaders/RadarNightVision.shader` (`LunarVan/RadarNightVision`): монохромный зелёный фосфор, усиление контуров (края дороги/обрывов/вешек/кристаллов), сильная зернистость, горизонтальные scanlines, ползущая полоса, виньетка ЭЛТ, помехи/разрывы строк в бурю (`_Storm`, `_NoiseAmount`) и плавное погасание (`_Power`).
+  - Стрелка-компас поверх экрана ведёт на следующий неактивный чекпоинт/маяк через `WorldBootstrap.TryGetNextCheckpointTarget` (после всех — на финальный терминал/площадку).
+  - Питание расходует заряд `VehiclePowerSystem` (`radarDrainPerSecond = 0.04 %/с`), при нуле батареи экран гаснет; кнопка имеет LED, физическое прожимание, клик SFX и сетевой счётчик нажатий.
+- Сетевая синхронизация v0.24 в `VehicleNetworkState`: `v024Synced`, `frontShutterOpen`, `radarScreenOn` (`CaptureVehicleNetworkState`/`ApplyVehicleNetworkState`), а также сохранение в `VanSave` (`frontShutterOpen`, `radarScreenOn`). Кнопка `RadarPower` входит в общий список механических кнопок (8 шт.).
+- PlayMode-тест `CockpitV024_FrontArmorShutters_And_RadarNightVision_Screen_Network` (**20/20**).
+
+**Изменено:**
+- `PlayerRig`: обработка E для лобовых шторок в салоне (после верстака/боковых окон/тумблеров/двери) и снаружи; снятие шлема/снаряжения разрешено только при закрытой двери и всех шторках (боковых и лобовых).
+- `VanRig`: `FrontShutter`, `FrontShutterOpen`, `FrontShutterOpenAmount`, `RadarScreen`, `RadarScreenOn`, `RadarCamera`, `RadarRenderTexture`, `RadarMonitorRoot`; `ToggleFrontShutter`, `SetFrontShutterOpen`, `ToggleRadarScreen`, `SetRadarScreenOn`, `EmergencySealAllWindows`; старые 7 кнопок и их логика сохранены.
+- Обновлены проверки в старых тестах: доля радиации теперь из 7 шторок (2/7, 1/7), механических кнопок 8 (добавлена `RadarPower`).
+- Сохранены без изменений: боковые бронешторки (6 индивидуальных `ArmorWindow`), физика движения, наклон приборной панели 50°, руль (Y=2.08, Z=2.60), механические кнопки по ЛКМ, звуки в группе SFX, сетевая синхронизация прежних систем.
+
+**Удалено:**
+- —
+
+---
 
 ### v0.23.0 — Добыча крупных кристаллических жил инструментами, откол осколков, мини-буровая и сеть
 **Добавлено:**

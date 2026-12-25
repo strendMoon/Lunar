@@ -918,7 +918,7 @@ namespace LunarVan.Tests
             Assert.IsTrue(wb.IsOpen, "E по наведению на окно 3 должно открыть его"); // Окно 3 открыто.
             Assert.IsTrue(wa.IsOpen, "Окно 4 должно остаться открытым"); // Независимость окон.
             Assert.AreEqual(2, van.OpenWindowCount); // Открыто два окна.
-            Assert.AreEqual(2f / 6f, van.WindowRadiationFraction, 0.01f, "Доля радиации должна быть 2/6 при двух открытых окнах"); // Доля.
+            Assert.AreEqual(2f / 7f, van.WindowRadiationFraction, 0.01f, "Доля радиации должна быть 2/7 при двух открытых боковых окнах (6 боковых + лобовые шторки, v0.24)"); // Доля.
             // Закрываем окно 4 повторным E — окно 3 остаётся открытым.
             AimLook(world, wa.AimPoint); // Снова на окно 4.
             yield return null; yield return null; // Кадры.
@@ -926,7 +926,7 @@ namespace LunarVan.Tests
             Assert.IsFalse(wa.IsOpen, "Повторное E по окну 4 должно закрыть его"); // Окно 4 закрыто.
             Assert.IsTrue(wb.IsOpen, "Окно 3 не должно закрываться вместе с окном 4"); // Окно 3 осталось открытым.
             Assert.AreEqual(1, van.OpenWindowCount); // Открыто одно окно.
-            Assert.AreEqual(1f / 6f, van.WindowRadiationFraction, 0.01f); // Доля 1/6.
+            Assert.AreEqual(1f / 7f, van.WindowRadiationFraction, 0.01f); // Доля 1/7 (с учётом лобовых шторок v0.24).
             yield return new WaitForSecondsRealtime(0.55f); // Шторка окна 4 опускается.
             Assert.Less(wa.OpenAmount, 0.15f, "Шторка окна 4 не вернулась в закрытое положение"); // Проверка анимации закрытия.
             // Закрываем окно 3.
@@ -980,7 +980,7 @@ namespace LunarVan.Tests
             Priv(pl, "ToggleHelmetInVan"); // Теперь шлем снять можно (дверь и все шторки закрыты).
             Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "При закрытых двери и шторках шлем снимать можно"); // Разрешено.
             SetField(pl, "_helmetOn", true); // Возвращаем шлем.
-            Debug.Log($"[LunarVanTest] storm/windows radiation ok: closedHP={hpClosed:0.00}, openHP={hpOpen:0.00} (2/6 windows), afterCloseHP={hpAfterClose:0.00}, fractionClosed=0, fraction2={2f / 6f:0.000}"); // Лог.
+            Debug.Log($"[LunarVanTest] storm/windows radiation ok: closedHP={hpClosed:0.00}, openHP={hpOpen:0.00} (2/7 shutters incl. front), afterCloseHP={hpAfterClose:0.00}, fractionClosed=0, fraction2={2f / 7f:0.000}"); // Лог.
             yield return new WaitForSecondsRealtime(0.3f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария бронеокон/бури были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
@@ -3046,9 +3046,9 @@ namespace LunarVan.Tests
             Assert.AreEqual(2.08f, wheelLocal.y, 0.01f, "Опущенный руль v0.20 сохранён по Y"); Assert.AreEqual(2.60f, wheelLocal.z, 0.01f, "Позиция руля по Z сохранена"); // Руль.
             VanRig.VehicleNetworkState baseline = van.CaptureVehicleNetworkState(); // Базовый снимок для проверки сети.
 
-            // --- 1. Набор механических кнопок: все 7 функций, у каждой свой коллайдер, подсказка [ЛКМ] и подпись ---
-            Assert.AreEqual(7, van.CockpitButtons.Count, "На приборке и центральной консоли должно быть 7 механических кнопок/тумблеров"); // Количество.
-            foreach (CockpitButtonId id in new[] { CockpitButtonId.Headlights, CockpitButtonId.InteriorLights, CockpitButtonId.SideDoor, CockpitButtonId.EmergencySeal, CockpitButtonId.ResetElectronics, CockpitButtonId.Boost, CockpitButtonId.Horn })
+            // --- 1. Набор механических кнопок: все 8 функций (v0.24: + кнопка питания экрана радара), у каждой свой коллайдер, подсказка [ЛКМ] и подпись ---
+            Assert.AreEqual(8, van.CockpitButtons.Count, "На приборке и центральной консоли должно быть 8 механических кнопок/тумблеров (7 из v0.21 + кнопка радара v0.24)"); // Количество.
+            foreach (CockpitButtonId id in new[] { CockpitButtonId.Headlights, CockpitButtonId.InteriorLights, CockpitButtonId.SideDoor, CockpitButtonId.EmergencySeal, CockpitButtonId.ResetElectronics, CockpitButtonId.Boost, CockpitButtonId.Horn, CockpitButtonId.RadarPower })
             {
                 CockpitInteractiveButton b = van.GetCockpitButton(id); // Кнопка.
                 Assert.IsNotNull(b, "Не найдена кнопка " + id); // Есть.
@@ -3803,6 +3803,156 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.2f); // Кадры.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария добычи кристаллов v0.23 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator CockpitV024_FrontArmorShutters_And_RadarNightVision_Screen_Network() // Проверка v0.24: лобовые бронешторки (E, герметизация, радиация, звук) и ретро-экран «Радар / Ночное видение» на приборке + сеть.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир, фургон, приборка и радиосистемы готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); // Проверка.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            if (pl.Health != null) SetField(pl, "_filterHost", 0); // Фильтр не мешает проверке радиации через лобовые шторки.
+
+            // --- 1. Сохранность v0.20/v0.21: наклон приборки 50°, руль 2.08/2.60, 6 боковых бронеокон ---
+            Assert.AreEqual(50f, Mathf.Abs(Mathf.DeltaAngle(0f, van.DashboardRoot.localEulerAngles.x)), 0.5f, "Наклон приборной панели 50° сохранён"); // Наклон.
+            Vector3 wheelLocal = van.transform.InverseTransformPoint(van.SteeringTiltTransform.position); // Руль.
+            Assert.AreEqual(2.08f, wheelLocal.y, 0.01f, "Руль Y=2.08 сохранён"); Assert.AreEqual(2.60f, wheelLocal.z, 0.01f, "Руль Z=2.60 сохранён"); // Руль.
+            Assert.AreEqual(6, van.ArmorWindows.Count, "Шесть индивидуальных боковых бронеокон сохранены"); // Боковые окна.
+            Assert.AreEqual(7, van.WindowCount, "Всего 7 шторок: 6 боковых + лобовая система"); // Всего.
+
+            // --- 2. Лобовые бронешторки: геометрия, закрытое состояние по умолчанию, коллайдер, звук механизма ---
+            FrontArmorShutter fs = van.FrontShutter; Assert.IsNotNull(fs, "Лобовые бронешторки не созданы"); // Компонент.
+            Assert.IsFalse(fs.IsOpen, "По умолчанию лобовые бронешторки закрыты"); Assert.AreEqual(0f, fs.OpenAmount, 0.001f); // Закрыты.
+            Assert.AreEqual(Layers.Window, fs.gameObject.layer, "Лобовые шторки на слое Window для Raycast-E"); // Слой.
+            BoxCollider fcol = fs.GetComponent<BoxCollider>(); Assert.IsNotNull(fcol, "У лобовых шторок есть коллайдер"); Assert.IsTrue(fcol.isTrigger, "Коллайдер лобовых шторок — триггер (не влияет на физику)"); // Коллайдер.
+            Transform leaves = van.FrontShutterTransform; Assert.IsNotNull(leaves, "Подвижный контейнер створок"); // Створки.
+            Assert.IsNotNull(leaves.Find("LeafL"), "Левая створка лобовых бронешторок"); Assert.IsNotNull(leaves.Find("LeafR"), "Правая створка лобовых бронешторок"); // Две створки.
+            Assert.Less(Vector3.Distance(leaves.localPosition, fs.ClosedLocal), 0.01f, "Створки в закрытом положении"); // Позиция.
+            Assert.IsNotNull(leaves.parent.parent.Find("ShutterHood"), "Кожух/козырёк крыши для укрытия поднятых створок"); // Кожух.
+            AudioClip frontShutterClip = Sfx.GetOne(SfxId.FrontShutter); Assert.IsNotNull(frontShutterClip, "Тяжёлый звук механизма лобовых шторок назначен в AudioLibrary"); Assert.Greater(frontShutterClip.length, 0.3f); // Звук.
+
+            // --- 3. Входим в салон, закрываем дверь, наводимся на лобовое стекло и открываем шторки по E ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Точка снаружи у ступеней.
+            pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К трапу.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Дверь и ступени раскладываются.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап готов для входа"); // Готов.
+            Vector3 entry = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Проём.
+            pl.transform.position = entry; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок в салоне"); // В салоне.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.35f); // Дверь закрыта для проверки герметичности.
+            SetField(pl, "_vanLocal", new Vector3(-0.20f, 0.95f, 1.48f)); yield return null; yield return null; // Встаём в салоне перед лобовым.
+            AimLook(world, fs.AimPoint); yield return null; yield return null; // Наводим камеру на лобовое стекло/шторки.
+            Ray frontRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч из глаз.
+            Assert.IsTrue(Physics.Raycast(frontRay, out RaycastHit frontHit, 6.5f, 1 << Layers.Window, QueryTriggerInteraction.Collide), "Raycast-E из салона должен попадать в лобовые шторки/стекло"); // Raycast.
+            Assert.AreEqual(fs, frontHit.collider.GetComponentInParent<FrontArmorShutter>(), "Raycast возвращает компонент лобовых бронешторок"); // Компонент.
+            string fPrompt = Field<Text>(ui, "_prompt").text; Assert.IsTrue(fPrompt.Contains("лобов"), "Подсказка E для лобовых шторок: " + fPrompt); // Подсказка.
+            int spBefore = Sfx.SpatialPlayCount; // До звука.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E.
+            Assert.IsTrue(fs.IsOpen, "E по лобовому стеклу открывает лобовые бронешторки"); // Открылись.
+            Assert.AreEqual(SfxId.FrontShutter, Sfx.LastSpatialId, "Звук тяжёлого механического механизма идёт через SFX"); Assert.Greater(Sfx.SpatialPlayCount, spBefore); // SFX.
+            yield return new WaitForSecondsRealtime(0.75f); // Плавный подъём створок.
+            Assert.Greater(fs.OpenAmount, 0.9f, "Створки плавно поднялись"); Assert.Greater(leaves.localPosition.y, fs.ClosedLocal.y + 0.7f, "Створки уехали вверх под козырёк крыши"); Assert.Less(leaves.localScale.y, 0.2f, "Створки сложились в кожух крыши"); // Анимация.
+            Assert.IsTrue(van.FrontShutterOpen, "Свойство FrontShutterOpen отражает состояние"); Assert.AreEqual(1, van.OpenWindowCount, "Открытая лобовая система учитывается в OpenWindowCount"); Assert.AreEqual(1f / 7f, van.WindowRadiationFraction, 0.01f, "Доля радиации 1/7 при открытых лобовых шторках"); Assert.IsFalse(van.CabinHermetic, "С открытыми лобовыми шторками кабина не герметична"); // Герметичность.
+            CaptureCamera(pl.PlayerCamera, "Logs/van_v024_front_shutter_open.png"); // Скриншот открытых лобовых шторок из салона.
+
+            // --- 4. Буря: открытые лобовые шторки → радиация внутрь, красный мигающий гермозамок, шлем снять нельзя ---
+            world.ForceStorm(25f); yield return new WaitForSecondsRealtime(0.7f); // Буря набирает силу.
+            Assert.IsTrue(world.StormActive, "Буря активна"); // Шторм.
+            Assert.AreEqual("DashHermeticOff", van.HermeticLed.sharedMaterial.name, "При открытых лобовых шторках гермозамок красный"); // Красный.
+            PulseGlow hpPulse = van.HermeticLed.GetComponent<PulseGlow>(); Assert.IsNotNull(hpPulse); Assert.Greater(hpPulse.Speed, 2f, "Красный гермозамок мигает"); Assert.Less(hpPulse.MinIntensity, 0.3f); // Мигание.
+            SetField(pl, "_hp", 100f); SetField(pl, "_helmetOn", true); // Чистое состояние.
+            Priv(pl, "ToggleHelmetInVan"); Assert.IsTrue(Field<bool>(pl, "_helmetOn"), "В бурю с открытыми лобовыми шторками шлем снимать нельзя"); // Запрет.
+            yield return new WaitForSecondsRealtime(0.8f); // Радиация проникает.
+            Assert.IsTrue(pl.Health.StormLeak, "Открытые лобовые шторки в бурю создают утечку/разгерметизацию"); Assert.Greater(pl.Health.RadiationRaw, 0.03f, "Радиация проникает в салон через открытые лобовые шторки"); Assert.IsFalse(pl.Health.InSafeZone, "Кабина не считается безопасной зоной"); // Радиация.
+            // Закрываем лобовые шторки повторным E — гермозамок зелёный, радиация прекращается, шлем снять можно.
+            AimLook(world, fs.AimPoint); yield return null; yield return null; // Снова на лобовое.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E.
+            Assert.IsFalse(fs.IsOpen, "Повторное E закрывает лобовые бронешторки"); // Закрылись.
+            yield return new WaitForSecondsRealtime(0.75f); // Плавное опускание.
+            Assert.Less(fs.OpenAmount, 0.1f, "Створки плавно опустились на стекло"); Assert.AreEqual(0, van.OpenWindowCount); Assert.AreEqual(0f, van.WindowRadiationFraction, 0.001f); Assert.IsTrue(van.CabinHermetic, "Со всеми закрытыми шторками кабина герметична"); // Герметично.
+            Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name, "Гермозамок снова зелёный"); Assert.Greater(hpPulse.MinIntensity, 0.5f, "Зелёный гермозамок горит ровно"); // Зелёный.
+            yield return new WaitForSecondsRealtime(0.8f); // Проверяем безопасную зону.
+            Assert.IsTrue(pl.Health.InSafeZone, "С закрытыми лобовыми и боковыми шторками салон — безопасная зона"); Assert.Less(pl.Health.RadiationRaw, 0.001f, "Радиация в салон не проникает"); // Безопасно.
+            Priv(pl, "ToggleHelmetInVan"); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "При закрытых лобовых и боковых шторках шлем снять можно"); SetField(pl, "_helmetOn", true); // Разрешено.
+
+            // --- 5. Красная кнопка «Аварийная герметизация» (ЛКМ из-за руля) закрывает и боковые, и лобовые шторки ---
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.25f); // За руль.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode); // За рулём.
+            van.ArmorWindows[0].SetOpen(true); van.ArmorWindows[1].SetOpen(true); fs.SetOpen(true, false); yield return null; // Открываем боковые + лобовые.
+            Assert.IsTrue(fs.IsOpen); Assert.AreEqual(3, van.OpenWindowCount); Assert.IsFalse(van.CabinHermetic); // Открыто 3.
+            CockpitInteractiveButton sealBtn = van.GetCockpitButton(CockpitButtonId.EmergencySeal); Assert.IsNotNull(sealBtn); // Красная кнопка.
+            AimCameraAtTarget(world, sealBtn.transform.position); yield return null; yield return null; // Наводим камеру водителя.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(van.CockpitCamera), "ЛКМ по красной кнопке герметизации"); yield return null; yield return null; // Нажатие.
+            Assert.IsFalse(fs.IsOpen, "Аварийная герметизация закрывает лобовые бронешторки"); Assert.AreEqual(0, van.OpenWindowCount, "И все боковые шторки тоже закрыты"); Assert.IsTrue(van.CabinHermetic); Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name); Assert.IsTrue(sealBtn.IsLedOn); // Итог.
+            yield return new WaitForSecondsRealtime(0.75f); Assert.Less(fs.OpenAmount, 0.1f, "Лобовые створки плавно опустились после герметизации"); // Анимация.
+
+            // --- 6. Ретро-экран «Радар / Ночное видение»: монитор на приборке, камера на бампере, RT 200×150 Point, шейдер ---
+            CockpitRadarScreen radar = van.RadarScreen; Assert.IsNotNull(radar, "Компонент ретро-экрана радара не создан"); // Компонент.
+            Transform monitor = van.RadarMonitorRoot; Assert.IsNotNull(monitor, "Монитор радара не найден"); Assert.IsTrue(monitor.IsChildOf(van.DashboardRoot), "Монитор закреплён на наклонённой приборной панели"); // На приборке.
+            Assert.IsNotNull(monitor.Find("Cabinet")); Assert.IsNotNull(monitor.Find("Screen")); Assert.IsNotNull(monitor.Find("Hood")); Assert.IsNotNull(monitor.Find("CompassArrow")); // Детали.
+            Assert.AreEqual(50f, Mathf.Abs(Mathf.DeltaAngle(0f, van.DashboardRoot.localEulerAngles.x)), 0.5f, "Наклон приборки 50° не изменён монитором"); // Наклон.
+            Assert.IsFalse(radar.IsOn, "По умолчанию экран радара выключен"); // Выкл.
+            Camera rcam = radar.RadarCamera; Assert.IsNotNull(rcam, "Камера радара на переднем бампере не создана"); // Камера.
+            Assert.AreEqual(radar.RenderTexture, rcam.targetTexture, "Камера радара рендерит в RenderTexture"); // RT.
+            Vector3 rcamLocal = rcam.transform.localPosition; Assert.Greater(rcamLocal.z, 4.4f, "Камера радара закреплена на переднем бампере (впереди кузова)"); Assert.That(rcamLocal.y, Is.InRange(1.2f, 1.9f), "Высота камеры радара на бампере"); // Позиция.
+            Assert.That(rcam.farClipPlane, Is.InRange(15f, 25f), "Дальность прорисовки радара 15–25 м сквозь туман"); Assert.AreEqual(0, rcam.cullingMask & (1 << Layers.Van), "Камера радара не рисует собственный кузов"); Assert.AreEqual(0, rcam.cullingMask & (1 << Layers.Player), "Камера радара не рисует игрока"); // Маска.
+            Assert.IsFalse(rcam.enabled, "Камера радара рендерится вручную с низкой частотой 15–20 FPS"); // Ручной рендер.
+            RenderTexture rt = radar.RenderTexture; Assert.IsNotNull(rt); Assert.That(rt.width, Is.InRange(160, 200), "Низкое разрешение RT по ширине"); Assert.That(rt.height, Is.InRange(120, 150), "Низкое разрешение RT по высоте"); Assert.AreEqual(FilterMode.Point, rt.filterMode, "Точечная фильтрация для пиксельной ретро-картинки"); // RT.
+            Assert.That(CockpitRadarScreen.TargetFps, Is.InRange(15f, 20f), "Частота обновления экрана 15–20 FPS"); // FPS.
+            Assert.IsNotNull(radar.ScreenMaterial); Assert.AreEqual("LunarVan/RadarNightVision", radar.ScreenMaterial.shader.name, "Шейдер ночного видения/сканлайнов применён"); // Шейдер.
+            Assert.Greater(radar.NoiseAmount, 0.1f, "Сильная зернистость включена"); Assert.Greater(radar.ScanlineStrength, 0.2f, "Горизонтальные scanlines включены"); Assert.Greater(radar.Tint.g, radar.Tint.r, "Монохромный зелёный оттенок ночного видения"); // Стилизация.
+            CockpitInteractiveButton radarBtn = van.GetCockpitButton(CockpitButtonId.RadarPower); Assert.IsNotNull(radarBtn, "Кнопка включения/выключения экрана на корпусе не найдена"); Assert.AreEqual(radarBtn, radar.PowerButton); Assert.AreEqual(Layers.Cockpit, radarBtn.gameObject.layer, "Кнопка радара на слое Cockpit (ЛКМ-Raycast)"); Assert.IsTrue(radarBtn.GetHint().StartsWith("[ЛКМ]"), "Подсказка кнопки радара"); // Кнопка.
+            Vector3 nextCp = Vector3.zero; Assert.IsTrue(world.TryGetNextCheckpointTarget(van.transform.position, out nextCp), "Определена цель для компаса"); Assert.IsTrue(radar.HasCompassTarget, "Компас знает следующий чекпоинт/маяк"); Assert.Less(Vector3.Distance(nextCp, radar.CompassTarget), 0.1f, "Цель компаса — следующий чекпоинт"); // Компас.
+
+            // --- 7. Включаем экран ЛКМ из-за руля: расход батареи, низкая частота кадров, обход тумана, помехи бури, стрелка ---
+            van.Power.HeadlightsOn = false; van.Power.InteriorLightsOn = false; van.Power.chargePercent = 80f; // Отключаем прочие потребители для чистого замера расхода радара.
+            AimCameraAtTarget(world, radarBtn.transform.position); yield return null; yield return null; // Наводим камеру водителя на кнопку радара.
+            Assert.AreEqual(radarBtn, pl.AimedCockpitButton(van.CockpitCamera), "Raycast водителя находит кнопку радара"); // Наведение.
+            string rHint = Field<Text>(ui, "_prompt").text; Assert.IsTrue(rHint.Contains("радар") || rHint.Contains("экран"), "Подсказка кнопки радара: " + rHint); // Подсказка.
+            int rendBefore = radar.RenderCount; float chargeBefore = van.Power.chargePercent; // До включения.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(van.CockpitCamera), "ЛКМ включает ретро-экран радара"); yield return null; yield return null; // Клик.
+            Assert.IsTrue(radar.IsOn, "Экран радара включён"); Assert.IsTrue(van.RadarScreenOn); Assert.IsTrue(radarBtn.IsLedOn, "LED кнопки радара горит"); Assert.Greater(radar.RenderCount, rendBefore, "Первый кадр радара отрендерен сразу после включения"); // Вкл.
+            world.ForceStorm(25f); // Буря (туман ~0.5, видимость ~3 м).
+            yield return new WaitForSecondsRealtime(0.95f); // ~15 кадров радара на 16 FPS.
+            int rendered = radar.RenderCount - rendBefore; Assert.GreaterOrEqual(rendered, 5, "Камера радара обновляется с низкой частотой (несколько кадров за ~1 с)"); Assert.LessOrEqual(rendered, 20, "Частота обновления радара низкая (15–20 FPS), не каждый кадр"); // FPS.
+            Assert.Greater(radar.StormNoise, 0.4f, "Уровень помех следует за интенсивностью бури"); Assert.Greater(radar.NoiseAmount, 0.32f, "Зернистость усиливается во время бури"); // Помехи.
+            Assert.IsTrue(radar.FogBypassedInLastRender, "Камера радара игнорирует густой туман бури (рендер без fog)"); Assert.Greater(radar.LastBypassedFogDensity, 0.25f, "Плотный туман бури реально обойдён"); Assert.IsTrue(RenderSettings.fog, "Глобальный туман для основной камеры восстановлен после рендера радара"); // Туман.
+            Assert.Greater(van.Power.LastDrainPerSecond, van.Power.radarDrainPerSecond * 0.5f, "Работающий экран расходует заряд батареи (VehiclePowerSystem)"); Assert.Less(van.Power.chargePercent, chargeBefore - 0.01f, "Заряд батареи снизился при работе экрана"); // Расход.
+            Assert.IsTrue(radar.CompassArrow.gameObject.activeSelf, "Стрелка-компас видна поверх включённого экрана"); // Стрелка.
+            Vector3 locT = van.transform.InverseTransformDirection(radar.CompassTarget - van.transform.position); float expectedAngle = -Mathf.Atan2(locT.x, locT.z) * Mathf.Rad2Deg; Assert.AreEqual(expectedAngle, radar.CompassAngle, 1.5f, "Угол стрелки-компаса направлен на следующий чекпоинт"); // Угол.
+            Assert.AreEqual(radar.CompassAngle, Mathf.DeltaAngle(0f, radar.CompassArrow.localEulerAngles.z), 1.5f, "Стрелка физически повёрнута на экране"); // Визуал.
+            CaptureCamera(van.CockpitCamera, "Logs/van_v024_radar_storm.png"); // Скриншот кабины v0.24: закрытые лобовые шторки + ретро-экран радара в бурю.
+
+            // --- 8. Выключаем экран ЛКМ: рендер останавливается, LED гаснет, расход прекращается ---
+            AimCameraAtTarget(world, radarBtn.transform.position); yield return null; yield return null; // Наводим на кнопку.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(van.CockpitCamera), "Повторное ЛКМ выключает экран радара"); yield return null; yield return null; // Клик.
+            Assert.IsFalse(radar.IsOn, "Экран радара выключен"); Assert.IsFalse(van.RadarScreenOn); Assert.IsFalse(radarBtn.IsLedOn, "LED кнопки радара гаснет"); // Выкл.
+            int rendOff = radar.RenderCount; yield return new WaitForSecondsRealtime(0.25f); Assert.AreEqual(rendOff, radar.RenderCount, "Выключенный экран не рендерит камеру"); // Стоп.
+            Assert.IsFalse(radar.CompassArrow.gameObject.activeSelf, "Стрелка-компас скрыта на выключенном экране"); // Скрыта.
+
+            // --- 9. Сетевая синхронизация: положение лобовых шторок и включение экрана радара через VehicleNetworkState ---
+            van.SetFrontShutterOpen(true, false); radar.SetOn(true, false, false, false); yield return null; yield return null; // Открытые лобовые + экран вкл.
+            Assert.IsTrue(van.FrontShutterOpen && van.RadarScreenOn); // Состояние.
+            VanRig.VehicleNetworkState snap = van.CaptureVehicleNetworkState(); // Снимок для сети/кооператива.
+            Assert.IsTrue(snap.v024Synced, "Снимок v0.24 помечен v024Synced"); Assert.IsTrue(snap.frontShutterOpen, "В снимок попадает открытое положение лобовых шторок"); Assert.IsTrue(snap.radarScreenOn, "В снимок попадает включение экрана радара"); Assert.AreEqual(van.CockpitButtons.Count, snap.buttonPressCounters.Length, "Счётчики кнопок включают кнопку радара"); // Содержимое.
+            van.SetFrontShutterOpen(false, false); radar.SetOn(false, false, true, false); yield return new WaitForSecondsRealtime(0.1f); // Искажаем локальное состояние (как другой клиент).
+            Assert.IsFalse(van.FrontShutterOpen); Assert.IsFalse(radar.IsOn); // Сброшено.
+            van.ApplyVehicleNetworkState(snap); yield return null; yield return null; // Применяем снимок хоста.
+            Assert.IsTrue(van.FrontShutterOpen, "Сетевая синхронизация восстанавливает открытые лобовые шторки"); Assert.IsTrue(van.RadarScreenOn, "Сетевая синхронизация включает экран радара"); Assert.IsTrue(radarBtn.IsLedOn, "LED кнопки радара синхронизирован"); Assert.IsFalse(van.CabinHermetic, "С открытыми лобовыми шторками герметичность после сети не ложная"); // Синхронизация.
+            yield return new WaitForSecondsRealtime(0.75f); // Анимация створок и кадры радара.
+            Assert.Greater(van.FrontShutterOpenAmount, 0.85f, "Лобовые створки плавно доезжают после сетевого снимка"); Assert.Greater(radar.RenderCount, rendOff, "Экран радара снова рендерит после сетевого включения"); // Результат.
+            Debug.Log($"[LunarVanTest] v0.24 ok: frontShutter open/close + hermetic + emergency seal; radar RT={rt.width}x{rt.height} {rt.filterMode}, fps={CockpitRadarScreen.TargetFps:0}, far={rcam.farClipPlane:0}m, frames={rendered}, stormNoise={radar.StormNoise:0.00}, drain={van.Power.radarDrainPerSecond:0.00}%/s, compass={radar.CompassAngle:0}°, synced"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария лобовых шторок и радара v0.24 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureCamera(Camera cam, string relativePath)

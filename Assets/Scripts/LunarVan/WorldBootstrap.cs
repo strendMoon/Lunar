@@ -2119,6 +2119,20 @@ namespace LunarVan // Пространство имён игры.
             UI.Toast(found > 0 ? $"Сканер: найдено целей — {found}. Метки на компас и в мире на 5 с." : "Сканер: в радиусе 60 м целей нет."); // Сообщение.
         }
 
+        // v0.24: цель для стрелки-компаса ретро-экрана — следующий неактивный чекпоинт/маяк (после всех — финальный терминал/площадка).
+        public bool TryGetNextCheckpointTarget(Vector3 fromPos, out Vector3 target)
+        {
+            target = _terminalPos; // По умолчанию финальный терминал.
+            if (_checkpointPos == null || _checkpointPos.Count == 0) return false; // Чекпоинтов нет.
+            for (int i = 0; i < _checkpointPos.Count; i++) // По последовательным чекпоинтам.
+            {
+                bool on = i < _checkpointOn.Count && _checkpointOn[i]; // Активирован ли.
+                if (!on) { target = _checkpointPos[i]; return true; } // Первый неактивный — следующая цель.
+            }
+            if (_terminalPos == Vector3.zero) target = _padCenter; // Запасная цель — финальная площадка.
+            return true; // Все чекпоинты пройдены — компас ведёт к терминалу/площадке.
+        }
+
         // Подсказка для водителя (вызывается из PlayerRig.UpdateDriving).
         public string DrivingPrompt(PlayerRig p)
         {
@@ -2308,7 +2322,8 @@ namespace LunarVan // Пространство имён игры.
                 position = Van.transform.position, forward = Van.transform.forward, rotation = Van.transform.rotation, fuelLoaded = Van.FuelLoaded,
                 sideDoorClosed = Van.SideDoorClosed, orbitalModuleInstalled = Van.OrbitalModuleInstalled,
                 batteryCharge = vs.power.chargePercent, headlightsOn = vs.power.headlightsOn, interiorLightsOn = vs.power.interiorLightsOn,
-                powerQuirk = vs.power.activeQuirk, powerQuirkTimeLeft = vs.power.quirkTimeLeft, windowsOpen = vs.windowsOpen
+                powerQuirk = vs.power.activeQuirk, powerQuirkTimeLeft = vs.power.quirkTimeLeft, windowsOpen = vs.windowsOpen,
+                frontShutterOpen = vs.frontShutterOpen, radarScreenOn = vs.radarScreenOn // v0.24: лобовые шторки и экран радара.
             };
             data.checkpoints = new List<bool>(_checkpointOn); // Активные чекпоинты.
             data.lastCheckpoint = _lastCheckpoint; // Последний активный.
@@ -2358,7 +2373,8 @@ namespace LunarVan // Пространство имён игры.
                 },
                 windowsOpen = data.version >= 2 ? data.van.windowsOpen : null,
                 cockpitSynced = data.version >= 3, sideDoorClosed = data.van.sideDoorClosed, buttonPressCounters = null, // v0.21: дверь/кнопки без ложных срабатываний при загрузке.
-                boostTimeLeft = 0f, boostCooldownLeft = 0f, boostCount = 0, hornCounter = 0 // Форсаж/гудок при загрузке сбрасываются.
+                boostTimeLeft = 0f, boostCooldownLeft = 0f, boostCount = 0, hornCounter = 0, // Форсаж/гудок при загрузке сбрасываются.
+                v024Synced = true, frontShutterOpen = data.van.frontShutterOpen, radarScreenOn = data.van.radarScreenOn // v0.24: лобовые шторки и экран радара из сохранения.
             };
             Van.ApplyVehicleNetworkState(vs); // Заряд, тумблеры, сбои, шторки, дверь и кнопки.
             // Восстанавливаем игрока (хоста). В мультиплеере здесь будет цикл по data.players.

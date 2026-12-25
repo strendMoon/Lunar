@@ -58,7 +58,9 @@ namespace LunarVan // Пространство имён игры.
         public bool interiorLightsOn = true; // Тумблер света салона.
         public int powerQuirk; // Активный сбой электроники (VehicleQuirk).
         public float powerQuirkTimeLeft; // Остаток сбоя, сек.
-        public bool[] windowsOpen; // Состояния бронешторок (true — открыта).
+        public bool[] windowsOpen; // Состояния боковых бронешторок (true — открыта).
+        public bool frontShutterOpen; // Состояние лобовых бронешторок (v0.24).
+        public bool radarScreenOn; // Питание ретро-экрана «Радар / Ночное видение» (v0.24).
     }
 
     /// <summary>Полное сохранение хоста.</summary>
