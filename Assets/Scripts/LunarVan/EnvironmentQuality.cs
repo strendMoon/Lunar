@@ -118,11 +118,13 @@ namespace LunarVan // Пространство имён игры.
             public bool Occluded; // Перекрыт ли рельефом (line-of-sight окклюзия).
         }
         class DecorLight { public Light Light; public int Importance; public int Index; }
+        class GeyserSteam { public ParticleSystem System; public float BaseRate; } // Пар гейзеров (число частиц зависит от пресета).
 
         WorldBootstrap _world; // Мир.
         Transform _worldRoot; // Корень сгенерированного мира.
         readonly List<DecorItem> _items = new List<DecorItem>(); // Декоративные объекты под управлением качества.
         readonly List<DecorLight> _lights = new List<DecorLight>(); // Декоративные точечные источники.
+        readonly List<GeyserSteam> _geysers = new List<GeyserSteam>(); // Паровые системы гейзеров (чисто визуал).
         EnvQualityProfile _profile; // Текущий профиль.
         int _lastTier = -1; // Последний применённый пресет.
         float _occlusionTimer; // Таймер проверки окклюзии.
@@ -156,6 +158,7 @@ namespace LunarVan // Пространство имён игры.
         public int FloraTotal { get; private set; } // Всего кустов инопланетной флоры.
         public int FloraVisible { get; private set; } // Видимых кустов флоры.
         public int TotalLights => _lights.Count; // Всего декоративных огней.
+        public int GeyserCount => _geysers.Count; // Всего дымящихся гейзеров (паровые системы).
         public int ActiveLights { get; private set; } // Включённых огней на текущем пресете.
         public float StormRateNow => _stormRateNow; // Текущая эмиссия частиц бури.
         public int StormMaxParticles => _storm != null ? _storm.main.maxParticles : 0; // Максимум частиц бури.
@@ -180,7 +183,7 @@ namespace LunarVan // Пространство имён игры.
         public void OnWorldRebuilt(Transform worldRoot)
         {
             _worldRoot = worldRoot; // Новый корень.
-            _items.Clear(); _lights.Clear(); DecorWithColliders = 0; ReplacedMeshColliders = 0; FloraTotal = 0; _colliderStatPending = true; _colliderStatFrame = Time.frameCount + 1; // Чистим списки и счётчики.
+            _items.Clear(); _lights.Clear(); _geysers.Clear(); DecorWithColliders = 0; ReplacedMeshColliders = 0; FloraTotal = 0; _colliderStatPending = true; _colliderStatFrame = Time.frameCount + 1; // Чистим списки и счётчики.
             if (_worldRoot != null) // Регистрируем весь декоративный декор и огни.
             {
                 foreach (Transform child in _worldRoot) RegisterFromRoot(child); // По объектам мира.
@@ -190,6 +193,12 @@ namespace LunarVan // Пространство имён игры.
                     Light l = tr.GetComponent<Light>(); if (l == null) continue; // Компонент света.
                     DecorLight dl = new DecorLight { Light = l, Index = _lights.Count, Importance = tr.name == "CrystalLightMinor" ? 1 : 0 }; // Второстепенные кристаллы — importance 1, ключевые и маяки — 0.
                     _lights.Add(dl); // В список.
+                }
+                foreach (ParticleSystem ps in _worldRoot.GetComponentsInChildren<ParticleSystem>(true)) // Ищем паровые системы гейзеров.
+                {
+                    if (ps == null || ps.gameObject.name != "GeyserSteam") continue; // Только наши гейзеры.
+                    float baseRate = ps.emission.rateOverTime.constant; // Базовая плотность пара.
+                    _geysers.Add(new GeyserSteam { System = ps, BaseRate = baseRate > 0.1f ? baseRate : 7f }); // В список.
                 }
             }
             ApplyPreset(true); // Применяем текущий пресет качества (в т.ч. свет, туман, частицы, LOD).
@@ -273,6 +282,14 @@ namespace LunarVan // Пространство имён игры.
             {
                 bool on = _profile.PostFx; if (_postGo.activeSelf != on) _postGo.SetActive(on); // Вкл/выкл.
                 if (on) { SetVolumeParam(_postBloom, "intensity", _profile.BloomIntensity); SetVolumeParam(_postVignette, "intensity", _profile.VignetteIntensity); } // Яркость эффектов.
+            }
+            // Пар гейзеров: на Low — разрежённый, на Medium — умеренный, на High/Ultra — плотный (частицы только визуал).
+            float geyserMul = _profile.Tier <= 0 ? 0.35f : (_profile.Tier == 1 ? 0.65f : (_profile.Tier == 2 ? 1.0f : 1.3f)); // Множитель плотности пара.
+            for (int i = 0; i < _geysers.Count; i++) // По гейзерам.
+            {
+                GeyserSteam g = _geysers[i]; if (g.System == null) continue; // Нет системы.
+                ParticleSystem.EmissionModule em = g.System.emission; em.rateOverTime = g.BaseRate * geyserMul; // Плотность пара по пресету.
+                ParticleSystem.MainModule main = g.System.main; main.maxParticles = _profile.Tier <= 0 ? 8 : (_profile.Tier == 1 ? 14 : 22); // Максимум частиц.
             }
             UpdateStormFx(Time.unscaledDeltaTime); // Сразу обновляем эмиссию/туман.
             EvaluateDecor(true); // Пересчитываем видимость декора.

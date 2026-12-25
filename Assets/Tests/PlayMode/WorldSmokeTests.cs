@@ -706,15 +706,16 @@ namespace LunarVan.Tests
             PlanetTerrain planet = world.Planet; PlayerRig pl = world.Player; // Ссылки.
             Assert.IsNotNull(planet); Assert.IsNotNull(pl); // Проверка.
 
-            // --- Маршрут 1800 м и выразительный рельеф (плато, каньоны, гребни, кратеры) ---
-            Assert.Greater(planet.RouteActualLength, 1700f, "Большая карта должна иметь протяжённый маршрут (~1800 м)"); // Длина.
+            // --- Маршрут 8000 м (4 биома, 8 секций) и выразительный рельеф (плато, каньоны, гребни, кратеры) ---
+            Assert.Greater(planet.RouteActualLength, 7500f, "Большая карта должна иметь протяжённый маршрут (~8000 м, 4 биома по 2 секции)"); // Длина.
             Vector3 a = planet.RouteWorldAt(0f), b = planet.RouteWorldAt(planet.RouteActualLength); // Старт и финиш.
-            Assert.Greater(new Vector2(b.x - a.x, b.z - a.z).magnitude, 900f, "Трасса должна протягиваться через всю карту"); // Протяжённость.
+            Assert.Greater(new Vector2(b.x - a.x, b.z - a.z).magnitude, 3000f, "Трасса должна протягиваться через всю карту"); // Протяжённость.
             float minRouteY = float.MaxValue, maxRouteY = float.MinValue; // Перепад высот дороги.
             for (int i = 0; i < planet.RouteRadii.Length; i++) { minRouteY = Mathf.Min(minRouteY, planet.RouteRadii[i]); maxRouteY = Mathf.Max(maxRouteY, planet.RouteRadii[i]); } // По точкам трассы.
             Assert.Greater(maxRouteY - minRouteY, 20f, "Дорога должна проходить через подъёмы и спуски (перепад >20 м)"); // Рельеф.
             for (float s = 80f; s < planet.RouteActualLength - 60f; s += 173f) // Проверяем ровность полотна в нескольких точках.
             {
+                if (planet.IsBridgeAt(s)) continue; // На пролётах мостов полка не выравнивается: там металлический настил с BoxCollider.
                 int ri = planet.RouteIndex(s); Vector3 rp = planet.RoutePoints[ri]; // Точка трассы.
                 Assert.Less(Mathf.Abs(planet.SurfaceHeight(rp.x, rp.z) - planet.RouteRadii[ri]), 0.25f, $"Полотно дороги неровное на s={s:0}"); // Полка дороги.
             }
@@ -737,7 +738,7 @@ namespace LunarVan.Tests
             // --- Почтоматы с письмами на каждом чекпоинте/стоянке ---
             List<Vector3> cpPos = Field<List<Vector3>>(world, "_checkpointPos"); // Чекпоинты.
             List<bool> cpOn = Field<List<bool>>(world, "_checkpointOn"); // Состояния.
-            Assert.GreaterOrEqual(cpPos.Count, 6, "На маршруте должно быть не менее 6 последовательных чекпоинтов"); // Чекпоинты.
+            Assert.AreEqual(9, cpPos.Count, "На маршруте должно быть 9 последовательных чекпоинтов (старт, 7 промежуточных на переходах биомов, финиш)"); // Чекпоинты.
             IReadOnlyList<WorldMailbox> mailboxes = world.Mailboxes; // Почтоматы.
             Assert.AreEqual(cpPos.Count, mailboxes.Count, "На каждом чекпоинте/стоянке должно быть по почтомату с письмом"); // Соответствие.
             for (int i = 0; i < mailboxes.Count; i++) // Проверяем каждый почтомат.
@@ -772,25 +773,38 @@ namespace LunarVan.Tests
             Assert.IsFalse(cpOn[2], "Чекпоинт 3 всё ещё не активен, пока игрок не подошёл к нему после второго"); // Последовательность.
             Debug.Log($"[LunarVanTest] sequential checkpoints ok: {cpPos.Count} checkpoints, [0]={cpOn[0]}, [1]={cpOn[1]}, [2]={cpOn[2]}"); // Лог.
 
-            // --- Ресурсы строго вдоль дороги: все в пределах 15 м от оси, большинство на обочине/кромке ---
+            // --- Базовые ресурсы строго вдоль дороги (<=15 м от оси), а боковой лут — на лут-зонах в 50–150 м от колеи ---
             List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Все ресурсы.
-            Assert.GreaterOrEqual(pickups.Count, 40, "На длинном маршруте должно быть достаточно ресурсов вдоль дороги"); // Количество.
-            int nearRoad = 0, shoulder = 0, farCount = 0; // Счётчики по удалённости от оси дороги.
-            float maxDist = 0f; // Максимальное удаление.
+            Assert.GreaterOrEqual(pickups.Count, 40, "На длинном маршруте должно быть достаточно ресурсов"); // Количество.
+            int nearRoad = 0, shoulder = 0, farCount = 0, roadCount = 0, sideLoot = 0, sideOut = 0; // Счётчики по удалённости от оси дороги.
+            float maxDist = 0f, minSide = 99999f, maxSide = 0f; // Максимальное удаление базовых ресурсов и диапазон бокового лута.
             for (int i = 0; i < pickups.Count; i++) // По ресурсам.
             {
-                float d = planet.DistanceToRoute(pickups[i].Pos); // Расстояние от оси дороги в плане.
+                WorldPickup p = pickups[i]; // Ресурс.
+                float d = planet.DistanceToRoute(p.Pos); // Расстояние от оси дороги в плане.
+                if (p.SideLoot) // Повышенный лут боковой зоны (50–150 м).
+                {
+                    sideLoot++; minSide = Mathf.Min(minSide, d); maxSide = Mathf.Max(maxSide, d); // Диапазон.
+                    if (d < 50f || d > 150f) sideOut++; // Вне разрешённого коридора.
+                    Assert.IsTrue(p.PoiIndex >= 0 && p.PoiIndex < planet.SidePois.Count, "У бокового лута должен быть корректный индекс лут-зоны"); // Привязка.
+                    continue; // Базовые проверки к боковому луту не применяются.
+                }
+                roadCount++; // Базовый ресурс вдоль колеи.
                 maxDist = Mathf.Max(maxDist, d); // Максимум.
                 if (d <= 2.6f) nearRoad++; // На полотне/кромке.
                 else if (d <= 12.5f) shoulder++; // На обочине рядом с трассой.
                 if (d > 15f) farCount++; // Слишком далеко (пустошь/кратер).
             }
-            Assert.AreEqual(0, farCount, "Ресурсы не должны появляться далеко от дороги (дальше 15 м от оси)"); // Главное правило.
-            Assert.LessOrEqual(maxDist, 15.0f, "Максимальное удаление ресурса от дороги должно быть в пределах 15 м"); // Радиус.
-            Assert.Greater(nearRoad + shoulder, pickups.Count - 1, "Все ресурсы должны быть на дороге или на обочине в пределах 12,5 м от оси"); // Вдоль дороги.
+            Assert.AreEqual(0, farCount, "Базовые ресурсы не должны появляться дальше 15 м от оси дороги"); // Главное правило.
+            Assert.LessOrEqual(maxDist, 15.0f, "Максимальное удаление базового ресурса от дороги должно быть в пределах 15 м"); // Радиус.
+            Assert.Greater(nearRoad + shoulder, roadCount - 1, "Все базовые ресурсы должны быть на дороге или на обочине в пределах 12,5 м от оси"); // Вдоль дороги.
             Assert.Greater(nearRoad, 3, "Часть ресурсов должна лежать на самой дороге/кромке"); // На дороге.
-            Assert.Greater(shoulder, pickups.Count / 2, "Большинство ресурсов должно быть на обочинах рядом с трассой"); // Обочины.
-            Debug.Log($"[LunarVanTest] roadside pickups ok: total={pickups.Count}, onRoadEdge={nearRoad}, shoulder={shoulder}, far={farCount}, maxDistFromRoad={maxDist:0.00} m"); // Лог.
+            Assert.Greater(shoulder, roadCount / 2, "Большинство базовых ресурсов должно быть на обочинах рядом с трассой"); // Обочины.
+            Assert.GreaterOrEqual(sideLoot, 20, "На боковых лут-зонах должен быть повышенный лут (кристаллы, электроника, металлолом)"); // Боковой лут.
+            Assert.AreEqual(0, sideOut, "Боковой лут должен находиться в 50–150 м от оси колеи"); // Коридор.
+            Assert.GreaterOrEqual(minSide, 50f, "Минимальное удаление бокового лута — не менее 50 м"); // Нижняя граница.
+            Assert.LessOrEqual(maxSide, 150f, "Максимальное удаление бокового лута — не более 150 м"); // Верхняя граница.
+            Debug.Log($"[LunarVanTest] pickups ok: road={roadCount}, sideLoot={sideLoot}, onRoadEdge={nearRoad}, shoulder={shoulder}, maxRoadDist={maxDist:0.00} m, sideDist={minSide:0.0}..{maxSide:0.0} m"); // Лог.
 
             // --- Фантазийная атмосфера: гигантская планета с кольцами, туманности и светящиеся кристаллы/монолиты ---
             Transform sky = Field<Transform>(world, "_skyRoot"); // Небо.
@@ -1255,7 +1269,7 @@ namespace LunarVan.Tests
             int crystalPickups = 0; float maxCrystalDist = 0f; WorldPickup firstCrystal = null; // Счётчики.
             for (int i = 0; i < pickups.Count; i++) // По ресурсам.
             {
-                WorldPickup p = pickups[i]; if (p.Id != "crystal") continue; // Только кристаллы.
+                WorldPickup p = pickups[i]; if (p.Id != "crystal" || p.SideLoot) continue; // Только кристаллы вдоль основной колеи (боковой лут — в 50–150 м).
                 crystalPickups++; // Счётчик.
                 float d = world.Planet.DistanceToRoute(p.Pos); maxCrystalDist = Mathf.Max(maxCrystalDist, d); // Удаление от дороги.
                 if (firstCrystal == null) firstCrystal = p; // Первый для проверки визуала и подбора.
@@ -1769,6 +1783,11 @@ namespace LunarVan.Tests
             Assert.Greater(q.DecorTotal, 120, "Должно быть зарегистрировано много декоративных объектов"); // Декор.
             Assert.Greater(q.FloraTotal, 30, "Вдоль трассы должна быть инопланетная флора"); // Флора.
             Assert.Greater(q.TotalLights, 10, "У кристаллов и маяков должны быть декоративные точечные источники света"); // Огни.
+            Assert.Greater(q.GeyserCount, 10, "На гейзерном плато должны быть дымящиеся гейзеры (паровые системы)"); // Гейзеры.
+            ParticleSystem geyser = null; foreach (ParticleSystem ps in gen.GetComponentsInChildren<ParticleSystem>(true)) if (ps.gameObject.name == "GeyserSteam") { geyser = ps; break; } // Первый гейзер.
+            Assert.IsNotNull(geyser, "Не найдена паровая система GeyserSteam"); // Проверка.
+            float highGeyserRate = geyser.emission.rateOverTime.constant; // Плотность пара на High.
+            Assert.Greater(highGeyserRate, 1f, "На «Высоком» гейзеры должны дымиться"); // Пар.
             Assert.AreEqual(q.TotalLights, q.ActiveLights, "На «Высоком» пресете включены все декоративные огни"); // Огни вкл.
             Assert.IsTrue(q.PostFxAvailable, "Постобработка URP Volume должна быть доступна (Bloom + Vignette)"); // Постобработка.
             Assert.IsTrue(q.PostFxActive, "На «Высоком» пресете постобработка включена"); // Постобработка вкл.
@@ -1818,6 +1837,7 @@ namespace LunarVan.Tests
             Renderer crystalShard = crystalField.Find("Shard0") != null ? crystalField.Find("Shard0").GetComponent<Renderer>() : crystalField.GetComponentInChildren<Renderer>(); // Шард кристалла.
             Assert.IsTrue(crystalShard != null && crystalShard.sharedMaterial != null && crystalShard.sharedMaterial.IsKeywordEnabled("_EMISSION"), "Emission кристаллов должно оставаться активным на «Низком» (свет только от материала)"); // Emission.
             Assert.Greater(q.DecorCulled, 0, "На «Низком» дальний декор должен отсекаться по дистанции"); // Отсечение.
+            Assert.Less(geyser.emission.rateOverTime.constant, highGeyserRate, "На «Низком» пар гейзеров разрежённее, чем на «Высоком»"); // Частицы гейзеров по пресету.
             Assert.Less(q.FloraVisible, highFlora, "Плотность флоры на «Низком» должна быть меньше, чем на «Высоком»"); // Плотность флоры.
             Assert.Less(q.DecorVisible, highVisible, "Видимого декора на «Низком» должно быть меньше"); // Декор.
             Assert.AreEqual(ShadowCastingMode.Off, floraR.shadowCastingMode, "На «Низком» тени от мелкой флоры отключены"); // Тени флоры выкл.
@@ -1889,6 +1909,7 @@ namespace LunarVan.Tests
             Assert.AreEqual(20, planet.Lod1ResNow, "Разрешение LOD1 на «Ультра» — 20"); // Сетка.
             Assert.AreEqual(q.TotalLights, q.ActiveLights, "На «Ультра» включены все декоративные огни"); // Огни.
             Assert.AreEqual(1200, q.StormMaxParticles, "Максимум частиц на «Ультра» — 1200"); // Частицы.
+            Assert.Greater(geyser.emission.rateOverTime.constant, highGeyserRate, "На «Ультра» пар гейзеров плотнее, чем на «Высоком»"); // Частицы гейзеров по пресету.
             Assert.That(q.StormRateNow, Is.InRange(200f, 240f), "Плотность частиц на «Ультра» — 220/с"); // Частицы.
             Assert.IsTrue(q.PostFxActive, "На «Ультра» постобработка включена"); // Постобработка.
             Debug.Log($"[LunarVanTest] quality Ultra ok: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, stormRate={q.StormRateNow:0}/s, maxParticles={q.StormMaxParticles}, postfx={q.PostFxActive}, terrain={planet.Lod1RadiusNow:0}/{planet.ActiveRadiusNow:0} LOD1res={planet.Lod1ResNow}"); // Лог.
@@ -1935,6 +1956,221 @@ namespace LunarVan.Tests
                     Assert.IsTrue(t.gameObject.activeInHierarchy, $"Геймплейный объект {t.name} должен быть активен на пресете «{preset}»"); // Активен.
             }
         }
+
+        [UnityTest]
+        public IEnumerator WorldV014_Biomes_SidePois_Landmarks_Bridges_LodInstancing() // Проверка v0.14: 8 км, 4 биома с плавными переходами, боковые лут-зоны, лендмарки, мосты, LODGroup/instancing/примитивные коллайдеры.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            PlanetTerrain planet = world.Planet; // Рельеф.
+            Transform gen = world.GeneratedRoot; // Корень сгенерированного мира.
+            Assert.IsNotNull(planet); Assert.IsNotNull(gen); // Проверка.
+
+            // --- 1. Маршрут 8 км, 8 биом-секций по 1000 м, все 4 биома и плавные переходы ---
+            Assert.GreaterOrEqual(planet.RouteActualLength, 7900f, "Длина маршрута должна быть около 8000 м"); // Длина.
+            var seenBiomes = new HashSet<PlanetTerrain.BiomeType>(); // Встреченные биомы.
+            for (int sec = 0; sec < 8; sec++) // По секциям.
+            {
+                float mid = sec * PlanetTerrain.SectionLength + 500f; // Середина секции.
+                Assert.AreEqual(sec, planet.SectionIndexAt(mid), "Секция биома должна соответствовать шагу 1000 м"); // Индекс.
+                seenBiomes.Add(planet.BiomeTypeAt(mid)); // Биом.
+            }
+            Assert.AreEqual(4, seenBiomes.Count, "На маршруте должны встречаться все 4 биома"); // Все биомы.
+            Assert.AreEqual(PlanetTerrain.BiomeType.CrystalForest, planet.BiomeTypeAt(500f)); // Лес.
+            Assert.AreEqual(PlanetTerrain.BiomeType.IndustrialCanyon, planet.BiomeTypeAt(1500f)); // Каньон.
+            Assert.AreEqual(PlanetTerrain.BiomeType.RiftBridges, planet.BiomeTypeAt(2500f)); // Разломы.
+            Assert.AreEqual(PlanetTerrain.BiomeType.GeyserPlateau, planet.BiomeTypeAt(3500f)); // Гейзеры.
+            // Плавное смешивание цветов на границе 1000 м: до и после — разные оттенки, в самой точке — середина.
+            Color tA = planet.BiomeTintAt(500f), tB = planet.BiomeTintAt(1500f); // Цвета соседних биомов.
+            Color tBefore = planet.BiomeTintAt(1000f - 80f), tMid = planet.BiomeTintAt(1000f), tAfter = planet.BiomeTintAt(1000f + 80f); // До/на/после границы.
+            Assert.Greater(ColorDiff(tBefore, tAfter), 0.05f, "На границе биомов оттенок должен плавно меняться"); // Переход.
+            Color expectedMid = Color.Lerp(tA, tB, 0.5f); // Ожидаемая середина перехода.
+            Assert.Less(ColorDiff(tMid, expectedMid), 0.02f, "В точке границы оттенок — плавная смесь 50/50 двух биомов"); // Плавность.
+            Assert.Less(ColorDiff(planet.BiomeAccentAt(1000f - 80f), planet.BiomeAccentAt(1000f + 80f)), 3f); // Акценты тоже смешиваются.
+            // Альфамапа чанка (аналог SetAlphamaps): у LOD0-чанков есть процедурная текстура, а не яркая лента дороги.
+            Assert.IsNull(gen.Find("Road"), "Яркой отдельной ленты дороги быть не должно — колея впекается в альфамапу рельефа"); // Нет ленты.
+            Assert.IsNull(gen.Find("RoadDash"), "Пунктирной разметки дороги быть не должно"); // Нет разметки.
+            bool chunkAlphamap = false; // Нашли ли текстуру-альфамапу.
+            foreach (MeshRenderer mr in gen.GetComponentsInChildren<MeshRenderer>(true)) // По всем рендерерам мира (чанки лежат в контейнере Chunks).
+            {
+                if (mr == null || !mr.name.StartsWith("Chunk_") || !mr.name.EndsWith("_L0")) continue; // Только LOD0-чанки (сетка 32×32 с коллайдером).
+                MaterialPropertyBlock mpb = new MaterialPropertyBlock(); mr.GetPropertyBlock(mpb); // Свойства рендерера.
+                if (mpb.GetTexture("_BaseMap") != null) { chunkAlphamap = true; break; } // Текстура есть.
+            }
+            Assert.IsTrue(chunkAlphamap, "У чанков рельефа должна быть процедурная альфамапа (мягкое смешивание грунта, колеи и биома)"); // Альфамапа.
+            Color mixed = PlanetTerrain.BlendAlphamap(Color.black, Color.white, Color.red, new Color(0f, 1f, 0f, 0f)); // Проверка смешивания слоёв.
+            Assert.Greater(mixed.r, 0.9f, "BlendAlphamap должен смешивать слои по весам (здесь — белая колея)"); // Смешивание.
+            Debug.Log($"[LunarVanTest] v0.14 biomes ok: len={planet.RouteActualLength:0} m, sections=8, biomes=4, blendMid={tMid}, chunkAlphamap={chunkAlphamap}"); // Лог.
+
+            // --- 2. Четыре моста через глубокие разломы: примитивные BoxCollider на слое Terrain, Static, без MeshCollider ---
+            Assert.AreEqual(4, planet.BridgeCount, "На маршруте должно быть 4 моста через разломы"); // Мосты.
+            float[] bridgeCenters = { 2320f, 2720f, 6320f, 6720f }; // Центры разломов.
+            for (int b = 0; b < bridgeCenters.Length; b++) // По мостам.
+            {
+                float c = bridgeCenters[b]; // Центр.
+                Assert.IsTrue(planet.IsBridgeAt(c), $"Точка s={c} должна быть на пролёте моста"); // Пролёт.
+                Vector3 deck = planet.RouteWorldAt(c, 0.19f); // Верх настила.
+                float under = planet.SurfaceHeight(deck.x, deck.z); // Рельеф под мостом (дно разлома).
+                Assert.Greater(deck.y - under, 7f, $"Под мостом {b + 1} должен зиять глубокий разлом"); // Глубина.
+                Transform seg = gen.Find($"Bridges/Bridge_{b + 1}_Seg0"); // Первый сегмент пролёта.
+                Assert.IsNotNull(seg, $"Не найден сегмент моста Bridge_{b + 1}_Seg0"); // Найден.
+                BoxCollider bc = seg.GetComponent<BoxCollider>(); // Коллайдер настила.
+                Assert.IsNotNull(bc, "Мост должен использовать простой BoxCollider вместо MeshCollider"); // Примитив.
+                Assert.AreEqual(Layers.Terrain, seg.gameObject.layer, "Настил моста должен быть на слое Terrain (ван и игрок ездят по нему)"); // Слой.
+                Assert.IsTrue(seg.gameObject.isStatic, "Мост должен быть помечен Static"); // Static.
+                Assert.AreEqual(0, seg.GetComponentsInChildren<MeshCollider>(true).Length, "У моста не должно быть MeshCollider"); // Без Mesh.
+            }
+            Debug.Log($"[LunarVanTest] v0.14 bridges ok: count={planet.BridgeCount}, centers={string.Join(",", bridgeCenters)}"); // Лог.
+
+            // --- 3. Боковые лут-зоны (50–150 м от колеи): 4 типа, повышенный лут, примитивные коллайдеры, LODGroup ---
+            IReadOnlyList<PlanetTerrain.SidePoi> pois = planet.SidePois; // Лут-зоны.
+            Assert.GreaterOrEqual(pois.Count, 12, "На 8-километровом маршруте должно быть не менее 12 боковых лут-зон"); // Количество.
+            bool[] kindSeen = new bool[4]; int sideLootCount = 0, sidePoiFrames = 0; // Счётчики.
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Все предметы.
+            for (int i = 0; i < pois.Count; i++) // По зонам.
+            {
+                PlanetTerrain.SidePoi poi = pois[i]; // Зона.
+                kindSeen[Mathf.Clamp(poi.Kind, 0, 3)] = true; // Тип зоны.
+                float lat = Mathf.Abs(poi.Lateral); // Боковое смещение.
+                Assert.That(lat, Is.InRange(50f, 150f), $"Лут-зона {i} должна быть в 50–150 м от колеи"); // Коридор.
+                float dCenter = planet.DistanceToRoute(new Vector3(poi.XZ.x, 0f, poi.XZ.y)); // Фактическое расстояние до оси.
+                Assert.That(dCenter, Is.InRange(50f, 150f), $"Лут-зона {i} фактически должна быть в 50–150 м от колеи (сейчас {dCenter:0.0} м)"); // Факт.
+                Transform frame = null; // Найдём объект зоны.
+                foreach (Transform ch in gen) if (ch.name.StartsWith($"SidePoi_{i}_")) { frame = ch; break; } // По имени.
+                Assert.IsNotNull(frame, $"Не найден объект боковой зоны SidePoi_{i}_..."); // Есть.
+                sidePoiFrames++; // Счётчик.
+                Assert.IsNotNull(frame.GetComponent<DecorTag>(), "У боковой зоны должен быть DecorTag (качество/окклюзия)"); // Тег.
+                Assert.IsTrue(frame.gameObject.isStatic, "Боковая зона должна быть Static"); // Static.
+                Assert.Greater(frame.GetComponentsInChildren<BoxCollider>(true).Length + frame.GetComponentsInChildren<SphereCollider>(true).Length + frame.GetComponentsInChildren<CapsuleCollider>(true).Length, 0, "У лут-зоны должны быть примитивные коллайдеры"); // Коллайдеры.
+                Assert.AreEqual(0, frame.GetComponentsInChildren<MeshCollider>(true).Length, "В лут-зоне не должно быть тяжёлых MeshCollider"); // Без Mesh.
+                Assert.IsNotNull(frame.GetComponent<LODGroup>(), "Крупная лут-зона должна иметь LODGroup"); // LODGroup.
+            }
+            Assert.IsTrue(kindSeen[0] && kindSeen[1] && kindSeen[2] && kindSeen[3], "Должны встречаться все 4 типа лут-зон (зонд, буровая, грот, контейнеры)"); // Типы.
+            bool sideElectronics = false, sideCrystal = false, sideMetal = false; // Повышенный лут.
+            for (int i = 0; i < pickups.Count; i++) // По предметам.
+            {
+                WorldPickup p = pickups[i]; if (!p.SideLoot) continue; // Только боковой лут.
+                sideLootCount++; // Счётчик.
+                Assert.IsTrue(p.PoiIndex >= 0 && p.PoiIndex < pois.Count, "У бокового лута должен быть индекс зоны"); // Привязка.
+                float d = planet.DistanceToRoute(p.Pos); // До колеи.
+                Assert.That(d, Is.InRange(50f, 150f), $"Боковой лут {p.Name} должен быть в 50–150 м от колеи (сейчас {d:0.0} м)"); // Коридор.
+                float dPoi = Vector2.Distance(new Vector2(p.Pos.x, p.Pos.z), pois[p.PoiIndex].XZ); // До центра своей зоны.
+                Assert.Less(dPoi, 12f, "Лут должен лежать внутри своей боковой зоны"); // Внутри.
+                if (p.Id == "electronics") sideElectronics = true; if (p.Id == "crystal") sideCrystal = true; if (p.Id == "metal_scrap") sideMetal = true; // Типы.
+            }
+            Assert.AreEqual(pois.Count, sidePoiFrames, "Каждая лут-зона должна иметь свой объект в мире"); // Соответствие.
+            Assert.GreaterOrEqual(sideLootCount, 24, "На боковых зонах должно быть много повышенного лута"); // Объём.
+            Assert.IsTrue(sideElectronics && sideCrystal && sideMetal, "В боковом луте должны быть электроника, кристаллы и металлолом"); // Состав.
+            Debug.Log($"[LunarVanTest] v0.14 side POIs ok: count={pois.Count}, kinds=4, sideLoot={sideLootCount}"); // Лог.
+
+            // --- 4. Лендмарки на переходах биомов: каменная арка, наклонённая вышка, гигантское дерево; чекпоинты с почтоматами ---
+            int giantTrees = 0, tiltedTowers = 0, stoneArches = 0, landmarkLods = 0; // Счётчики лендмарков.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                if (!ch.name.StartsWith("Landmark_")) continue; // Только лендмарки.
+                if (ch.name.StartsWith("Landmark_GiantTree_")) giantTrees++; // Гигантское дерево.
+                else if (ch.name.StartsWith("Landmark_TiltedTower_")) tiltedTowers++; // Наклонённая вышка.
+                else if (ch.name.StartsWith("Landmark_StoneArch_")) stoneArches++; // Каменная арка.
+                Assert.IsNotNull(ch.GetComponent<DecorTag>(), "У лендмарка должен быть DecorTag"); // Тег.
+                Assert.IsTrue(ch.gameObject.isStatic, "Лендмарк должен быть Static"); // Static.
+                LODGroup lg = ch.GetComponent<LODGroup>(); Assert.IsNotNull(lg, "У лендмарка должен быть LODGroup"); // LOD.
+                Assert.GreaterOrEqual(lg.GetLODs().Length, 2, "LODGroup лендмарка должен иметь полный и упрощённый LOD"); // LOD.
+                landmarkLods++; // Счётчик.
+                Assert.AreEqual(0, ch.GetComponentsInChildren<MeshCollider>(true).Length, "У лендмарка должны быть только примитивные коллайдеры"); // Без Mesh.
+            }
+            Assert.GreaterOrEqual(giantTrees, 2, "На переходах биомов должны быть гигантские деревья-лендмарки"); // Деревья.
+            Assert.GreaterOrEqual(tiltedTowers, 2, "На переходах биомов должны быть наклонённые вышки-лендмарки"); // Вышки.
+            Assert.GreaterOrEqual(stoneArches, 2, "На переходах биомов должны быть каменные арки-лендмарки"); // Арки.
+            int litCheckpoints = 0; // Освещённые чекпоинты.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                if (!ch.name.StartsWith("Checkpoint_")) continue; // Только чекпоинты.
+                if (ch.GetComponentsInChildren<Light>(true).Length > 0) litCheckpoints++; // С подсветкой.
+            }
+            Assert.AreEqual(9, litCheckpoints, "Все 9 чекпоинтов (включая площадки с почтоматами) должны быть освещены"); // Свет.
+            Assert.AreEqual(9, world.Mailboxes.Count, "На каждом из 9 чекпоинтов должен стоять почтомат"); // Почтоматы.
+            Debug.Log($"[LunarVanTest] v0.14 landmarks ok: giantTrees={giantTrees}, tiltedTowers={tiltedTowers}, stoneArches={stoneArches}, litCheckpoints={litCheckpoints}"); // Лог.
+
+            // --- 5. Наполнение четырёх биомов ---
+            int forestTrees = 0, mushrooms = 0, corals = 0, overpasses = 0, pipes = 0, derricks = 0, containers = 0, indBeacons = 0, riftCrystals = 0, riftPylons = 0, riftMists = 0, geysers = 0, floatingStones = 0, bigCrystals = 0; // Счётчики.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                string nm = ch.name; // Имя.
+                if (nm.StartsWith("ForestTree_")) forestTrees++; // Деревья леса.
+                else if (nm.StartsWith("GiantMushroom_")) mushrooms++; // Грибы.
+                else if (nm.StartsWith("AlienCoral_")) corals++; // Кораллы.
+                else if (nm.StartsWith("IndustrialOverpass_")) overpasses++; // Эстакады.
+                else if (nm.StartsWith("IndustrialPipes_")) pipes++; // Трубы.
+                else if (nm.StartsWith("IndustrialDerrick_")) derricks++; // Вышки.
+                else if (nm.StartsWith("IndustrialContainer_")) containers++; // Контейнеры.
+                else if (nm.StartsWith("IndustrialBeacon_")) indBeacons++; // Маяки.
+                else if (nm.StartsWith("RiftCrystal_")) riftCrystals++; // Кристаллы разломов.
+                else if (nm.StartsWith("RiftPylon_")) riftPylons++; // Огни у мостов.
+                else if (nm.StartsWith("RiftMist_")) riftMists++; // Свечение на дне.
+                else if (nm.StartsWith("Geyser_")) geysers++; // Гейзеры.
+                else if (nm.StartsWith("FloatingStone_")) floatingStones++; // Парящие камни.
+                else if (nm.StartsWith("BigCrystal_")) bigCrystals++; // Крупные кристаллы.
+            }
+            Assert.GreaterOrEqual(forestTrees, 20, "В кристальном лесу должно быть много изогнутых светящихся деревьев"); // Лес.
+            Assert.GreaterOrEqual(mushrooms, 10, "В кристальном лесу должны быть гигантские светящиеся грибы"); // Грибы.
+            Assert.GreaterOrEqual(corals, 10, "В кристальном лесу должны быть инопланетные кораллы"); // Кораллы.
+            Assert.GreaterOrEqual(overpasses, 5, "В индустриальном каньоне должны быть полуразрушенные эстакады"); // Эстакады.
+            Assert.GreaterOrEqual(pipes, 8, "В индустриальном каньоне должны быть трубопроводы"); // Трубы.
+            Assert.GreaterOrEqual(derricks, 4, "В индустриальном каньоне должны быть заброшенные буровые вышки"); // Вышки.
+            Assert.GreaterOrEqual(containers, 10, "В индустриальном каньоне должны быть грузовые контейнеры"); // Контейнеры.
+            Assert.GreaterOrEqual(indBeacons, 6, "В индустриальном каньоне должны быть редкие маяки"); // Маяки.
+            Assert.GreaterOrEqual(riftCrystals, 10, "В биоме разломов должны быть крупные кристаллы"); // Кристаллы.
+            Assert.GreaterOrEqual(riftPylons, 8, "У въездов на мосты должны стоять предупреждающие огни"); // Пилоны.
+            Assert.GreaterOrEqual(riftMists, 10, "На дне разломов должно быть тусклое свечение/туман"); // Свечение.
+            Assert.GreaterOrEqual(geysers, 12, "На гейзерном плато должно быть много дымящихся гейзеров"); // Гейзеры.
+            Assert.GreaterOrEqual(floatingStones, 16, "На гейзерном плато должны быть парящие аномальные камни"); // Камни.
+            Assert.GreaterOrEqual(bigCrystals, 12, "На гейзерном плато и в лесу должны быть крупные светящиеся кристаллы"); // Кристаллы.
+            Assert.GreaterOrEqual(world.Quality.GeyserCount, 12, "Паровые системы гейзеров должны быть зарегистрированы менеджером качества"); // Пар.
+            // Парящие камни действительно приподняты над грунтом и имеют компонент FloatBob.
+            Transform floating = gen.Find("FloatingStone_1"); Assert.IsNotNull(floating, "Не найден первый парящий камень"); // Камень.
+            Assert.IsNotNull(floating.GetComponentInChildren<FloatBob>(), "Парящий камень должен плавно парить (FloatBob на визуальном BobRoot)"); // Парение.
+            Assert.Greater(floating.position.y - planet.SurfaceHeight(floating.position.x, floating.position.z), 1.2f, "Парящий камень должен висеть над поверхностью"); // Высота.
+            Debug.Log($"[LunarVanTest] v0.14 biome content ok: trees={forestTrees}, mushrooms={mushrooms}, corals={corals}, overpasses={overpasses}, pipes={pipes}, derricks={derricks}, containers={containers}, geysers={geysers}, floating={floatingStones}, bigCrystals={bigCrystals}"); // Лог.
+
+            // --- 6. Оптимизация: LODGroup для крупных объектов, GPU Instancing на материалах, Static, примитивные коллайдеры ---
+            int lodGroups = gen.GetComponentsInChildren<LODGroup>(true).Length; // Все LODGroup.
+            Assert.GreaterOrEqual(lodGroups, 40, "Крупные скалы, деревья и индустриальные конструкции должны иметь LODGroup"); // LODGroup.
+            int decorRoots = 0, decorInstanced = 0, decorNonInstanced = 0, decorColliders = 0, decorMeshColliders = 0; // Счётчики декора.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                if (ch.GetComponent<DecorTag>() == null) continue; // Только декор.
+                decorRoots++; // Счётчик.
+                Assert.IsTrue(ch.gameObject.isStatic, $"Декоративный объект {ch.name} должен быть Static"); // Static.
+                foreach (Renderer r in ch.GetComponentsInChildren<Renderer>(true)) // По рендерерам.
+                {
+                    if (r is ParticleSystemRenderer) continue; // Частицы пара — не инстансируемая геометрия.
+                    foreach (Material m in r.sharedMaterials) // По материалам.
+                    {
+                        if (m == null) continue; // Пропуск.
+                        if (m.enableInstancing) decorInstanced++; else decorNonInstanced++; // Instancing.
+                    }
+                }
+                decorMeshColliders += ch.GetComponentsInChildren<MeshCollider>(true).Length; // MeshCollider.
+                decorColliders += ch.GetComponentsInChildren<BoxCollider>(true).Length + ch.GetComponentsInChildren<SphereCollider>(true).Length + ch.GetComponentsInChildren<CapsuleCollider>(true).Length; // Примитивы.
+            }
+            Assert.Greater(decorRoots, 250, "В мире должно быть зарегистрировано много декоративных объектов"); // Объём.
+            Assert.AreEqual(0, decorNonInstanced, "Все материалы повторяющихся объектов (деревья, камни, кристаллы, кусты, декор) должны иметь enableInstancing = true"); // Instancing.
+            Assert.Greater(decorInstanced, 500, "Должно быть много инстансируемых рендереров декора"); // Счётчик.
+            Assert.AreEqual(0, decorMeshColliders, "В декоре не должно быть тяжёлых MeshCollider — только Box/Sphere/Capsule"); // Примитивы.
+            Assert.Greater(decorColliders, 100, "У крупного декора должны быть простые примитивные коллайдеры"); // Коллайдеры.
+            Debug.Log($"[LunarVanTest] v0.14 optimization ok: lodGroups={lodGroups}, decorRoots={decorRoots}, instancedRenderers={decorInstanced}, primitiveColliders={decorColliders}"); // Лог.
+
+            yield return null; // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки карты v0.14 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // Евклидово расстояние между цветами (для проверки плавных переходов биомов).
+        static float ColorDiff(Color a, Color b) => Mathf.Sqrt((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b)); // Расстояние.
 
         [UnityTest]
         public IEnumerator Audio_Mixer_UI_Footsteps_StormIsolation() // Проверка v0.13: MainAudioMixer (SFX/Music/VoiceChat), ползунки в дБ + PlayerPrefs, UI-звуки, шаги по 3 поверхностям, 3D-шаги других игроков, слои бури и LowPass в кабине.

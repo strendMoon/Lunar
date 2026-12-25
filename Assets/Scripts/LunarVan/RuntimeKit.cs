@@ -94,6 +94,7 @@ namespace LunarVan // Общее пространство имён игры.
         {
             if (MatCache.TryGetValue(key, out Material cached) && cached != null) return cached; // Если материал уже есть — возвращаем его.
             Material m = new Material(LitShader()) { name = key }; // Создаём новый материал.
+            m.enableInstancing = true; // GPU Instancing для повторяющихся объектов (деревья, камни, кристаллы, декор, руины).
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color); // Основной цвет в URP.
             if (m.HasProperty("_Color")) m.SetColor("_Color", color); // Запасной вариант для старого шейдера.
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic); // Металличность.

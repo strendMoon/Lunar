@@ -914,3 +914,42 @@
 - `ArmorWindow`: `Toggle/SetOpen` → `Sfx.PlaySpatial(SfxId.Shutter, ...)`.
 - `WorldBootstrap`: `Storm` (StormAudio) и инициализация; `AddMetalPlatformTrigger` на стартовой (15 м) и финишной (20 м) площадках — триггеры Layer.Step для металлических шагов.
 - Тест: `Audio_Mixer_UI_Footsteps_StormIsolation`; всего **11/11**.
+
+
+---
+
+## 28. v0.14.0 — карта 8 км, 4 биома, боковые лут-зоны, мосты и оптимизация
+
+### `PlanetTerrain` (расширения)
+- `BiomeType { CrystalForest, IndustrialCanyon, RiftBridges, GeyserPlateau }`, `SectionLength = 1000f`, `SectionBiomes = { Forest, Canyon, Rift, Geyser, Forest, Canyon, Rift, Geyser }` (8 секций = 8000 м), `BiomeBlendHalfWidth = 90f`; `SectionIndexAt(s)`, `BiomeTypeAt(s)`, `BiomeTintAt(s)`, `BiomeAccentAt(s)`, `BlendBiomeColor(s, byType)` — плавное смешивание цветов реголита/акцентов на границах секций (SmoothStep ±90 м). `BiomeTintByType` / `BiomeAccentByType` — палитры 4 биомов.
+- `RouteLength = 8000f` по умолчанию; профиль `ProfileS/ProfileY` расширен до 30 опорных точек; `BuildRoutePath` — серпантины/подъёмы во всех 8 секциях; `RouteActualLength = 8000 м` (шаг 4 м, 2001 точек).
+- Рельеф: `GenerateTerrainFeatures` — 14 плато, 5 продольных каньонов, поперечный каньон на s≈890, 4 глубоких разлома под мостами (`BridgeCenters = {2320, 2720, 6320, 6720}`, `BridgeHalf = 26`, `BridgeCount`, `IsBridgeAt(s)`, `NearBridgeCenter(s, margin)`) и 11 гребней. `GenerateCraters` — 28 героев + 58 случайных = 86 кратеров. Старые проверки s=560 (каньон справа +27 м, гребень слева −34 м) сохранены.
+- `SidePois` (`SidePoi { S, Lateral, Kind, XZ, Pos, Radius }`): `GenerateSidePois` создаёт 14 площадок в 72–122 м от колеи (типы 0..3), `SurfaceHeight` мягко выравнивает их основание (радиус 14 м, плавный съезд до 1,45R). `SidePoiKindName`.
+- `BuildBridges(Transform parent)` (вызывается из конструктора после `ComputeRouteHeights`): контейнер `Bridges`, сегменты `Bridge_{b+1}_Seg{k}` (6 сегментов на мост), `BoxCollider` настила (7,4 × 0,5 × len+0,25) на слое `Terrain`, верх коллайдера = y=0 (настил на 0,19 м выше `RouteWorldAt`), фермы/перила/аварийные огни (визуал, `Layers.Prop`), `isStatic = true`. Внутри `IsBridgeAt` `SurfaceHeight` не выравнивает полку под дорогу — под пролётом остаётся разлом (глубина ~40–47 м).
+- **Альфамапа колеи (аналог `TerrainData.SetAlphamaps`):** `RoadDustCore = 2.6f`, `RoadDustFade = 8.5f`, разрешения `Lod0TexRes = 96`, `Lod1TexRes = 48`, `Lod2TexRes = 24`; `BuildChunkAlbedo(baseX, baseZ, res)` считает мировой цвет текселя: `RegolithColor(x,z,tint)` (шум + крупинки), `BiomeTintAt/BiomeAccentAt` у дороги или ленивый кэш `GetBiomeColors` (клетки 16 м, `NearestRouteFastEx` радиус 10 ячеек = 480 м), `SignedLateral` для рутсов, `BlendAlphamap(regolith, roadDust, accent, alpha)` (веса R/G/B/A, рутсы — затемнение 14%). Колея полузанесённая (`roadW = smooth * clamp(0.5 + patch*0.65) * 0.78`), без яркой ленты; на пролётах мостов не рисуется. Текстура кладётся в `MaterialPropertyBlock` (`_BaseMap`, `_MainTex`) рендерера чанка (материал общий, GPU Instancing сохраняется), хранится в `Chunk.Tex` и освобождается `DestroyChunk`. `BuildChunk`/`Refresh`/`SetQuality`/`Destroy` используют `DestroyChunk` (меш + текстура).
+
+### `WorldBootstrap`
+- `routeLength = 8000f`; в `BuildExpedition` порядок: `BuildRoadAndPads` (только площадки; `Road`/`RoadDash` удалены) → `BuildStartSiteAndFootprints` → `BuildCheckpoints` → `BuildRoadsideBeacons` → `BuildSatelliteAndCapsule` → `BuildPickups` → `BuildSidePois` → `BuildSceneryProps` → `BuildFantasyProps` → `BuildAlienFlora` → `BuildBiomeEnvironment`.
+- `BuildCheckpoints`: 9 чекпоинтов (`fractions = 0, 0.125, …, 1`), старт/7 промежуточных на границах биомов/финиш; 9 писем (`П-01`…`П-09`, добавлены «Мост над разломом» и «Дымное плато»), `laterals` из 9 значений.
+- `BuildRoadsideBeacons`: каждые 70 м, 4,2–5,6 м от оси, чередование сторон; каждый третий — аварийный маячок с `Lamp` + `PulseGlow` (тусклое мигание эмиссии через `MaterialPropertyBlock`), каждый шестой — `BeaconLight`; остальные — покосившиеся вешки с пыльным основанием. `DecorTag` (kind 1, scale 0.65), без коллайдеров.
+- `WorldPickup.SideLoot`, `WorldPickup.PoiIndex`; `SpawnPickup(...)` возвращает `WorldPickup` и принимает `sideLoot = false, poiIndex = -1`.
+- `BuildSidePois`: 14 зон `SidePoi_{i}_{KindName}` (ProbeWreck / DrillRig / CrystalGrotto / CargoContainers): корпус зонда с панелями и лампой, решётчатая буровая с лебёдкой/баком/трубами, грот с центральным кристаллом и 7 шардами + `CrystalLight`/`CrystalLightMinor`, стопка/упавший контейнер с рёбрами и створками. У каждой `DecorTag` (kind 1), `AddLodGroup`, примитивные `BoxCollider`/`SphereCollider` (на фрейме), `BeaconLight`, 4 предмета повышенного лута (`SideLoot = true`) на смещениях вокруг сооружения (кристаллы, электроника, металлолом, полимеры, лёд, доски).
+- `BuildBiomeEnvironment`: `RiftMist_{b}_{k}` (20 эмиссивных пятен на дне разломов, `DecorTag` без коллайдеров), 7 лендмарков `Landmark_{GiantTree|TiltedTower|StoneArch}_{b}` (scale 1.5, `LODGroup`, примитивные коллайдеры, свет), затем циклы по `Planet.BiomeTypeAt(s)`:
+  - лес: `ForestTree_{n}` (`BuildAlienTree`, изогнутые сегменты `Trunk*`, светящиеся `Canopy*`, `Detail*`), `GiantMushroom_{n}`, `AlienCoral_{n}` (kind 0);
+  - каньон: `IndustrialOverpass_{n}`, `IndustrialPipes_{n}`, `IndustrialDerrick_{n}`, `IndustrialContainer_{n}`, `IndustrialBeacon_{n}` (пульсирующие лампы), всё с `LODGroup` (кроме мелких маяков) и коллайдерами;
+  - разломы: `RiftCrystal_{n}` (`BuildCrystalCluster`) + `RiftPylon_{b}_{L/R}` у въездов на мосты (красный `PulseGlow`, `BeaconLight`);
+  - гейзеры: `Geyser_{n}` (`BuildGeyser`: конус, светящееся жерло, `GeyserSteam` ParticleSystem с общим `GeyserSteamMaterial()`), `FloatingStone_{n}` (`BobRoot` + `FloatBob`, статичный `SphereCollider` на фрейме), `BigCrystal_{n}`.
+- `AddLodGroup(root, height, params Renderer[] simplified)`: `LOD[]` из двух уровней (0.20 — все рендереры, 0.025 — упрощённый набор `Trunk/Deck/Pillar/...` или треть рендереров), `RecalculateBounds`, `size = max(bounds, height)`, `fadeMode = None`.
+- `PulseGlow` (`Assets/Scripts/LunarVan/PulseGlow.cs`): синусоида в кубе, `MinIntensity..MaxIntensity`, пишет `_EmissionColor` в `MaterialPropertyBlock` (материалы не клонируются).
+- `FloatBob` (`Assets/Scripts/LunarVan/FloatBob.cs`): покачивание/медленное вращение визуала (`BobRoot`), коллайдер на родительском статичном фрейме.
+- `AddSolidBox/AddSolidSphere/AddSolidCapsule`, `AddDecorTag`, `AddDecorLight` — без изменений API; `RuntimeKit.Lit` теперь ставит `m.enableInstancing = true`.
+
+### `EnvironmentQuality` / `WorldQualityManager`
+- `GeyserSteam` список: при `OnWorldRebuilt` собираются `ParticleSystem` с именем `GeyserSteam`; `GeyserCount`; в `ApplyPreset` `rateOverTime = BaseRate × {0.35, 0.65, 1.0, 1.3}` и `maxParticles = {8, 14, 22}` для Low/Medium/High/Ultra. Коллайдеры, геймплейные объекты и частицы не меняют физику.
+- Инвариант коллайдеров сохранён: `FloatBob` двигает только `BobRoot`, коллайдер `FloatingStone_*` статичен; менеджер по-прежнему меняет только `Renderer.enabled`, `Light.enabled`, `shadowCastingMode`, LOD рельефа LOD1/2, частицы/туман/Volume.
+
+### Тесты
+- `BigMap_...`: длина > 7500 м, протяжённость > 3000 м, пропуск пролётов мостов при проверке ровности полки, 9 чекпоинтов/почтоматов, базовые ресурсы ≤15 м (`!SideLoot`), боковой лут 50–150 м (`SideLoot`, `PoiIndex`).
+- `Survival_...`: максимум удаления кристаллов считается только для кристаллов вдоль колеи (`!SideLoot`).
+- `GraphicsQuality_...`: дополнительно `GeyserCount > 10`, плотность пара гейзеров ниже на Low и выше на Ultra, чем на High.
+- Новый `WorldV014_Biomes_SidePois_Landmarks_Bridges_LodInstancing`: 8 секций/4 биома, плавные цвета на границе 1000 м, отсутствие `Road`/`RoadDash`, альфамапа LOD0-чанков, 4 моста (`BoxCollider`, слой Terrain, Static, глубина разлома > 7 м), 14 лут-зон (все 4 типа, 50–150 м, `DecorTag`, `LODGroup`, примитивные коллайдеры, 56 предметов `SideLoot`), 7 лендмарков и 9 освещённых чекпоинтов, наполнение биомов, `LODGroup >= 40`, 100% `enableInstancing` у геометрии декора, `Static`, 0 `MeshCollider` в декоре. Итого **12/12 PlayMode**.
