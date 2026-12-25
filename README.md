@@ -1,4 +1,4 @@
-# «Лунный фургон» — прототип v0.17.0 (Unity 6.7 LTS / 6000.7.1f1)
+# «Лунный фургон» — прототип v0.18.0 (Unity 6.7 LTS / 6000.7.1f1)
 
 Играбельный фундамент по ТЗ v0.2 + исправления багов v0.4: главное меню, настройки, пауза, локальное сохранение, большой фургон, устойчивый персонаж и стоящий фургон.
 
@@ -81,6 +81,24 @@
 - **Из-за руля можно выйти в любой момент (E)** — игрок остаётся в салоне, фургон встаёт на стоянку.
 
 **Маршрут до перелёта:** старт → по колее и вехам к финальной площадке → к фургону справа (~14 м от старта): подойти к ступеням, подняться по ним в проём (дверь и ступени выедут сами) → в салоне подойти к водительскому сиденью слева впереди → E → на площадке E (выйти из-за руля) → подойти к топливному терминалу и E → за руль → M → Enter.
+
+---
+
+## 3.16 Что нового в v0.18.0 — реальные CC0-аудиофайлы вместо процедурного синтеза
+
+Вся процедурная генерация звука в C# (`AudioClip.Create`, математические волны/шум) полностью удалена. Все звуковые эффекты и радиомузыка заменены настоящими бесплатными аудиофайлами с лицензией **CC0 / Public Domain**, скачанными через терминал (`curl`) из паков Kenney.nl и OpenGameArt.org и разложенными по структурированным папкам.
+
+- **Структура аудио в проекте:**
+  - `Assets/Audio/UI/` — `ui_open.ogg`, `ui_close.ogg`, `ui_click.ogg`, `craft_open.ogg`, `craft_close.ogg`, `craft_assembly.ogg` (мягкие приглушённые индустриально-механические клики из Kenney Interface Sounds / Impact Sounds / Sci-Fi Sounds);
+  - `Assets/Audio/Footsteps/` — по 4 вариации на поверхность: `regolith_0..3.ogg` (хруст гравия/бетона), `metal_0..3.ogg` (звонкий металл ступеней/мостов), `van_0..3.ogg` (глухой резиновый настил кабины);
+  - `Assets/Audio/Vehicle/` — `toggle_click.ogg`, `generator_charge.ogg`, `hermetic_beep.ogg`, `geiger_tick.ogg`, `fuse_reset.ogg`, `quirk_zap.ogg`, `engine_loop.ogg`, `suspension_loop.ogg`, `stairs_servo.ogg`, `shutter.ogg`, `suffocation.ogg`, `radiation_tick.ogg`;
+  - `Assets/Audio/Storm/` — `storm_wind.wav` (реальный ветер, OGA `wind1`), `storm_roar.wav` (глубокий гул, OGA `wind2`), `storm_dust.ogg` (порывы/свист, OGA `wind-whoosh-loop`), `storm_sand.wav` (шуршание/позёмка, OGA `wind3`);
+  - `Assets/Audio/Music/` — `radio_tishina.ogg` (тёплый космический эмбиент, OGA `ObservingTheStar`) и `radio_wave666.ogg` (тёмный эмбиент, OGA `dark_cavern_ambient_001`);
+  - `Assets/Audio/Licenses/` — тексты лицензий Kenney; `Assets/Audio/LICENSES.md` — полный список источников, авторов и лицензий CC0.
+- **Привязка через Editor-скрипт (`AudioAssetSetup.EnsureLibrary`):** создаёт/обновляет `AudioLibrary` (`ScriptableObject` в `Resources/Audio/AudioLibrary.asset`), назначает реальные `AudioClip` каждому `SfxId`, 12 сэмплов шагов (3 поверхности × 4), 2 радиотрека, звуки удушья и радиационного тика. Вызывается из `SetupAndTest`, `CreateSceneMenu`, `BuildWindows` и пункта меню **Lunar Van → Аудио — перепривязать CC0 клипы**. Длинные WAV-петли бури импортируются как Vorbis/CompressedInMemory.
+- **Код очищен:** из `SfxSynth.cs` удалены все `Build*`, `White`, `Build` и `AudioClip.Create`; остались только `Sfx.PlayUi/PlaySpatial`, доступ к `AudioLibrary`, статистика и `SfxAutoDestroy`. Удалены `RadioSynth.cs` и генераторы клипов из `CraftingSystem` и `PlayerRig` — они берут клипы из `AudioLibrary` (`Sfx.GetOne`, `Sfx.GetRadioClip`, `Sfx.GetSuffocation`, `Sfx.GetRadiationTick`). `FootstepSystem` берёт банки шагов из `AudioLibrary` и безопасно пропускает звук, если клип не назначен.
+- **Микшер и громкость:** все `AudioSource` по-прежнему направлены в группы `MainAudioMixer`: SFX (UI, шаги, верстак, двигатель/подвеска/трап, шторки, приборка, генератор, сбои, буря, удушье/радиация), Music (радио), VoiceChat (API голосового чата). Громкости подобраны умеренно (UI 0.45–0.55, шаги 0.42–0.62, тумблеры/гермозамок/Гейгер 0.16–0.65, генератор 0.85, буря 0.22–0.62 с изоляцией кабины ×0.30, радио 0.32/0.42).
+- **Тест `Audio_Mixer_UI_Footsteps_StormIsolation`:** дополнительно проверяет, что `AudioLibrary` загружена, для каждого `SfxId` назначен непустой реальный клип, 12 сэмплов шагов, радиотреки >10 с, ветер бури >5 с, двигатель >1 с; Hud-тест проверяет реальные клипы удушья (>0.5 с) и радиации (>0.1 с); тесты с бурей отключают случайные сбои для детерминированности. Всего **14/14 PlayMode**.
 
 ---
 
@@ -458,6 +476,7 @@
 - **BoldPixels** — автор Yūki (@YukiPixels), сайт: https://www.fonts.uprock.ru/fonts/boldpixels и https://yukipixels.itch.io. Лицензия **Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**: https://creativecommons.org/licenses/by-sa/4.0/. Бесплатно для личного и коммерческого использования; требуется указание автора и лицензии; шрифт не изменялся. Файл лицензии: `Assets/Resources/Prototype/Fonts/BoldPixels-LICENSE.txt`.
 - **Earth albedo** — NASA Blue Marble (public domain), файл `earth_albedo.jpg`.
 - **Kenney Space Kit / Car Kit** — CC0, декор и модели ровера/ящиков/бочек.
+- **Аудио (v0.18.0):** Kenney Interface Sounds, Impact Sounds, Sci-Fi Sounds, Digital Audio, RPG Audio (CC0 1.0, www.kenney.nl); OpenGameArt.org — `wind1` (qubodup, CC0), `wind-whoosh-loop` (CC0), `ObservingTheStar` (StumpyStrust, CC0), `dark_cavern_ambient_001` (CC0). Полный перечень — `Assets/Audio/LICENSES.md` и `Assets/Audio/Licenses/`.
 - Остальная графика и код — процедурные, созданы для этого проекта; ассеты и карты сторонних игр (включая RV There Yet) не используются.
 
 ---
@@ -482,14 +501,14 @@ Assets/
     PlayerRig.cs        # персонаж: движение, режимы, тело от первого лица, экипировка, сканер, сохранение; делегирует выживание в HealthSystem, респаун на чекпоинте
     HealthSystem.cs     # здоровье/кислород/радиация/фильтр/безопасная зона: урон при удушье, вакууме и RAD>25%, регенерация, события гибели
     AudioManager.cs     # MainAudioMixer: группы SFX/Music/VoiceChat, пересчёт громкости в дБ, применение ползунков, API войс-чата мультиплеера
-    SfxSynth.cs         # процедурный синтез SFX (UI, шаги, двигатель, трап, шторки, 4 слоя бури) + локальный UI-источник и 3D-одноразовые звуки
+    SfxSynth.cs         # Sfx: проигрывание реальных CC0-клипов из AudioLibrary (UI/3D, группа SFX, статистика), без синтеза
+    AudioLibrary.cs     # ScriptableObject-библиотека реальных аудиоклипов (Resources/Audio/AudioLibrary.asset)
     FootstepSystem.cs   # шаги игрока: Raycast вниз (реголит/металл/кабина), pitch 0.92–1.08, LowPass+реверб в кабине, 3D API для других игроков
     StormAudio.cs       # 4 слоя лунной бури в SFX, нарастающий ветер предупреждения, акустическая изоляция кабины и AudioLowPassFilter
     EnvironmentQuality.cs # профили качества окружения (Low/Medium/High/Ultra), DecorTag, WorldQualityManager: LOD/окклюзия декора, огни, частицы/туман бури, постобработка
     PlayerBody.cs       # модель космонавта: тело от первого лица и превью; переключаемые группы экипировки (шлем/голова, куртка, штаны, обувь, рюкзак)
     VanRig.cs           # тяжёлый броневик: бронекорпус, окна/шторки, подвеска/колёса, дверь/ступени, верстак-терминал в салоне, камера, зеркала, радио
     ArmorWindow.cs      # независимое бронеокно: состояние открыто/закрыто, сдвиг шторки, индикатор; вклад в радиацию салона
-    RadioSynth.cs       # синтез радиоволн
     GameUI.cs           # HUD в стиле лунной экспедиции (HP/виньетка, O₂, RAD+фильтр, датчик бури, статус), рюкзак с 5 слотами экипировки и превью, ПКМ/кнопка действия, записка, карта
     WorldBootstrap.cs   # сборка мира, небо, маршрут, 9 чекпоинтов, почтоматы, боковые POI, 4 биома/лендмарки, LODGroup, перелёт, сохранение/загрузка мира
     LunarStormManager.cs # лунная радиационная буря: 20 минут, фазы приближение/пик/стихание, свет, ветер, тряска, молнии, сетевой таймер

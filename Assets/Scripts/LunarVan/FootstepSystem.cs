@@ -116,7 +116,8 @@ namespace LunarVan // Пространство имён игры.
         // Проигрывает локальный шаг: случайный тон 0.92–1.08, лёгкий разброс громкости, фильтры для кабины.
         void DoStep(SurfaceType surface, PlayerMode mode, bool sprint)
         {
-            AudioClip clip = Sfx.RandomFootstep(surface, out int variant); // Клип вариации.
+            AudioClip clip = Sfx.RandomFootstep(surface, out int variant); // Клип вариации из AudioLibrary.
+            if (clip == null) return; // Нет клипа — шаг без звука (не синтезируем).
             float pitch = UnityEngine.Random.Range(0.92f, 1.08f); // Разброс тона по ТЗ.
             float baseVol = surface == SurfaceType.VanInterior ? 0.42f : (surface == SurfaceType.Metal ? 0.62f : 0.52f); // База по поверхности.
             float volume = baseVol * UnityEngine.Random.Range(0.9f, 1f) * (sprint ? 1.12f : 1f); // Лёгкий разброс громкости и бег чуть громче.
@@ -138,7 +139,8 @@ namespace LunarVan // Пространство имён игры.
         // Создаёт одноразовый 3D-источник шага в мировой точке pos (spatialBlend = 1.0, группа SFX), с разбросом тона 0.92–1.08.
         public static AudioSource PlayRemoteFootstep(Vector3 pos, SurfaceType surface, bool sprint = false)
         {
-            AudioClip clip = Sfx.RandomFootstep(surface, out int variant); // Клип.
+            AudioClip clip = Sfx.RandomFootstep(surface, out int variant); // Клип из AudioLibrary.
+            if (clip == null) return null; // Нет клипа — не создаём пустой источник.
             float pitch = UnityEngine.Random.Range(0.92f, 1.08f); // Разброс тона.
             float baseVol = surface == SurfaceType.VanInterior ? 0.42f : (surface == SurfaceType.Metal ? 0.62f : 0.52f); // База по поверхности.
             float volume = baseVol * UnityEngine.Random.Range(0.9f, 1f) * (sprint ? 1.12f : 1f); // Громкость.

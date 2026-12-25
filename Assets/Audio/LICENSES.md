@@ -1,0 +1,25 @@
+# Аудиоассеты (CC0 / Public Domain)
+
+Все звуковые эффекты и радиомузыка в `Assets/Audio` — настоящие аудиофайлы с лицензией **CC0 1.0 Universal (Public Domain Dedication)**.
+Процедурный синтез клипов в C# удалён.
+
+## Kenney (www.kenney.nl) — CC0 1.0
+Тексты лицензий паков лежат в `Assets/Audio/Licenses/Kenney_*_License.txt`.
+
+| Пак | Использованные файлы (в проекте) |
+|---|---|
+| Interface Sounds | `UI/ui_open.ogg`, `UI/ui_close.ogg`, `UI/ui_click.ogg`, `UI/craft_open.ogg`, `UI/craft_close.ogg`, `Vehicle/toggle_click.ogg`, `Vehicle/hermetic_beep.ogg`, `Vehicle/geiger_tick.ogg`, `Vehicle/radiation_tick.ogg` |
+| Impact Sounds | `Footsteps/regolith_0..3.ogg`, `Footsteps/metal_0..3.ogg`, `Footsteps/van_0..3.ogg`, `UI/craft_assembly.ogg`, `Vehicle/shutter.ogg` |
+| Sci-Fi Sounds | `Vehicle/generator_charge.ogg`, `Vehicle/engine_loop.ogg`, `Vehicle/suspension_loop.ogg`, `Vehicle/stairs_servo.ogg` |
+| Digital Audio | `Vehicle/fuse_reset.ogg`, `Vehicle/quirk_zap.ogg` |
+| RPG Audio | `Vehicle/suffocation.ogg` |
+
+## OpenGameArt.org — CC0 1.0
+| Файл в проекте | Источник | Автор |
+|---|---|---|
+| `Storm/storm_wind.wav` | https://opengameart.org/content/wind1 (`wind1.wav`) | qubodup |
+| `Storm/storm_roar.wav` | https://opengameart.org/content/wind1 (`wind2.wav`) | qubodup |
+| `Storm/storm_sand.wav` | https://opengameart.org/content/wind1 (`wind3.wav`) | qubodup |
+| `Storm/storm_dust.ogg` | https://opengameart.org/content/wind-whoosh-loop (`wind woosh loop.ogg`) | OpenGameArt contributor |
+| `Music/radio_tishina.ogg` | https://opengameart.org/content/another-space-background-track (`ObservingTheStar.ogg`) | StumpyStrust |
+| `Music/radio_wave666.ogg` | https://opengameart.org/content/dark-cavern-ambient (`dark_cavern_ambient_001.ogg`) | OpenGameArt contributor |

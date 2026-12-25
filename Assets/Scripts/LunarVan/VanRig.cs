@@ -1712,7 +1712,7 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        // Радио: источник звука и два синтезированных клипа.
+        // Радио: источник звука (группа Music) и два реальных CC0-трека из AudioLibrary.
         void BuildRadio()
         {
             _radioSource = gameObject.AddComponent<AudioSource>(); // Источник.
@@ -1721,14 +1721,14 @@ namespace LunarVan // Пространство имён игры.
             _radioSource.playOnAwake = false; // Не играть сразу.
             _radioSource.volume = 0f; // Тихо.
             AudioManager.Route(_radioSource, AudioChannel.Music); // Радио/эмбиент — группа Music (ползунок «Музыка / радио»).
-            _radioClips[0] = RadioSynth.BuildTishinaFm(); // Тишина FM.
-            _radioClips[1] = RadioSynth.BuildWave666(); // Волна 666.
+            _radioClips[0] = Sfx.GetRadioClip(0); // Тишина FM — CC0-трек из AudioLibrary (Assets/Audio/Music/radio_tishina.ogg).
+            _radioClips[1] = Sfx.GetRadioClip(1); // Волна 666 — CC0-трек из AudioLibrary (Assets/Audio/Music/radio_wave666.ogg).
         }
 
         // Создаёт 3D-источники звука броневика (группа SFX): двигатель, подвеска, сервопривод трапа.
         void BuildVehicleAudio()
         {
-            _engineClip = Sfx.GetOne(SfxId.EngineLoop); _suspensionClip = Sfx.GetOne(SfxId.SuspensionLoop); _stairsClip = Sfx.GetOne(SfxId.StairsServo); // Процедурные клипы.
+            _engineClip = Sfx.GetOne(SfxId.EngineLoop); _suspensionClip = Sfx.GetOne(SfxId.SuspensionLoop); _stairsClip = Sfx.GetOne(SfxId.StairsServo); // Реальные CC0-клипы из AudioLibrary.
             _engineSource = MakeVehicleLoop("EngineAudio", new Vector3(0f, 0.8f, 2.2f), _engineClip, 4f, 45f); // Двигатель спереди.
             _suspensionSource = MakeVehicleLoop("SuspensionAudio", new Vector3(0f, 0.7f, -1.6f), _suspensionClip, 2.5f, 28f); // Подвеска/задняя тележка.
             GameObject stairsGo = new GameObject("StairsAudio"); // Источник сервопривода трапа.

@@ -1028,7 +1028,7 @@ namespace LunarVan // Пространство имён игры.
             if (Health != null) Health.Tick(dt); // Вся логика выживания и HUD — в HealthSystem.
         }
 
-        // Инициализация HealthSystem, событий гибели и процедурных звуков (удушье, счётчик Гейгера).
+        // Инициализация HealthSystem, событий гибели и звуков игрока (удушье, счётчик Гейгера) из AudioLibrary.
         void InitHealthAndAudio()
         {
             Health = new HealthSystem(this); // Система здоровья.
@@ -1038,61 +1038,21 @@ namespace LunarVan // Пространство имён игры.
             _sfx = sfxGo.AddComponent<AudioSource>(); // Источник.
             _sfx.playOnAwake = false; _sfx.loop = false; _sfx.spatialBlend = 0f; _sfx.volume = 1f; // Двухмерный, слышен всегда.
             AudioManager.Route(_sfx, AudioChannel.Sfx); // Группа SFX (громкость — ползунком «Звуки и эффекты»).
-            _suffClip = BuildSuffocationClip(); _radClip = BuildRadiationClip(); // Процедурные клипы.
+            _suffClip = Sfx.GetSuffocation(); _radClip = Sfx.GetRadiationTick(); // Реальные CC0-клипы из AudioLibrary.
         }
 
-        // Звук удушья/вакуума: тяжёлые вдохи-выдохи, низкий гул и тревожный зуммер (без внешних файлов).
+        // Звук удушья/вакуума: реальный CC0-клип из AudioLibrary (Assets/Audio/Vehicle/suffocation.ogg).
         public void PlaySuffocationCue(bool noO2)
         {
             if (_sfx == null || _suffClip == null) return; // Звук не готов.
             _sfx.PlayOneShot(_suffClip, noO2 ? 0.95f : 0.75f); // Громкость группы SFX задаёт микшер.
         }
 
-        // Звук радиационного тика: короткие щелчки счётчика Гейгера.
+        // Звук радиационного тика: реальный CC0-клип из AudioLibrary (Assets/Audio/Vehicle/radiation_tick.ogg).
         public void PlayRadiationTick()
         {
             if (_sfx == null || _radClip == null) return; // Звук не готов.
             _sfx.PlayOneShot(_radClip, 0.8f); // Тише удушья; громкость группы SFX — из микшера.
-        }
-
-        // Процедурный клип удушья (0.9 с): два шумовых «вдоха», низкий пульс и двойной зуммер.
-        static AudioClip BuildSuffocationClip()
-        {
-            const int rate = 22050; float dur = 0.9f; int n = Mathf.RoundToInt(rate * dur); float[] data = new float[n]; // Буфер.
-            uint noise = 987654321u; float lp = 0f; // Детерминированный шум и сглаживание.
-            for (int i = 0; i < n; i++) // По сэмплам.
-            {
-                float t = (float)i / rate; // Время.
-                noise = noise * 1664525u + 1013904223u; float nz = ((noise >> 9) & 0xFFFF) / 32767.5f - 1f; // Белый шум.
-                lp += (nz - lp) * 0.12f; // Низкочастотный «дыхательный» шум.
-                float breath1 = Mathf.Exp(-Mathf.Pow((t - 0.16f) / 0.10f, 2f)); // Вдох 1.
-                float breath2 = Mathf.Exp(-Mathf.Pow((t - 0.50f) / 0.12f, 2f)); // Выдох 2.
-                float breath = lp * (breath1 * 0.9f + breath2 * 0.75f); // Дыхание.
-                float pulse = Mathf.Sin(2f * Mathf.PI * 62f * t) * 0.22f * Mathf.Exp(-t * 2.5f); // Низкий пульс.
-                float beep = (t > 0.66f && t < 0.74f) || (t > 0.78f && t < 0.86f) ? Mathf.Sin(2f * Mathf.PI * 620f * t) * 0.16f : 0f; // Тревожный зуммер.
-                data[i] = Mathf.Clamp((breath * 1.5f + pulse + beep) * 0.8f, -0.95f, 0.95f); // Сводим.
-            }
-            AudioClip clip = AudioClip.Create("SuffocationCue", n, 1, rate, false); clip.SetData(data, 0); return clip; // Готово.
-        }
-
-        // Процедурный клип радиационного тика (0.3 с): несколько коротких щелчков Гейгера.
-        static AudioClip BuildRadiationClip()
-        {
-            const int rate = 22050; float dur = 0.3f; int n = Mathf.RoundToInt(rate * dur); float[] data = new float[n]; // Буфер.
-            float[] clicks = { 0.02f, 0.09f, 0.14f, 0.23f }; // Моменты щелчков.
-            uint noise = 424242u; // Шум.
-            for (int i = 0; i < n; i++) // По сэмплам.
-            {
-                float t = (float)i / rate; float s = 0f; // Сигнал.
-                for (int c = 0; c < clicks.Length; c++) // По щелчкам.
-                {
-                    float dt = t - clicks[c]; if (dt < 0f || dt > 0.05f) continue; // Окно щелчка.
-                    noise = noise * 1664525u + 1013904223u; float nz = ((noise >> 9) & 0xFFFF) / 32767.5f - 1f; // Шум.
-                    s += Mathf.Exp(-dt * 170f) * (nz * 0.8f + Mathf.Sin(2f * Mathf.PI * 1850f * dt) * 0.4f); // Резкий щелчок.
-                }
-                data[i] = Mathf.Clamp(s * 0.55f, -0.95f, 0.95f); // Ограничитель.
-            }
-            AudioClip clip = AudioClip.Create("GeigerTick", n, 1, rate, false); clip.SetData(data, 0); return clip; // Готово.
         }
 
         // Вызывается HealthSystem при падении HP до 0: запускает респаун (один раз).

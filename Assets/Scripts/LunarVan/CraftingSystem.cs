@@ -28,7 +28,7 @@ namespace LunarVan // Пространство имён игры.
         WorldBootstrap _world; // Мир (для тостов и UI).
         VanRig _van; // Броневик (верстак, звук).
         AudioSource _audio; // Источник звука сборки на верстаке.
-        AudioClip _craftClip; // Процедурный клип «сборка + подтверждение».
+        AudioClip _craftClip; // Реальный CC0-клип «сборка + подтверждение» из AudioLibrary.
         bool _crafting; // Идёт сборка.
         float _craftTimer, _craftDuration = 0.9f; // Таймер и длительность.
         int _openedFrame = -1; // Кадр открытия (чтобы E в том же кадре не закрыло окно).
@@ -55,7 +55,7 @@ namespace LunarVan // Пространство имён игры.
                 _audio = audioGo.AddComponent<AudioSource>(); // Источник.
                 _audio.playOnAwake = false; _audio.loop = false; _audio.spatialBlend = 0f; _audio.volume = 1f; // Двухмерный, слышен в салоне.
                 AudioManager.Route(_audio, AudioChannel.Sfx); // Группа SFX (верстак/сборка).
-                _craftClip = BuildCraftClip(); // Процедурный звук.
+                _craftClip = Sfx.GetOne(SfxId.CraftAssembly); // Реальный CC0-клип сборки из AudioLibrary.
                 _audio.clip = _craftClip; // Клип по умолчанию.
             }
             if (_recipes.Count > 0) Selected = _recipes[0]; // По умолчанию выбран первый рецепт (компонент).
@@ -237,42 +237,5 @@ namespace LunarVan // Пространство имён игры.
             if (_dirty) { _dirty = false; _panel.RefreshUI(); } // Отложенное обновление.
         }
 
-        // Процедурный звук сборки: три удара по металлу, гул и подтверждающий сигнал готовности (без внешних файлов).
-        static AudioClip BuildCraftClip()
-        {
-            const int rate = 22050; // Частота.
-            float dur = 0.95f; // Длительность.
-            int n = Mathf.RoundToInt(rate * dur); // Сэмплов.
-            float[] data = new float[n]; // Буфер.
-            float[] hits = { 0.02f, 0.20f, 0.38f }; // Моменты ударов.
-            float[] pitch = { 1.0f, 1.18f, 0.92f }; // Высота ударов.
-            uint noise = 12345u; // Детерминированный шум.
-            for (int i = 0; i < n; i++) // По сэмплам.
-            {
-                float t = (float)i / rate; // Время.
-                float s = 0f; // Сигнал.
-                if (t < 0.62f) s += Mathf.Sin(2f * Mathf.PI * 92f * t) * 0.10f * (1f - t / 0.62f); // Низкий гул инструмента.
-                for (int h = 0; h < hits.Length; h++) // Удары.
-                {
-                    float dt = t - hits[h]; // Время после удара.
-                    if (dt < 0f || dt > 0.22f) continue; // Вне окна.
-                    float env = Mathf.Exp(-dt * 24f); // Затухание.
-                    float f = pitch[h]; // Высота.
-                    float tone = Mathf.Sin(2f * Mathf.PI * 760f * f * dt) + 0.55f * Mathf.Sin(2f * Mathf.PI * 1210f * f * dt) + 0.35f * Mathf.Sin(2f * Mathf.PI * 1930f * f * dt); // Металлический звон.
-                    noise = noise * 1664525u + 1013904223u; float nz = ((noise >> 9) & 0xFFFF) / 32767.5f - 1f; // Шум.
-                    s += env * (tone * 0.20f + nz * 0.5f * 0.35f * Mathf.Exp(-dt * 70f)); // Удар + короткий щелчок.
-                }
-                if (t >= 0.62f) // Подтверждение готовности: две ноты.
-                {
-                    float dt = t - 0.62f; // Время после сигнала.
-                    float env = Mathf.Exp(-dt * 9f); // Затухание.
-                    s += (Mathf.Sin(2f * Mathf.PI * 659.25f * dt) * 0.16f + Mathf.Sin(2f * Mathf.PI * 987.77f * Mathf.Max(0f, dt - 0.09f)) * (dt >= 0.09f ? 0.15f : 0f)) * env; // Соль-си.
-                }
-                data[i] = Mathf.Clamp(s * 0.85f, -0.95f, 0.95f); // Ограничитель.
-            }
-            AudioClip clip = AudioClip.Create("CraftAssembly", n, 1, rate, false); // Клип.
-            clip.SetData(data, 0); // Заполняем.
-            return clip; // Готово.
-        }
     }
 }

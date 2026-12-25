@@ -837,6 +837,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(2.6f); // Мир построен.
             WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
             Assert.IsNotNull(world); // Проверка.
+            if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированный тест: случайные сбои отключены (проверяются в VanV017).
             VanRig van = world.Van; PlayerRig pl = world.Player; // Ссылки.
             Assert.IsNotNull(van); Assert.IsNotNull(pl); // Проверка.
             IReadOnlyList<ArmorWindow> windows = van.ArmorWindows; // Все интерактивные окна.
@@ -1249,6 +1250,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(2.6f); // Мир построен.
             WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
             Assert.IsNotNull(world); // Проверка.
+            if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированный тест: случайные сбои отключены (проверяются в VanV017).
             Inventory inv = world.Inventory; VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; CraftingSystem craft = world.Crafting; // Ссылки.
             Assert.IsNotNull(inv); Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); Assert.IsNotNull(craft); // Проверка.
 
@@ -1523,6 +1525,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(2.6f); // Мир построен.
             WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
             Assert.IsNotNull(world); // Проверка.
+            if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированный тест: случайные сбои отключены (проверяются в VanV017).
             PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; Inventory inv = world.Inventory; // Ссылки.
             Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); Assert.IsNotNull(inv); // Проверка.
             HealthSystem hs = pl.Health; // Система здоровья.
@@ -1784,6 +1787,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(2.8f); // Мир и менеджер качества готовы.
             WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
             Assert.IsNotNull(world); // Проверка.
+            if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированный тест: случайные сбои отключены (проверяются в VanV017).
             WorldQualityManager q = world.Quality; // Менеджер качества окружения.
             Assert.IsNotNull(q, "В мире должен быть WorldQualityManager"); // Проверка.
             PlanetTerrain planet = world.Planet; // Рельеф.
@@ -2679,6 +2683,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(2.8f); // Мир и аудио готовы.
             WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
             Assert.IsNotNull(world); // Проверка.
+            if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированный тест: случайные сбои отключены (проверяются в VanV017).
             PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; CraftingSystem craft = world.Crafting; // Ссылки.
             PlanetTerrain planet = world.Planet; // Рельеф.
             Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); Assert.IsNotNull(craft); // Проверка.
@@ -2692,6 +2697,16 @@ namespace LunarVan.Tests
             Assert.AreNotEqual(AudioManager.SfxGroup, AudioManager.MusicGroup); Assert.AreNotEqual(AudioManager.SfxGroup, AudioManager.VoiceChatGroup); Assert.AreNotEqual(AudioManager.MusicGroup, AudioManager.VoiceChatGroup); // Три отдельные группы.
             Assert.AreEqual(AudioManager.Mixer, AudioManager.SfxGroup.audioMixer); Assert.AreEqual(AudioManager.Mixer, AudioManager.MusicGroup.audioMixer); Assert.AreEqual(AudioManager.Mixer, AudioManager.VoiceChatGroup.audioMixer); // Один микшер MainAudioMixer.
             Debug.Log($"[LunarVanTest] mixer ok: {AudioManager.Mixer.name}; groups Master/SFX/Music/VoiceChat; params exposed"); // Лог.
+
+            // --- 1б. Реальные CC0-аудиофайлы v0.18: AudioLibrary заполнена, все SFX/шаги/радио/игрок назначены (без синтеза в C#) ---
+            AudioLibrary lib = Sfx.Library; Assert.IsNotNull(lib, "AudioLibrary (Resources/Audio/AudioLibrary) должна быть загружена с реальными CC0-клипами"); // Библиотека.
+            foreach (SfxId id in (SfxId[])System.Enum.GetValues(typeof(SfxId))) { AudioClip c = Sfx.GetOne(id); Assert.IsNotNull(c, "В AudioLibrary не назначен реальный клип для " + id); Assert.Greater(c.length, 0.005f, "Клип " + id + " пустой"); } // Все SFX.
+            Assert.IsNotNull(lib.radioTishina, "Не назначено радио «Тишина FM»"); Assert.IsNotNull(lib.radioWave666, "Не назначено радио «Волна 666»"); Assert.Greater(lib.radioTishina.length, 10f, "Радио «Тишина FM» — полноценный трек"); Assert.Greater(lib.radioWave666.length, 10f, "Радио «Волна 666» — полноценный трек"); // Радио.
+            Assert.IsNotNull(lib.suffocation); Assert.Greater(lib.suffocation.length, 0.5f); Assert.IsNotNull(lib.radiationTick); Assert.Greater(lib.radiationTick.length, 0.1f); // Игрок.
+            for (int st = 0; st < 3; st++) foreach (AudioClip fc in Sfx.GetFootsteps((SurfaceType)st)) { Assert.IsNotNull(fc); Assert.Greater(fc.length, 0.05f, "Реальный сэмпл шага не должен быть пустым"); } // Шаги.
+            AudioClip engineClip = Sfx.GetOne(SfxId.EngineLoop); Assert.IsNotNull(engineClip); Assert.Greater(engineClip.length, 1f, "Петля двигателя — реальный клип из Sci-Fi Sounds"); // Двигатель.
+            AudioClip windClip = Sfx.GetOne(SfxId.StormWarningWind); Assert.IsNotNull(windClip); Assert.Greater(windClip.length, 5f, "Ветер бури — длинная запись из Assets/Audio/Storm"); // Буря.
+            Debug.Log($"[LunarVanTest] CC0 audio library ok: sfx={lib.sfx.Length}, footsteps=12, radio={lib.radioTishina.length:0}/{lib.radioWave666.length:0}s, wind={windClip.length:0}s, engine={engineClip.length:0}s"); // Лог.
 
             // --- 2. Ползунки «Настройки -> Аудио»: логарифмический пересчёт в дБ, микшер, сохранение/загрузка PlayerPrefs ---
             float origMaster = GameSettings.MasterVolume, origMusic = GameSettings.MusicVolume, origSfx = GameSettings.SfxVolume, origVoice = GameSettings.VoiceVolume; // Запоминаем исходные.
@@ -2728,7 +2743,7 @@ namespace LunarVan.Tests
             Debug.Log($"[LunarVanTest] audio settings ↔ mixer ok: Music 0.5→{dbMusic:0.00} dB, SFX 0.25→{dbSfx:0.00} dB, Voice 0.0001→{dbVoice:0.00} dB, PlayerPrefs ok"); // Лог.
 
             // --- 3. UI-звуки: открытие/закрытие инвентаря, крафта, щелчки слотов (локально, 2D, группа SFX) ---
-            foreach (SfxId id in new[] { SfxId.UiOpen, SfxId.UiClose, SfxId.UiClick, SfxId.CraftOpen, SfxId.CraftClose }) { AudioClip c = Sfx.GetOne(id); Assert.IsNotNull(c, "Не сгенерирован UI-клип " + id); Assert.Greater(c.length, 0.04f); Assert.Less(c.length, 0.6f, "UI-звук должен быть коротким и ненавязчивым"); } // Клипы.
+            foreach (SfxId id in new[] { SfxId.UiOpen, SfxId.UiClose, SfxId.UiClick, SfxId.CraftOpen, SfxId.CraftClose }) { AudioClip c = Sfx.GetOne(id); Assert.IsNotNull(c, "В AudioLibrary не назначен реальный UI-клип " + id); Assert.Greater(c.length, 0.04f); Assert.Less(c.length, 0.6f, "UI-звук должен быть коротким и ненавязчивым"); } // Клипы.
             AudioSource uiSrc = Sfx.UiAudioSource; Assert.IsNotNull(uiSrc); Assert.AreEqual(0f, uiSrc.spatialBlend, 0.001f, "UI-звуки — 2D, чётко от локального игрока"); Assert.AreEqual(AudioManager.SfxGroup, uiSrc.outputAudioMixerGroup, "UI-звуки идут в группу SFX"); // Источник.
             int ui0 = Sfx.UiPlayCount; // Счётчик.
             ui.SetInventoryOpen(true); Assert.AreEqual(SfxId.UiOpen, Sfx.LastUiId, "Открытие инвентаря должно играть звук UiOpen"); Assert.AreEqual(ui0 + 1, Sfx.UiPlayCount); yield return null; // Открытие.

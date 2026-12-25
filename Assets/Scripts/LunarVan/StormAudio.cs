@@ -65,7 +65,7 @@ namespace LunarVan // Пространство имён игры.
             go.transform.SetParent(transform, false); // Дочерний миру.
             AudioSource s = go.AddComponent<AudioSource>(); // Источник.
             s.playOnAwake = false; s.loop = true; s.spatialBlend = 0f; s.dopplerLevel = 0f; s.volume = 0f; // Фоновый 2D-слой.
-            s.clip = Sfx.GetOne(id); // Процедурный клип.
+            s.clip = Sfx.GetOne(id); // Реальный CC0-клип из AudioLibrary (Assets/Audio/Storm).
             AudioManager.Route(s, AudioChannel.Sfx); // Группа SFX.
             return s; // Готово.
         }

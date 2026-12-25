@@ -1039,3 +1039,34 @@
 - `SaveSystem.VanSave`: `batteryCharge, headlightsOn, interiorLightsOn, powerQuirk, powerQuirkTimeLeft, windowsOpen`; `SaveData.version=2`; `WorldBootstrap.CreateSaveData` — `Van.CaptureVehicleNetworkState()`, `ApplySaveData` — `Van.ApplyVehicleNetworkState(...)` (для version <2 — заряд 100, тумблеры включены, шторки не перезаписываются).
 - `EnvironmentQuality.UpdateStormFx`: больше не перезаписывает яркость/дальность фар (управляет `VanRig.UpdateVehicleSystems` с учётом энергосистемы/сбоев).
 - Тесты: `VanV017_WidenedBody_Modules_Dashboard_Power_Quirks_And_Network` (см. README 3.15); всего **14/14 PlayMode**.
+
+
+---
+
+## 32. v0.18.0 — реальные CC0-аудиофайлы вместо процедурного синтеза
+
+### Аудиоассеты (`Assets/Audio/...`)
+- `UI/`: `ui_open.ogg`, `ui_close.ogg`, `ui_click.ogg`, `craft_open.ogg`, `craft_close.ogg`, `craft_assembly.ogg`.
+- `Footsteps/`: `regolith_0..3.ogg` (Kenney Impact `footstep_concrete`), `metal_0..3.ogg` (Kenney Impact `impactMetal_light`), `van_0..3.ogg` (Kenney Impact `footstep_carpet`).
+- `Vehicle/`: `toggle_click.ogg` (Interface `switch_002`), `generator_charge.ogg` (Sci-Fi `forceField_001`), `hermetic_beep.ogg` (Interface `error_004`), `geiger_tick.ogg` (Interface `tick_001`), `fuse_reset.ogg` (Digital `powerUp3`), `quirk_zap.ogg` (Digital `zap1`), `engine_loop.ogg` (Sci-Fi `spaceEngineLow_000`), `suspension_loop.ogg` (Sci-Fi `engineCircular_000`), `stairs_servo.ogg` (Sci-Fi `doorOpen_001`), `shutter.ogg` (Impact `impactMetal_medium_000`), `suffocation.ogg` (RPG `cloth1`), `radiation_tick.ogg` (Interface `toggle_001`).
+- `Storm/`: `storm_wind.wav` (OGA `wind1.wav`, qubodup, CC0), `storm_roar.wav` (OGA `wind2.wav`, qubodup, CC0), `storm_dust.ogg` (OGA `wind-whoosh-loop`, CC0), `storm_sand.wav` (OGA `wind3.wav`, CC0).
+- `Music/`: `radio_tishina.ogg` (OGA `ObservingTheStar.ogg`, StumpyStrust, CC0), `radio_wave666.ogg` (OGA `dark_cavern_ambient_001.ogg`, CC0).
+- `Licenses/` — `License.txt` паков Kenney; `LICENSES.md` — таблица источников/авторов/CC0.
+
+### `AudioLibrary.cs` + `AudioAssetSetup.cs`
+- `SfxClipEntry { SfxId id; AudioClip clip; }`; `AudioLibrary : ScriptableObject` с полями `sfx[]`, `footstepsRegolith[4]`, `footstepsMetal[4]`, `footstepsVan[4]`, `radioTishina`, `radioWave666`, `suffocation`, `radiationTick`, методами `Get(SfxId)`, `GetFootsteps(SurfaceType)`.
+- `AudioAssetSetup.EnsureLibrary()` (`[MenuItem("Lunar Van/Аудио — перепривязать CC0 клипы")]`): `AssetDatabase.Refresh()`, `ConfigureLongClip` для `storm_wind.wav`, `storm_roar.wav`, `storm_sand.wav` (AudioImporter → CompressedInMemory/Vorbis/quality 0.6), создаёт/обновляет `Assets/Resources/Audio/AudioLibrary.asset`, заполняет все 23 записи SFX, 12 шагов, 2 радио, `suffocation`, `radiationTick`; логирует `AudioLibrary готова: sfx=23, footsteps=12, radio=2, missing=0`. Вызывается в `PrototypeSetup.CreateSceneMenu/SetupAndTest/BuildWindows`.
+
+### Очистка C#
+- `SfxSynth.cs`: удалены все `Build*`, `White`, `Build`, `AudioClip.Create`; `SfxId` дополнен `CraftAssembly`; `Sfx.Library` лениво грузит `Resources.Load<AudioLibrary>("Audio/AudioLibrary")`; `GetOne`/`GetFootsteps`/`RandomFootstep`/`GetRadioClip`/`GetSuffocation`/`GetRadiationTick` берут реальные клипы (кэш `Dictionary<SfxId, AudioClip>`); `PlayUi`, `PlaySpatial` (SFX-группа, 3D) и `SfxAutoDestroy` сохранены; при отсутствии клипа — warning и безопасный пропуск.
+- `RadioSynth.cs` удалён; `VanRig.BuildRadio` берёт `Sfx.GetRadioClip(0/1)`.
+- `CraftingSystem`: `_craftClip = Sfx.GetOne(SfxId.CraftAssembly)`; `BuildCraftClip` удалён.
+- `PlayerRig`: `_suffClip = Sfx.GetSuffocation()`, `_radClip = Sfx.GetRadiationTick()`; `BuildSuffocationClip`/`BuildRadiationClip` удалены.
+- `FootstepSystem`: guard `if (clip == null) return;` в `DoStep` и `PlayRemoteFootstep`; комментарии обновлены.
+- `StormAudio`: `s.clip = Sfx.GetOne(id)` (реальные CC0-клипы из `Assets/Audio/Storm`).
+- Привязка групп микшера не изменилась: `AudioManager.Route` → SFX/Music/VoiceChat; громкости в `Sfx.Play*`/`StormAudio`/`FootstepSystem`/`VanRig` подобраны умеренно.
+
+### Тесты
+- `Audio_Mixer_UI_Footsteps_StormIsolation`: добавлен блок 1б — `Sfx.Library != null`, каждый `SfxId` имеет непустой клип, 12 шагов >0.05 с, радио >10 с, удушье/радиация, двигатель >1 с, ветер бури >5 с.
+- Тесты с `ForceStorm` (ArmoredWindows, Survival, Hud, GraphicsQuality, Audio) отключают `Power.quirkChanceOnStorm/OnImpact` для детерминированности; `VanV017` проверяет сбои принудительно.
+- Итого **14/14 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
