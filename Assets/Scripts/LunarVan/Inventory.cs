@@ -67,6 +67,43 @@ namespace LunarVan // Пространство имён игры.
             return false; // Места нет.
         }
 
+        // Экипирует предмет из основной ячейки в быстрый слот (если там что-то было — меняет местами). Возвращает true при успехе.
+        public bool EquipToQuick(int mainIndex, int quickIndex)
+        {
+            if (mainIndex < 0 || mainIndex >= Slots.Length || quickIndex < 0 || quickIndex >= Quick.Length) return false; // Индексы в пределах массива.
+            ItemStack from = Slots[mainIndex]; // Что переносим.
+            if (from == null) return false; // Пустую ячейку экипировать нельзя.
+            ItemStack old = Quick[quickIndex]; // Что уже стоит в быстром слоте.
+            Quick[quickIndex] = from; // Ставим выбранный предмет в быстрый слот.
+            Slots[mainIndex] = old; // В основную ячейку кладём прежний предмет быстрого слота (или null).
+            return true; // Успех.
+        }
+
+        // Снимает предмет из быстрого слота обратно в рюкзак (в пустую ячейку или в стак того же ресурса). Возвращает true, если поместилось.
+        public bool UnequipQuick(int quickIndex)
+        {
+            if (quickIndex < 0 || quickIndex >= Quick.Length) return false; // Неверный индекс.
+            ItemStack q = Quick[quickIndex]; // Что снимаем.
+            if (q == null) return false; // Слот пуст.
+            for (int i = 0; i < Slots.Length; i++) // Сначала ищем пустую ячейку.
+            {
+                if (Slots[i] != null) continue; // Занято.
+                Slots[i] = q; Quick[quickIndex] = null; return true; // Переносим целиком.
+            }
+            if (q.MaxStack > 1) // Если предмет стакается — пробуем досыпать в существующий стак.
+            {
+                for (int i = 0; i < Slots.Length; i++) // По всем ячейкам.
+                {
+                    ItemStack s = Slots[i]; // Текущая ячейка.
+                    if (s == null || s.Id != q.Id || s.Count >= s.MaxStack) continue; // Не тот предмет или полный стак.
+                    int can = Mathf.Min(s.MaxStack - s.Count, q.Count); // Сколько влезет.
+                    s.Count += can; q.Count -= can; // Пересыпаем.
+                    if (q.Count <= 0) { Quick[quickIndex] = null; return true; } // Всё поместилось.
+                }
+            }
+            return false; // Места нет — оставляем всё как было (если частично досыпали, остаток остался в слоте).
+        }
+
         // Возвращает выбранный быстрый предмет или null.
         public ItemStack SelectedQuickItem()
         {

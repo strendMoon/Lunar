@@ -27,8 +27,8 @@ namespace LunarVan // Пространство имён игры.
         const float VanEyeHeight = 1.62f; // Высота глаз в салоне равна уличной — при входе камера не прыгает (потолок ~3.25, пол 0.95).
         const float WalkSpeed = 4.0f; // Ходьба, м/с.
         const float SprintSpeed = 5.6f; // Бег, м/с.
-        const float Gravity = 2.45f; // Гравитация Луны для персонажа.
-        const float JumpSpeed = 3.4f; // Импульс прыжка (подъём ~2,3 м).
+        const float Gravity = 8.5f; // Гравитация для персонажа (проще и привычнее лунной: без высоких «прыжков-полётов»).
+        const float JumpSpeed = 4.2f; // Импульс прыжка (высота подъёма ~1,04 м, время в воздухе ~1 с).
         const float LookSensitivity = 0.115f; // Чувствительность мыши.
 
         Camera _camera; // Камера игрока.
@@ -39,6 +39,8 @@ namespace LunarVan // Пространство имён игры.
         float _verticalSpeed; // Вертикальная скорость (вдоль нормали).
         bool _grounded; // Стоим ли на земле.
         Vector3 _vanLocal; // Локальная позиция ног внутри фургона.
+        float _vanMoveSpeed; // Скорость шага в салоне (для анимации рук/ног тела).
+        PlayerBody _body; // Видимое тело персонажа (руки, ноги, корпус при взгляде вниз; в рюкзаке — отдельная копия).
         float _hp = 100f; // Здоровье.
         bool _helmetOn = true; // Надет ли шлем.
         bool _respawning; // Идёт ли возрождение (ввод заблокирован).
@@ -67,8 +69,11 @@ namespace LunarVan // Пространство имён игры.
             cam.nearClipPlane = 0.05f; // Ближняя плоскость.
             cam.farClipPlane = 16000f; // Дальняя — видеть небо и планеты.
             cam.depth = 1; // Основная камера.
+            cam.cullingMask &= ~(1 << Layers.Preview); // Не рисуем служебную сцену предпросмотра из рюкзака.
             p._camera = cam; // Запоминаем.
             p._listener = camGo.AddComponent<AudioListener>(); // Слушатель звука.
+            p._body = PlayerBody.Create(root.transform, "CharacterBody", false); // Типовое тело от первого лица (голова скрыта).
+            p._body.SetFirstPerson(true); // Включаем режим первого лица.
             Cursor.lockState = CursorLockMode.Locked; // Прячем курсор и фиксируем его в центре.
             Cursor.visible = false; // Курсор не виден (UI управляется клавиатурой).
             return p; // Возвращаем игрока.
@@ -81,7 +86,7 @@ namespace LunarVan // Пространство имён игры.
             transform.position = pos; // Позиция ног.
             _spawnPos = pos; _spawnUp = up; _spawnFwd = forward; // Запоминаем точку старта.
             _lookForward = LunarMath.Tangent(forward, up).normalized; // Направление взгляда вдоль дороги.
-            _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; // Сбрасываем скорости.
+            _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // Сбрасываем скорости.
             _hp = 100f; _helmetOn = true; _respawning = false; // Полное здоровье, шлем надет.
             _grounded = true; // Считаем, что стоим на земле; первый кадр притянет к поверхности.
             if (Physics.Raycast(pos + up * 2f, -up, out RaycastHit snapHit, 4f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) transform.position = snapHit.point + up * 0.03f; // Сразу ставим ноги на реальный меш рельефа (зазор строго по вертикали).
@@ -139,6 +144,7 @@ namespace LunarVan // Пространство имён игры.
             else if (Mode == PlayerMode.InVan) UpdateInVan(dt); // В салоне.
             else UpdateDriving(dt); // За рулём.
 
+            UpdateBody(dt); // Поворачиваем и анимируем видимое тело (руки/ноги) под камеру.
             UpdateHealthAndStatus(dt); // Здоровье, урон/реген, статус HUD.
         }
 
@@ -311,7 +317,7 @@ namespace LunarVan // Пространство имён игры.
             _vanLocal = new Vector3(Mathf.Clamp(vlp.x - 0.22f, 0.65f, 1.12f), VanFloor, Mathf.Clamp(vlp.z, 0.42f, 1.58f)); // Локальная позиция в салоне.
             _lookForward = LunarMath.Tangent(camFwd, up).normalized; // Сохраняем горизонтальный взгляд.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Запасной вариант — вперёд фургона.
-            _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; // Сбрасываем скорости.
+            _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; _vanMoveSpeed = 0f; // Сбрасываем скорости.
             transform.position = Van.transform.TransformPoint(_vanLocal); // Корень в салоне (пол 0.95).
             _camera.enabled = true; _listener.enabled = true; // Камера игрока.
             UpdateCameraTransform(); // Камера (высота глаз та же, что снаружи — без рывка).
@@ -336,6 +342,7 @@ namespace LunarVan // Пространство имён игры.
             if (wish.sqrMagnitude > 1f) wish.Normalize(); // Диагональ не быстрее.
             Vector3 localWish = Van.transform.InverseTransformDirection(wish); // Переводим в локальные оси фургона.
             float speed = GameSettings.Held(GameAction.Sprint) ? 3.0f : 2.2f; // Шаг/бег по салону.
+            _vanMoveSpeed = wish.magnitude * speed; // Запоминаем скорость шага для анимации тела.
             _vanLocal += new Vector3(localWish.x, 0f, localWish.z) * (speed * dt); // Двигаемся только по полу.
             bool inDoorZ = _vanLocal.z > 0.34f && _vanLocal.z < 1.66f; // Напротив двери.
             bool canExit = inDoorZ && Van.DoorOpenForEntry; // Дверь открыта и ступени выдвинуты — можно выходить.
@@ -405,7 +412,7 @@ namespace LunarVan // Пространство имён игры.
             Van.InputEnabled = true; // Управление.
             Van.SetParked(false); // Снимаем фургон со стоянки — физика включается.
             transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, VanFloor, 2.12f)); // Корень игрока на водительском месте.
-            _velocity = Vector3.zero; _verticalSpeed = 0f; // Сбрасываем скорость игрока.
+            _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // Сбрасываем скорость игрока.
             _camera.enabled = false; // Камера игрока выключается (слушатель остаётся).
             _listener.enabled = true; // Слушатель.
             UI.Toast("За рулём. W/S — газ и тормоз, A/D — руль, мышь — осмотреться, Q — радио, M — карта у финальной площадки, E — выйти из-за руля."); // Подсказка.
@@ -465,7 +472,7 @@ namespace LunarVan // Пространство имён игры.
             // Смотрим туда же, куда смотрели в салоне (обычно в сторону выхода), в плоскости планеты.
             _lookForward = LunarMath.Tangent(camFwd, dir).normalized; // Сохраняем направление взгляда.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.right, dir).normalized; // Запас — наружу от фургона.
-            _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; // Скорости.
+            _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; _vanMoveSpeed = 0f; // Скорости.
             if (TrySnapToGround(transform.position, dir, 0.8f, out Vector3 snapped, out _)) transform.position = snapped; // Прилипаем к ступени-площадке.
             _camera.enabled = true; _listener.enabled = true; // Камера игрока.
             UpdateCameraTransform(); // Камера (высота глаз та же — переход бесшовный).
@@ -475,10 +482,9 @@ namespace LunarVan // Пространство имён игры.
         // Чтение WASD: возвращает x = вправо-влево, y = вперёд-назад.
         Vector2 ReadMove()
         {
-            if (Keyboard.current == null) return Vector2.zero; // Нет клавиатуры.
             float x = (GameSettings.Held(GameAction.Right) ? 1f : 0f) - (GameSettings.Held(GameAction.Left) ? 1f : 0f); // Вправо − влево.
             float y = (GameSettings.Held(GameAction.Forward) ? 1f : 0f) - (GameSettings.Held(GameAction.Back) ? 1f : 0f); // Вперёд − назад.
-            return new Vector2(x, y); // Вектор ввода.
+            return new Vector2(x, y); // Вектор ввода (GameSettings.Held сам проверяет клавиатуру и тестовый ввод).
         }
 
         // Двигает капсулу игрока с учётом столкновений: капсульный каст + скольжение по поверхности (до 3 итераций).
@@ -581,6 +587,27 @@ namespace LunarVan // Пространство имён игры.
                 _camera.enabled = true; _listener.enabled = true; // Камера игрока.
                 UpdateCameraTransform(); // Камера.
             }
+        }
+
+        // Обновляет видимое тело: в Driving оно скрыто (там руки на руле), в остальных режимах повёрнуто по взгляду и анимировано.
+        void UpdateBody(float dt)
+        {
+            if (_body == null) return; // Тела нет (например, в старых сохранениях сцены).
+            if (Mode == PlayerMode.Driving) // За рулём тело заменяют руки на руле.
+            {
+                if (_body.gameObject.activeSelf) _body.gameObject.SetActive(false); // Прячем тело.
+                return; // Готово.
+            }
+            if (!_body.gameObject.activeSelf) _body.gameObject.SetActive(true); // В пешем режиме и салоне тело видно.
+            Vector3 up = Mode == PlayerMode.OnFoot ? Up : Van.transform.up; // Нормаль опоры.
+            Vector3 flat = LunarMath.Tangent(_lookForward, up); // Горизонтальное направление взгляда.
+            if (flat.sqrMagnitude < 0.001f) flat = LunarMath.Tangent(Van != null ? Van.transform.forward : Vector3.forward, up); // Защита от вырождения.
+            _body.SetFirstPerson(true); // Голова скрыта, чтобы камера не оказалась внутри шлема.
+            Vector3 bodyForward = flat.normalized; // Куда смотрит игрок.
+            _body.transform.position = transform.position - bodyForward * 0.40f; // Тело позади камеры: при взгляде вниз видны кисти/рукава по бокам, ноги и ботинки, а грудь не закрывает весь обзор.
+            _body.transform.rotation = Quaternion.LookRotation(bodyForward, up); // Корпус развёрнут туда же, куда смотрит игрок.
+            float speed = Mode == PlayerMode.OnFoot ? _velocity.magnitude : _vanMoveSpeed; // Скорость для амплитуды шага.
+            _body.Animate(speed, Mode == PlayerMode.OnFoot ? _grounded : true, dt); // Анимация рук и ног.
         }
 
         // Ставит камеру относительно корня игрока: снаружи выше, в салоне — ниже (потолок фургона).

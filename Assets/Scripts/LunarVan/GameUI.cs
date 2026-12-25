@@ -38,6 +38,14 @@ namespace LunarVan // Пространство имён игры.
         readonly Text[] _slotNames = new Text[Inventory.SlotCount]; // Названия в 20 ячейках.
         readonly Text[] _slotCounts = new Text[Inventory.SlotCount]; // Количество в 20 ячейках.
         readonly Image[] _slotBgs = new Image[Inventory.SlotCount]; // Фон 20 ячеек.
+        readonly Button[] _slotButtons = new Button[Inventory.SlotCount]; // Кнопки 20 ячеек (клики мышью).
+        readonly Image[] _quickSlotBgs = new Image[Inventory.QuickCount]; // Фон быстрых слотов в окне рюкзака.
+        readonly Button[] _quickSlotButtons = new Button[Inventory.QuickCount]; // Кнопки быстрых слотов в окне рюкзака.
+        Text _invInfo; // Строка с выбранным предметом и подсказкой.
+        int _selectedSlot = -1; // Выбранная ячейка рюкзака (-1 — ничего не выбрано).
+        Camera _previewCamera; // Камера предпросмотра персонажа в рюкзаке.
+        RenderTexture _previewRT; // Текстура предпросмотра.
+        Transform _previewModelRoot; // Контейнер модели персонажа для вращения в предпросмотре.
         Text _noteTitle, _noteAuthor, _noteBody; // Тексты записки.
         Text _mapTitle, _mapBody, _mapChecklist, _mapHint; // Тексты орбитальной карты.
         Inventory _inventory; // Ссылка на инвентарь для отрисовки.
@@ -100,13 +108,13 @@ namespace LunarVan // Пространство имён игры.
             _toast = RuntimeKit.UiText("Toast", _toastPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(16f, 4f), new Vector2(-16f, -4f));
         }
 
-        // Создаёт окно рюкзака: 20 ячеек сеткой 5×4 и 5 быстрых слотов.
+        // Создаёт окно рюкзака: 20 кликабельных ячеек 5×4, 5 быстрых слотов и панель предпросмотра персонажа справа.
         void BuildInventory(Transform root)
         {
             _inventoryRoot = RuntimeKit.UiPanel("InventoryRoot", root, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // На весь экран.
-            RectTransform panel = RuntimeKit.UiPanel("Panel", _inventoryRoot, PanelSolid, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1220f, 820f)); // Центральная панель.
-            _invTitle = RuntimeKit.UiText("Title", panel, "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ", _font, 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(34f, -62f), new Vector2(-34f, -20f)); // Заголовок.
-            _invSub = RuntimeKit.UiText("Sub", panel, "Ресурсы складываются до 60. Крупные ресурсы и крафтовые предметы занимают по одной ячейке.", _font, 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(34f, -96f), new Vector2(-34f, -62f)); // Пояснение.
+            RectTransform panel = RuntimeKit.UiPanel("Panel", _inventoryRoot, PanelSolid, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1580f, 820f)); // Центральная панель (с колонкой персонажа).
+            _invTitle = RuntimeKit.UiText("Title", panel, "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ + 5 БЫСТРЫХ", _font, 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(34f, -62f), new Vector2(-360f, -20f)); // Заголовок.
+            _invSub = RuntimeKit.UiText("Sub", panel, "ЛКМ — выбрать предмет; клик по быстрому слоту — экипировать выбранное (или сделать слот активным).", _font, 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(34f, -96f), new Vector2(-360f, -62f)); // Пояснение.
             for (int i = 0; i < Inventory.SlotCount; i++) // Двадцать ячеек.
             {
                 int col = i % 5, row = i / 5; // Сетка 5 столбцов, 4 строки.
@@ -114,24 +122,139 @@ namespace LunarVan // Пространство имён игры.
                 float y = -132f - row * 128f; // Y ячейки (от верхнего края).
                 RectTransform cell = RuntimeKit.UiPanel($"Slot{i}", panel, SlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(218f, 112f)); // Ячейка.
                 _slotBgs[i] = cell.GetComponent<Image>(); // Запоминаем фон.
+                int idx = i; // Локальная копия индекса для замыкания.
+                _slotButtons[i] = MakeSlotButton(cell, _slotBgs[i], () => OnMainSlotClicked(idx)); // Делаем ячейку кликабельной.
                 RuntimeKit.UiText("Num", cell, (i + 1).ToString(), _font, 13, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-8f, -6f)); // Номер.
                 _slotIcons[i] = MakeIcon(cell, 58f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -14f), new Vector2(58f, 58f)); // Иконка предмета слева вверху.
                 _slotNames[i] = RuntimeKit.UiText("Name", cell, "", _font, 16, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(78f, 22f), new Vector2(-8f, -18f)); // Название справа от иконки.
                 _slotCounts[i] = RuntimeKit.UiText("Count", cell, "", _font, 19, Accent, TextAnchor.LowerRight, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-10f, -68f)); // Количество.
             }
-            // Быстрые слоты внизу панели.
+            // Быстрые слоты внизу панели (тоже кликабельные).
             for (int i = 0; i < Inventory.QuickCount; i++) // Пять ячеек.
             {
                 RectTransform cell = RuntimeKit.UiPanel($"QuickSlot{i}", panel, SlotBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(34f + i * 232f, 74f), new Vector2(218f, 62f)); // Ячейка.
+                _quickSlotBgs[i] = cell.GetComponent<Image>(); // Фон быстрого слота для подсветки активного.
+                int idx = i; // Локальная копия индекса.
+                _quickSlotButtons[i] = MakeSlotButton(cell, _quickSlotBgs[i], () => OnQuickSlotClicked(idx)); // Кнопка быстрого слота.
                 RuntimeKit.UiText("Num", cell, $"БЫСТРЫЙ {i + 1}", _font, 11, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(58f, 4f), new Vector2(-8f, -6f)); // Подпись.
                 Text quickName = RuntimeKit.UiText("Name", cell, "", _font, 16, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(58f, 6f), new Vector2(-8f, -28f)); // Название.
                 _quickSlotNames.Add(quickName); // Запоминаем для обновления.
                 _quickSlotIcons.Add(MakeIcon(cell, 46f, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(46f, 46f))); // Иконка слева.
             }
-            _invFooter = RuntimeKit.UiText("Footer", panel, "Tab / I / Esc — закрыть рюкзак", _font, 15, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(34f, 24f), new Vector2(-34f, 58f)); // Подсказка внизу.
+            _invInfo = RuntimeKit.UiText("Info", panel, "Выбрано: —", _font, 16, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(34f, 148f), new Vector2(-360f, 182f)); // Строка выбранного предмета.
+            _invFooter = RuntimeKit.UiText("Footer", panel, "Tab / I / Esc — закрыть · клик по выбранному быстрому слоту — снять в рюкзак", _font, 15, Muted, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(34f, 18f), new Vector2(-360f, 62f)); // Подсказка внизу.
             _inventoryRoot.gameObject.SetActive(false); // Изначально рюкзак закрыт.
+            BuildCharacterPreview(panel); // Панель персонажа справа (типовая модель, кастомизация позже).
         }
         readonly List<Text> _quickSlotNames = new List<Text>(); // Названия в быстрых слотах внутри окна рюкзака.
+
+        // Делает ячейку кнопкой: подсветка при наведении/нажатии и вызов onClick по клику мышью.
+        static Button MakeSlotButton(RectTransform cell, Image bg, UnityEngine.Events.UnityAction onClick)
+        {
+            Button b = cell.gameObject.AddComponent<Button>(); // Компонент Button на существующей ячейке.
+            b.targetGraphic = bg; // Подсвечиваем фон ячейки.
+            ColorBlock cb = b.colors; // Цветовые состояния.
+            cb.normalColor = Color.white; // Обычное.
+            cb.highlightedColor = new Color(1.18f, 1.24f, 1.32f, 1f); // При наведении — светлее.
+            cb.pressedColor = new Color(0.80f, 0.86f, 0.94f, 1f); // При нажатии — темнее.
+            cb.selectedColor = Color.white; // Без отдельного selected-цвета.
+            cb.fadeDuration = 0.06f; // Быстрый переход.
+            b.colors = cb; // Применяем.
+            b.onClick.AddListener(onClick); // Подписка на клик.
+            return b; // Готово.
+        }
+
+        // Создаёт панель предпросмотра персонажа: RawImage с RenderTexture, отдельная камера и модель на слое Preview.
+        void BuildCharacterPreview(RectTransform panel)
+        {
+            RectTransform frame = RuntimeKit.UiPanel("CharacterFrame", panel, new Color(0.06f, 0.10f, 0.16f, 0.96f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-30f, -132f), new Vector2(310f, 600f)); // Рамка справа.
+            RuntimeKit.UiText("Label", frame, "ПЕРСОНАЖ · ТИПОВОЙ", _font, 17, Accent, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(8f, -42f), new Vector2(-8f, -8f)); // Заголовок панели.
+            // Область картинки (RawImage) — сюда выводится RenderTexture камеры предпросмотра.
+            GameObject rawGo = new GameObject("PreviewImage", typeof(RectTransform), typeof(RawImage)); // Объект RawImage.
+            rawGo.transform.SetParent(frame, false); // В рамку.
+            RectTransform rt = rawGo.GetComponent<RectTransform>(); // RectTransform.
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = new Vector2(8f, 58f); rt.offsetMax = new Vector2(-8f, -44f); // Растягиваем внутри рамки с отступами.
+            RawImage raw = rawGo.GetComponent<RawImage>(); // Компонент RawImage.
+            raw.raycastTarget = false; // Не перехватывает клики (клики идут по слотам слева).
+            raw.color = Color.white; // Без тонировки.
+            _previewRT = new RenderTexture(420, 700, 16, RenderTextureFormat.ARGB32); // Текстура предпросмотра.
+            _previewRT.name = "CharacterPreviewRT"; _previewRT.antiAliasing = 2; _previewRT.wrapMode = TextureWrapMode.Clamp; _previewRT.Create(); // Параметры и создание.
+            raw.texture = _previewRT; // Показываем текстуру в UI.
+            RuntimeKit.UiText("Caption", frame, "Типовая модель · кастомизация позже", _font, 14, Muted, TextAnchor.MiddleCenter, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(8f, 8f), new Vector2(-8f, 48f)); // Подпись снизу.
+            // Сцена предпросмотра далеко под миром; её видит только камера предпросмотра (слой Preview = 30).
+            GameObject stage = new GameObject("CharacterPreviewStage"); // Отдельная сцена-контейнер.
+            stage.transform.position = new Vector3(0f, -4000f, 0f); // Вдали от игрового мира.
+            _previewModelRoot = RuntimeKit.Child("ModelRoot", stage.transform, Vector3.zero); // Контейнер для вращения модели.
+            PlayerBody.Create(_previewModelRoot, "PreviewBody", true, Layers.Preview); // Полная модель персонажа (со шлемом) на слое Preview.
+            // Подиум под ногами: тёмный цилиндр и бирюзовый ободок.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "PreviewPedestal", stage.transform, new Vector3(0f, -0.10f, 0f), new Vector3(0.90f, 0.10f, 0.90f), RuntimeKit.Lit("PreviewPedestal", new Color(0.10f, 0.14f, 0.20f), 0.4f, 0.35f), Layers.Preview, false); // Подиум (верх на y=0).
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "PreviewPedestalRing", stage.transform, new Vector3(0f, -0.012f, 0f), new Vector3(0.96f, 0.012f, 0.96f), RuntimeKit.Lit("PreviewRing", new Color(0.08f, 0.58f, 0.74f), 0.35f, 0.42f, new Color(0.04f, 0.28f, 0.38f)), Layers.Preview, false); // Бирюзовый ободок.
+            // Камера предпросмотра: смотрит на персонажа спереди, рендерит только слой Preview в _previewRT.
+            GameObject camGo = new GameObject("PreviewCamera"); // Камера.
+            camGo.transform.SetParent(stage.transform, false); // Дочерняя сцене.
+            camGo.transform.localPosition = new Vector3(0f, 1.32f, 4.3f); // Дистанция, чтобы фигура целиком влезла в кадр.
+            camGo.transform.localRotation = Quaternion.LookRotation(new Vector3(0f, 1.00f, 0f) - camGo.transform.localPosition, Vector3.up); // Смотрит на центр фигуры.
+            _previewCamera = camGo.AddComponent<Camera>(); // Компонент камеры.
+            _previewCamera.clearFlags = CameraClearFlags.SolidColor; // Свой фон.
+            _previewCamera.backgroundColor = new Color(0.05f, 0.08f, 0.13f, 1f); // Тёмно-синий фон панели.
+            _previewCamera.cullingMask = 1 << Layers.Preview; // Только слой предпросмотра.
+            _previewCamera.fieldOfView = 32f; // Умеренный обзор.
+            _previewCamera.nearClipPlane = 0.1f; _previewCamera.farClipPlane = 20f; // Плоскости.
+            _previewCamera.depth = -10; // Не влияет на основной рендер.
+            _previewCamera.targetTexture = _previewRT; // Рисуем в текстуру панели.
+            _previewCamera.enabled = false; // Включается только при открытом рюкзаке.
+            // Мягкая подсветка модели (точечный свет только для слоя Preview).
+            GameObject lightGo = new GameObject("PreviewLight"); // Объект света.
+            lightGo.layer = Layers.Preview; // Слой предпросмотра.
+            lightGo.transform.SetParent(stage.transform, false); // Дочерний сцене.
+            lightGo.transform.localPosition = new Vector3(1.6f, 2.4f, 2.8f); // Спереди-справа-сверху.
+            Light pl = lightGo.AddComponent<Light>(); // Компонент Light.
+            pl.type = LightType.Point; pl.range = 10f; pl.intensity = 2.4f; pl.color = new Color(0.90f, 0.96f, 1f); // Параметры света.
+            pl.cullingMask = 1 << Layers.Preview; pl.shadows = LightShadows.None; // Только модель, без теней.
+        }
+
+        // Клик по основной ячейке: выбрать предмет (повторный клик — снять выбор); пустая ячейка сбрасывает выбор.
+        void OnMainSlotClicked(int i)
+        {
+            if (_inventory == null || i < 0 || i >= Inventory.SlotCount) return; // Защита.
+            if (_inventory.Slots[i] == null) { _selectedSlot = -1; RefreshInventoryUI(); return; } // Пустая — сбрасываем выбор.
+            _selectedSlot = _selectedSlot == i ? -1 : i; // Переключаем выбор.
+            RefreshInventoryUI(); // Обновляем подсветку и строку информации.
+        }
+
+        // Клик по быстрому слоту: с выбранным предметом — экипировать/обменять; без выбора — сделать активным; повторно по активному — снять в рюкзак.
+        void OnQuickSlotClicked(int i)
+        {
+            if (_inventory == null || i < 0 || i >= Inventory.QuickCount) return; // Защита.
+            if (_selectedSlot >= 0 && _inventory.Slots[_selectedSlot] != null) // В рюкзаке выбран предмет — переносим его в этот быстрый слот.
+            {
+                ItemStack main = _inventory.Slots[_selectedSlot]; // Что переносим.
+                ItemStack old = _inventory.Quick[i]; // Что было в быстром слоте.
+                _inventory.EquipToQuick(_selectedSlot, i); // Меняем местами (или переносим в пустой).
+                _inventory.SelectedQuick = i; // Слот становится активным.
+                _selectedSlot = -1; // Сбрасываем выбор в рюкзаке.
+                Toast(old != null ? $"Обмен: {main.DisplayName} → быстрый слот {i + 1}" : $"Экипировано в быстрый слот {i + 1}: {main.DisplayName}"); // Сообщение.
+            }
+            else if (_inventory.Quick[i] == null) // Пустой быстрый слот без выбора.
+            {
+                _inventory.SelectedQuick = i; // Делаем активным (пустым).
+                Toast($"Быстрый слот {i + 1} пуст"); // Сообщение.
+            }
+            else if (_inventory.SelectedQuick == i) // Повторный клик по активному слоту — снять предмет в рюкзак.
+            {
+                ItemStack q = _inventory.Quick[i]; // Что снимаем.
+                if (_inventory.UnequipQuick(i)) Toast($"Снято в рюкзак: {q.DisplayName}"); // Успех.
+                else Toast("В рюкзаке нет места для этого предмета"); // Не поместилось.
+            }
+            else // Клик по неактивному слоту — просто делаем его активным.
+            {
+                _inventory.SelectedQuick = i; // Активный слот.
+                Toast($"Активный быстрый слот {i + 1}: {_inventory.Quick[i].DisplayName}"); // Сообщение.
+            }
+            RefreshInventoryUI(); // Обновляем окно рюкзака.
+            RefreshHotbar(); // Обновляем HUD.
+        }
+
 
         // Создаёт окно записки из почтовой капсулы.
         void BuildNote(Transform root)
@@ -271,12 +394,28 @@ namespace LunarVan // Пространство имён игры.
             _status.color = (!helmetOn || hp < 50f) ? new Color(1f, 0.55f, 0.42f) : Ink; // Красноватый оттенок при опасности.
         }
 
-        // Открывает/закрывает рюкзак; при открытии обновляет содержимое.
+        // Открывает/закрывает рюкзак; при открытии показывает курсор мыши и включает предпросмотр персонажа.
         public void SetInventoryOpen(bool open)
         {
+            if (open && !InventoryOpen) _selectedSlot = -1; // При новом открытии сбрасываем выбор предмета.
             InventoryOpen = open; // Состояние.
             if (_inventoryRoot != null) _inventoryRoot.gameObject.SetActive(open); // Показ/скрытие.
-            if (open) RefreshInventoryUI(); // Перерисовываем ячейки.
+            if (_previewCamera != null) _previewCamera.enabled = open; // Камера предпросмотра персонажа работает только в рюкзаке.
+            if (open) // Открыли рюкзак.
+            {
+                Cursor.lockState = CursorLockMode.None; // Освобождаем курсор, чтобы можно было кликать по ячейкам.
+                Cursor.visible = true; // Показываем курсор мыши.
+                RefreshInventoryUI(); // Перерисовываем ячейки.
+            }
+            else // Закрыли рюкзак.
+            {
+                _selectedSlot = -1; // Сбрасываем выбор.
+                if (PauseMenu.Instance == null || !PauseMenu.Instance.IsOpen) // Если пауза не открыта поверх.
+                {
+                    Cursor.lockState = CursorLockMode.Locked; // Снова захватываем курсор для обзора мышью.
+                    Cursor.visible = false; // Прячем курсор.
+                }
+            }
         }
 
         // Заполняет окно рюкзака текущим содержимым инвентаря.
@@ -289,7 +428,12 @@ namespace LunarVan // Пространство имён игры.
                 ItemStack s = _inventory.Slots[i]; // Предмет.
                 if (_slotNames[i] != null) _slotNames[i].text = s != null ? s.DisplayName : ""; // Название.
                 if (_slotCounts[i] != null) _slotCounts[i].text = s != null ? (s.MaxStack > 1 ? $"{s.Count}/{s.MaxStack}" : "1 шт.") : ""; // Количество/тип.
-                if (_slotBgs[i] != null) _slotBgs[i].color = s != null ? (s.IsResource ? SlotBg : new Color(0.16f, 0.17f, 0.23f, 0.95f)) : new Color(0.08f, 0.11f, 0.16f, 0.8f); // Ресурсы и предметы чуть разными оттенками.
+                if (_slotBgs[i] != null) // Фон ячейки.
+                {
+                    if (i == _selectedSlot) _slotBgs[i].color = new Color(0.24f, 0.44f, 0.60f, 1f); // Выбранная ячейка — яркая синяя подсветка.
+                    else if (s != null) _slotBgs[i].color = s.IsResource ? SlotBg : new Color(0.16f, 0.19f, 0.27f, 0.95f); // Ресурсы и предметы чуть разными оттенками.
+                    else _slotBgs[i].color = new Color(0.08f, 0.11f, 0.16f, 0.8f); // Пустая ячейка.
+                }
                 SetIcon(_slotIcons[i], s); // Иконка предмета.
             }
             for (int i = 0; i < _quickSlotNames.Count && i < Inventory.QuickCount; i++) // Быстрые слоты в окне.
@@ -297,6 +441,12 @@ namespace LunarVan // Пространство имён игры.
                 ItemStack s = _inventory.Quick[i]; // Предмет.
                 _quickSlotNames[i].text = s != null ? s.DisplayName : "—"; // Название.
                 if (i < _quickSlotIcons.Count) SetIcon(_quickSlotIcons[i], s); // Иконка.
+                if (i < _quickSlotBgs.Length && _quickSlotBgs[i] != null) _quickSlotBgs[i].color = i == _inventory.SelectedQuick ? new Color(0.24f, 0.44f, 0.60f, 1f) : SlotBg; // Активный быстрый слот подсвечен.
+            }
+            if (_invInfo != null) // Строка выбранного предмета.
+            {
+                ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный стак.
+                _invInfo.text = sel != null ? $"Выбрано: {sel.DisplayName} ×{sel.Count} — кликните по быстрому слоту внизу, чтобы экипировать" : "Выбрано: — (кликните по предмету в рюкзаке)"; // Текст подсказки.
             }
         }
 
@@ -377,6 +527,7 @@ namespace LunarVan // Пространство имён игры.
         // Каждый кадр обновляет таймеры всплывающих сообщений и титра.
         void Update()
         {
+            if (InventoryOpen && _previewModelRoot != null) _previewModelRoot.localRotation = Quaternion.Euler(0f, Mathf.Sin(Time.unscaledTime * 0.7f) * 28f, 0f); // В открытом рюкзаке персонаж медленно покачивается, показывая модель с разных сторон.
             if (_toastPanel != null && _toastPanel.gameObject.activeSelf && Time.unscaledTime > _toastUntil) HideToast(); // Скрываем сообщение по таймеру.
             if (_titleGroup != null) // Если титр есть.
             {

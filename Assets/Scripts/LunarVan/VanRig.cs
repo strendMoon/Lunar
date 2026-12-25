@@ -56,9 +56,22 @@ namespace LunarVan // Пространство имён игры.
         float _doorOpen; // 0 закрыта, 1 открыта.
         float _doorHold; // Таймер авто-закрытия.
         Transform _steeringWheel; // Пивот руля (вращается вокруг локальной Z).
+        Transform _wheelTilt; // Наклонный узел рулевой колонки (в его локальных осях считаются точки хвата).
+        Transform _driveArmsRoot; // Контейнер рук водителя на руле (виден только за рулём).
+        readonly DriveArm[] _driveArms = new DriveArm[2]; // Левая и правая руки водителя.
         Camera _cockpitCamera; // Камера водителя.
         Camera[] _mirrorCameras = new Camera[3]; // Камеры зеркал.
         RenderTexture[] _mirrorTextures = new RenderTexture[3]; // Текстуры зеркал.
+        Mesh[] _mirrorScreenMeshes = new Mesh[3]; // Меши экранов зеркал (с развёрнутыми по X UV).
+        Material[] _mirrorScreenMats = new Material[3]; // Материалы экранов зеркал.
+
+        // Рука водителя на руле: сегменты, кисть и состояние перехвата (hand-over-hand).
+        class DriveArm
+        {
+            public Transform Upper, Forearm, Elbow, Cuff, Hand; // Верхняя часть, предплечье, локоть, манжета, кисть.
+            public float Offset; // Текущее угловое смещение хвата от базового положения (для перехвата).
+            public float ReGripFrom, ReGripTo, ReGripT, ReGripDur; // Анимация перехвата: от/к, прогресс 0..1, длительность.
+        }
         bool _drivingViewActive; // Активен ли вид из кабины.
         public bool DrivingViewActive => _drivingViewActive; // Публичное чтение.
 
@@ -251,13 +264,10 @@ namespace LunarVan // Пространство имён игры.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Spoke" + k, wheelPivot, pos, new Vector3(wr * 0.92f, 0.035f, 0.035f), metal, Layers.Van, false, 0.3f, new Vector3(0f, 0f, a * Mathf.Rad2Deg)); // Спица от ступицы к ободу.
             }
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "Hub", wheelPivot, new Vector3(0f, 0f, 0.01f), new Vector3(0.14f, 0.05f, 0.14f), yellow, Layers.Van, false, 0.3f, new Vector3(90f, 0f, 0f)); // Круглая жёлтая ступица (ось вдоль Z).
-            // Перчатки и рукава — дети руля, поэтому поворачиваются вместе с ним.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveL", wheelPivot, new Vector3(-0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), hullLight, Layers.Van, false); // Левая перчатка на ободе.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveR", wheelPivot, new Vector3(0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), hullLight, Layers.Van, false); // Правая перчатка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveL", wheelPivot, new Vector3(-0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), seatMat, Layers.Van, false, 0.3f, new Vector3(0f, 0f, -18f)); // Левый бирюзовый рукав вниз.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveR", wheelPivot, new Vector3(0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), seatMat, Layers.Van, false, 0.3f, new Vector3(0f, 0f, 18f)); // Правый бирюзовый рукав вниз.
             RuntimeKit.Primitive(PrimitiveType.Cube, "SteeringColumn", visual, new Vector3(-0.68f, 2.23f, 2.88f), new Vector3(0.10f, 0.10f, 0.66f), armor, Layers.Van, false, 0.25f, new Vector3(-20f, 0f, 0f)); // Колонка от панели к рулю.
             _steeringWheel = wheelPivot; // Запоминаем пивот.
+            _wheelTilt = wheelTilt; // Запоминаем наклонный узел (для расчёта хвата на ободе).
+            BuildDriveArms(visual, seatMat, hullLight, yellow, armor); // Настоящие руки водителя на руле (видны только за рулём).
 
             // --- Боковая сдвижная дверь в новой палитре: светлый композит, графитовая броня, синяя полоса, жёлтый маркер ---
             Transform door = RuntimeKit.Child("SideDoor", visual, new Vector3(1.345f, 2.03f, 1.0f)); // Центр дверного проёма.
@@ -325,6 +335,7 @@ namespace LunarVan // Пространство имён игры.
             _cockpitCamera.nearClipPlane = 0.05f; // Ближняя плоскость.
             _cockpitCamera.farClipPlane = 16000f; // Дальняя.
             _cockpitCamera.depth = 2; // Поверх основной при переключении.
+            _cockpitCamera.cullingMask &= ~(1 << Layers.Preview); // Служебную сцену предпросмотра не рисуем.
             _cockpitCamera.enabled = false; // Только за рулём.
 
             // --- Колёса: тёмная шина, металлический диск, светящееся синее кольцо и жёлтая ступица ---
@@ -341,6 +352,115 @@ namespace LunarVan // Пространство имён игры.
             }
             RuntimeKit.SetLayer(transform.gameObject, Layers.Van); // Всё на слой фургона.
             _cockpitCamera.gameObject.layer = 0; // Камере слой не важен.
+        }
+
+        // Создаёт две руки водителя (верхняя часть, предплечье, локоть, манжета, кисть) — они не привязаны жёстко к рулю, а каждый кадр ставятся IK по точкам хвата на ободе.
+        void BuildDriveArms(Transform visual, Material sleeve, Material glove, Material cuff, Material joint)
+        {
+            _driveArmsRoot = RuntimeKit.Child("DriverArms", visual, Vector3.zero); // Контейнер рук в локальных координатах фургона.
+            for (int i = 0; i < 2; i++) // Левая (0) и правая (1) руки.
+            {
+                string s = i == 0 ? "L" : "R"; // Суффикс имени.
+                DriveArm a = new DriveArm(); // Новая рука.
+                a.Upper = RuntimeKit.Primitive(PrimitiveType.Cylinder, "DriveUpper" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.12f, 0.35f, 0.12f), sleeve, Layers.Van, false, 0.35f).transform; // Верхняя часть рукава.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "DriveUpperStripe" + s, a.Upper, Vector3.zero, new Vector3(1.05f, 0.34f, 1.05f), cuff, Layers.Van, false, 0.35f); // Цветная вставка-манжета на плече (дочерняя, масштабируется вместе с рукавом).
+                a.Forearm = RuntimeKit.Primitive(PrimitiveType.Cylinder, "DriveForearm" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.10f, 0.35f, 0.10f), sleeve, Layers.Van, false, 0.35f).transform; // Предплечье.
+                a.Elbow = RuntimeKit.Primitive(PrimitiveType.Sphere, "DriveElbow" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.135f, 0.13f, 0.135f), joint, Layers.Van, false, 0.3f).transform; // Локтевой сустав.
+                a.Cuff = RuntimeKit.Primitive(PrimitiveType.Cylinder, "DriveCuff" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.13f, 0.03f, 0.13f), cuff, Layers.Van, false, 0.4f).transform; // Жёлтая манжета у кисти.
+                a.Hand = RuntimeKit.Primitive(PrimitiveType.Sphere, "DriveHand" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.15f, 0.12f, 0.16f), glove, Layers.Van, false, 0.32f).transform; // Кисть в перчатке.
+                _driveArms[i] = a; // Запоминаем руку.
+            }
+            _driveArmsRoot.gameObject.SetActive(false); // Пока водитель не за рулём — рук на руле не видно.
+        }
+
+        // Сбрасывает руки в исходный хват (10 и 2 часа) — вызывается при каждой посадке за руль.
+        void ResetDriveArms()
+        {
+            for (int i = 0; i < _driveArms.Length; i++) // По обеим рукам.
+            {
+                DriveArm a = _driveArms[i]; // Текущая рука.
+                if (a == null) continue; // Не создана.
+                a.Offset = 0f; a.ReGripFrom = 0f; a.ReGripTo = 0f; a.ReGripT = 0f; a.ReGripDur = 0f; // Исходное состояние без перехвата.
+            }
+        }
+
+        // Запускает перехват: кисть отпускает обод, по дуге переходит в новую точку и снова берётся за руль.
+        static void StartReGrip(DriveArm a, float targetOffset)
+        {
+            a.ReGripFrom = a.Offset; // Откуда едем.
+            a.ReGripTo = targetOffset; // Куда перехватываем.
+            a.ReGripT = 0f; // Прогресс в начале.
+            a.ReGripDur = 0.22f; // Длительность перехвата, с.
+        }
+
+        // Ставит цилиндрический сегмент руки между точками a и b (в локальных координатах фургона).
+        static void SetArmSegment(Transform segment, Vector3 a, Vector3 b, float thickness)
+        {
+            if (segment == null) return; // Нет сегмента.
+            Vector3 delta = b - a; // Вектор от начала к концу.
+            float len = delta.magnitude; // Длина сегмента.
+            if (len < 1e-4f) return; // Вырожденный случай.
+            segment.localPosition = (a + b) * 0.5f; // Середина отрезка.
+            segment.localRotation = Quaternion.FromToRotation(Vector3.up, delta / len); // Ось Y цилиндра — вдоль руки.
+            segment.localScale = new Vector3(thickness, len * 0.5f + thickness * 0.35f, thickness); // Диаметр и половина длины (цилиндр Unity имеет высоту 2).
+        }
+
+        // Каждый кадр рассчитывает хват рук на ободе с перехватом (hand-over-hand) и двухзвенную IK рук от плеч к кистям.
+        void UpdateDriveArms(float dt)
+        {
+            if (_driveArmsRoot == null || _wheelTilt == null || !_driveArmsRoot.gameObject.activeInHierarchy) return; // Руки видны только за рулём.
+            const float phiDeg = 140f; // Полный угол поворота руля в градусах (совпадает с _steeringWheel.localRotation).
+            const float gripRadius = 0.240f; // Радиус хвата на ободе (чуть снаружи центра обода).
+            const float regripShift = 115f; // На сколько градусов кисть перехватывает при достижении предела.
+            const float upperLen = 0.35f, foreLen = 0.35f; // Длины звеньев руки для IK.
+            float spinDeg = -_steer * phiDeg; // Текущий угол поворота руля: вправо — по часовой стрелке (минус вокруг Z).
+            for (int i = 0; i < 2; i++) // Левая и правая руки.
+            {
+                DriveArm a = _driveArms[i]; // Текущая рука.
+                if (a == null || a.Hand == null) continue; // Не создана.
+                float baseAngle = i == 0 ? 145f : 35f; // Исходный хват: левая на 10 часов, правая на 2 часа.
+                float minAngle = i == 0 ? 70f : -25f; // Нижний предел угла хвата.
+                float maxAngle = i == 0 ? 205f : 110f; // Верхний предел угла хвата.
+                // 1) Анимация уже идущего перехвата.
+                if (a.ReGripDur > 0f) // Перехват активен.
+                {
+                    a.ReGripT += dt / a.ReGripDur; // Прогресс.
+                    if (a.ReGripT >= 1f) { a.ReGripT = 1f; a.ReGripDur = 0f; a.Offset = a.ReGripTo; } // Перехват завершён — кисть снова на ободе.
+                    else { float k = a.ReGripT * a.ReGripT * (3f - 2f * a.ReGripT); a.Offset = Mathf.Lerp(a.ReGripFrom, a.ReGripTo, k); } // Плавная дуга.
+                }
+                else // Перехват не идёт — проверяем, не пора ли перехватить.
+                {
+                    float raw = baseAngle + spinDeg + a.Offset; // Текущий угол хвата на ободе.
+                    if (raw > maxAngle) StartReGrip(a, a.Offset - regripShift); // Ключ ушёл слишком далеко — перехватываем ниже.
+                    else if (raw < minAngle) StartReGrip(a, a.Offset + regripShift); // Ключ ушёл слишком далеко — перехватываем выше.
+                }
+                float angle = baseAngle + spinDeg + a.Offset; // Итоговый угол хвата.
+                float lift = a.ReGripDur > 0f ? Mathf.Sin(Mathf.PI * Mathf.Clamp01(a.ReGripT)) * 0.085f : 0f; // Во время перехвата кисть приподнимается к водителю (локальная -Z руля).
+                float rad = angle * Mathf.Deg2Rad; // Угол в радианах.
+                Vector3 rimLocal = new Vector3(Mathf.Cos(rad) * gripRadius, Mathf.Sin(rad) * gripRadius, -lift); // Точка на ободе в осях wheelTilt.
+                Vector3 handPos = _driveArmsRoot.InverseTransformPoint(_wheelTilt.TransformPoint(rimLocal)); // Точка хвата в локальных осях контейнера рук (не мировых!).
+                // 2) Плечо водителя (чуть ниже и позади камеры, по краям сиденья).
+                Vector3 shoulder = new Vector3(-0.68f + (i == 0 ? -0.28f : 0.28f), 2.22f, 2.02f); // Левое/правое плечо.
+                // 3) Двухзвенная IK: находим локоть, отведённый наружу и вниз.
+                Vector3 toHand = handPos - shoulder; // Вектор плечо → кисть.
+                float dist = toHand.magnitude; // Расстояние до кисти.
+                float d = Mathf.Clamp(dist, Mathf.Abs(upperLen - foreLen) + 0.04f, upperLen + foreLen - 0.015f); // Ограничиваем достижимостью.
+                Vector3 dir = toHand / Mathf.Max(dist, 1e-4f); // Единичное направление.
+                float along = (upperLen * upperLen - foreLen * foreLen + d * d) / (2f * d); // Проекция локтя на направление.
+                float height = Mathf.Sqrt(Mathf.Max(0f, upperLen * upperLen - along * along)); // Высота изгиба.
+                Vector3 bend = new Vector3(i == 0 ? -0.75f : 0.75f, -0.65f, 0f); // Локти наружу и вниз.
+                bend = Vector3.ProjectOnPlane(bend, dir); // Перпендикулярно направлению руки.
+                if (bend.sqrMagnitude < 1e-4f) bend = Vector3.ProjectOnPlane(Vector3.down, dir); // Запасной вариант.
+                bend.Normalize(); // Нормируем.
+                Vector3 elbow = shoulder + dir * along + bend * height; // Позиция локтя.
+                // 4) Ставим сегменты руки, локоть, манжету и кисть.
+                SetArmSegment(a.Upper, shoulder, elbow, 0.12f); // Верхняя часть рукава.
+                SetArmSegment(a.Forearm, elbow, handPos, 0.105f); // Предплечье.
+                if (a.Elbow != null) { a.Elbow.localPosition = elbow; a.Elbow.localRotation = Quaternion.identity; } // Локтевой сустав.
+                Vector3 foreDir = (handPos - elbow).normalized; // Направление предплечья.
+                if (a.Cuff != null) { a.Cuff.localPosition = Vector3.Lerp(elbow, handPos, 0.82f); a.Cuff.localRotation = Quaternion.FromToRotation(Vector3.up, foreDir); a.Cuff.localScale = new Vector3(0.135f, 0.035f, 0.135f); } // Манжета у запястья.
+                if (a.Hand != null) { Vector3 towardDriver = _driveArmsRoot.InverseTransformVector(_wheelTilt.TransformDirection(new Vector3(0f, 0f, -0.025f))); a.Hand.localPosition = handPos + towardDriver; a.Hand.rotation = _wheelTilt.rotation * Quaternion.Euler(0f, 0f, angle); a.Hand.localScale = new Vector3(0.15f, 0.12f, 0.16f); } // Кисть на ободе, развёрнута по касательной (мировой поворот руля).
+            }
         }
 
         // Строит гладкий тор (обод руля) в плоскости XY с осью Z: majorR — радиус обода, tubeR — толщина, segU/segV — сегменты.
@@ -484,8 +604,10 @@ namespace LunarVan // Пространство имён игры.
         void SyncStairs()
         {
             if (_stairsRoot == null) return; // Нет ступеней.
-            float slide = 1.48f * (1f - _stepsExtend); // На сколько метров ступени убраны внутрь (в сторону кузова).
-            _stairsRoot.SetPositionAndRotation(transform.TransformPoint(new Vector3(-slide, 0f, 0f)), transform.rotation); // Позиция с учётом выдвижения.
+            float hidden = 1f - _stepsExtend; // 0 — лестница выдвинута, 1 — полностью убрана.
+            float slide = 1.56f * hidden; // Убираем ступени глубже под кузов (порожек уходит к центру салона).
+            float drop = 0.09f * hidden; // И опускаем их ниже уровня пола, чтобы убранный порожек не накладывался на пол (z-fighting).
+            _stairsRoot.SetPositionAndRotation(transform.TransformPoint(new Vector3(-slide, -drop, 0f)), transform.rotation); // Позиция с учётом выдвижения и уборки.
             bool on = _stepsExtend > 0.82f; // Коллайдеры включаем только у полностью выдвинутой лестницы.
             if (on != _stepCollidersOn) // Состояние изменилось?
             {
@@ -544,7 +666,21 @@ namespace LunarVan // Пространство имён игры.
             return true; // Успех.
         }
 
-        // Мирра изображений: три камеры смотрят назад и рисуют в маленькие RenderTexture на экранах зеркал.
+        // Строит плоский экран зеркала в плоскости XY, обращённый к водителю (-Z), с ГОРИЗОНТАЛЬНО РАЗВЁРНУТЫМИ UV.
+        // Камера зеркала смотрит назад, и без разворота UV картинка в зеркале была бы зеркальной по горизонтали (левое/правое наоборот).
+        static Mesh BuildMirrorQuadMesh(float width, float height)
+        {
+            float hw = width * 0.5f, hh = height * 0.5f; // Половины ширины и высоты.
+            Mesh mesh = new Mesh { name = "MirrorQuadFlipped" }; // Новый меш.
+            mesh.vertices = new[] { new Vector3(-hw, -hh, 0f), new Vector3(hw, -hh, 0f), new Vector3(-hw, hh, 0f), new Vector3(hw, hh, 0f) }; // Четыре угла (низ-лево, низ-право, верх-лево, верх-право).
+            mesh.uv = new[] { new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) }; // UV по X развёрнуты: левый край экрана берёт правый край текстуры.
+            mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back }; // Нормаль к водителю (-Z).
+            mesh.triangles = new[] { 0, 2, 1, 2, 3, 1 }; // Два треугольника (лицевая сторона видна из кабины).
+            mesh.RecalculateBounds(); // Границы.
+            return mesh; // Готово.
+        }
+
+        // Зеркала заднего вида: три камеры смотрят назад и рисуют в RenderTexture на экранах; экраны с развёрнутыми UV дают правильную (не зеркальную) картину.
         void BuildMirrors()
         {
             Shader unlit = Shader.Find("Universal Render Pipeline/Unlit"); // Unlit для экранов.
@@ -552,8 +688,8 @@ namespace LunarVan // Пространство имён игры.
             Vector3[] camPos = { new Vector3(0f, 3.05f, -4.35f), new Vector3(-1.95f, 2.4f, -4.45f), new Vector3(1.95f, 2.4f, -4.45f) }; // Задняя, левая, правая.
             Vector3[] camEuler = { new Vector3(8f, 180f, 0f), new Vector3(8f, 202f, 0f), new Vector3(8f, 158f, 0f) }; // Назад.
             // Экраны стоят ровно на передних (обращённых к водителю) плоскостях корпусов зеркал.
-            Vector3[] screenPos = { new Vector3(0f, 2.99f, 3.388f), new Vector3(-1.72f, 2.52f, 3.412f), new Vector3(1.72f, 2.52f, 3.412f) }; // Экраны.
-            Vector3[] screenScale = { new Vector3(0.42f, 0.10f, 0.02f), new Vector3(0.26f, 0.16f, 0.024f), new Vector3(0.26f, 0.16f, 0.024f) }; // Размеры.
+            Vector3[] screenPos = { new Vector3(0f, 2.99f, 3.368f), new Vector3(-1.72f, 2.52f, 3.412f), new Vector3(1.72f, 2.52f, 3.412f) }; // Экраны (салонный — перед передней гранью корпуса 3.375, иначе корпус его закрывал).
+            Vector2[] screenSize = { new Vector2(0.42f, 0.10f), new Vector2(0.26f, 0.16f), new Vector2(0.26f, 0.16f) }; // Ширина и высота экранов.
             for (int i = 0; i < 3; i++) // Три зеркала.
             {
                 RenderTexture rt = new RenderTexture(256, 144, 16, RenderTextureFormat.Default); // Текстура.
@@ -565,6 +701,7 @@ namespace LunarVan // Пространство имён игры.
                 camGo.transform.localEulerAngles = camEuler[i]; // Направление.
                 Camera cam = camGo.AddComponent<Camera>(); // Камера.
                 cam.targetTexture = rt; // В текстуру.
+                cam.cullingMask &= ~(1 << Layers.Preview); // Служебную сцену предпросмотра не рисуем.
                 cam.fieldOfView = i == 0 ? 62f : 70f; // Обзор.
                 cam.nearClipPlane = 0.1f; cam.farClipPlane = 9000f; // Плоскости.
                 cam.depth = -5; // Не влияет на основной рендер.
@@ -574,7 +711,14 @@ namespace LunarVan // Пространство имён игры.
                 if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", rt); // URP Unlit.
                 if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", rt); // Запасное.
                 if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white); // Белый.
-                RuntimeKit.Primitive(PrimitiveType.Cube, $"MirrorScreen{i}", transform, screenPos[i], screenScale[i], mat, Layers.Van, false); // Экран.
+                Mesh mesh = BuildMirrorQuadMesh(screenSize[i].x, screenSize[i].y); // Меш с развёрнутыми по X UV.
+                _mirrorScreenMeshes[i] = mesh; // Запоминаем для тестов.
+                _mirrorScreenMats[i] = mat; // Запоминаем материал.
+                GameObject screen = RuntimeKit.MeshObject($"MirrorScreen{i}", transform, mesh, mat, Layers.Van, false); // Экран-плоскость.
+                screen.transform.localPosition = screenPos[i]; // Позиция на корпусе зеркала.
+                screen.transform.localRotation = Quaternion.identity; // Плоскость XY, нормаль -Z (к водителю).
+                Renderer sr = screen.GetComponent<Renderer>(); // Рендерер.
+                if (sr != null) { sr.shadowCastingMode = ShadowCastingMode.Off; sr.receiveShadows = false; } // Экран не отбрасывает и не принимает тени.
             }
         }
 
@@ -612,7 +756,8 @@ namespace LunarVan // Пространство имён игры.
             _drivingViewActive = active; // Флаг.
             if (_cockpitCamera != null) _cockpitCamera.enabled = active; // Камера водителя.
             for (int i = 0; i < _mirrorCameras.Length; i++) if (_mirrorCameras[i] != null) _mirrorCameras[i].enabled = active; // Зеркала.
-            if (active) { _manualDoorOpen = false; SideDoorClosed = true; _doorHold = 0f; } // За рулём дверь и ступени убираются.
+            if (_driveArmsRoot != null) _driveArmsRoot.gameObject.SetActive(active); // Руки на руле видны только за рулём.
+            if (active) { _manualDoorOpen = false; SideDoorClosed = true; _doorHold = 0f; ResetDriveArms(); } // За рулём дверь и ступени убираются, руки в исходном хвате.
         }
 
         // Парковка: без водителя фургон — кинематический статичный объект (не уезжает и не дрожит от гравитации/склона).
@@ -783,6 +928,7 @@ namespace LunarVan // Пространство имён игры.
                     _wheels[i].position = mount - up * (SuspensionRest - WheelRadius); // На отбое.
                 _wheels[i].rotation = Quaternion.LookRotation(wheelForward, up) * Quaternion.Euler(_spin[i] * Mathf.Rad2Deg, 0f, 0f); // Вращение.
             }
+            UpdateDriveArms(Time.deltaTime); // Руки водителя на руле: хват, перехват и IK (после поворота руля в Update).
         }
     }
 }

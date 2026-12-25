@@ -291,9 +291,9 @@ namespace LunarVan.Tests
             for (float t = 0f; t < 2.6f; t += 0.1f) // Ждём до 2,6 с.
             {
                 yield return new WaitForSecondsRealtime(0.1f); // Шаг.
-                if (pl.Mode == PlayerMode.InVan) { enteredAt = t; maxStepHeight = Mathf.Max(maxStepHeight, prevLocal.y); break; } // Вошли.
                 Vector3 cur = van.transform.InverseTransformPoint(pl.transform.position); // Текущая локальная позиция.
-                if (cur.y > -0.2f) maxStepHeight = Mathf.Max(maxStepHeight, cur.y); // Запоминаем высоту на ступенях.
+                if (cur.y > -0.2f) maxStepHeight = Mathf.Max(maxStepHeight, cur.y); // Запоминаем высоту на ступенях (включая кадр входа).
+                if (pl.Mode == PlayerMode.InVan) { enteredAt = t; break; } // Вошли.
                 prevLocal = cur; // Обновляем.
                 AimLook(world, van.transform.TransformPoint(new Vector3(1.1f, 1.75f, 1.0f))); // Держим взгляд на проёме.
             }
@@ -397,6 +397,173 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.3f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария вождения/двери были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator Inventory_Cursor_Preview_Stairs_Body_Mirrors_And_SteeringArms() // Проверка багов 1–7 из теста v0.5.1.
+        {
+            Application.logMessageReceived += OnLog; // Подписываемся на ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем сцену.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.5f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world, "WorldBootstrap не найден"); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); // Проверка.
+
+            // --- Баг 2: убранные ступени не накладываются на пол (опущены ниже пола и глубже под кузов) ---
+            Transform stairs = Field<Transform>(van, "_stairsRoot"); // Корень ступеней.
+            Transform landing = stairs.Find("Landing"); // Порожек.
+            Assert.IsNotNull(landing, "Не найден порожек ступеней"); // Проверка.
+            Vector3 landingLocal = van.transform.InverseTransformPoint(landing.position); // Центр порожка в локальных осях фургона.
+            float landingTopClosed = landingLocal.y + 0.025f; // Верх порожка (толщина 0,05).
+            Assert.Less(landingTopClosed, 0.905f, "Убранный порожек накладывается на пол (должен быть ниже уровня пола 0,95)"); // Баг 2.
+            Assert.Less(landingLocal.x, 0.10f, "Убранный порожек должен уходить под кузов глубже (к центру салона)"); // Баг 2.
+            Debug.Log($"[LunarVanTest] stairs hidden ok: landing local={landingLocal}, top={landingTopClosed:0.000} (floor 0.95)"); // Лог.
+
+            // --- Баг 3 + 1: рюкзак показывает персонажа (типовая модель), курсор виден, ячейки кликабельны ---
+            ui.SetInventoryOpen(true); // Открываем рюкзак.
+            yield return null; // Кадр.
+            Assert.IsTrue(ui.InventoryOpen, "Рюкзак не открылся"); // Проверка.
+            Assert.IsTrue(Cursor.visible, "При открытом рюкзаке курсор мыши должен быть виден"); // Баг 1.
+            Assert.AreEqual(CursorLockMode.None, Cursor.lockState, "При открытом рюкзаке курсор должен быть свободен"); // Баг 1.
+            Camera previewCam = Field<Camera>(ui, "_previewCamera"); // Камера предпросмотра.
+            RenderTexture previewRT = Field<RenderTexture>(ui, "_previewRT"); // Текстура предпросмотра.
+            Assert.IsNotNull(previewCam); Assert.IsNotNull(previewRT); // Проверка.
+            Assert.IsTrue(previewCam.enabled, "Камера предпросмотра персонажа должна работать при открытом рюкзаке"); // Баг 3.
+            Transform previewRoot = Field<Transform>(ui, "_previewModelRoot"); // Корень модели предпросмотра.
+            Assert.IsNotNull(previewRoot); // Проверка.
+            Assert.IsNotNull(previewRoot.GetComponentInChildren<PlayerBody>(true), "В рюкзаке нет модели персонажа"); // Баг 3.
+            previewCam.Render(); // Рендерим предпросмотр.
+            SaveRenderTexture(previewRT, "Logs/player_preview.png"); // Скриншот персонажа.
+            Button[] slotButtons = Field<Button[]>(ui, "_slotButtons"); // Кнопки 20 ячеек.
+            Button[] quickButtons = Field<Button[]>(ui, "_quickSlotButtons"); // Кнопки 5 быстрых слотов.
+            Image[] slotBgs = Field<Image[]>(ui, "_slotBgs"); // Фоны ячеек.
+            Assert.IsNotNull(slotButtons); Assert.IsNotNull(quickButtons); Assert.IsTrue(slotButtons[0] != null && quickButtons[0] != null); // Кнопки созданы.
+            // Клик по 1-й ячейке (металлолом) выбирает её.
+            slotButtons[0].onClick.Invoke(); // Клик.
+            Assert.AreEqual(0, Field<int>(ui, "_selectedSlot"), "Клик по ячейке не выбрал предмет"); // Баг 1.
+            // Клик по 3-му быстрому слоту (пуст) экипирует туда выбранный металлолом.
+            quickButtons[2].onClick.Invoke(); // Клик.
+            Assert.IsNotNull(world.Inventory.Quick[2], "Предмет не экипировался в быстрый слот по клику"); // Баг 1.
+            Assert.AreEqual("metal_scrap", world.Inventory.Quick[2].Id); // Тот самый предмет.
+            Assert.IsNull(world.Inventory.Slots[0], "Ячейка рюкзака не опустела после экипировки"); // Обмен.
+            Assert.AreEqual(2, world.Inventory.SelectedQuick, "Экипированный слот не стал активным"); // Активный слот.
+            // Клик по 2-й ячейке (лёд) и по 1-му быстрому слоту (сканер) меняет их местами.
+            slotButtons[1].onClick.Invoke(); // Выбрали лёд.
+            quickButtons[0].onClick.Invoke(); // Обмен со сканером.
+            Assert.AreEqual("ice", world.Inventory.Quick[0].Id, "Лёд не обменялся со сканером в быстром слоте 1"); // Обмен.
+            Assert.IsNotNull(world.Inventory.Slots[1]); // В ячейке 1 теперь сканер.
+            Assert.AreEqual("scanner", world.Inventory.Slots[1].Id); // Проверка.
+            // Клик по быстрому слоту 1 без выбора делает его активным, повторный клик снимает лёд в рюкзак.
+            quickButtons[0].onClick.Invoke(); // Делаем активным.
+            Assert.AreEqual(0, world.Inventory.SelectedQuick); // Активен слот 0.
+            quickButtons[0].onClick.Invoke(); // Повторный клик — снять в рюкзак.
+            Assert.IsNull(world.Inventory.Quick[0], "Повторный клик по активному слоту не снял предмет в рюкзак"); // Снятие.
+            Assert.IsNotNull(world.Inventory.Slots[0]); // Лёд вернулся в рюкзак.
+            Debug.Log($"[LunarVanTest] inventory clicks ok: quick2={world.Inventory.Quick[2]?.Id}, slot0={world.Inventory.Slots[0]?.Id}, active={world.Inventory.SelectedQuick}"); // Лог.
+            ui.SetInventoryOpen(false); // Закрываем рюкзак.
+            yield return null; // Кадр.
+            Assert.IsFalse(previewCam.enabled, "Камера предпросмотра должна выключаться при закрытии рюкзака"); // Проверка.
+            Assert.IsFalse(Cursor.visible, "После закрытия рюкзака курсор должен снова прятаться"); // Баг 1.
+            // В batchmode Cursor.lockState может не применяться ОС (всегда None), поэтому проверяем только видимость; в игре код ставит Locked.
+
+            // --- Баг 4: при взгляде вниз видно тело персонажа (ноги, руки, корпус); голова скрыта ---
+            PlayerBody body = Field<PlayerBody>(pl, "_body"); // Тело игрока.
+            Assert.IsNotNull(body, "У игрока нет видимого тела"); // Баг 4.
+            Assert.IsTrue(body.gameObject.activeSelf, "Тело игрока должно быть активно пешком"); // Баг 4.
+            Transform bodyHead = Field<Transform>(body, "_headRoot"); // Голова.
+            Assert.IsFalse(bodyHead.gameObject.activeSelf, "В виде от первого лица голова не должна перекрывать камеру"); // Баг 4.
+            SetField(pl, "_pitch", -82f); // Смотрим вниз.
+            Priv(pl, "UpdateCameraTransform"); // Применяем камеру.
+            yield return null; // Кадр.
+            CaptureCamera(pl.PlayerCamera, "Logs/body_look_down.png"); // Скриншот взгляда вниз (тело/ноги/руки).
+            SetField(pl, "_pitch", 0f); // Возвращаем горизонт.
+            Priv(pl, "UpdateCameraTransform"); // Применяем камеру.
+            Debug.Log($"[LunarVanTest] player body ok: active={body.gameObject.activeSelf}, headHidden={!bodyHead.gameObject.activeSelf}"); // Лог.
+
+            // --- Баг 6: прыжок стал ниже и «привычнее» (высота ~1 м, не 2,4 м) ---
+            Vector3 jumpBase = pl.transform.position; // Старт.
+            Vector3 jumpUp = (jumpBase - world.Planet.Center).normalized; // Нормаль.
+            SetPressed(GameAction.Jump); // Прыжок.
+            yield return null; // Кадр нажатия.
+            SetPressed(); // Отпускаем.
+            float apex = 0f; // Максимальная высота подъёма.
+            float waited = 0f; // Прошло времени.
+            while (waited < 1.3f) // Наблюдаем весь прыжок.
+            {
+                yield return new WaitForSecondsRealtime(0.05f); // Шаг.
+                waited += 0.05f; // Время.
+                apex = Mathf.Max(apex, Vector3.Dot(pl.transform.position - jumpBase, jumpUp)); // Высота над стартом.
+            }
+            Assert.Greater(apex, 0.6f, "Прыжок слишком низкий"); // Прыжок должен быть заметным.
+            Assert.Less(apex, 1.6f, "Прыжок всё ещё слишком высокий (лунная «гравитация»)"); // Баг 6.
+            Assert.IsTrue(Field<bool>(pl, "_grounded"), "После прыжка игрок должен приземлиться за ~1 с"); // Баг 6.
+            Debug.Log($"[LunarVanTest] jump ok: apex={apex:0.00} m (Gravity=8.5, JumpSpeed=4.2)"); // Лог.
+
+            // --- Баг 5: руки водителя реально держат руль, поворачиваются с ним и перехватывают при большом угле ---
+            Priv(pl, "EnterDriving"); // Садимся за руль.
+            yield return new WaitForSecondsRealtime(0.25f); // Кадры.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "Не удалось сесть за руль"); // Проверка.
+            Transform armsRoot = Field<Transform>(van, "_driveArmsRoot"); // Контейнер рук.
+            Assert.IsTrue(armsRoot.gameObject.activeSelf, "Руки на руле должны быть видны за рулём"); // Баг 5.
+            Transform wheelTilt = Field<Transform>(van, "_wheelTilt"); // Наклонный узел руля.
+            Array arms = Field<Array>(van, "_driveArms"); // Две руки (private nested class).
+            Assert.AreEqual(2, arms.Length); // Их две.
+            Transform handL = (Transform)arms.GetValue(0).GetType().GetField("Hand").GetValue(arms.GetValue(0)); // Кисть левой.
+            Transform handR = (Transform)arms.GetValue(1).GetType().GetField("Hand").GetValue(arms.GetValue(1)); // Кисть правой.
+            Vector3 handL0 = handL.position; // Старт левой кисти.
+            Vector3 handR0 = handR.position; // Старт правой кисти.
+            CaptureCamera(van.CockpitCamera, "Logs/van_cockpit.png"); // Скриншот кабины с руками на руле.
+            SetHeld(GameAction.Right); // Крутим руль вправо (D).
+            yield return new WaitForSecondsRealtime(0.85f); // Руль доходит до упора, руки перехватывают.
+            float offsetL = (float)arms.GetValue(0).GetType().GetField("Offset").GetValue(arms.GetValue(0)); // Смещение хвата левой.
+            float offsetR = (float)arms.GetValue(1).GetType().GetField("Offset").GetValue(arms.GetValue(1)); // Смещение хвата правой.
+            Assert.Greater(Mathf.Abs(offsetL), 50f, "Левая рука не перехватила руль при повороте вправо"); // Баг 5.
+            Assert.Greater(Mathf.Abs(offsetR), 50f, "Правая рука не перехватила руль при повороте вправо"); // Баг 5.
+            Assert.Greater(Vector3.Distance(handL.position, handL0), 0.08f, "Левая кисть не двигается вместе с рулём"); // Баг 5.
+            Assert.Greater(Vector3.Distance(handR.position, handR0), 0.08f, "Правая кисть не двигается вместе с рулём"); // Баг 5.
+            // Кисти остаются на ободе: радиус в осях руля ~0,24 м.
+            Vector3 hl = wheelTilt.InverseTransformPoint(handL.position); // Локально руля.
+            Vector3 hr = wheelTilt.InverseTransformPoint(handR.position); // Локально руля.
+            float rL = new Vector2(hl.x, hl.y).magnitude, rR = new Vector2(hr.x, hr.y).magnitude; // Радиусы хвата.
+            Assert.That(rL, Is.InRange(0.20f, 0.29f)); Assert.That(rR, Is.InRange(0.20f, 0.29f)); // Баг 5.
+            CaptureCamera(van.CockpitCamera, "Logs/van_cockpit_steer.png"); // Скриншот с повёрнутым рулём и перехватом.
+            SetHeld(); // Отпускаем руль.
+            yield return new WaitForSecondsRealtime(0.4f); // Руль возвращается.
+            Debug.Log($"[LunarVanTest] steering arms ok: offsets=({offsetL:0},{offsetR:0}) deg, grip radii=({rL:0.00},{rR:0.00}) m"); // Лог.
+            Priv(pl, "ExitDriving"); // Выходим из-за руля.
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Assert.IsFalse(armsRoot.gameObject.activeSelf, "Руки на руле должны скрываться, когда водитель не за рулём"); // Проверка.
+
+            // --- Баг 7: экраны зеркал с развёрнутыми по X UV (картинка не перевёрнута/не зеркальна) ---
+            Mesh[] mirrorMeshes = Field<Mesh[]>(van, "_mirrorScreenMeshes"); // Меши экранов.
+            Material[] mirrorMats = Field<Material[]>(van, "_mirrorScreenMats"); // Материалы экранов.
+            RenderTexture[] mirrorRTs = Field<RenderTexture[]>(van, "_mirrorTextures"); // Текстуры зеркал.
+            for (int i = 0; i < 3; i++) // Три зеркала.
+            {
+                Assert.IsNotNull(mirrorMeshes[i], "Нет меша экрана зеркала " + i); // Проверка.
+                Vector2[] uv = mirrorMeshes[i].uv; // UV меша.
+                Assert.IsTrue(uv[0].x > uv[1].x, "UV экрана зеркала не развёрнуты по горизонтали (картинка будет зеркальной)"); // Баг 7.
+                Assert.AreEqual(mirrorRTs[i], mirrorMats[i].GetTexture("_BaseMap")); // На экран выведена текстура камеры зеркала.
+            }
+            Debug.Log("[LunarVanTest] mirrors flip ok: UV.x reversed on all 3 mirror quads"); // Лог.
+
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария рюкзака/тела/зеркал/рук были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // Сохраняет содержимое RenderTexture в PNG (для предпросмотра персонажа и других RT-экранов).
+        static void SaveRenderTexture(RenderTexture rt, string relativePath)
+        {
+            RenderTexture prev = RenderTexture.active; // Запоминаем активный RT.
+            RenderTexture.active = rt; // Делаем целевой активным.
+            Texture2D tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false); // Буфер картинки.
+            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); tex.Apply(); // Читаем пиксели.
+            File.WriteAllBytes(Path.GetFullPath(relativePath), tex.EncodeToPNG()); // Пишем PNG.
+            RenderTexture.active = prev; // Возвращаем активный RT.
+            UnityEngine.Object.Destroy(tex); // Чистим буфер.
         }
 
         // Рендерит камеру в PNG через RenderTexture (работает в batchmode без Game view).
