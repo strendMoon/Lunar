@@ -70,7 +70,7 @@ namespace LunarVan // Пространство имён игры.
         // Создаёт фургон: визуал, физику, ступени, зеркала, радио.
         public static VanRig Create(Transform parent, WorldBootstrap world, Vector3 worldPos, Vector3 up, Vector3 forward)
         {
-            GameObject root = new GameObject("LunarRV"); // Корневой объект.
+            GameObject root = new GameObject("LunarHauler"); // Корневой объект (экспедиционный луноход «Полярный»).
             root.transform.SetParent(parent, false); // В Actors.
             root.transform.position = worldPos; // Позиция.
             root.transform.rotation = Quaternion.LookRotation(forward, up); // Ориентация по нормали.
@@ -87,120 +87,158 @@ namespace LunarVan // Пространство имён игры.
             return van; // Готово.
         }
 
-        // Строит большой жилой фургон из примитивов.
+        // Строит экспедиционный луноход «Полярный» — оригинальный дизайн (холодный серо-синий композит, графитовая броня, ледяные синие и жёлтые акценты).
+        // Компоновка, проём, посадка, зеркала и камера сохранены — меняется только внешний вид и палитра, чтобы не повторять облик RV из RV There Yet.
         void BuildVisuals()
         {
             Transform visual = RuntimeKit.Child("Visual", transform, Vector3.zero); // Контейнер визуала.
-            Material body = RuntimeKit.Lit("RvBody", new Color(0.89f, 0.84f, 0.74f), 0.05f, 0.3f); // Тёплый кремовый кузов (как у кемпера).
-            Material orange = RuntimeKit.Lit("RvOrange", new Color(0.82f, 0.36f, 0.15f), 0.05f, 0.3f); // Оранжево-красная полоса.
-            Material rust = RuntimeKit.Lit("RvRust", new Color(0.52f, 0.22f, 0.12f), 0.05f, 0.25f); // Тонкая тёмная полоса.
-            Material dark = RuntimeKit.Lit("RvDark", new Color(0.09f, 0.10f, 0.12f), 0.25f, 0.25f); // Пластик/резина.
-            Material metal = RuntimeKit.Lit("RvMetal", new Color(0.55f, 0.58f, 0.61f), 0.65f, 0.4f); // Металл.
-            Material interior = RuntimeKit.Lit("RvInterior", new Color(0.31f, 0.25f, 0.19f), 0.0f, 0.22f); // Дерево/тёмный интерьер.
-            Material seatMat = RuntimeKit.Lit("RvSeat", new Color(0.30f, 0.38f, 0.29f), 0.0f, 0.2f); // Зелёные сиденья (походный вайб).
-            Material glass = RuntimeKit.Lit("RvGlass", new Color(0.05f, 0.10f, 0.16f), 0.2f, 0.8f); // Тёмное «стекло» декора.
-            Material lightMat = RuntimeKit.Lit("RvHeadlight", new Color(1f, 0.86f, 0.55f), 0f, 0.3f, new Color(1.6f, 1.25f, 0.7f)); // Фары.
-            Material tailMat = RuntimeKit.Lit("RvTail", new Color(0.8f, 0.12f, 0.08f), 0f, 0.3f, new Color(0.9f, 0.06f, 0.03f)); // Задние фонари.
-            Material deck = RuntimeKit.Lit("RvDeck", new Color(0.20f, 0.17f, 0.14f), 0.1f, 0.2f); // Пол.
-            Material cream2 = RuntimeKit.Lit("RvCream2", new Color(0.78f, 0.72f, 0.60f), 0.05f, 0.3f); // Второй оттенок.
+            Material hull = RuntimeKit.Lit("HxHull", new Color(0.50f, 0.57f, 0.63f), 0.35f, 0.38f); // Холодный серо-синий композит корпуса.
+            Material hullLight = RuntimeKit.Lit("HxHullLight", new Color(0.78f, 0.82f, 0.85f), 0.25f, 0.34f); // Светлые накладки.
+            Material armor = RuntimeKit.Lit("HxArmor", new Color(0.13f, 0.16f, 0.20f), 0.45f, 0.32f); // Графитовая броня.
+            Material accent = RuntimeKit.Lit("HxAccent", new Color(0.08f, 0.58f, 0.74f), 0.35f, 0.42f, new Color(0.04f, 0.28f, 0.38f)); // Ледяной синий акцент.
+            Material yellow = RuntimeKit.Lit("HxHazard", new Color(0.96f, 0.72f, 0.16f), 0.15f, 0.35f, new Color(0.30f, 0.20f, 0.03f)); // Спасательный жёлтый.
+            Material dark = RuntimeKit.Lit("HxDark", new Color(0.05f, 0.06f, 0.08f), 0.25f, 0.25f); // Пластик/резина.
+            Material metal = RuntimeKit.Lit("HxMetal", new Color(0.66f, 0.70f, 0.74f), 0.70f, 0.42f); // Металл.
+            Material interior = RuntimeKit.Lit("HxInterior", new Color(0.15f, 0.18f, 0.22f), 0.25f, 0.32f); // Тёмный композит салона.
+            Material panel = RuntimeKit.Lit("HxPanel", new Color(0.60f, 0.65f, 0.68f), 0.30f, 0.36f); // Светлые панели салона.
+            Material seatMat = RuntimeKit.Lit("HxSeat", new Color(0.08f, 0.34f, 0.43f), 0.05f, 0.28f); // Бирюзовые сиденья.
+            Material glass = RuntimeKit.Lit("HxGlass", new Color(0.02f, 0.06f, 0.10f), 0.55f, 0.86f); // Тёмное стекло.
+            Material warmLight = RuntimeKit.Lit("HxHeadlight", new Color(1f, 0.92f, 0.78f), 0f, 0.3f, new Color(1.7f, 1.25f, 0.75f)); // Тёплые белые фары.
+            Material cyanGlow = RuntimeKit.Lit("HxLed", new Color(0.40f, 0.92f, 1f), 0f, 0.35f, new Color(0.45f, 1.3f, 1.7f)); // Светодиоды и подсветка.
+            Material tailMat = RuntimeKit.Lit("HxTail", new Color(0.85f, 0.10f, 0.08f), 0f, 0.3f, new Color(1.0f, 0.05f, 0.03f)); // Задние фонари.
+            Material solar = RuntimeKit.Lit("HxSolar", new Color(0.03f, 0.06f, 0.16f), 0.55f, 0.86f); // Солнечные панели.
+            Material deck = RuntimeKit.Lit("HxDeck", new Color(0.12f, 0.14f, 0.17f), 0.25f, 0.25f); // Пол.
 
-            // --- Пол, крыша, борта: ширина ~2,7 м, длина ~8,2 м, высота салона ~2,3 м ---
+            // --- Несущий корпус: пол, крыша, борта ниже окон. Габариты и дверной проём z 0.17…1.83 — как раньше, механика не меняется ---
             RuntimeKit.Primitive(PrimitiveType.Cube, "Floor", visual, new Vector3(0f, 0.90f, -0.35f), new Vector3(2.56f, 0.10f, 7.5f), deck, Layers.Van, false); // Пол (верх на 0.95).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Roof", visual, new Vector3(0f, 3.31f, -0.25f), new Vector3(2.72f, 0.12f, 7.7f), body, Layers.Van, false); // Крыша (низ ~3.25).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "LeftLower", visual, new Vector3(-1.33f, 1.40f, -0.25f), new Vector3(0.09f, 0.90f, 7.6f), body, Layers.Van, false); // Левый борт ниже окон.
-            // Правый борт ниже окон разбит на две части: между ними — реальный дверной проём (z 0.17…1.83), ничто не перекрывает вход.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RightLowerFront", visual, new Vector3(1.33f, 1.40f, 2.69f), new Vector3(0.09f, 0.90f, 1.72f), body, Layers.Van, false); // Правый борт впереди двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RightLowerRear", visual, new Vector3(1.33f, 1.40f, -1.94f), new Vector3(0.09f, 0.90f, 4.22f), body, Layers.Van, false); // Правый борт позади двери.
-            // Две цветные полосы по бортам (как у кемпера).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeOrangeL", visual, new Vector3(-1.385f, 1.40f, -0.25f), new Vector3(0.025f, 0.26f, 7.5f), orange, Layers.Van, false); // Оранжевая слева.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeOrangeRFront", visual, new Vector3(1.385f, 1.40f, 2.69f), new Vector3(0.025f, 0.26f, 1.72f), orange, Layers.Van, false); // Оранжевая справа впереди двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeOrangeRRear", visual, new Vector3(1.385f, 1.40f, -1.94f), new Vector3(0.025f, 0.26f, 4.22f), orange, Layers.Van, false); // Оранжевая справа позади двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeRustL", visual, new Vector3(-1.385f, 1.67f, -0.25f), new Vector3(0.025f, 0.08f, 7.5f), rust, Layers.Van, false); // Тонкая тёмная слева.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeRustRFront", visual, new Vector3(1.385f, 1.67f, 2.69f), new Vector3(0.025f, 0.08f, 1.72f), rust, Layers.Van, false); // Тонкая тёмная справа впереди двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeRustRRear", visual, new Vector3(1.385f, 1.67f, -1.94f), new Vector3(0.025f, 0.08f, 4.22f), rust, Layers.Van, false); // Тонкая тёмная справа позади двери.
-            // Верхние балки крыши и стойки.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "LeftRoofRail", visual, new Vector3(-1.33f, 3.12f, -0.25f), new Vector3(0.09f, 0.16f, 7.6f), body, Layers.Van, false); // Левая балка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RightRoofRail", visual, new Vector3(1.33f, 3.12f, -0.25f), new Vector3(0.09f, 0.16f, 7.6f), body, Layers.Van, false); // Правая балка (над дверью тоже).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Roof", visual, new Vector3(0f, 3.31f, -0.25f), new Vector3(2.72f, 0.12f, 7.7f), hull, Layers.Van, false); // Крыша (низ ~3.25).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RoofArmor", visual, new Vector3(0f, 3.385f, -0.25f), new Vector3(2.50f, 0.035f, 7.3f), armor, Layers.Van, false); // Тёмная бронеплита поверх крыши.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LeftLower", visual, new Vector3(-1.33f, 1.40f, -0.25f), new Vector3(0.09f, 0.90f, 7.6f), hull, Layers.Van, false); // Левый борт ниже окон.
+            // Правый борт ниже окон разбит на две части: между ними — реальный дверной проём, ничто не перекрывает вход.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RightLowerFront", visual, new Vector3(1.33f, 1.40f, 2.69f), new Vector3(0.09f, 0.90f, 1.72f), hull, Layers.Van, false); // Правый борт впереди двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RightLowerRear", visual, new Vector3(1.33f, 1.40f, -1.94f), new Vector3(0.09f, 0.90f, 4.22f), hull, Layers.Van, false); // Правый борт позади двери.
+
+            // --- Бортовая броня и светящиеся линии: графитовый «подол», ледяная синяя полоса, светлая жилка ---
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ArmorL", visual, new Vector3(-1.385f, 1.10f, -0.25f), new Vector3(0.03f, 0.28f, 7.5f), armor, Layers.Van, false); // Броня слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ArmorRFront", visual, new Vector3(1.385f, 1.10f, 2.69f), new Vector3(0.03f, 0.28f, 1.72f), armor, Layers.Van, false); // Броня справа впереди двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ArmorRRear", visual, new Vector3(1.385f, 1.10f, -1.94f), new Vector3(0.03f, 0.28f, 4.22f), armor, Layers.Van, false); // Броня справа позади двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "AccentL", visual, new Vector3(-1.392f, 1.36f, -0.25f), new Vector3(0.028f, 0.075f, 7.42f), accent, Layers.Van, false); // Синяя полоса слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "AccentRFront", visual, new Vector3(1.392f, 1.36f, 2.69f), new Vector3(0.028f, 0.075f, 1.72f), accent, Layers.Van, false); // Синяя полоса справа спереди.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "AccentRRear", visual, new Vector3(1.392f, 1.36f, -1.94f), new Vector3(0.028f, 0.075f, 4.22f), accent, Layers.Van, false); // Синяя полоса справа сзади.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TrimL", visual, new Vector3(-1.39f, 1.46f, -0.25f), new Vector3(0.024f, 0.028f, 7.3f), hullLight, Layers.Van, false); // Светлая жилка слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TrimRFront", visual, new Vector3(1.39f, 1.46f, 2.69f), new Vector3(0.024f, 0.028f, 1.72f), hullLight, Layers.Van, false); // Светлая жилка справа спереди.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TrimRRear", visual, new Vector3(1.39f, 1.46f, -1.94f), new Vector3(0.024f, 0.028f, 4.22f), hullLight, Layers.Van, false); // Светлая жилка справа сзади.
+            // Тёмные уплотнители под окнами.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SealL", visual, new Vector3(-1.382f, 1.855f, -0.25f), new Vector3(0.03f, 0.04f, 7.55f), armor, Layers.Van, false); // Уплотнитель слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SealRFront", visual, new Vector3(1.382f, 1.855f, 2.69f), new Vector3(0.03f, 0.04f, 1.72f), armor, Layers.Van, false); // Уплотнитель справа спереди.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SealRRear", visual, new Vector3(1.382f, 1.855f, -1.94f), new Vector3(0.03f, 0.04f, 4.22f), armor, Layers.Van, false); // Уплотнитель справа сзади.
+
+            // Верхние балки крыши и стойки (геометрия окон и дверного проёма сохранена).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LeftRoofRail", visual, new Vector3(-1.33f, 3.12f, -0.25f), new Vector3(0.09f, 0.16f, 7.6f), hull, Layers.Van, false); // Левая балка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RightRoofRail", visual, new Vector3(1.33f, 3.12f, -0.25f), new Vector3(0.09f, 0.16f, 7.6f), hull, Layers.Van, false); // Правая балка (над дверью тоже).
             float py = 2.52f, ph = 1.36f; // Центр и высота стоек (от 1.84 до 3.20).
             foreach (float side in new[] { -1.33f, 1.33f }) // Стойки слева и справа.
             {
-                RuntimeKit.Primitive(PrimitiveType.Cube, "PillarA", visual, new Vector3(side, py, 3.52f), new Vector3(0.09f, ph, 0.16f), body, Layers.Van, false); // Передняя.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "PillarA", visual, new Vector3(side, py, 3.52f), new Vector3(0.09f, ph, 0.16f), hull, Layers.Van, false); // Передняя.
                 if (side < 0f) // Слева — три промежуточные/задние.
                 {
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarB_L", visual, new Vector3(side, py, 1.50f), new Vector3(0.09f, ph, 0.12f), body, Layers.Van, false);
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarC_L", visual, new Vector3(side, py, -1.25f), new Vector3(0.09f, ph, 0.12f), body, Layers.Van, false);
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarB_L", visual, new Vector3(side, py, 1.50f), new Vector3(0.09f, ph, 0.12f), hull, Layers.Van, false); // Средняя левая.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarC_L", visual, new Vector3(side, py, -1.25f), new Vector3(0.09f, ph, 0.12f), hull, Layers.Van, false); // Задняя левая.
                 }
-                else // Справа — стойки по краям дверного проёма (z=1.76 и z=0.24) и задняя.
+                else // Справа — стойки по краям дверного проёма и задняя.
                 {
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorFront", visual, new Vector3(side, py, 1.88f), new Vector3(0.09f, ph, 0.10f), body, Layers.Van, false);
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorRear", visual, new Vector3(side, py, 0.12f), new Vector3(0.09f, ph, 0.10f), body, Layers.Van, false);
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarC_R", visual, new Vector3(side, py, -1.25f), new Vector3(0.09f, ph, 0.12f), body, Layers.Van, false);
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorFront", visual, new Vector3(side, py, 1.88f), new Vector3(0.09f, ph, 0.10f), hull, Layers.Van, false); // Передний край двери.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorRear", visual, new Vector3(side, py, 0.12f), new Vector3(0.09f, ph, 0.10f), hull, Layers.Van, false); // Задний край двери.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarC_R", visual, new Vector3(side, py, -1.25f), new Vector3(0.09f, ph, 0.12f), hull, Layers.Van, false); // Задняя правая.
                 }
-                RuntimeKit.Primitive(PrimitiveType.Cube, "PillarD", visual, new Vector3(side, py, -3.97f), new Vector3(0.09f, ph, 0.16f), body, Layers.Van, false); // Задняя угловая.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "PillarD", visual, new Vector3(side, py, -3.97f), new Vector3(0.09f, ph, 0.16f), hull, Layers.Van, false); // Задняя угловая.
             }
-            // --- Задняя стенка с окном, фонарями и лестницей ---
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RearTop", visual, new Vector3(0f, 2.98f, -4.02f), new Vector3(2.6f, 0.42f, 0.09f), body, Layers.Van, false); // Верх.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RearBottom", visual, new Vector3(0f, 1.4f, -4.02f), new Vector3(2.6f, 0.9f, 0.09f), body, Layers.Van, false); // Низ.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RearGlass", visual, new Vector3(0f, 2.32f, -4.03f), new Vector3(2.25f, 0.92f, 0.04f), glass, Layers.Van, false); // Заднее стекло.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RearPanel", visual, new Vector3(0f, 1.95f, -4.03f), new Vector3(2.35f, 0.28f, 0.035f), rust, Layers.Van, false); // Полоса на задней двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "TailL", visual, new Vector3(-1.06f, 1.3f, -4.08f), new Vector3(0.24f, 0.26f, 0.035f), tailMat, Layers.Van, false); // Левый фонарь.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "TailR", visual, new Vector3(1.06f, 1.3f, -4.08f), new Vector3(0.24f, 0.26f, 0.035f), tailMat, Layers.Van, false); // Правый фонарь.
-            // Задняя лестница (декоративная).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "LadderRailL", visual, new Vector3(0.92f, 2.2f, -4.12f), new Vector3(0.05f, 2.3f, 0.05f), metal, Layers.Van, false); // Левая направляющая.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "LadderRailR", visual, new Vector3(1.22f, 2.2f, -4.12f), new Vector3(0.05f, 2.3f, 0.05f), metal, Layers.Van, false); // Правая.
-            for (int i = 0; i < 7; i++) RuntimeKit.Primitive(PrimitiveType.Cube, "LadderRung" + i, visual, new Vector3(1.07f, 1.25f + i * 0.3f, -4.13f), new Vector3(0.32f, 0.04f, 0.04f), metal, Layers.Van, false); // Перекладины.
 
-            // --- Капот и передняя часть ---
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Hood", visual, new Vector3(0f, 1.45f, 3.92f), new Vector3(2.55f, 0.9f, 0.85f), body, Layers.Van, false); // Большой капот.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "HoodTop", visual, new Vector3(0f, 1.92f, 3.8f), new Vector3(2.5f, 0.06f, 0.5f), cream2, Layers.Van, false); // Накладка капота.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "FrontPanel", visual, new Vector3(0f, 2.0f, 3.52f), new Vector3(2.5f, 0.32f, 0.13f), body, Layers.Van, false); // Панель под лобовым.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "BumperFront", visual, new Vector3(0f, 0.88f, 4.38f), new Vector3(2.72f, 0.22f, 0.2f), dark, Layers.Van, false); // Передний бампер.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "BumperRear", visual, new Vector3(0f, 0.88f, -4.14f), new Vector3(2.72f, 0.2f, 0.18f), dark, Layers.Van, false); // Задний бампер.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Grille", visual, new Vector3(0f, 1.5f, 4.36f), new Vector3(1.0f, 0.28f, 0.05f), dark, Layers.Van, false); // Решётка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GrilleBar", visual, new Vector3(0f, 1.5f, 4.39f), new Vector3(0.9f, 0.05f, 0.03f), metal, Layers.Van, false); // Хромированная вставка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "HeadlightL", visual, new Vector3(-0.96f, 1.5f, 4.36f), new Vector3(0.28f, 0.24f, 0.055f), lightMat, Layers.Van, false); // Левая фара.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "HeadlightR", visual, new Vector3(0.96f, 1.5f, 4.36f), new Vector3(0.28f, 0.24f, 0.055f), lightMat, Layers.Van, false); // Правая фара.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "WiperL", visual, new Vector3(-0.62f, 2.19f, 3.44f), new Vector3(0.7f, 0.03f, 0.03f), dark, Layers.Van, false, 0.25f, new Vector3(0f, 0f, 10f)); // Дворник.
-            // Оранжевые габариты на крыше кабины.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "MarkerL", visual, new Vector3(-0.95f, 3.2f, 3.62f), new Vector3(0.14f, 0.08f, 0.06f), lightMat, Layers.Van, false); // Левый.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "MarkerR", visual, new Vector3(0.95f, 3.2f, 3.62f), new Vector3(0.14f, 0.08f, 0.06f), lightMat, Layers.Van, false); // Правый.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "MarkerC", visual, new Vector3(0f, 3.2f, 3.62f), new Vector3(0.14f, 0.08f, 0.06f), lightMat, Layers.Van, false); // Центральный.
+            // --- Задняя часть: бронепанель с круглым иллюминатором-люком, вертикальные фонари, буфер и жёлтые маркеры ---
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearMain", visual, new Vector3(0f, 2.54f, -4.02f), new Vector3(2.62f, 1.36f, 0.09f), hull, Layers.Van, false); // Верхняя часть задней стенки.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearLower", visual, new Vector3(0f, 1.36f, -4.02f), new Vector3(2.62f, 1.00f, 0.09f), armor, Layers.Van, false); // Нижняя бронеплита.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearHatch", visual, new Vector3(0f, 2.45f, -4.075f), new Vector3(1.05f, 1.05f, 0.055f), armor, Layers.Van, false); // Плита люка.
+            Mesh rearHatchRing = BuildTorusMesh(0.40f, 0.045f, 28, 8); // Обод люка.
+            HxTorus("RearHatchRing", visual, rearHatchRing, metal, new Vector3(0f, 2.45f, -4.11f), Vector3.zero); // Металлический обод.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "RearPorthole", visual, new Vector3(0f, 2.45f, -4.105f), new Vector3(0.64f, 0.03f, 0.64f), glass, Layers.Van, false, 0.8f, new Vector3(90f, 0f, 0f)); // Стекло иллюминатора.
+            Mesh rearGlowRing = BuildTorusMesh(0.29f, 0.018f, 24, 8); // Световое кольцо люка.
+            HxTorus("RearPortholeRing", visual, rearGlowRing, cyanGlow, new Vector3(0f, 2.45f, -4.14f), Vector3.zero); // Синее кольцо.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearHazardL", visual, new Vector3(-0.80f, 2.45f, -4.075f), new Vector3(0.07f, 0.82f, 0.02f), yellow, Layers.Van, false); // Жёлтая стойка слева от люка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearHazardR", visual, new Vector3(0.80f, 2.45f, -4.075f), new Vector3(0.07f, 0.82f, 0.02f), yellow, Layers.Van, false); // Жёлтая стойка справа от люка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TailL", visual, new Vector3(-1.12f, 1.48f, -4.075f), new Vector3(0.11f, 0.56f, 0.04f), tailMat, Layers.Van, false); // Левый вертикальный фонарь.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TailR", visual, new Vector3(1.12f, 1.48f, -4.075f), new Vector3(0.11f, 0.56f, 0.04f), tailMat, Layers.Van, false); // Правый вертикальный фонарь.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearMarkerL", visual, new Vector3(-1.12f, 1.86f, -4.075f), new Vector3(0.11f, 0.07f, 0.03f), yellow, Layers.Van, false); // Верхний жёлтый маркер слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearMarkerR", visual, new Vector3(1.12f, 1.86f, -4.075f), new Vector3(0.11f, 0.07f, 0.03f), yellow, Layers.Van, false); // Верхний жёлтый маркер справа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BumperRear", visual, new Vector3(0f, 0.92f, -4.24f), new Vector3(2.74f, 0.26f, 0.16f), armor, Layers.Van, false); // Задний силовой буфер.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearBumperStripeL", visual, new Vector3(-0.72f, 0.92f, -4.33f), new Vector3(0.46f, 0.06f, 0.02f), yellow, Layers.Van, false); // Жёлтая полоса на буфере слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RearBumperStripeR", visual, new Vector3(0.72f, 0.92f, -4.33f), new Vector3(0.46f, 0.06f, 0.02f), yellow, Layers.Van, false); // Жёлтая полоса на буфере справа.
 
-            // --- Приборная панель (низкая, чтобы водитель высоко видел дорогу) ---
+            // --- Передняя часть: тяжёлый «носовой» модуль, силовой бампер с трубчатым отбойником, круглые фары с синими кольцами и LED-балка ---
+            RuntimeKit.Primitive(PrimitiveType.Cube, "NoseLower", visual, new Vector3(0f, 1.28f, 3.94f), new Vector3(2.60f, 0.72f, 0.86f), armor, Layers.Van, false); // Нижняя графитовая часть носа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "NoseUpper", visual, new Vector3(0f, 1.80f, 3.84f), new Vector3(2.50f, 0.42f, 0.72f), hull, Layers.Van, false); // Верхняя часть носа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "NoseSlope", visual, new Vector3(0f, 2.03f, 3.86f), new Vector3(2.46f, 0.06f, 0.66f), hullLight, Layers.Van, false, 0.3f, new Vector3(-12f, 0f, 0f)); // Светлая наклонная накладка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BumperFront", visual, new Vector3(0f, 0.92f, 4.38f), new Vector3(2.74f, 0.28f, 0.22f), armor, Layers.Van, false); // Передний силовой буфер.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TowHookL", visual, new Vector3(-0.86f, 0.92f, 4.50f), new Vector3(0.16f, 0.10f, 0.06f), yellow, Layers.Van, false); // Жёлтая буксирная проушина слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TowHookR", visual, new Vector3(0.86f, 0.92f, 4.50f), new Vector3(0.16f, 0.10f, 0.06f), yellow, Layers.Van, false); // Жёлтая буксирная проушина справа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "FrontBumperStripe", visual, new Vector3(0f, 1.005f, 4.495f), new Vector3(1.30f, 0.03f, 0.02f), yellow, Layers.Van, false); // Тонкая жёлтая полоса буфера.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "BullBarTop", visual, new Vector3(0f, 1.80f, 4.52f), new Vector3(0.10f, 1.28f, 0.10f), metal, Layers.Van, false, 0.45f, new Vector3(0f, 0f, 90f)); // Верхняя труба отбойника.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "BullBarBottom", visual, new Vector3(0f, 1.24f, 4.52f), new Vector3(0.10f, 1.28f, 0.10f), metal, Layers.Van, false, 0.45f, new Vector3(0f, 0f, 90f)); // Нижняя труба отбойника.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BullBarPostL", visual, new Vector3(-0.62f, 1.52f, 4.50f), new Vector3(0.07f, 0.66f, 0.07f), metal, Layers.Van, false); // Вертикальная стойка отбойника слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BullBarPostR", visual, new Vector3(0.62f, 1.52f, 4.50f), new Vector3(0.07f, 0.66f, 0.07f), metal, Layers.Van, false); // Вертикальная стойка отбойника справа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Grille", visual, new Vector3(0f, 1.64f, 4.37f), new Vector3(1.24f, 0.34f, 0.06f), dark, Layers.Van, false); // Тёмная решётка.
+            for (int i = 0; i < 3; i++) // Три металлические ламели решётки.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "GrilleSlat" + i, visual, new Vector3(0f, 1.56f + i * 0.08f, 4.405f), new Vector3(1.08f, 0.026f, 0.03f), metal, Layers.Van, false); // Ламель.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "HeadlightL", visual, new Vector3(-0.95f, 1.64f, 4.37f), new Vector3(0.32f, 0.04f, 0.32f), warmLight, Layers.Van, false, 0.35f, new Vector3(90f, 0f, 0f)); // Левая круглая фара.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "HeadlightR", visual, new Vector3(0.95f, 1.64f, 4.37f), new Vector3(0.32f, 0.04f, 0.32f), warmLight, Layers.Van, false, 0.35f, new Vector3(90f, 0f, 0f)); // Правая круглая фара.
+            Mesh lampRing = BuildTorusMesh(0.175f, 0.024f, 24, 8); // Кольцо вокруг фары.
+            HxTorus("HeadlightRingL", visual, lampRing, cyanGlow, new Vector3(-0.95f, 1.64f, 4.42f), Vector3.zero); // Синее кольцо левой фары.
+            HxTorus("HeadlightRingR", visual, lampRing, cyanGlow, new Vector3(0.95f, 1.64f, 4.42f), Vector3.zero); // Синее кольцо правой фары.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "FrontMarkerL", visual, new Vector3(-1.16f, 1.98f, 3.58f), new Vector3(0.14f, 0.055f, 0.04f), yellow, Layers.Van, false); // Жёлтый габарит слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "FrontMarkerR", visual, new Vector3(1.16f, 1.98f, 3.58f), new Vector3(0.14f, 0.055f, 0.04f), yellow, Layers.Van, false); // Жёлтый габарит справа.
+            // Светодиодная балка на крыше кабины (снаружи; камера водителя смотрит под неё).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LightBarHousing", visual, new Vector3(0f, 3.38f, 3.56f), new Vector3(1.60f, 0.10f, 0.12f), armor, Layers.Van, false); // Корпус балки.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LightBarLed", visual, new Vector3(0f, 3.38f, 3.63f), new Vector3(1.36f, 0.045f, 0.035f), cyanGlow, Layers.Van, false); // Синие светодиоды.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LightBarLegL", visual, new Vector3(-0.72f, 3.31f, 3.56f), new Vector3(0.07f, 0.12f, 0.08f), armor, Layers.Van, false); // Кронштейн слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LightBarLegR", visual, new Vector3(0.72f, 3.31f, 3.56f), new Vector3(0.07f, 0.12f, 0.08f), armor, Layers.Van, false); // Кронштейн справа.
+
+            // --- Приборная панель (низкая — дорога хорошо видна) в холодной палитре, с синей подсветкой ---
             RuntimeKit.Primitive(PrimitiveType.Cube, "Dashboard", visual, new Vector3(0f, 2.02f, 3.08f), new Vector3(2.5f, 0.3f, 0.58f), interior, Layers.Van, false); // Панель.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DashTop", visual, new Vector3(0f, 2.19f, 3.0f), new Vector3(2.56f, 0.07f, 0.72f), dark, Layers.Van, false); // Верхняя накладка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RadioBox", visual, new Vector3(0.42f, 2.04f, 2.78f), new Vector3(0.36f, 0.16f, 0.08f), dark, Layers.Van, false); // Радио.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RadioDisplay", visual, new Vector3(0.42f, 2.045f, 2.73f), new Vector3(0.22f, 0.06f, 0.012f), lightMat, Layers.Van, false); // Дисплей.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveBox", visual, new Vector3(-0.95f, 2.0f, 2.76f), new Vector3(0.55f, 0.2f, 0.06f), interior, Layers.Van, false); // Бардачок.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DashTop", visual, new Vector3(0f, 2.19f, 3.0f), new Vector3(2.56f, 0.07f, 0.72f), armor, Layers.Van, false); // Верхняя накладка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DashAmbient", visual, new Vector3(0f, 2.075f, 2.78f), new Vector3(2.15f, 0.022f, 0.022f), cyanGlow, Layers.Van, false); // Синяя линия подсветки панели.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DashPanelR", visual, new Vector3(1.02f, 2.02f, 2.78f), new Vector3(0.42f, 0.17f, 0.05f), panel, Layers.Van, false); // Светлая накладка пассажирской стороны.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RadioBox", visual, new Vector3(0.42f, 2.04f, 2.78f), new Vector3(0.36f, 0.16f, 0.08f), armor, Layers.Van, false); // Радио.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RadioDisplay", visual, new Vector3(0.42f, 2.045f, 2.73f), new Vector3(0.22f, 0.06f, 0.012f), cyanGlow, Layers.Van, false); // Синий дисплей радио.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveBox", visual, new Vector3(-0.95f, 2.0f, 2.76f), new Vector3(0.55f, 0.2f, 0.06f), panel, Layers.Van, false); // Светлый бардачок.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DashButtonRow", visual, new Vector3(0.42f, 1.93f, 2.74f), new Vector3(0.30f, 0.025f, 0.02f), yellow, Layers.Van, false); // Жёлтый ряд аварийных тумблеров.
 
-            // --- Сиденья и жилая часть ---
-            BuildSeat(visual, "DriverSeat", new Vector3(-0.68f, 1.28f, 2.05f), seatMat, interior); // Водитель.
-            BuildSeat(visual, "PassengerSeat", new Vector3(0.68f, 1.28f, 2.05f), seatMat, interior); // Передний пассажир.
-            BuildSeat(visual, "RearSeatLeft", new Vector3(-0.62f, 1.28f, -0.45f), seatMat, interior); // Заднее левое.
-            BuildSeat(visual, "RearSeatRight", new Vector3(0.62f, 1.28f, -0.45f), seatMat, interior); // Заднее правое.
-            // Столик между задними сиденьями и кухней (жилой отсек).
+            // --- Сиденья и жилой отсек: бирюзовые кресла, светлый композит, гравитационный столик, кухня-камбуз ---
+            BuildSeat(visual, "DriverSeat", new Vector3(-0.68f, 1.28f, 2.05f), seatMat, armor); // Водитель.
+            BuildSeat(visual, "PassengerSeat", new Vector3(0.68f, 1.28f, 2.05f), seatMat, armor); // Передний пассажир.
+            BuildSeat(visual, "RearSeatLeft", new Vector3(-0.62f, 1.28f, -0.45f), seatMat, armor); // Заднее левое.
+            BuildSeat(visual, "RearSeatRight", new Vector3(0.62f, 1.28f, -0.45f), seatMat, armor); // Заднее правое.
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "TableLeg", visual, new Vector3(0f, 1.24f, -1.65f), new Vector3(0.16f, 0.30f, 0.16f), metal, Layers.Van, false); // Ножка стола.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "TableTop", visual, new Vector3(0f, 1.56f, -1.65f), new Vector3(1.35f, 0.07f, 0.85f), cream2, Layers.Van, false); // Столешница.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "TableStripe", visual, new Vector3(0f, 1.60f, -1.65f), new Vector3(1.2f, 0.012f, 0.72f), orange, Layers.Van, false); // Оранжевая вставка.
-            // Кухня/верстак слева сзади и грузовой ящик справа.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Kitchen", visual, new Vector3(-0.68f, 1.55f, -3.15f), new Vector3(1.08f, 1.2f, 0.85f), interior, Layers.Van, false); // Тумба кухни.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "KitchenTop", visual, new Vector3(-0.68f, 2.17f, -3.15f), new Vector3(1.16f, 0.08f, 0.92f), bodyOrangeTop(), Layers.Van, false); // Столешница кухни.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TableTop", visual, new Vector3(0f, 1.56f, -1.65f), new Vector3(1.35f, 0.07f, 0.85f), panel, Layers.Van, false); // Светлая столешница.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "TableInset", visual, new Vector3(0f, 1.60f, -1.65f), new Vector3(1.2f, 0.012f, 0.72f), accent, Layers.Van, false); // Синяя вставка столешницы.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Kitchen", visual, new Vector3(-0.68f, 1.55f, -3.15f), new Vector3(1.08f, 1.2f, 0.85f), interior, Layers.Van, false); // Тумба камбуза.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "KitchenTop", visual, new Vector3(-0.68f, 2.17f, -3.15f), new Vector3(1.16f, 0.08f, 0.92f), HxCabinetTop(), Layers.Van, false); // Металлическая столешница камбуза.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Sink", visual, new Vector3(-0.85f, 2.215f, -3.12f), new Vector3(0.46f, 0.025f, 0.38f), metal, Layers.Van, false); // Раковина.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Stove", visual, new Vector3(-0.32f, 2.215f, -3.20f), new Vector3(0.36f, 0.025f, 0.32f), dark, Layers.Van, false); // Плитка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "CargoCrate", visual, new Vector3(0.68f, 1.55f, -3.15f), new Vector3(0.95f, 1.2f, 0.85f), body, Layers.Van, false); // Шкаф-ящик.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "CargoLid", visual, new Vector3(0.68f, 2.17f, -3.15f), new Vector3(1.02f, 0.07f, 0.92f), orange, Layers.Van, false); // Крышка/столешница.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "CargoCrate", visual, new Vector3(0.68f, 1.55f, -3.15f), new Vector3(0.95f, 1.2f, 0.85f), panel, Layers.Van, false); // Светлый шкаф-контейнер.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "CargoLid", visual, new Vector3(0.68f, 2.17f, -3.15f), new Vector3(1.02f, 0.07f, 0.92f), accent, Layers.Van, false); // Синяя крышка-столешница.
             RuntimeKit.Primitive(PrimitiveType.Cube, "CargoHandle", visual, new Vector3(0.68f, 1.55f, -2.71f), new Vector3(0.24f, 0.06f, 0.04f), metal, Layers.Van, false); // Ручка.
-            // Верхние шкафчики вдоль левого борта (жилой вайб).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinet", visual, new Vector3(-1.12f, 2.96f, -2.1f), new Vector3(0.36f, 0.42f, 2.4f), interior, Layers.Van, false); // Шкафчики.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinetDoor1", visual, new Vector3(-0.93f, 2.96f, -1.55f), new Vector3(0.025f, 0.34f, 0.5f), cream2, Layers.Van, false); // Дверца.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinetDoor2", visual, new Vector3(-0.93f, 2.96f, -2.6f), new Vector3(0.025f, 0.34f, 0.5f), cream2, Layers.Van, false); // Дверца.
-            // Коврик у входа и порожек.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "CargoLatch", visual, new Vector3(0.68f, 1.76f, -2.70f), new Vector3(0.16f, 0.045f, 0.04f), yellow, Layers.Van, false); // Жёлтый замок-защёлка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinet", visual, new Vector3(-1.12f, 2.96f, -2.1f), new Vector3(0.36f, 0.42f, 2.4f), interior, Layers.Van, false); // Верхние шкафчики.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinetDoor1", visual, new Vector3(-0.93f, 2.96f, -1.55f), new Vector3(0.025f, 0.34f, 0.5f), panel, Layers.Van, false); // Светлая дверца.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinetDoor2", visual, new Vector3(-0.93f, 2.96f, -2.6f), new Vector3(0.025f, 0.34f, 0.5f), panel, Layers.Van, false); // Светлая дверца.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "UpperCabinetLed", visual, new Vector3(-0.93f, 2.74f, -2.1f), new Vector3(0.025f, 0.022f, 2.3f), cyanGlow, Layers.Van, false); // Синяя подсветка под шкафчиками.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "CeilingLightL", visual, new Vector3(-0.55f, 3.235f, -0.8f), new Vector3(0.05f, 0.025f, 4.6f), cyanGlow, Layers.Van, false); // Потолочный светильник слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "CeilingLightR", visual, new Vector3(0.55f, 3.235f, -0.8f), new Vector3(0.05f, 0.025f, 4.6f), cyanGlow, Layers.Van, false); // Потолочный светильник справа.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Threshold", visual, new Vector3(1.29f, 0.97f, 1.0f), new Vector3(0.22f, 0.04f, 1.5f), metal, Layers.Van, false); // Металлический порожек.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorMat", visual, new Vector3(0.98f, 0.96f, 1.0f), new Vector3(0.5f, 0.015f, 1.2f), rust, Layers.Van, false); // Коврик.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorMat", visual, new Vector3(0.98f, 0.96f, 1.0f), new Vector3(0.5f, 0.015f, 1.2f), armor, Layers.Van, false); // Тёмный коврик.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorMatStripeL", visual, new Vector3(0.86f, 0.969f, 1.0f), new Vector3(0.05f, 0.008f, 1.14f), yellow, Layers.Van, false); // Жёлтая полоса коврика.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorMatStripeR", visual, new Vector3(1.10f, 0.969f, 1.0f), new Vector3(0.05f, 0.008f, 1.14f), yellow, Layers.Van, false); // Жёлтая полоса коврика.
 
-            // --- Рулевое колесо: пивот с идентичным поворотом, чтобы знак вращения был однозначным ---
-            // Простое круглое рулевое колесо, как в обычной машине: гладкий тор-обод + три спицы + круглая ступица.
-            // Наклоняем плоскость руля к водителю (верх чуть дальше от глаз), внутри наклонного узла пивот вращается вокруг локальной Z.
+            // --- Круглый руль как в обычной машине: гладкий тор + три спицы + жёлтая ступица; наклон к водителю 20° ---
             Transform wheelTilt = RuntimeKit.Child("SteeringTilt", visual, new Vector3(-0.68f, 2.30f, 2.52f), Quaternion.Euler(-20f, 0f, 0f)); // Наклон рулевой колонки.
             Transform wheelPivot = RuntimeKit.Child("SteeringWheel", wheelTilt, Vector3.zero); // Пивот вращения руля (ось Z).
             const float wr = 0.23f; // Радиус обода (диаметр 46 см).
@@ -212,45 +250,70 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 pos = new Vector3(Mathf.Cos(a) * wr * 0.5f, Mathf.Sin(a) * wr * 0.5f, 0f); // Середина спицы.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Spoke" + k, wheelPivot, pos, new Vector3(wr * 0.92f, 0.035f, 0.035f), metal, Layers.Van, false, 0.3f, new Vector3(0f, 0f, a * Mathf.Rad2Deg)); // Спица от ступицы к ободу.
             }
-            RuntimeKit.Primitive(PrimitiveType.Cylinder, "Hub", wheelPivot, new Vector3(0f, 0f, 0.01f), new Vector3(0.14f, 0.05f, 0.14f), orange, Layers.Van, false, 0.3f, new Vector3(90f, 0f, 0f)); // Круглая ступица (ось вдоль Z).
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "Hub", wheelPivot, new Vector3(0f, 0f, 0.01f), new Vector3(0.14f, 0.05f, 0.14f), yellow, Layers.Van, false, 0.3f, new Vector3(90f, 0f, 0f)); // Круглая жёлтая ступица (ось вдоль Z).
             // Перчатки и рукава — дети руля, поэтому поворачиваются вместе с ним.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveL", wheelPivot, new Vector3(-0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), body, Layers.Van, false); // Левая перчатка на ободе.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveR", wheelPivot, new Vector3(0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), body, Layers.Van, false); // Правая перчатка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveL", wheelPivot, new Vector3(-0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), orange, Layers.Van, false, 0.3f, new Vector3(0f, 0f, -18f)); // Левый рукав вниз.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveR", wheelPivot, new Vector3(0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), orange, Layers.Van, false, 0.3f, new Vector3(0f, 0f, 18f)); // Правый рукав.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SteeringColumn", visual, new Vector3(-0.68f, 2.23f, 2.88f), new Vector3(0.10f, 0.10f, 0.66f), dark, Layers.Van, false, 0.25f, new Vector3(-20f, 0f, 0f)); // Колонка от панели к рулю.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveL", wheelPivot, new Vector3(-0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), hullLight, Layers.Van, false); // Левая перчатка на ободе.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveR", wheelPivot, new Vector3(0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), hullLight, Layers.Van, false); // Правая перчатка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveL", wheelPivot, new Vector3(-0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), seatMat, Layers.Van, false, 0.3f, new Vector3(0f, 0f, -18f)); // Левый бирюзовый рукав вниз.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveR", wheelPivot, new Vector3(0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), seatMat, Layers.Van, false, 0.3f, new Vector3(0f, 0f, 18f)); // Правый бирюзовый рукав вниз.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SteeringColumn", visual, new Vector3(-0.68f, 2.23f, 2.88f), new Vector3(0.10f, 0.10f, 0.66f), armor, Layers.Van, false, 0.25f, new Vector3(-20f, 0f, 0f)); // Колонка от панели к рулю.
             _steeringWheel = wheelPivot; // Запоминаем пивот.
 
-            // --- Боковая сдвижная дверь (авто-открытие при подходе/выходе) ---
+            // --- Боковая сдвижная дверь в новой палитре: светлый композит, графитовая броня, синяя полоса, жёлтый маркер ---
             Transform door = RuntimeKit.Child("SideDoor", visual, new Vector3(1.345f, 2.03f, 1.0f)); // Центр дверного проёма.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorLower", door, new Vector3(0f, -0.72f, 0f), new Vector3(0.08f, 0.60f, 1.66f), body, Layers.Van, false); // Нижняя часть.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorStripeO", door, new Vector3(0.05f, -0.63f, 0f), new Vector3(0.02f, 0.26f, 1.6f), orange, Layers.Van, false); // Оранжевая полоса.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorLower", door, new Vector3(0f, -0.72f, 0f), new Vector3(0.08f, 0.60f, 1.66f), hull, Layers.Van, false); // Нижняя часть.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorArmor", door, new Vector3(0.052f, -0.84f, 0f), new Vector3(0.025f, 0.26f, 1.64f), armor, Layers.Van, false); // Графитовая броня двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorAccent", door, new Vector3(0.058f, -0.69f, 0f), new Vector3(0.024f, 0.075f, 1.60f), accent, Layers.Van, false); // Синяя полоса двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTrim", door, new Vector3(0.058f, -0.58f, 0f), new Vector3(0.020f, 0.028f, 1.50f), hullLight, Layers.Van, false); // Светлая жилка двери.
             RuntimeKit.Primitive(PrimitiveType.Cube, "DoorGlass", door, new Vector3(0f, 0.10f, 0f), new Vector3(0.05f, 0.92f, 1.32f), glass, Layers.Van, false); // Большое окно.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTop", door, new Vector3(0f, 0.93f, 0f), new Vector3(0.08f, 0.24f, 1.66f), body, Layers.Van, false); // Верх.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHandle", door, new Vector3(0.075f, -0.22f, -0.58f), new Vector3(0.05f, 0.07f, 0.26f), dark, Layers.Van, false); // Ручка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorGlassSill", door, new Vector3(0.045f, -0.37f, 0f), new Vector3(0.022f, 0.02f, 1.34f), cyanGlow, Layers.Van, false); // Синяя подсветка под окном.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTop", door, new Vector3(0f, 0.93f, 0f), new Vector3(0.08f, 0.24f, 1.66f), hull, Layers.Van, false); // Верх.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTopAccent", door, new Vector3(0.052f, 0.86f, 0f), new Vector3(0.024f, 0.05f, 1.58f), accent, Layers.Van, false); // Синяя полоса над окном.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHandle", door, new Vector3(0.075f, -0.22f, -0.58f), new Vector3(0.05f, 0.07f, 0.26f), yellow, Layers.Van, false); // Жёлтая ручка двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHazard", door, new Vector3(0.06f, -0.56f, 0.64f), new Vector3(0.03f, 0.10f, 0.18f), yellow, Layers.Van, false); // Жёлтый маркер у кромки двери.
             _sideDoor = door; // Запоминаем.
 
-            // --- Зеркала: салонное и боковые ---
-            // Верхняя балка лобового стекла: к ней крепится салонное зеркало (раньше оно висело в воздухе).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "WindshieldHeader", visual, new Vector3(0f, 3.14f, 3.53f), new Vector3(2.66f, 0.14f, 0.14f), body, Layers.Van, false); // Балка между передними стойками.
-            // Салонное зеркало: корпус + ножка, реально примыкающая к балке.
+            // --- Зеркала: салонное на ножке к верхней балке, боковые на кронштейнах к передним стойкам (геометрия сохранена) ---
+            RuntimeKit.Primitive(PrimitiveType.Cube, "WindshieldHeader", visual, new Vector3(0f, 3.14f, 3.53f), new Vector3(2.66f, 0.14f, 0.14f), hull, Layers.Van, false); // Балка между передними стойками.
             MirrorHousing(visual, "InteriorMirrorHousing", new Vector3(0f, 2.99f, 3.40f), new Vector3(0.48f, 0.14f, 0.05f)); // Салонное.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "InteriorMirrorBracket", visual, new Vector3(0f, 3.07f, 3.42f), new Vector3(0.06f, 0.16f, 0.06f), dark, Layers.Van, false); // Ножка от корпуса к балке.
-            // Боковые зеркала на кронштейнах, закреплённых на передних стойках кузова.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "InteriorMirrorBracket", visual, new Vector3(0f, 3.07f, 3.42f), new Vector3(0.06f, 0.16f, 0.06f), armor, Layers.Van, false); // Ножка от корпуса к балке.
             MirrorHousing(visual, "MirrorLeftHousing", new Vector3(-1.72f, 2.52f, 3.45f), new Vector3(0.32f, 0.22f, 0.06f)); // Левое.
             MirrorHousing(visual, "MirrorRightHousing", new Vector3(1.72f, 2.52f, 3.45f), new Vector3(0.32f, 0.22f, 0.06f)); // Правое.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmL", visual, new Vector3(-1.53f, 2.52f, 3.45f), new Vector3(0.36f, 0.05f, 0.06f), dark, Layers.Van, false); // Кронштейн левого к стойке.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmR", visual, new Vector3(1.53f, 2.52f, 3.45f), new Vector3(0.36f, 0.05f, 0.06f), dark, Layers.Van, false); // Кронштейн правого.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmL", visual, new Vector3(-1.53f, 2.52f, 3.45f), new Vector3(0.36f, 0.05f, 0.06f), armor, Layers.Van, false); // Кронштейн левого к стойке.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmR", visual, new Vector3(1.53f, 2.52f, 3.45f), new Vector3(0.36f, 0.05f, 0.06f), armor, Layers.Van, false); // Кронштейн правого.
 
-            // --- Крыша: багажник, ящик, маркиза, орбитальный модуль ---
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RoofRackL", visual, new Vector3(-1.05f, 3.46f, -0.1f), new Vector3(0.07f, 0.07f, 5.8f), dark, Layers.Van, false); // Левая направляющая.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RoofRackR", visual, new Vector3(1.05f, 3.46f, -0.1f), new Vector3(0.07f, 0.07f, 5.8f), dark, Layers.Van, false); // Правая.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RoofCrate", visual, new Vector3(-0.45f, 3.62f, 1.1f), new Vector3(1.0f, 0.32f, 1.3f), cream2, Layers.Van, false); // Дорожный ящик на крыше.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RoofCrateLid", visual, new Vector3(-0.45f, 3.80f, 1.1f), new Vector3(1.06f, 0.05f, 1.36f), dark, Layers.Van, false); // Крышка ящика.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Awning", visual, new Vector3(1.52f, 3.12f, -0.9f), new Vector3(0.16f, 0.16f, 4.6f), orange, Layers.Van, false); // Скатанная маркиза над дверью.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "OrbitalTank", visual, new Vector3(0f, 3.62f, -2.45f), new Vector3(1.7f, 0.28f, 1.4f), orange, Layers.Van, false); // Бак орбитального модуля.
-            RuntimeKit.Primitive(PrimitiveType.Cylinder, "NozzleL", visual, new Vector3(-0.72f, 3.5f, -3.5f), new Vector3(0.46f, 0.3f, 0.46f), metal, Layers.Van, false, 0.3f, new Vector3(90f, 0f, 0f)); // Левое сопло.
-            RuntimeKit.Primitive(PrimitiveType.Cylinder, "NozzleR", visual, new Vector3(0.72f, 3.5f, -3.5f), new Vector3(0.46f, 0.3f, 0.46f), metal, Layers.Van, false, 0.3f, new Vector3(90f, 0f, 0f)); // Правое сопло.
+            // --- Крыша: солнечные панели, центральная силовая балка, сенсорный купол и два орбитальных двигателя ---
+            for (int side = -1; side <= 1; side += 2) // Левая и правая солнечные батареи.
+            {
+                float sx = side * 0.66f; // Центр панели по X.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "SolarFrame" + (side < 0 ? "L" : "R"), visual, new Vector3(sx, 3.405f, 0.10f), new Vector3(1.08f, 0.06f, 3.25f), armor, Layers.Van, false); // Рама панели.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "SolarPanel" + (side < 0 ? "L" : "R"), visual, new Vector3(sx, 3.445f, 0.10f), new Vector3(1.00f, 0.035f, 3.10f), solar, Layers.Van, false, 0.6f, new Vector3(0f, 0f, -side * 3f)); // Тёмно-синяя панель с лёгким наклоном.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "SolarLed" + (side < 0 ? "L" : "R"), visual, new Vector3(side * 0.20f, 3.472f, 0.10f), new Vector3(0.025f, 0.012f, 3.00f), cyanGlow, Layers.Van, false); // Синяя линия по внутреннему краю.
+                for (int i = 0; i < 3; i++) // Три поперечины-сетки на панели.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, $"SolarGrid{(side < 0 ? "L" : "R")}{i}", visual, new Vector3(sx, 3.475f - i * 0.001f, -0.9f + i * 1.0f), new Vector3(0.96f, 0.012f, 0.03f), armor, Layers.Van, false); // Сетка панели.
+            }
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RoofSpine", visual, new Vector3(0f, 3.43f, 1.25f), new Vector3(0.26f, 0.10f, 2.35f), armor, Layers.Van, false); // Центральная балка между панелями.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RoofSpineLed", visual, new Vector3(0f, 3.485f, 1.25f), new Vector3(0.045f, 0.015f, 2.05f), cyanGlow, Layers.Van, false); // Синяя линия на балке.
+            // Сенсорный купол на короткой мачте (спереди справа).
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "SensorBase", visual, new Vector3(0.80f, 3.405f, 2.70f), new Vector3(0.28f, 0.05f, 0.28f), armor, Layers.Van, false); // Основание датчика.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "SensorMast", visual, new Vector3(0.80f, 3.52f, 2.70f), new Vector3(0.07f, 0.18f, 0.07f), metal, Layers.Van, false); // Мачта.
+            RuntimeKit.Primitive(PrimitiveType.Sphere, "SensorOrb", visual, new Vector3(0.80f, 3.72f, 2.70f), new Vector3(0.34f, 0.26f, 0.34f), glass, Layers.Van, false, 0.8f); // Стеклянный купол сенсора.
+            Mesh sensorRing = BuildTorusMesh(0.172f, 0.016f, 24, 8); // Кольцо вокруг купола.
+            HxTorus("SensorOrbRing", visual, sensorRing, cyanGlow, new Vector3(0.80f, 3.72f, 2.70f), new Vector3(90f, 0f, 0f)); // Горизонтальное синее кольцо.
+            // Орбитальный двигатель: две цилиндрические ёмкости с жёлтыми бандажами и соплами (вместо бака-коробки).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "OrbitalBase", visual, new Vector3(0f, 3.44f, -2.45f), new Vector3(1.55f, 0.12f, 1.55f), armor, Layers.Van, false); // Плита крепления двигателя.
+            Mesh podBand = BuildTorusMesh(0.235f, 0.026f, 24, 8); // Бандаж на ёмкости.
+            Mesh podGlow = BuildTorusMesh(0.155f, 0.020f, 24, 8); // Световое кольцо сопла.
+            for (int side = -1; side <= 1; side += 2) // Две ёмкости слева и справа.
+            {
+                string s = side < 0 ? "L" : "R"; // Суффикс имени.
+                float px = side * 0.42f; // Смещение по X.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "OrbitalTank" + s, visual, new Vector3(px, 3.64f, -2.42f), new Vector3(0.46f, 0.74f, 0.46f), hullLight, Layers.Van, false, 0.45f, new Vector3(90f, 0f, 0f)); // Цилиндрическая ёмкость вдоль Z.
+                HxTorus("OrbitalBand" + s + "A", visual, podBand, yellow, new Vector3(px, 3.64f, -2.04f), Vector3.zero); // Жёлтый бандаж передний.
+                HxTorus("OrbitalBand" + s + "B", visual, podBand, yellow, new Vector3(px, 3.64f, -2.80f), Vector3.zero); // Жёлтый бандаж задний.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "Nozzle" + s, visual, new Vector3(px, 3.64f, -3.25f), new Vector3(0.36f, 0.16f, 0.36f), armor, Layers.Van, false, 0.5f, new Vector3(90f, 0f, 0f)); // Сопло.
+                HxTorus("NozzleGlow" + s, visual, podGlow, cyanGlow, new Vector3(px, 3.64f, -3.42f), Vector3.zero); // Синее кольцо сопла.
+            }
 
             // --- Камера водителя: высоко, над приборной панелью, дорога хорошо видна ---
             GameObject camGo = new GameObject("CockpitCamera"); // Камера.
@@ -264,13 +327,16 @@ namespace LunarVan // Пространство имён игры.
             _cockpitCamera.depth = 2; // Поверх основной при переключении.
             _cockpitCamera.enabled = false; // Только за рулём.
 
-            // --- Колёса ---
+            // --- Колёса: тёмная шина, металлический диск, светящееся синее кольцо и жёлтая ступица ---
+            Mesh wheelRing = BuildTorusMesh(0.325f, 0.03f, 32, 8); // Кольцо диска (общее для всех колёс).
             for (int i = 0; i < 4; i++) // Четыре колеса.
             {
                 Transform pivot = RuntimeKit.Child($"Wheel{i}", transform, _mounts[i] - new Vector3(0f, 0.45f, 0f)); // Пивот (позицию ставит LateUpdate).
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "Tire", pivot, Vector3.zero, new Vector3(WheelRadius * 2f, 0.12f, WheelRadius * 2f), dark, Layers.Van, false, 0.15f, new Vector3(0f, 0f, 90f)); // Шина.
-                RuntimeKit.Primitive(PrimitiveType.Cylinder, "Hub", pivot, Vector3.zero, new Vector3(WheelRadius * 1.08f, 0.125f, WheelRadius * 1.08f), metal, Layers.Van, false, 0.4f, new Vector3(0f, 0f, 90f)); // Ступица.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "HubCap", pivot, new Vector3(0f, 0f, 0f), new Vector3(0.25f, WheelRadius * 1.2f, 0.25f), orange, Layers.Van, false); // Оранжевая накладка.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "RimDisc", pivot, Vector3.zero, new Vector3(0.72f, 0.14f, 0.72f), metal, Layers.Van, false, 0.5f, new Vector3(0f, 0f, 90f)); // Металлический диск.
+                HxTorus("RimRingOut", pivot, wheelRing, cyanGlow, new Vector3(0.125f, 0f, 0f), new Vector3(0f, 90f, 0f)); // Синее кольцо снаружи.
+                HxTorus("RimRingIn", pivot, wheelRing, cyanGlow, new Vector3(-0.125f, 0f, 0f), new Vector3(0f, 90f, 0f)); // Синее кольцо с внутренней стороны.
+                RuntimeKit.Primitive(PrimitiveType.Cylinder, "HubCap", pivot, Vector3.zero, new Vector3(0.26f, 0.17f, 0.26f), yellow, Layers.Van, false, 0.35f, new Vector3(0f, 0f, 90f)); // Жёлтая ступица.
                 _wheels[i] = pivot; // Запоминаем.
             }
             RuntimeKit.SetLayer(transform.gameObject, Layers.Van); // Всё на слой фургона.
@@ -320,10 +386,19 @@ namespace LunarVan // Пространство имён игры.
             return mesh; // Готово.
         }
 
-        // Материал столешницы кухни (оранжево-коричневый).
-        static Material bodyOrangeTop()
+        // Создаёт объект-тор с мешем в локальной позиции/ориентации родителя (ободы, кольца, бандажи).
+        GameObject HxTorus(string name, Transform parent, Mesh mesh, Material mat, Vector3 localPos, Vector3 localEuler)
         {
-            return RuntimeKit.Lit("RvCounterTop", new Color(0.66f, 0.44f, 0.26f), 0.1f, 0.3f); // Тёплое дерево.
+            GameObject go = RuntimeKit.MeshObject(name, parent, mesh, mat, Layers.Van, false); // Объект с готовым мешем.
+            go.transform.localPosition = localPos; // Локальная позиция.
+            go.transform.localEulerAngles = localEuler; // Локальный поворот.
+            return go; // Готово.
+        }
+
+        // Материал столешницы камбуза (холодный металлизированный композит, без «дерева»).
+        static Material HxCabinetTop()
+        {
+            return RuntimeKit.Lit("HxCounterTop", new Color(0.52f, 0.58f, 0.62f), 0.55f, 0.45f); // Серо-синий композит.
         }
 
         // Сиденье: подушка, спинка, основание.
@@ -338,7 +413,7 @@ namespace LunarVan // Пространство имён игры.
         // Корпус зеркала.
         void MirrorHousing(Transform parent, string name, Vector3 pos, Vector3 size)
         {
-            RuntimeKit.Primitive(PrimitiveType.Cube, name, parent, pos, size, RuntimeKit.Lit("RvMirrorHousing", new Color(0.08f, 0.09f, 0.11f), 0.2f, 0.3f), Layers.Van, false); // Тёмный корпус.
+            RuntimeKit.Primitive(PrimitiveType.Cube, name, parent, pos, size, RuntimeKit.Lit("HxMirrorHousing", new Color(0.06f, 0.07f, 0.09f), 0.2f, 0.3f), Layers.Van, false); // Тёмный корпус.
         }
 
         // Физика: масса 3000 кг; коллайдеры разбиты так, чтобы дверной проём справа был реально открыт для прохода.
@@ -376,9 +451,9 @@ namespace LunarVan // Пространство имён игры.
         {
             _stairsRoot = RuntimeKit.Empty("VanStairs", transform.parent).transform; // Отдельный корень в Actors.
             _stepColliders.Clear(); // Список коллайдеров ступеней.
-            Material stepMat = RuntimeKit.Lit("RvStepAlu", new Color(0.50f, 0.53f, 0.56f), 0.6f, 0.35f); // Светлый алюминий.
-            Material gripMat = RuntimeKit.Lit("RvStepGrip", new Color(0.10f, 0.11f, 0.13f), 0.2f, 0.3f); // Тёмные противоскользящие полосы.
-            Material noseMat = RuntimeKit.Lit("RvStepNose", new Color(0.95f, 0.55f, 0.18f), 0.1f, 0.3f, new Color(0.45f, 0.22f, 0.05f)); // Оранжевая кромка.
+            Material stepMat = RuntimeKit.Lit("HxStepAlu", new Color(0.52f, 0.56f, 0.60f), 0.60f, 0.38f); // Холодный алюминий.
+            Material gripMat = RuntimeKit.Lit("HxStepGrip", new Color(0.08f, 0.09f, 0.11f), 0.2f, 0.3f); // Тёмные противоскользящие полосы.
+            Material noseMat = RuntimeKit.Lit("HxStepNose", new Color(0.96f, 0.72f, 0.16f), 0.15f, 0.35f, new Color(0.30f, 0.20f, 0.03f)); // Жёлтая спасательная кромка.
             const float stepZ = 1.0f; // Центр ступеней по Z — напротив двери.
             // Площадка-порожек на уровне пола (верх 0.95) и три ступени с равным шагом ~0,27 м до грунта (грунт в локальных координатах ~ -0.13).
             AddStep("Landing", 1.46f, 0.95f, 0.34f, 1.30f, 0.05f, stepZ, stepMat, gripMat, noseMat); // Площадка у двери.
