@@ -182,6 +182,15 @@ namespace LunarVan // Пространство имён игры.
             return true; // Успех.
         }
 
+        // Списывает заряд батареи на дополнительную нагрузку (например, форсаж). Возвращает false, если заряда не хватает.
+        public bool TrySpendCharge(float amountPercent)
+        {
+            if (amountPercent <= 0f) return true; // Ничего не списываем.
+            if (chargePercent + 0.001f < amountPercent) return false; // Недостаточно заряда.
+            chargePercent = Mathf.Clamp(chargePercent - amountPercent, 0f, 100f); // Списываем.
+            return true; // Успех.
+        }
+
         // --- Сетевая синхронизация и сохранение состояния энергосистемы ---
         [Serializable]
         public struct PowerNetworkState

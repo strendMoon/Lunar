@@ -2205,9 +2205,11 @@ namespace LunarVan // Пространство имён игры.
                     interiorLightsOn = data.version >= 2 ? data.van.interiorLightsOn : true, activeQuirk = data.version >= 2 ? data.van.powerQuirk : 0,
                     quirkTimeLeft = data.version >= 2 ? data.van.powerQuirkTimeLeft : 0f, generatorGlow = 0f
                 },
-                windowsOpen = data.version >= 2 ? data.van.windowsOpen : null
+                windowsOpen = data.version >= 2 ? data.van.windowsOpen : null,
+                cockpitSynced = data.version >= 3, sideDoorClosed = data.van.sideDoorClosed, buttonPressCounters = null, // v0.21: дверь/кнопки без ложных срабатываний при загрузке.
+                boostTimeLeft = 0f, boostCooldownLeft = 0f, boostCount = 0, hornCounter = 0 // Форсаж/гудок при загрузке сбрасываются.
             };
-            Van.ApplyVehicleNetworkState(vs); // Заряд, тумблеры, сбои и шторки.
+            Van.ApplyVehicleNetworkState(vs); // Заряд, тумблеры, сбои, шторки, дверь и кнопки.
             // Восстанавливаем игрока (хоста). В мультиплеере здесь будет цикл по data.players.
             PlayerSave ps = data.players[0]; // Первый игрок — хост.
             Vector3 focus = ps.mode == (int)PlayerMode.OnFoot ? ps.position : data.van.position; // Где строить чанки: у игрока или у фургона.

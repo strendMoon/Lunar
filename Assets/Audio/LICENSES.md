@@ -23,3 +23,4 @@
 | `Storm/storm_dust.ogg` | https://opengameart.org/content/wind-whoosh-loop (`wind woosh loop.ogg`) | OpenGameArt contributor |
 | `Music/radio_tishina.ogg` | https://opengameart.org/content/another-space-background-track (`ObservingTheStar.ogg`) | StumpyStrust |
 | `Music/radio_wave666.ogg` | https://opengameart.org/content/dark-cavern-ambient (`dark_cavern_ambient_001.ogg`) | OpenGameArt contributor |
+| `Vehicle/horn.wav` | https://opengameart.org/content/bicycle-horn (`bicycle-horn-1.wav`, CC0) | OpenGameArt contributor |

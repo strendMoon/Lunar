@@ -47,7 +47,8 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
                 Entry(SfxId.EngineLoop, "Vehicle/engine_loop.ogg"), Entry(SfxId.SuspensionLoop, "Vehicle/suspension_loop.ogg"), Entry(SfxId.StairsServo, "Vehicle/stairs_servo.ogg"), Entry(SfxId.Shutter, "Vehicle/shutter.ogg"), // Броневик.
                 Entry(SfxId.ToggleClick, "Vehicle/toggle_click.ogg"), Entry(SfxId.HermeticBeep, "Vehicle/hermetic_beep.ogg"), Entry(SfxId.GeigerTick, "Vehicle/geiger_tick.ogg"), // Приборка.
                 Entry(SfxId.GeneratorCharge, "Vehicle/generator_charge.ogg"), Entry(SfxId.FuseReset, "Vehicle/fuse_reset.ogg"), Entry(SfxId.QuirkZap, "Vehicle/quirk_zap.ogg"), // Энергосистема/сбои.
-                Entry(SfxId.StormWarningWind, "Storm/storm_wind.wav"), Entry(SfxId.StormRoar, "Storm/storm_roar.wav"), Entry(SfxId.StormDust, "Storm/storm_dust.ogg"), Entry(SfxId.StormSand, "Storm/storm_sand.wav") // Буря.
+                Entry(SfxId.StormWarningWind, "Storm/storm_wind.wav"), Entry(SfxId.StormRoar, "Storm/storm_roar.wav"), Entry(SfxId.StormDust, "Storm/storm_dust.ogg"), Entry(SfxId.StormSand, "Storm/storm_sand.wav"), // Буря.
+                Entry(SfxId.Horn, "Vehicle/horn.wav") // Гудок броневика (v0.21).
             };
             lib.sfx = entries.ToArray(); // Записываем таблицу.
             lib.footstepsRegolith = Bank("Footsteps/regolith_", 4); // 4 вариации реголита.

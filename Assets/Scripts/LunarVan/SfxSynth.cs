@@ -14,7 +14,8 @@ namespace LunarVan // Пространство имён игры.
         EngineLoop, SuspensionLoop, StairsServo, Shutter, // Броневик.
         StormWarningWind, StormRoar, StormDust, StormSand, // Слои лунной бури.
         ToggleClick, HermeticBeep, GeigerTick, GeneratorCharge, FuseReset, QuirkZap, // Приборка/энергосистема/сбои.
-        CraftAssembly // Сборка на верстаке.
+        CraftAssembly, // Сборка на верстаке.
+        Horn // Громкий 3D-гудок броневика (v0.21, кнопка на приборке).
     }
 
     /// <summary>

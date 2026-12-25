@@ -69,6 +69,36 @@ namespace LunarVan.Tests
             Priv(pl, "UpdateCameraTransform"); // Применяем камеру.
         }
 
+        static int CockpitButtonIndex(VanRig van, CockpitButtonId id) // Индекс кнопки в списке (для сетевого снимка).
+        {
+            for (int i = 0; i < van.CockpitButtons.Count; i++) if (van.CockpitButtons[i] != null && van.CockpitButtons[i].Id == id) return i; // Нашли.
+            return -1; // Нет.
+        }
+
+        static void AimCameraAtTarget(WorldBootstrap world, Vector3 target) // Наводит активную камеру (водителя/пассажира) на мировую точку.
+        {
+            PlayerRig pl = world.Player; VanRig van = world.Van; // Ссылки.
+            if (pl.Mode == PlayerMode.Driving) // Камера водителя (локальный поворот Euler(7 - pitch, yaw, 0)).
+            {
+                Vector3 camBase = new Vector3(-0.68f, 2.72f, 2.12f); // Базовая позиция камеры водителя.
+                Vector3 localTarget = van.transform.InverseTransformPoint(target); // Цель в осях фургона.
+                Vector3 dir = (localTarget - camBase).normalized; // Направление взгляда локально.
+                Vector3 e = Quaternion.LookRotation(dir, Vector3.up).eulerAngles; // Углы.
+                float ex = e.x > 180f ? e.x - 360f : e.x, ey = e.y > 180f ? e.y - 360f : e.y; // В диапазон -180..180.
+                SetField(pl, "_driveYaw", Mathf.Clamp(ey, -80f, 80f)); // Поворот влево-вправо.
+                SetField(pl, "_drivePitch", Mathf.Clamp(7f - ex, -28f, 35f)); // Наклон.
+            }
+            else // Камера игрока в салоне/на кресле пассажира.
+            {
+                Camera cam = pl.PlayerCamera; Vector3 up = van.transform.up; // Камера и верх.
+                Vector3 dir = (target - cam.transform.position).normalized; // Направление на цель.
+                Vector3 flat = LunarMath.Tangent(dir, up).normalized; // Горизонтальный взгляд.
+                if (flat.sqrMagnitude < 0.001f) flat = LunarMath.Tangent(van.transform.forward, up).normalized; // Защита.
+                SetField(pl, "_lookForward", flat); // Взгляд.
+                SetField(pl, "_pitch", Mathf.Asin(Mathf.Clamp(Vector3.Dot(dir, up), -1f, 1f)) * Mathf.Rad2Deg); // Наклон (вверх положительный).
+            }
+        }
+
         [TearDown]
         public void TearDown() // После каждого теста убираем тестовый ввод, чтобы он не протекал в следующие тесты.
         {
@@ -2996,6 +3026,205 @@ namespace LunarVan.Tests
             float cz = Mathf.Clamp(p.z, -0.003f, 0.027f); // Толщина пластины (лицевая грань на z≈-0.003).
             float dist = Vector3.Distance(p, new Vector3(cx, cy, cz)) - radius; // Расстояние до пластины минус радиус тела.
             return dist; // Зазор.
+        }
+
+        [UnityTest]
+        public IEnumerator CockpitV021_MechanicalButtons_MouseRaycast_Actions_And_Network() // Проверка v0.21: механические кнопки/тумблеры на приборке и центральной консоли, ЛКМ-Raycast из кресел водителя и пассажира, клик SFX, LED, анимация и сетевой снимок.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир, фургон и UI построены.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); // Проверка.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            // v0.20 эргономика не должна быть сломана.
+            Assert.AreEqual(50f, Mathf.Abs(Mathf.DeltaAngle(0f, van.DashboardRoot.localEulerAngles.x)), 0.5f, "Наклон приборной панели v0.20 сохранён (50°)"); // Наклон.
+            Vector3 wheelLocal = van.transform.InverseTransformPoint(van.SteeringTiltTransform.position); // Руль.
+            Assert.AreEqual(2.08f, wheelLocal.y, 0.01f, "Опущенный руль v0.20 сохранён по Y"); Assert.AreEqual(2.60f, wheelLocal.z, 0.01f, "Позиция руля по Z сохранена"); // Руль.
+            VanRig.VehicleNetworkState baseline = van.CaptureVehicleNetworkState(); // Базовый снимок для проверки сети.
+
+            // --- 1. Набор механических кнопок: все 7 функций, у каждой свой коллайдер, подсказка [ЛКМ] и подпись ---
+            Assert.AreEqual(7, van.CockpitButtons.Count, "На приборке и центральной консоли должно быть 7 механических кнопок/тумблеров"); // Количество.
+            foreach (CockpitButtonId id in new[] { CockpitButtonId.Headlights, CockpitButtonId.InteriorLights, CockpitButtonId.SideDoor, CockpitButtonId.EmergencySeal, CockpitButtonId.ResetElectronics, CockpitButtonId.Boost, CockpitButtonId.Horn })
+            {
+                CockpitInteractiveButton b = van.GetCockpitButton(id); // Кнопка.
+                Assert.IsNotNull(b, "Не найдена кнопка " + id); // Есть.
+                Assert.IsNotNull(b.Collider, "У кнопки " + id + " должен быть собственный коллайдер"); // Коллайдер.
+                Assert.IsTrue(b.Collider.enabled, "Коллайдер кнопки " + id + " включён"); // Активен.
+                Assert.IsTrue(b.GetHint().StartsWith("[ЛКМ]"), "Подсказка кнопки " + id + " должна начинаться с [ЛКМ]: " + b.GetHint()); // Подсказка.
+                Assert.IsFalse(string.IsNullOrEmpty(b.Label), "У кнопки " + id + " должна быть подпись"); // Подпись.
+            }
+            Assert.AreEqual(Layers.Cockpit, van.GetCockpitButton(CockpitButtonId.SideDoor).gameObject.layer, "Кнопки центральной консоли — на слое Cockpit"); // Слой.
+            Assert.AreEqual(Layers.Interactable, van.GetCockpitButton(CockpitButtonId.Headlights).gameObject.layer, "Существующий тумблер фар остаётся на слое Interactable (E + ЛКМ)"); // Слой.
+            Transform console = van.transform.Find("Visual/CenterConsolePanel"); Assert.IsNotNull(console, "Не найдена центральная консоль с кнопками"); // Консоль.
+            Assert.AreEqual(50f, Mathf.Abs(Mathf.DeltaAngle(0f, console.localEulerAngles.x)), 0.5f, "Центральная консоль наклонена так же, как приборка (50°)"); // Наклон консоли.
+            TextMesh doorLabel = van.GetCockpitButton(CockpitButtonId.SideDoor).GetComponentInChildren<TextMesh>(true); Assert.IsNotNull(doorLabel); Assert.IsTrue(doorLabel.text.Contains("ДВЕРЬ"), "Подпись кнопки двери на консоли"); // Подпись.
+            Debug.Log($"[LunarVanTest] v0.21 buttons ok: count={van.CockpitButtons.Count}, console={console.localPosition}, layers Cockpit/Interactable ok"); // Лог.
+
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.3f); // Садимся за руль.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "Игрок за рулём"); // Режим.
+            Assert.IsFalse(van.GetComponent<Rigidbody>().isKinematic, "Физика машины активна за рулём"); // Физика.
+            Camera cam = van.CockpitCamera; Assert.IsTrue(cam.enabled); // Камера водителя.
+
+            // --- 2. Кнопка «Боковая дверь и трап»: подсказка, ЛКМ-Raycast, физическое прожимание, клик SFX, LED, дверь/трап ---
+            CockpitInteractiveButton doorBtn = van.GetCockpitButton(CockpitButtonId.SideDoor); // Кнопка двери.
+            AimCameraAtTarget(world, doorBtn.transform.position); yield return null; yield return null; // Наводим камеру водителя.
+            Assert.AreEqual(doorBtn, pl.AimedCockpitButton(cam), "Raycast из кадра водителя должен находить кнопку двери"); // Наведение.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("[ЛКМ] Боковая дверь и трап"), "Подсказка должна показывать [ЛКМ] Боковая дверь и трап: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            Vector3 capRest = doorBtn.PressPart.localPosition; int doorPresses = doorBtn.PressCount; // До нажатия.
+            CaptureCamera(cam, "Logs/van_v021_cockpit_buttons.png"); // Скриншот кабины с кнопками (v0.21).
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam), "Нажатие ЛКМ через Raycast должно попасть в кнопку двери"); // Клик.
+            Assert.AreEqual(doorPresses + 1, doorBtn.PressCount, "Счётчик нажатий кнопки увеличился"); // Счётчик.
+            yield return null; // Кадр анимации.
+            Assert.Greater(doorBtn.Press01, 0.1f, "Кнопка физически прожимается внутрь панели"); // Прожатие.
+            Assert.Greater(Vector3.Distance(doorBtn.PressPart.localPosition, capRest), 0.001f, "Подвижная часть кнопки смещается по локальной оси"); // Смещение.
+            Assert.IsFalse(van.SideDoorClosed, "Кнопка двери с места водителя должна открывать боковую дверь"); // Дверь открыта.
+            Assert.IsTrue(doorBtn.IsLedOn, "Светодиод кнопки двери загорается при открытой двери"); // LED.
+            Assert.IsNotNull(GameObject.Find("Sfx_ToggleClick"), "Механический клик кнопки должен проигрываться через SFX"); // Звук.
+            yield return new WaitForSecondsRealtime(1.3f); // Трап выдвигается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Телескопический трап должен выехать по кнопке из-за руля"); // Трап.
+            Assert.IsFalse(van.SideDoorClosed, "Дверь остаётся открытой за рулём (не закрывается автотаймером)"); // Ручной режим.
+            Assert.Less(doorBtn.Press01, 0.1f, "Кнопка плавно возвращается обратно после нажатия"); // Возврат.
+            AimCameraAtTarget(world, doorBtn.transform.position); yield return null; yield return null; Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; // Повторное нажатие.
+            Assert.IsTrue(van.SideDoorClosed, "Повторное нажатие кнопки закрывает дверь и убирает трап"); Assert.IsFalse(doorBtn.IsLedOn, "LED двери гаснет после закрытия"); // Закрытие.
+            Debug.Log("[LunarVanTest] v0.21 side door button ok: LMB raycast -> press inward -> click SFX -> door/stairs open/close, LED synced"); // Лог.
+
+            // --- 3. Тумблеры «Внешние фары» и «Свет в салоне»: ЛКМ-Raycast, перещёлкивание рычажка, LED и штатная логика энергии/света ---
+            CockpitInteractiveButton headBtn = van.GetCockpitButton(CockpitButtonId.Headlights); // Тумблер фар.
+            bool headWas = van.HeadlightsOn; Vector3 leverBefore = van.HeadlightToggleLever.localEulerAngles; // До.
+            AimCameraAtTarget(world, headBtn.transform.position); yield return null; yield return null; // Наводим.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("[ЛКМ] Внешние фары"), "Подсказка тумблера фар: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; yield return null; // ЛКМ.
+            Assert.AreNotEqual(headWas, van.HeadlightsOn, "Тумблер фар должен переключить внешние фары"); // Фары.
+            Assert.Greater(Mathf.Abs(Mathf.DeltaAngle(leverBefore.x, van.HeadlightToggleLever.localEulerAngles.x)), 15f, "Рычажок тумблера фар физически перещёлкивается"); // Рычажок.
+            Assert.AreEqual(van.HeadlightsOn, headBtn.IsLedOn, "LED тумблера фар соответствует состоянию"); // LED.
+            AimCameraAtTarget(world, headBtn.transform.position); yield return null; yield return null; Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; yield return null; // Обратно.
+            Assert.AreEqual(headWas, van.HeadlightsOn, "Повторный клик возвращает тумблер фар"); // Назад.
+            CockpitInteractiveButton intBtn = van.GetCockpitButton(CockpitButtonId.InteriorLights); // Тумблер света салона.
+            bool intWas = van.InteriorLightsOn; // До.
+            AimCameraAtTarget(world, intBtn.transform.position); yield return null; yield return null; // Наводим.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("[ЛКМ] Свет в салоне"), "Подсказка тумблера света салона"); // Подсказка.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; yield return new WaitForSecondsRealtime(0.15f); // ЛКМ.
+            Assert.AreNotEqual(intWas, van.InteriorLightsOn, "Тумблер света салона переключает освещение"); // Свет.
+            Assert.AreEqual(van.InteriorLightsOn, intBtn.IsLedOn, "LED тумблера света салона соответствует состоянию"); // LED.
+            AimCameraAtTarget(world, intBtn.transform.position); yield return null; yield return null; Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; yield return null; // Обратно.
+            Assert.AreEqual(intWas, van.InteriorLightsOn, "Повторный клик возвращает свет салона"); // Назад.
+            Debug.Log("[LunarVanTest] v0.21 light toggles ok: LMB raycast, lever flip, LED, headlights/interior logic unchanged"); // Лог.
+
+            // --- 4. Красная кнопка «Аварийная герметизация»: синхронно закрывает все открытые шторки ---
+            van.ArmorWindows[0].SetOpen(true); van.ArmorWindows[1].SetOpen(true); yield return null; yield return null; // Открываем две шторки.
+            Assert.GreaterOrEqual(van.OpenWindowCount, 2, "Перед герметизацией открыты шторки"); // Открыты.
+            CockpitInteractiveButton sealBtn = van.GetCockpitButton(CockpitButtonId.EmergencySeal); // Красная кнопка.
+            AimCameraAtTarget(world, sealBtn.transform.position); yield return null; yield return null; // Наводим.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("Аварийная герметизация"), "Подсказка красной кнопки герметизации"); // Подсказка.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; yield return null; // ЛКМ.
+            Assert.AreEqual(0, van.OpenWindowCount, "Аварийная герметизация должна закрыть все открытые бронешторки"); // Закрыты.
+            Assert.IsTrue(van.CabinHermetic, "Кабина герметична после нажатия"); // Герметична.
+            Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name, "Гермозамок зелёный после герметизации"); Assert.IsTrue(sealBtn.IsLedOn, "LED кнопки герметизации горит при закрытых шторках"); // LED.
+            Debug.Log("[LunarVanTest] v0.21 emergency seal ok: all open shutters closed synchronously, hermetic LED green"); // Лог.
+
+            // --- 5. Кнопка «Сброс электроники / Перезапуск»: вручную снимает сбой с приборки ---
+            Assert.IsTrue(van.Power.ForceQuirk(VehicleQuirk.HeadlightDrop), "Принудительный сбой электроники запущен"); yield return null; yield return null; // Сбой.
+            Assert.IsTrue(van.Power.QuirkActive); // Активен.
+            CockpitInteractiveButton resetBtn = van.GetCockpitButton(CockpitButtonId.ResetElectronics); // Кнопка сброса.
+            AimCameraAtTarget(world, resetBtn.transform.position); yield return null; yield return null; // Наводим.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("Сброс электроники"), "Подсказка кнопки сброса электроники"); // Подсказка.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; yield return null; // ЛКМ.
+            Assert.IsFalse(van.Power.QuirkActive, "Кнопка сброса электроники должна снять сбой"); // Снят.
+            Assert.IsTrue(resetBtn.IsLedOn, "LED сброса зелёный при исправной электронике"); // LED.
+            Assert.IsNotNull(GameObject.Find("Sfx_FuseReset"), "Сброс электроники сопровождается звуком SFX"); // Звук.
+            Debug.Log("[LunarVanTest] v0.21 reset button ok: quirk cleared from dashboard"); // Лог.
+
+            // --- 6. Кнопка «Форсаж / импульс»: расходует заряд, даёт кратковременный импульс, уважает порог/перезарядку ---
+            CockpitInteractiveButton boostBtn = van.GetCockpitButton(CockpitButtonId.Boost); // Кнопка форсажа.
+            van.Power.chargePercent = 60f; int boostBefore = van.BoostCount; // Заряд 60%, до.
+            AimCameraAtTarget(world, boostBtn.transform.position); yield return null; yield return null; // Наводим.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("Форсаж"), "Подсказка кнопки форсажа"); // Подсказка.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; // ЛКМ.
+            Assert.IsTrue(van.BoostActive, "Форсаж активирован при достаточном заряде"); // Активен.
+            Assert.AreEqual(boostBefore + 1, van.BoostCount); // Счётчик.
+            Assert.That(van.Power.chargePercent, Is.InRange(51f, 52.2f), $"Форсаж списывает {VanRig.BoostChargeCost:0}% заряда (сейчас {van.Power.chargePercent:0.0}%)"); // Расход.
+            Assert.IsTrue(boostBtn.IsLedOn, "LED форсажа горит при активном импульсе"); // LED.
+            int pressBefore = boostBtn.PressCount; // До повторного клика.
+            AimCameraAtTarget(world, boostBtn.transform.position); yield return null; yield return null; Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; // Клик на перезарядке.
+            Assert.AreEqual(pressBefore + 1, boostBtn.PressCount, "Клик по кнопке регистрируется всегда"); Assert.AreEqual(boostBefore + 1, van.BoostCount, "На перезарядке повторный форсаж не включается"); // Перезарядка.
+            SetField(van, "_boostCooldownLeft", 0f); van.Power.chargePercent = 10f; // Мало заряда.
+            AimCameraAtTarget(world, boostBtn.transform.position); yield return null; yield return null; Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; // Клик при 10%.
+            Assert.AreEqual(boostBefore + 1, van.BoostCount, "При недостатке заряда форсаж не включается"); // Отказ.
+            // Активируем форсаж перед сетевым снимком.
+            SetField(van, "_boostTimeLeft", 0f); SetField(van, "_boostCooldownLeft", 0f); van.Power.chargePercent = 60f; // Сброс таймеров.
+            AimCameraAtTarget(world, boostBtn.transform.position); yield return null; yield return null; // Наводим на форсаж.
+            CockpitInteractiveButton aimBoost = pl.AimedCockpitButton(cam); // Проверка прицела.
+            Assert.AreEqual(boostBtn, aimBoost, "Прицел должен быть на кнопке Boost, а не " + (aimBoost != null ? aimBoost.Id.ToString() : "null")); // Проверка прицела.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; // Форсаж активен.
+            Assert.IsTrue(van.BoostActive); // Активен.
+            Debug.Log($"[LunarVanTest] v0.21 boost ok: active={van.BoostActive}, count={van.BoostCount}, charge={van.Power.chargePercent:0.0}%, cooldown={van.BoostCooldownLeft:0.0}s"); // Лог.
+
+            // --- 7. Кнопка «Звуковой сигнал (Клаксон)»: громкий 3D-гудок через группу SFX ---
+            CockpitInteractiveButton hornBtn = van.GetCockpitButton(CockpitButtonId.Horn); // Кнопка гудка.
+            int hornBefore = van.HornCount; // До.
+            AimCameraAtTarget(world, hornBtn.transform.position); yield return null; yield return null; // Наводим.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("клаксон") || Field<Text>(ui, "_prompt").text.Contains("Звуковой сигнал"), "Подсказка кнопки гудка: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(cam)); yield return null; // ЛКМ.
+            Assert.AreEqual(hornBefore + 1, van.HornCount, "Счётчик гудков увеличился"); // Счётчик.
+            Assert.IsTrue(van.HornSounding, "Гудок звучит после нажатия"); // Звучит.
+            Assert.IsNotNull(van.HornSource, "Создан 3D-источник гудка"); // Источник.
+            Assert.AreEqual(1f, van.HornSource.spatialBlend, 0.01f, "Гудок полностью 3D (слышен друзьям в коопе)"); // 3D.
+            Assert.GreaterOrEqual(van.HornSource.maxDistance, 40f, "Гудок слышен далеко вокруг броневика"); // Дальность.
+            Assert.AreEqual(AudioManager.SfxGroup, van.HornSource.outputAudioMixerGroup, "Гудок маршрутизирован в группу SFX MainAudioMixer"); // Микшер.
+            Assert.IsNotNull(van.HornSource.clip); Assert.Greater(van.HornSource.clip.length, 0.3f, "Клип гудка — реальный аудиофайл"); // Клип.
+            Assert.IsTrue(hornBtn.IsLedOn, "LED клаксона горит во время гудка"); // LED.
+            VanRig.VehicleNetworkState netSnap = van.CaptureVehicleNetworkState(); // Снимок состояния для сетевой проверки (после всех действий водителя).
+            Debug.Log($"[LunarVanTest] v0.21 horn ok: count={van.HornCount}, 3D blend={van.HornSource.spatialBlend}, maxDist={van.HornSource.maxDistance}, SFX group ok"); // Лог.
+
+            // --- 8. Пассажирское место: пассажир тоже наводит камеру и нажимает кнопки ЛКМ-Raycast ---
+            Priv(pl, "ExitDriving"); yield return new WaitForSecondsRealtime(0.25f); // Выходим из-за руля в салон.
+            VanInteriorInteractable passengerIt = null; foreach (VanInteriorInteractable it in van.InteriorInteractables) if (it.Kind == VanInteractKind.PassengerSeat) passengerIt = it; Assert.IsNotNull(passengerIt); // Кресло пассажира.
+            SetField(pl, "_vanLocal", new Vector3(0.85f, 0.95f, 1.00f)); yield return null; yield return null; // Встаём перед креслом пассажира.
+            AimLook(world, passengerIt.AimPoint); yield return null; yield return null; // Наводим на кресло.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — садимся.
+            Assert.IsTrue(pl.PassengerSeated, "Игрок должен сидеть на месте переднего пассажира"); // Пассажир.
+            bool paxIntBefore = van.InteriorLightsOn; // До нажатия пассажиром.
+            AimCameraAtTarget(world, intBtn.transform.position); yield return null; yield return null; // Пассажир наводит камеру на тумблер света салона.
+            Assert.AreEqual(intBtn, pl.AimedCockpitButton(pl.PlayerCamera), "Raycast пассажира должен находить кнопку на приборке"); // Наведение.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("[ЛКМ] Свет в салоне"), "Пассажир видит подсказку [ЛКМ] Свет в салоне"); // Подсказка.
+            Assert.IsTrue(pl.TryClickAimedCockpitButton(pl.PlayerCamera), "Пассажир должен нажимать кнопки ЛКМ-Raycast со своего места"); yield return null; yield return new WaitForSecondsRealtime(0.15f); // Нажатие.
+            Assert.AreNotEqual(paxIntBefore, van.InteriorLightsOn, "Кнопка, нажатая пассажиром, переключает свет салона"); // Переключила.
+            Assert.AreEqual(van.InteriorLightsOn, intBtn.IsLedOn, "LED синхронизирован с состоянием после нажатия пассажиром"); // LED.
+            AimCameraAtTarget(world, intBtn.transform.position); yield return null; yield return null; Assert.IsTrue(pl.TryClickAimedCockpitButton(pl.PlayerCamera)); yield return null; yield return new WaitForSecondsRealtime(0.15f); // Возвращаем свет.
+            Assert.AreEqual(paxIntBefore, van.InteriorLightsOn); // Вернули.
+            Debug.Log("[LunarVanTest] v0.21 passenger ok: camera raycast + LMB click from front passenger seat works"); // Лог.
+
+            // --- 9. Сетевая синхронизация: снимок хранит нажатия, LED, дверь, шторки, форсаж и гудок; применяется у клиента/пассажира ---
+            Assert.IsNotNull(netSnap.buttonPressCounters, "Снимок должен содержать счётчики нажатий кнопок"); Assert.AreEqual(van.CockpitButtons.Count, netSnap.buttonPressCounters.Length); // Счётчики.
+            Assert.IsTrue(netSnap.cockpitSynced, "Снимок v0.21 помечен cockpitSynced"); // Флаг.
+            Assert.IsTrue(netSnap.buttonPressCounters[CockpitButtonIndex(van, CockpitButtonId.SideDoor)] >= 2, "Нажатия кнопки двери попали в сетевой снимок"); // Дверь.
+            Assert.IsTrue(netSnap.buttonPressCounters[CockpitButtonIndex(van, CockpitButtonId.Horn)] >= 1, "Нажатие клаксона попало в сетевой снимок"); // Гудок.
+            Assert.IsTrue(netSnap.hornCounter >= 1, "Счётчик гудка в сетевом снимке"); // Гудок.
+            Assert.That(netSnap.boostTimeLeft, Is.GreaterThan(0f), "Активный форсаж в сетевом снимке"); // Форсаж.
+            // Сбрасываем локальное состояние к базовому, затем применяем снимок «хоста» как это делает клиент.
+            van.ApplyVehicleNetworkState(baseline); yield return null; yield return null; // Базовое состояние (как до нажатий).
+            Assert.IsTrue(van.SideDoorClosed, "После базового снимка дверь закрыта"); Assert.AreEqual(0, van.OpenWindowCount, "После базового снимка шторки закрыты"); Assert.IsFalse(van.BoostActive, "После базового снимка форсаж неактивен"); // Сброс.
+            Assert.Less(van.GetCockpitButton(CockpitButtonId.SideDoor).PressCount, netSnap.buttonPressCounters[CockpitButtonIndex(van, CockpitButtonId.SideDoor)], "Счётчики нажатий сброшены к базовым"); // Счётчики.
+            van.ApplyVehicleNetworkState(netSnap); yield return null; yield return null; // Применяем снимок хоста у клиента.
+            Assert.AreEqual(netSnap.sideDoorClosed, van.SideDoorClosed, "Сетевая синхронизация восстанавливает состояние боковой двери"); // Дверь.
+            Assert.AreEqual(netSnap.buttonPressCounters[CockpitButtonIndex(van, CockpitButtonId.SideDoor)], doorBtn.PressCount, "Счётчик нажатий кнопки двери синхронизирован"); // Счётчик.
+            Assert.Greater(doorBtn.Press01, 0.05f, "Сетевое нажатие запускает анимацию прожимания кнопки у клиента/пассажира"); // Анимация.
+            Assert.IsTrue(van.HornSounding, "Сетевой счётчик гудка запускает 3D-гудок у клиента"); // Гудок.
+            Assert.AreEqual(netSnap.hornCounter, van.HornCount, "Счётчик гудка синхронизирован"); // Счётчик.
+            Assert.AreEqual(netSnap.boostTimeLeft > 0f, van.BoostActive, "Состояние форсажа синхронизировано"); // Форсаж.
+            Assert.AreEqual(netSnap.buttonPressCounters[CockpitButtonIndex(van, CockpitButtonId.Boost)], boostBtn.PressCount, "Счётчик кнопки форсажа синхронизирован"); // Кнопка.
+            Assert.AreEqual(!van.SideDoorClosed, doorBtn.IsLedOn, "LED двери синхронизирован"); // LED.
+            Assert.AreEqual(van.CabinHermetic, sealBtn.IsLedOn, "LED аварийной герметизации синхронизирован"); // LED.
+            Assert.AreEqual(van.BoostActive, boostBtn.IsLedOn, "LED форсажа синхронизирован"); // LED.
+            Assert.IsNotNull(GameObject.Find("Sfx_ToggleClick"), "Сетевое нажатие кнопок проигрывает механический клик через SFX"); // Клик.
+            Debug.Log($"[LunarVanTest] v0.21 network ok: presses=[{string.Join(",", netSnap.buttonPressCounters)}], door={netSnap.sideDoorClosed}, windows={(netSnap.windowsOpen != null ? netSnap.windowsOpen.Length : 0)}, boost={netSnap.boostTimeLeft:0.0}s, horn={netSnap.hornCounter}"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария кнопок v0.21 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         [UnityTest]

@@ -152,8 +152,26 @@ namespace LunarVan // Пространство имён игры.
         public Transform HeadlightToggleLever => _toggleHeadlights != null ? _toggleHeadlights.Lever : null; // Рычажок тумблера фар.
         public Transform InteriorToggleLever => _toggleInterior != null ? _toggleInterior.Lever : null; // Рычажок тумблера света.
         public Transform WorkbenchRoot => _workbenchRoot; // Псевдоним для тестов планировки.
+        // --- v0.21: механические кнопки/тумблеры (ЛКМ-Raycast), форсаж и гудок ---
+        public IReadOnlyList<CockpitInteractiveButton> CockpitButtons => _cockpitButtons; // Все механические кнопки приборки и центральной консоли.
+        public const float BoostChargeCost = 8f; // Сколько % заряда батареи тратит форсаж.
+        public const float BoostDurationSeconds = 2.5f; // Длительность импульса тяги, с.
+        public const float BoostCooldownSeconds = 5f; // Перезарядка форсажа, с.
+        public const float BoostMinChargePercent = 20f; // Минимальный заряд для включения форсажа, %.
+        public const float BoostThrustMultiplier = 1.75f; // Множитель тяги при форсаже.
+        public bool BoostActive => _boostTimeLeft > 0f; // Активен ли форсаж сейчас.
+        public float BoostTimeLeft => _boostTimeLeft; // Остаток импульса, с.
+        public float BoostCooldownLeft => _boostCooldownLeft; // Остаток перезарядки, с.
+        public int BoostCount { get; private set; } // Сколько раз включали форсаж.
+        public int HornCount => _hornCounter; // Счётчик гудков (синхронизируется по сети).
+        public bool HornSounding => _hornTimeLeft > 0f; // Звучит ли гудок сейчас.
+        public float HornTimeLeft => _hornTimeLeft; // Остаток гудка, с.
+        public AudioSource HornSource => _hornSource; // 3D-источник гудка (для тестов/отладки).
 
         Transform _dashboardRoot, _generatorRoot, _fusePanelRoot; // Корни новых модулей.
+        readonly List<CockpitInteractiveButton> _cockpitButtons = new List<CockpitInteractiveButton>(); // Кнопки/тумблеры v0.21.
+        float _boostTimeLeft, _boostCooldownLeft; // Таймеры форсажа.
+        AudioSource _hornSource; AudioClip _hornClip; int _hornCounter; float _hornTimeLeft; // 3D-гудок и его сетевой счётчик.
         readonly List<VanInteriorInteractable> _interactables = new List<VanInteriorInteractable>(); // Интерактивные точки салона.
         VanInteriorInteractable _toggleHeadlights, _toggleInterior, _generatorInteractable, _fusePanelInteractable; // Ключевые точки.
         readonly List<Light> _interiorLights = new List<Light>(); // Лампы внутреннего освещения.
@@ -406,6 +424,7 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "GloveBox", visual, new Vector3(-1.20f, 2.0f, 2.76f), new Vector3(0.55f, 0.2f, 0.06f), panel, Layers.Van, false); // Светлый бардачок.
             // Интерактивная физическая приборная панель: герметичность, детектор радиации/бури, заряд батареи, тумблеры фар и света.
             BuildDashboard(visual, armor, panel, metal, accent, cyanGlow, yellow, dark);
+            BuildCockpitConsole(visual, armor, panel, metal, accent, cyanGlow, yellow, dark); // v0.21: центральная консоль с механическими кнопками (дверь, герметизация, сброс, форсаж, клаксон).
             // Тумблеры и индикаторы на приборке (строятся внутри BuildDashboard).
 
             // --- Только ДВА передних кресла: водительское слева и пассажирское справа; задние сиденья и стол убраны ---
@@ -578,6 +597,7 @@ namespace LunarVan // Пространство имён игры.
             }
             if (_workbenchRoot != null) _workbenchRoot.gameObject.layer = Layers.Workbench; // Возвращаем верстаку его интерактивный слой (SetLayer выше перекрасил всё в Van).
             for (int i = 0; i < _interactables.Count; i++) if (_interactables[i] != null) _interactables[i].gameObject.layer = Layers.Interactable; // Интерактивные точки салона: кресла, генератор, щиток, тумблеры.
+            for (int i = 0; i < _cockpitButtons.Count; i++) if (_cockpitButtons[i] != null && _cockpitButtons[i].LinkedInteractable == null) _cockpitButtons[i].gameObject.layer = Layers.Cockpit; // Механические кнопки центральной консоли — слой Cockpit (ЛКМ-Raycast); существующие тумблеры остаются на Interactable (E + ЛКМ).
             _cockpitCamera.gameObject.layer = 0; // Камере слой не важен.
         }
 
@@ -1081,6 +1101,21 @@ namespace LunarVan // Пространство имён игры.
             // --- Физические тумблеры: внешние фары и внутреннее освещение (Raycast E, щелчок в SFX) ---
             _toggleHeadlights = BuildDashboardToggle("ToggleHeadlights", new Vector3(0.205f, 0.0f, -0.012f), VanInteractKind.ToggleHeadlights, armor, yellow, metal, cyanGlow, dark); // Тумблер фар.
             _toggleInterior = BuildDashboardToggle("ToggleInteriorLights", new Vector3(0.375f, 0.0f, -0.012f), VanInteractKind.ToggleInteriorLights, armor, yellow, metal, cyanGlow, dark); // Тумблер света салона.
+            // v0.21: существующие тумблеры становятся универсальными CockpitInteractiveButton (ЛКМ-Raycast из кресла + прежний E).
+            if (_toggleHeadlights != null)
+            {
+                CockpitInteractiveButton hb = _toggleHeadlights.gameObject.AddComponent<CockpitInteractiveButton>(); // Компонент кнопки.
+                hb.Configure(this, CockpitButtonId.Headlights, CockpitButtonMode.ToggleLever, "[ЛКМ] Внешние фары", "ФАРЫ", null, Vector3.zero, _toggleHeadlights.Led, _toggleHeadlights.LedOnMat, _toggleHeadlights.LedOffMat, _toggleHeadlights); // Настройка.
+                _cockpitButtons.Add(hb); // В общий список.
+            }
+            if (_toggleInterior != null)
+            {
+                CockpitInteractiveButton ib = _toggleInterior.gameObject.AddComponent<CockpitInteractiveButton>(); // Компонент кнопки.
+                ib.Configure(this, CockpitButtonId.InteriorLights, CockpitButtonMode.ToggleLever, "[ЛКМ] Свет в салоне", "САЛОН", null, Vector3.zero, _toggleInterior.Led, _toggleInterior.LedOnMat, _toggleInterior.LedOffMat, _toggleInterior); // Настройка.
+                _cockpitButtons.Add(ib); // В общий список.
+            }
+            AddCockpitLabel(_dashboardRoot, "LabelHeadlights", "ФАРЫ", new Vector3(0.205f, -0.078f, -0.026f), 0.0072f, new Color(0.90f, 0.88f, 0.78f, 1f)); // Подпись тумблера фар.
+            AddCockpitLabel(_dashboardRoot, "LabelInterior", "САЛОН", new Vector3(0.375f, -0.078f, -0.026f), 0.0072f, new Color(0.90f, 0.88f, 0.78f, 1f)); // Подпись тумблера света салона.
 
             // --- Пассажирский репитер (справа на торпедо): те же ключевые индикаторы в зоне видимости пассажира ---
             Transform pax = RuntimeKit.Child("PassengerDisplay", visual, new Vector3(1.26f, 2.07f, 2.745f)); // Панель пассажира (на светлой накладке справа).
@@ -1088,6 +1123,82 @@ namespace LunarVan // Пространство имён игры.
             _passengerHermeticLed = RuntimeKit.Primitive(PrimitiveType.Sphere, "PaxHermeticLed", pax, new Vector3(-0.065f, 0.015f, -0.022f), new Vector3(0.038f, 0.038f, 0.02f), _hermeticOnMat, Layers.Van, false, 0.35f).GetComponent<Renderer>(); // Дубль герметичности.
             _passengerPowerLed = RuntimeKit.Primitive(PrimitiveType.Cube, "PaxPowerLed", pax, new Vector3(0.055f, 0.012f, -0.02f), new Vector3(0.10f, 0.028f, 0.01f), _chargeFullMat, Layers.Van, false, 0.3f).GetComponent<Renderer>(); // Дубль заряда.
             RuntimeKit.Primitive(PrimitiveType.Cube, "PaxAccent", pax, new Vector3(0f, -0.036f, 0.006f), new Vector3(0.20f, 0.008f, 0.008f), accent, Layers.Van, false); // Синяя метка.
+        }
+
+        // ——— v0.21: центральная консоль с механическими кнопками (ЛКМ-Raycast из кресла водителя/пассажира) ———
+        void BuildCockpitConsole(Transform visual, Material armor, Material panel, Material metal, Material accent, Material cyanGlow, Material yellow, Material dark)
+        {
+            // Панель центральной консоли: тот же наклон 50°, что и у водительской приборки (эргономика v0.20 сохранена).
+            Transform console = RuntimeKit.Child("CenterConsolePanel", visual, new Vector3(0.45f, 2.28f, 2.80f), Quaternion.Euler(DashboardTiltDegrees, 0f, 0f)); // Наклонённая центральная консоль.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ConsolePlate", console, new Vector3(0f, 0f, 0.012f), new Vector3(0.84f, 0.22f, 0.03f), dark, Layers.Van, false, 0.3f); // Тёмная лицевая пластина 0.84×0.22 м.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ConsoleAccent", console, new Vector3(0f, 0.102f, 0.004f), new Vector3(0.82f, 0.012f, 0.012f), accent, Layers.Van, false); // Акцентная линия.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ConsoleBracketL", visual, new Vector3(0.09f, 2.21f, 2.72f), new Vector3(0.08f, 0.10f, 0.14f), armor, Layers.Van, false, 0.3f, new Vector3(18f, 0f, 0f)); // Левый кронштейн.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ConsoleBracketR", visual, new Vector3(0.81f, 2.21f, 2.72f), new Vector3(0.08f, 0.10f, 0.14f), armor, Layers.Van, false, 0.3f, new Vector3(18f, 0f, 0f)); // Правый кронштейн.
+            AddCockpitLabel(console, "ConsoleTitle", "ЦЕНТРАЛЬНАЯ КОНСОЛЬ", new Vector3(0f, 0.082f, -0.026f), 0.0046f, new Color(0.42f, 0.86f, 1f, 1f)); // Заголовок консоли.
+            // Материалы кнопок и светодиодов (Lit кэширует по имени).
+            Material btnBase = RuntimeKit.Lit("CockpitBtnBase", new Color(0.10f, 0.12f, 0.16f), 0.35f, 0.3f); // Тёмный корпус/безель.
+            Material btnDoor = RuntimeKit.Lit("CockpitBtnDoor", new Color(0.95f, 0.72f, 0.20f), 0.25f, 0.35f); // Жёлтая кнопка двери.
+            Material btnRed = RuntimeKit.Lit("CockpitBtnRed", new Color(0.80f, 0.10f, 0.08f), 0.15f, 0.42f, new Color(0.45f, 0.03f, 0.02f)); // Красная кнопка герметизации.
+            Material btnReset = RuntimeKit.Lit("CockpitBtnReset", new Color(0.22f, 0.72f, 0.86f), 0.2f, 0.4f, new Color(0.10f, 0.3f, 0.4f)); // Бирюзовая кнопка сброса.
+            Material btnBoost = RuntimeKit.Lit("CockpitBtnBoost", new Color(0.18f, 0.32f, 0.82f), 0.2f, 0.4f, new Color(0.08f, 0.14f, 0.45f)); // Синяя кнопка форсажа.
+            Material btnHorn = RuntimeKit.Lit("CockpitBtnHorn", new Color(0.88f, 0.80f, 0.42f), 0.2f, 0.4f); // Светло-жёлтая кнопка гудка.
+            Material ledOn = RuntimeKit.Lit("CockpitLedOn", new Color(0.25f, 0.95f, 0.58f), 0f, 0.3f, new Color(0.2f, 1.3f, 0.7f)); // Зелёный LED.
+            Material ledOff = RuntimeKit.Lit("CockpitLedOff", new Color(0.08f, 0.10f, 0.13f), 0.15f, 0.2f, new Color(0.02f, 0.03f, 0.04f)); // Погасший LED.
+            Material ledRed = RuntimeKit.Lit("CockpitLedRed", new Color(1f, 0.18f, 0.12f), 0f, 0.3f, new Color(1.6f, 0.12f, 0.08f)); // Красный LED тревоги/открытых шторок.
+            Material ledAmber = RuntimeKit.Lit("CockpitLedAmber", new Color(1f, 0.62f, 0.18f), 0f, 0.3f, new Color(1.4f, 0.6f, 0.12f)); // Янтарный LED ожидания/сбоя.
+            Material ledCyan = RuntimeKit.Lit("CockpitLedCyan", new Color(0.38f, 0.85f, 1f), 0f, 0.3f, new Color(0.25f, 0.9f, 1.3f)); // Голубой LED форсажа/гудка.
+            // Пять механических кнопок в ряд: дверь/трап, аварийная герметизация, сброс электроники, форсаж, клаксон.
+            BuildCockpitConsoleButton(console, CockpitButtonId.SideDoor, "ДВЕРЬ\nТРАП", new Vector3(-0.30f, 0.025f, -0.010f), btnDoor, btnBase, metal, ledOn, ledOff, "[ЛКМ] Боковая дверь и трап", 0.062f);
+            BuildCockpitConsoleButton(console, CockpitButtonId.EmergencySeal, "ГЕРМЕТ.\nОКНА", new Vector3(-0.15f, 0.025f, -0.010f), btnRed, btnBase, yellow, ledOn, ledRed, "[ЛКМ] Аварийная герметизация (задраить окна)", 0.074f);
+            BuildCockpitConsoleButton(console, CockpitButtonId.ResetElectronics, "СБРОС\nЭЛЕКТР.", new Vector3(0f, 0.025f, -0.010f), btnReset, btnBase, metal, ledOn, ledAmber, "[ЛКМ] Сброс электроники / перезапуск", 0.062f);
+            BuildCockpitConsoleButton(console, CockpitButtonId.Boost, "ФОРСАЖ\nИМПУЛЬС", new Vector3(0.15f, 0.025f, -0.010f), btnBoost, btnBase, metal, ledCyan, ledOff, "[ЛКМ] Форсаж / импульс", 0.062f);
+            BuildCockpitConsoleButton(console, CockpitButtonId.Horn, "ЗВУК\nКЛАКСОН", new Vector3(0.30f, 0.025f, -0.010f), btnHorn, btnBase, metal, ledAmber, ledOff, "[ЛКМ] Звуковой сигнал (клаксон)", 0.066f);
+        }
+
+        // Создаёт одну механическую кнопку центральной консоли со своим коллайдером (слой Cockpit), светодиодом и подписью.
+        CockpitInteractiveButton BuildCockpitConsoleButton(Transform console, CockpitButtonId id, string labelText, Vector3 localPos, Material capMat, Material bezelMat, Material ringMat,
+            Material ledOn, Material ledOff, string hint, float diameter)
+        {
+            Transform root = RuntimeKit.Child("CockpitButton_" + id, console, localPos); // Корень кнопки.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "Bezel", root, new Vector3(0f, 0f, 0.008f), new Vector3(diameter + 0.026f, 0.008f, diameter + 0.026f), bezelMat, Layers.Van, false, 0.35f, new Vector3(90f, 0f, 0f)); // Корпус-безель.
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "Ring", root, new Vector3(0f, 0f, 0.001f), new Vector3(diameter + 0.008f, 0.006f, diameter + 0.008f), ringMat, Layers.Van, false, 0.35f, new Vector3(90f, 0f, 0f)); // Металлическое кольцо.
+            GameObject cap = RuntimeKit.Primitive(PrimitiveType.Cylinder, "Cap", root, new Vector3(0f, 0f, -0.014f), new Vector3(diameter, 0.013f, diameter), capMat, Layers.Van, false, 0.35f, new Vector3(90f, 0f, 0f)); // Подвижная кнопка (вдавливается в +Z).
+            GameObject ledGo = RuntimeKit.Primitive(PrimitiveType.Sphere, "Led", root, new Vector3(-diameter * 0.62f, diameter * 0.62f, -0.022f), new Vector3(0.020f, 0.020f, 0.012f), ledOff, Layers.Van, false, 0.4f); // Светодиод рядом с кнопкой.
+            Renderer ledR = ledGo.GetComponent<Renderer>(); // Рендерер LED.
+            AddCockpitLabel(root, "Label", labelText, new Vector3(0f, -0.079f, -0.026f), 0.0072f, new Color(0.90f, 0.88f, 0.78f, 1f)); // Подпись функции.
+            BoxCollider bc = root.gameObject.AddComponent<BoxCollider>(); // Собственный коллайдер кнопки.
+            bc.isTrigger = true; bc.center = new Vector3(0f, 0f, -0.014f); bc.size = new Vector3(diameter + 0.024f, diameter + 0.030f, 0.032f); // Компактный габарит по кнопке (не перекрывает соседние кнопки при обзоре сбоку).
+            root.gameObject.layer = Layers.Cockpit; // Слой механических кнопок.
+            CockpitInteractiveButton b = root.gameObject.AddComponent<CockpitInteractiveButton>(); // Универсальный компонент.
+            b.Configure(this, id, CockpitButtonMode.PushButton, hint, labelText.Replace("\n", " "), cap.transform, new Vector3(0f, 0f, 0.014f), ledR, ledOn, ledOff); // Настройка (коллайдер уже есть).
+            _cockpitButtons.Add(b); // В список кнопок для сети/визуала.
+            return b; // Готово.
+        }
+
+        // Добавляет 3D-подпись (TextMesh) в плоскости панели; используется для подписей кнопок и тумблеров.
+        void AddCockpitLabel(Transform parent, string name, string text, Vector3 localPos, float characterSize, Color color)
+        {
+            GameObject go = new GameObject(name); // Объект подписи.
+            go.transform.SetParent(parent, false); // Дочерний панели.
+            go.transform.localPosition = localPos; go.transform.localRotation = Quaternion.Euler(0f, 180f, 0f); go.transform.localScale = new Vector3(-1f, 1f, 1f); // Лицом к водителю и без зеркального текста (TextMesh смотрит по +Z).
+            TextMesh tm = go.AddComponent<TextMesh>(); // 3D-текст.
+            tm.font = RuntimeKit.UiFont(); tm.fontSize = 48; tm.characterSize = characterSize; // Шрифт и размер.
+            tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center; tm.lineSpacing = 0.9f; // По центру.
+            tm.color = color; tm.text = text; // Текст и цвет.
+            MeshRenderer mr = go.GetComponent<MeshRenderer>(); // Рендерер 3D-текста.
+            if (mr != null) // Настраиваем материал, совместимый с URP-камерой (стандартный GUI/Text Shader в SRP может быть невидим).
+            {
+                mr.shadowCastingMode = ShadowCastingMode.Off; mr.receiveShadows = false; // Без теней.
+                Shader sh = Shader.Find("Sprites/Default"); if (sh == null) sh = Shader.Find("Universal Render Pipeline/Unlit"); // Прозрачный шейдер с поддержкой текстуры шрифта.
+                if (sh != null && tm.font != null && tm.font.material != null) // Если шейдер и атлас шрифта доступны.
+                {
+                    Material m = new Material(sh) { name = "CockpitLabelMat" }; // Материал подписи.
+                    if (m.HasProperty("_MainTex")) m.mainTexture = tm.font.material.mainTexture; // Атлас шрифта.
+                    if (m.HasProperty("_Color")) m.SetColor("_Color", Color.white); // Цвет берём из вершины (tm.color).
+                    mr.sharedMaterial = m; // Применяем.
+                }
+            }
+            go.layer = Layers.Van; // Слой фургона.
         }
 
         // Создаёт физический тумблер на приборке: основание, рычажок, светодиод, триггер Raycast-E.
@@ -1198,6 +1309,7 @@ namespace LunarVan // Пространство имён игры.
             Power.OnQuirkCleared += OnPowerQuirkCleared; // Восстановление после сбоя.
             Power.OnCrystalCharged += OnCrystalCharged; // Эффект зарядки.
             UpdateVehicleSystems(0f); // Начальное положение тумблеров/индикаторов/ламп.
+            UpdateCockpitButtonVisuals(); // v0.21: начальные светодиоды механических кнопок.
         }
 
         // Реакция на начало сбоя: приоткрываем одну случайную закрытую бронешторку (остальные сбои — в UpdateVehicleSystems).
@@ -1276,22 +1388,168 @@ namespace LunarVan // Пространство имён игры.
             UpdateVehicleSystems(0f); // Обновляем индикаторы.
         }
 
-        // Сетевая/сохранённая структура состояния бортовых систем (энергия, тумблеры, сбои, бронешторки).
+        // ——— v0.21: механические кнопки/тумблеры, форсаж и гудок ———
+
+        // Возвращает кнопку по её функции (или null).
+        public CockpitInteractiveButton GetCockpitButton(CockpitButtonId id)
+        {
+            for (int i = 0; i < _cockpitButtons.Count; i++) if (_cockpitButtons[i] != null && _cockpitButtons[i].Id == id) return _cockpitButtons[i]; // Ищем по id.
+            return null; // Не найдена.
+        }
+
+        // Raycast из камеры водителя/пассажира: находит механическую кнопку/тумблер под центром экрана (слои Cockpit + Interactable).
+        public CockpitInteractiveButton FindAimedCockpitButton(Camera cam, float maxDist = 4f)
+        {
+            if (cam == null) return null; // Нет камеры.
+            Ray ray = new Ray(cam.transform.position, cam.transform.forward); // Луч из глаз.
+            int mask = (1 << Layers.Cockpit) | (1 << Layers.Interactable); // Механические кнопки консоли + существующие тумблеры приборки.
+            RaycastHit[] hits = new RaycastHit[16]; // Буфер без лишних аллокаций.
+            int n = Physics.RaycastNonAlloc(ray, hits, Mathf.Max(0.5f, maxDist), mask, QueryTriggerInteraction.Collide); // Все попадания.
+            CockpitInteractiveButton best = null; float bestDist = float.MaxValue; // Ближайшая кнопка.
+            for (int i = 0; i < n; i++) // По попаданиям.
+            {
+                CockpitInteractiveButton b = hits[i].collider != null ? hits[i].collider.GetComponentInParent<CockpitInteractiveButton>() : null; // Компонент кнопки.
+                if (b != null && hits[i].distance < bestDist) { best = b; bestDist = hits[i].distance; } // Ближе — запоминаем.
+            }
+            return best; // Результат.
+        }
+
+        // Выполняет функцию механической кнопки/тумблера (локальное нажатие ЛКМ).
+        public void ExecuteCockpitButton(CockpitInteractiveButton button)
+        {
+            if (button == null) return; // Защита.
+            switch (button.Id) // По функции.
+            {
+                case CockpitButtonId.Headlights: // Внешние фары (расходуют заряд через VehiclePowerSystem).
+                    bool h = ToggleHeadlights(); // Штатный тумблер: рычажок, LED, клик SFX, расход энергии.
+                    if (World != null && World.UI != null) World.UI.Toast(h ? "Внешние фары включены" : "Внешние фары выключены", 2f); // Сообщение.
+                    break;
+                case CockpitButtonId.InteriorLights: // Свет в салоне.
+                    bool i = ToggleInteriorLights(); // Штатный тумблер: свет, LED, клик SFX.
+                    if (World != null && World.UI != null) World.UI.Toast(i ? "Свет салона включён" : "Свет салона выключен", 2f); // Сообщение.
+                    break;
+                case CockpitButtonId.SideDoor: // Боковая дверь и трап (можно из-за руля).
+                    PlayCockpitClick(button, false); // Механический клик.
+                    ToggleDoorFromInside(); // Открыть/закрыть дверь и выдвинуть/убрать ступени.
+                    if (World != null && World.UI != null) World.UI.Toast(SideDoorClosed ? "Боковая дверь и трап закрываются" : "Боковая дверь и трап открываются", 2.2f); // Сообщение.
+                    break;
+                case CockpitButtonId.EmergencySeal: // Красная кнопка аварийной герметизации.
+                    PlayCockpitClick(button, false); // Клик.
+                    EmergencySealAllWindows(); // Синхронно закрыть все открытые бронешторки.
+                    break;
+                case CockpitButtonId.ResetElectronics: // Сброс электроники / перезапуск.
+                    PlayCockpitClick(button, false); // Клик.
+                    ResetElectronics(); // Штатный сброс сбоев (иммунитет + звук щитка).
+                    if (World != null && World.UI != null) World.UI.Toast("Сброс электроники: сбои устранены", 2.2f); // Сообщение.
+                    break;
+                case CockpitButtonId.Boost: // Форсаж / импульс.
+                    PlayCockpitClick(button, false); // Клик.
+                    TryActivateBoost(); // Расходует заряд и даёт кратковременный импульс тяги.
+                    break;
+                case CockpitButtonId.Horn: // Звуковой сигнал (клаксон).
+                    PlayCockpitClick(button, false); // Клик кнопки.
+                    PlayHorn(true); // Громкий 3D-гудок (счётчик синхронизируется по сети).
+                    break;
+            }
+            UpdateCockpitButtonVisuals(); // Сразу обновляем LED кнопок.
+        }
+
+        // Проигрывает механический клик кнопки через группу SFX (3D в точке кнопки); remote — при сетевом нажатии.
+        public void PlayCockpitClick(CockpitInteractiveButton button, bool remote)
+        {
+            Vector3 pos = button != null ? button.transform.position : (_dashboardRoot != null ? _dashboardRoot.position : transform.position); // Позиция кнопки.
+            Sfx.PlaySpatial(SfxId.ToggleClick, pos, remote ? 0.55f : 0.65f, 1f, 0.5f, 10f, transform, 0.05f); // Чёткий механический клик в группе SFX.
+        }
+
+        // Красная кнопка «Аварийная герметизация»: синхронно закрывает все открытые металлические бронешторки.
+        public int EmergencySealAllWindows()
+        {
+            int closed = 0; // Сколько шторок реально закрыли.
+            for (int i = 0; i < _armorWindows.Count; i++) // По всем бронеокнам.
+            {
+                ArmorWindow aw = _armorWindows[i]; if (aw == null) continue; // Пропуск.
+                if (aw.IsOpen) { aw.SetOpen(false); closed++; } // Закрываем открытые (анимация синхронная, звук шторки в SFX).
+            }
+            if (World != null && World.UI != null) World.UI.Toast(closed > 0 ? $"АВАРИЙНАЯ ГЕРМЕТИЗАЦИЯ: закрыто шторок — {closed}" : "Аварийная герметизация: все бронешторки уже закрыты", 2.5f); // Сообщение.
+            UpdateVehicleSystems(0f); // Сразу обновляем гермозамок/индикаторы.
+            return closed; // Число закрытых шторок.
+        }
+
+        // Кнопка «Форсаж / импульс»: если заряда достаточно и нет перезарядки — тратит заряд и включает кратковременный импульс тяги.
+        public bool TryActivateBoost()
+        {
+            if (Power == null) return false; // Нет энергосистемы.
+            if (_boostCooldownLeft > 0f) { if (World != null && World.UI != null) World.UI.Toast($"Форсаж перезаряжается ({Mathf.CeilToInt(_boostCooldownLeft)} с)", 2f); return false; } // Перезарядка.
+            if (Power.chargePercent + 0.001f < BoostMinChargePercent) { if (World != null && World.UI != null) World.UI.Toast($"Для форсажа нужно не менее {BoostMinChargePercent:0}% заряда батареи", 2.5f); return false; } // Мало заряда.
+            if (!Power.TrySpendCharge(BoostChargeCost)) { if (World != null && World.UI != null) World.UI.Toast("Недостаточно заряда батареи для форсажа", 2f); return false; } // Списываем заряд.
+            _boostTimeLeft = BoostDurationSeconds; _boostCooldownLeft = BoostCooldownSeconds; BoostCount++; // Включаем импульс и перезарядку.
+            Sfx.PlaySpatial(SfxId.FuseReset, _dashboardRoot != null ? _dashboardRoot.position : transform.position, 0.75f, 1.25f, 1f, 16f, transform, 0.02f); // Звук энергетического импульса (SFX, 3D).
+            if (World != null && World.UI != null) World.UI.Toast($"ФОРСАЖ: импульс тяги! Заряд −{BoostChargeCost:0}%", 2.5f); // Сообщение.
+            UpdateCockpitButtonVisuals(); // LED форсажа.
+            return true; // Успех.
+        }
+
+        // Громкий индустриальный гудок броневика (3D, группа SFX). countLocal = true — локальное нажатие (увеличивает сетевой счётчик).
+        public bool PlayHorn(bool countLocal)
+        {
+            if (_hornSource == null || _hornClip == null) return false; // Звук не готов.
+            if (countLocal) _hornCounter++; // Счётчик для сети.
+            _hornTimeLeft = _hornClip.length / Mathf.Max(0.1f, _hornSource.pitch); // Длительность звучания.
+            _hornSource.Stop(); _hornSource.Play(); // Громкий 3D-гудок.
+            UpdateCockpitButtonVisuals(); // LED гудка.
+            return true; // Прозвучал.
+        }
+
+        // Обновляет светодиоды всех механических кнопок по фактическому состоянию систем машины.
+        public void UpdateCockpitButtonVisuals()
+        {
+            for (int i = 0; i < _cockpitButtons.Count; i++) // По всем кнопкам.
+            {
+                CockpitInteractiveButton b = _cockpitButtons[i]; if (b == null) continue; // Пропуск.
+                bool on = false; // Состояние LED.
+                switch (b.Id) // По функции.
+                {
+                    case CockpitButtonId.Headlights: on = Power != null && Power.HeadlightsOn; break; // Фары.
+                    case CockpitButtonId.InteriorLights: on = Power != null && Power.InteriorLightsOn; break; // Свет салона.
+                    case CockpitButtonId.SideDoor: on = !SideDoorClosed; break; // Дверь/трап открыты.
+                    case CockpitButtonId.EmergencySeal: on = CabinHermetic; break; // Все шторки закрыты (герметично).
+                    case CockpitButtonId.ResetElectronics: on = Power != null && !Power.QuirkActive; break; // Электроника в норме.
+                    case CockpitButtonId.Boost: on = BoostActive; break; // Форсаж активен.
+                    case CockpitButtonId.Horn: on = HornSounding; break; // Гудок звучит.
+                }
+                b.SetLed(on); // Применяем материал LED.
+            }
+        }
+
+        // Сетевая/сохранённая структура состояния бортовых систем (энергия, тумблеры, сбои, бронешторки, кнопки, дверь, форсаж, гудок).
         [System.Serializable]
         public struct VehicleNetworkState
         {
             public VehiclePowerSystem.PowerNetworkState power; // Энергосистема и сбои.
             public bool[] windowsOpen; // Состояния бронешторок (индивидуальная механика окон).
+            public bool cockpitSynced; // Заполнены ли поля v0.21 (для совместимости со старыми снимками).
+            public bool sideDoorClosed; // Состояние боковой двери/трапа (v0.21).
+            public int[] buttonPressCounters; // Счётчики нажатий механических кнопок (анимация/клик по сети, v0.21).
+            public float boostTimeLeft; // Остаток форсажа, с (v0.21).
+            public float boostCooldownLeft; // Остаток перезарядки форсажа, с (v0.21).
+            public int boostCount; // Счётчик включений форсажа (v0.21).
+            public int hornCounter; // Счётчик гудков для сетевого проигрывания (v0.21).
         }
 
         // Снимок состояния бортовых систем для хоста/сети/сохранения.
         public VehicleNetworkState CaptureVehicleNetworkState()
         {
             bool[] w = new bool[_armorWindows.Count]; for (int i = 0; i < w.Length; i++) w[i] = _armorWindows[i] != null && _armorWindows[i].IsOpen; // Шторки.
-            return new VehicleNetworkState { power = Power != null ? Power.CaptureState() : default, windowsOpen = w }; // Снимок.
+            int[] presses = new int[_cockpitButtons.Count]; for (int i = 0; i < presses.Length; i++) presses[i] = _cockpitButtons[i] != null ? _cockpitButtons[i].PressCount : 0; // Счётчики кнопок.
+            return new VehicleNetworkState
+            {
+                power = Power != null ? Power.CaptureState() : default, windowsOpen = w, // Энергия и шторки (как в v0.17).
+                cockpitSynced = true, sideDoorClosed = SideDoorClosed, buttonPressCounters = presses, // Дверь и кнопки (v0.21).
+                boostTimeLeft = _boostTimeLeft, boostCooldownLeft = _boostCooldownLeft, boostCount = BoostCount, hornCounter = _hornCounter // Форсаж и гудок (v0.21).
+            }; // Снимок.
         }
 
-        // Применяет состояние с хоста/из сохранения (синхронизация тумблеров, заряда, сбоев и шторок).
+        // Применяет состояние с хоста/из сохранения (синхронизация тумблеров, заряда, сбоев, шторок, кнопок, двери, форсажа и гудка).
         public void ApplyVehicleNetworkState(VehicleNetworkState state)
         {
             if (Power != null) Power.ApplyState(state.power); // Заряд/тумблеры/сбой.
@@ -1300,7 +1558,20 @@ namespace LunarVan // Пространство имён игры.
                 for (int i = 0; i < _armorWindows.Count && i < state.windowsOpen.Length; i++) if (_armorWindows[i] != null) _armorWindows[i].SetOpen(state.windowsOpen[i]); // Применяем.
             }
             if (_quirkWindowIndex >= 0) { _quirkWindowIndex = -1; _quirkWasOpen = false; } // Сбрасываем запись квирка (состояние пришло с хоста).
-            UpdateVehicleSystems(0f); // Обновляем визуал.
+            if (state.cockpitSynced) // Поля v0.21 (старые снимки без флага не трогают новые системы).
+            {
+                TrySetSideDoor(state.sideDoorClosed); // Дверь/трап (состояние синхронизировано хостом).
+                if (state.buttonPressCounters != null) // Счётчики нажатий кнопок → анимация и клик у клиентов/пассажира.
+                {
+                    for (int i = 0; i < _cockpitButtons.Count && i < state.buttonPressCounters.Length; i++) // По кнопкам.
+                        if (_cockpitButtons[i] != null) _cockpitButtons[i].ApplyNetworkState(state.buttonPressCounters[i], true); // Применяем счётчик (при увеличении — анимация+клик).
+                }
+                _boostTimeLeft = Mathf.Max(0f, state.boostTimeLeft); _boostCooldownLeft = Mathf.Max(0f, state.boostCooldownLeft); BoostCount = state.boostCount; // Форсаж.
+                if (state.hornCounter > _hornCounter) { _hornCounter = state.hornCounter; PlayHorn(false); } // Новый гудок с хоста — проигрываем 3D-звук.
+                else _hornCounter = state.hornCounter; // Синхронизируем счётчик.
+            }
+            UpdateVehicleSystems(0f); // Обновляем визуал/индикаторы.
+            UpdateCockpitButtonVisuals(); // Светодиоды кнопок.
         }
 
         // Сильный удар машины о скалы/декорации → шанс мелкого сбоя электроники.
@@ -1632,7 +1903,7 @@ namespace LunarVan // Пространство имён игры.
                 bool inDoorZ = lp.z > 0.05f && lp.z < 1.95f; // Напротив дверного проёма.
                 if (pl.Mode == PlayerMode.OnFoot) // Снаружи.
                     exteriorApproach = inDoorZ && lp.x > 1.05f && lp.x < 5.4f && lp.y > -3.2f && lp.y < 3.5f; // Подходит к ступеням/двери (допуск по высоте — грунт у дороги может быть ниже фургона).
-                else if (pl.Mode == PlayerMode.InVan) // В салоне.
+                else if (pl.Mode == PlayerMode.InVan || pl.Mode == PlayerMode.Driving) // В салоне (включая водителя за рулём — v0.21: кнопка двери с приборки).
                     inside = true; // Запоминаем.
             }
             // Снаружи дверь открывается автоматически; из салона — только если её открыли кнопкой (_manualDoorOpen).
@@ -1753,6 +2024,16 @@ namespace LunarVan // Пространство имён игры.
             _stairsSource.clip = _stairsClip; _stairsSource.volume = 0.55f; // Клип и громкость.
             AudioManager.Route(_stairsSource, AudioChannel.Sfx); // Группа SFX.
             _prevStepsExtend = _stepsExtend; _stairsWasMoving = false; // Начальное состояние ступеней.
+            // v0.21: громкий индустриальный гудок (3D, слышен друзьям в коопе; группа SFX).
+            _hornClip = Sfx.GetOne(SfxId.Horn); // Реальный CC0-клип (Assets/Audio/Vehicle/horn.wav).
+            GameObject hornGo = new GameObject("HornAudio"); // Источник гудка.
+            hornGo.transform.SetParent(transform, false); // Дочерний корпусу.
+            hornGo.transform.localPosition = new Vector3(0f, 2.10f, 3.55f); // Передняя часть кабины.
+            _hornSource = hornGo.AddComponent<AudioSource>(); // Компонент.
+            _hornSource.playOnAwake = false; _hornSource.loop = false; _hornSource.spatialBlend = 1f; // Полностью 3D.
+            _hornSource.rolloffMode = AudioRolloffMode.Logarithmic; _hornSource.minDistance = 4f; _hornSource.maxDistance = 60f; _hornSource.dopplerLevel = 0f; // Слышно далеко вокруг броневика.
+            _hornSource.clip = _hornClip; _hornSource.volume = 0.95f; _hornSource.pitch = 0.62f; // Низкий громкий индустриальный тон.
+            AudioManager.Route(_hornSource, AudioChannel.Sfx); // Группа SFX микшера MainAudioMixer.
         }
 
         // Создаёт зацикленный 3D-источник звука броневика (группа SFX).
@@ -1823,7 +2104,7 @@ namespace LunarVan // Пространство имён игры.
                     _rb.WakeUp(); // Будим тело.
                 }
             }
-            if (parked) { _throttle = 0f; _steer = 0f; _handbrake = 0f; _steerSmooth = 0f; } // Сбрасываем ввод и руль.
+            if (parked) { _throttle = 0f; _steer = 0f; _handbrake = 0f; _steerSmooth = 0f; _boostTimeLeft = 0f; if (_hornSource != null) _hornSource.Stop(); _hornTimeLeft = 0f; } // Сбрасываем ввод, руль, форсаж и гудок.
         }
 
         // Телепорт фургона в точку (старт/посадка/загрузка): синхронизирует Rigidbody, Transform и ступени.
@@ -1895,7 +2176,12 @@ namespace LunarVan // Пространство имён игры.
             UpdateStairsAnimation(dt); // Последовательное раскладывание/складывание ступеней (Step1→Step2→Step3 / обратно).
             SyncStairs(); // Применяем позиции ступеней/направляющих и коллайдеры секций.
             UpdateWorkbenchAnimation(dt); // Анимация сборки на верстаке (искра и пульсация света).
+            // v0.21: таймеры форсажа и гудка.
+            if (_boostTimeLeft > 0f) _boostTimeLeft = Mathf.Max(0f, _boostTimeLeft - dt); // Длительность импульса.
+            if (_boostCooldownLeft > 0f) _boostCooldownLeft = Mathf.Max(0f, _boostCooldownLeft - dt); // Перезарядка.
+            if (_hornTimeLeft > 0f) _hornTimeLeft = Mathf.Max(0f, _hornTimeLeft - dt); // Звучит гудок.
             UpdateVehicleSystems(dt); // Энергосистема, приборка, индикаторы, фары, свет салона, генератор, щиток и сбои.
+            UpdateCockpitButtonVisuals(); // v0.21: светодиоды механических кнопок по состоянию систем.
 
             // Руль: вправо (D, _steer>0) — по часовой стрелке, влево — против. Ось Z пивота смотрит вперёд.
             if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Знак как в реальном авто.
@@ -1982,8 +2268,11 @@ namespace LunarVan // Пространство имён игры.
                 float fwdSpeed = Vector3.Dot(contactVel, wheelForward); // Продольная скорость.
                 float latSpeed = Vector3.Dot(contactVel, wheelRight); // Боковая скорость.
                 float drive = 0f; // Тяга.
-                if (_throttle > 0.01f && forwardSpeed < MaxSpeed) drive = _throttle * DriveForce * 0.25f; // Вперёд (четверть общей тяги на колесо).
+                bool boosting = BoostActive; // v0.21: активен ли форсаж.
+                float maxForward = boosting ? MaxSpeed * 1.18f : MaxSpeed; // Форсаж кратко поднимает предельную скорость.
+                if (_throttle > 0.01f && forwardSpeed < maxForward) drive = _throttle * DriveForce * (boosting ? BoostThrustMultiplier : 1f) * 0.25f; // Вперёд (с форсажем тяга выше).
                 else if (_throttle < -0.01f && forwardSpeed > -MaxReverse) drive = _throttle * DriveForce * 0.65f * 0.25f; // Назад (четверть от 65% тяги).
+                if (boosting && _throttle > -0.05f && forwardSpeed < maxForward) drive += DriveForce * 0.35f * 0.25f; // Дополнительный импульс тяги на подъёме.
                 float brake = Mathf.Abs(_throttle) < 0.05f ? 5200f : 0f; // Накат.
                 if (_handbrake > 0.5f) brake = 40000f; // Ручник.
                 float longForce = drive - Mathf.Sign(fwdSpeed) * Mathf.Min(Mathf.Abs(fwdSpeed) * 1400f, brake); // Продольная сила.

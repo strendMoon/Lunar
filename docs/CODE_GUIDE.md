@@ -1134,3 +1134,34 @@
 ### Тесты и документация
 - `ErgonomicsV020_DashboardTilt_WheelLower_Readability_And_Clearance`: наклон 50°, масштаб 1, все приборы/тумблеры в плоскости панели; позиция руля (Y 2.08, Z 2.60); в кадре водителя верх щитка выше верха руля и ниже стекла; приборы и тумблеры в viewport + Raycast-E; зазоры обода/кистей до щитка при руле в упоре и зазор до подушки сиденья; гермозамок и разгон после изменений.
 - Обновлены скриншоты `van_cockpit.png`, `van_cockpit_steer.png`, `van_dashboard.png`; итого **16/16 PlayMode**.
+
+
+---
+
+## 35. v0.21.0 — механические кнопки/тумблеры (ЛКМ-Raycast), центральная консоль, форсаж, гудок и сеть
+
+### `CockpitInteractiveButton.cs`
+- `CockpitButtonId { Headlights, InteriorLights, SideDoor, EmergencySeal, ResetElectronics, Boost, Horn }`, `CockpitButtonMode { PushButton, ToggleLever }`.
+- Поля: `Van, Id, Mode, HintText, Label, PressPart, PressLocalDelta (0,0,0.014), PressHoldSeconds=0.07, PressReturnSeconds=0.14, LedRenderer, LedOnMat, LedOffMat, LinkedInteractable`.
+- Свойства: `Collider`, `PressCount`, `Press01`, `IsLedOn`, `IsPressedVisual`, `PressRestLocalPosition`.
+- `Configure(...)` берёт/создаёт `BoxCollider`, запоминает исходную позицию подвижной части; `Press()` → `PressCount++`, `StartPressAnimation()`, `Van.ExecuteCockpitButton(this)`; `ApplyNetworkState(pressCount, playClick=true)` при увеличении счётчика запускает анимацию и 3D-клик через `Van.PlayCockpitClick`; `SetLed(bool)` меняет `sharedMaterial`; `Update()` плавно двигает `PressPart` по `PressLocalDelta` и возвращает обратно.
+- `RuntimeKit.Layers.Cockpit = 15` (в `PrototypeSetup.SetupLayers` слой 15 «Cockpit»); существующие тумблеры фар/салона остаются на `Interactable` (E-Raycast v0.17 сохранён).
+
+### `VanRig` — центральная консоль и действия
+- `BuildCockpitConsole`: `CenterConsolePanel` в `(0.45, 2.28, 2.80)` с наклоном 50°, пластина 0.84×0.22, 5 кнопок `BuildCockpitConsoleButton`: `SideDoor` (жёлтая), `EmergencySeal` (красная, 0.074 м), `ResetElectronics` (бирюзовая), `Boost` (синяя), `Horn` (светло-жёлтая) + 3D-подписи `AddCockpitLabel` (TextMesh, `Sprites/Default`, поворот Y=180 + scale.x=-1, лицом к водителю) и LED.
+- Коллайдер кнопки: `BoxCollider` isTrigger, центр `(0,0,-0.014)`, размер `(d+0.024, d+0.030, 0.032)`, слой `Cockpit` — компактный, чтобы соседние кнопки не перекрывались при обзоре сбоку.
+- `FindAimedCockpitButton(Camera cam, 4f)`: `Physics.RaycastNonAlloc` по маске `Cockpit | Interactable`, выбирает ближайший `CockpitInteractiveButton`.
+- `ExecuteCockpitButton`: `Headlights/InteriorLights` → `ToggleHeadlights/ToggleInteriorLights` (штатная энергия/свет + клик); `SideDoor` → `ToggleDoorFromInside()`; `EmergencySeal` → `EmergencySealAllWindows()`; `ResetElectronics` → `ResetElectronics()`; `Boost` → `TryActivateBoost()`; `Horn` → `PlayHorn(true)`.
+- `UpdateAutoDoor`: `inside = InVan || Driving` → ручной режим двери работает и с водительского места (дверь/трап не закрываются автотаймером).
+- Форсаж: `BoostChargeCost=8%`, `BoostMinChargePercent=20%`, `BoostDurationSeconds=2.5`, `BoostCooldownSeconds=5`, `BoostThrustMultiplier=1.75`; `VehiclePowerSystem.TrySpendCharge(percent)`; в `FixedUpdate` при `BoostActive` тяга ×1.75 (+доп. импульс 0.35·DriveForce·0.25), предельная скорость ×1.18; таймеры в `Update`; `BoostCount/BoostTimeLeft/BoostCooldownLeft/BoostActive`.
+- Клаксон: `BuildVehicleAudio` создаёт `HornAudio` 3D-источник (`spatialBlend=1`, `minDistance=4`, `maxDistance=60`, группа SFX, `pitch=0.62`, клип `SfxId.Horn` из `Assets/Audio/Vehicle/horn.wav`); `PlayHorn(countLocal)` увеличивает `_hornCounter` и запускает клип; `HornCount/HornSounding/HornTimeLeft`.
+- `UpdateCockpitButtonVisuals()` вызывается в `Update`, `ExecuteCockpitButton`, `ApplyVehicleNetworkState`, `BuildVehicleSystems`: LED фар/салона/двери/герметизации/сброса/форсажа/гудка.
+- Сеть: `VehicleNetworkState + cockpitSynced, sideDoorClosed, buttonPressCounters[], boostTimeLeft, boostCooldownLeft, boostCount, hornCounter`; `CaptureVehicleNetworkState` заполняет; `ApplyVehicleNetworkState` при `cockpitSynced` применяет дверь, счётчики (анимация+клик), форсаж, гудок (при росте счётчика — 3D-звук), затем `UpdateVehicleSystems/UpdateCockpitButtonVisuals`. `WorldBootstrap.ApplySaveData` передаёт `cockpitSynced = version>=3, sideDoorClosed`, `buttonPressCounters=null` (без ложных кликов при загрузке).
+- `PlayerRig`: в `UpdateDriving` и ветке `_passengerSeated` — `Van.FindAimedCockpitButton(cam, 4f)`, `UI.ShowPrompt(btn.GetHint())`, ЛКМ (`Mouse.current.leftButton.wasPressedThisFrame`) → `btn.Press()`; публичные `AimedCockpitButton(Camera)`, `TryClickAimedCockpitButton(Camera)`, `PassengerSeated`.
+
+### Аудио
+- `Assets/Audio/Vehicle/horn.wav` — CC0 OpenGameArt `bicycle-horn-1.wav` (pitch 0.62 в 3D-источнике); `SfxId.Horn` добавлен в `SfxSynth`, `AudioAssetSetup.EnsureLibrary` (`AudioLibrary` теперь sfx=24, missing=0), лицензия в `Assets/Audio/LICENSES.md`.
+
+### Тесты
+- `CockpitV021_MechanicalButtons_MouseRaycast_Actions_And_Network`: 7 кнопок/коллайдеров/подсказок/подписей; из кресла водителя — дверь/трап с прожиманием/SFX/LED, тумблеры фар/салона, аварийная герметизация, сброс сбоя, форсаж (заряд/порог/перезарядка), клаксон (3D/SFX/60 м); из кресла пассажира — Raycast и нажатие; сетевой снимок/применение: дверь, шторки, счётчики анимаций, клик, LED, гудок, форсаж.
+- Итого **17/17 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
