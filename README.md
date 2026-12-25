@@ -1,12 +1,12 @@
 # «Лунный фургон» — история версий
 
-Текущая версия: **v0.21.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.21.0](https://github.com/strendMoon/Lunar/releases/download/v0.21.0/LunarVan_Windows_x64_v0.21.0.zip)
+Текущая версия: **v0.22.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.22.0](https://github.com/strendMoon/Lunar/releases/download/v0.22.0/LunarVan_Windows_x64_v0.22.0.zip)
 
-## Скриншоты актуальной версии (v0.21.0)
+## Скриншоты актуальной версии (v0.22.0)
 
 | | |
 |---|---|
-| ![Старт: лавандовый реголит, Земля и броневик](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
+| ![Старт v0.22: лавандовый реголит, броневик и инструмент в руке от первого лица](docs/screenshots/prototype_start.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
 | ![HUD жизнеобеспечения: HP, кислород, RAD, фильтр, датчик бури](docs/screenshots/hud_calm.png) | ![HUD: предупреждение о буре](docs/screenshots/hud_storm_warning.png) |
 | ![HUD: буря, радиация и активный фильтр](docs/screenshots/hud_storm_filter.png) | ![HUD: низкое здоровье и виньетка](docs/screenshots/hud_low_hp.png) |
 | ![Рюкзак: 5 слотов экипировки и превью персонажа](docs/screenshots/inventory_equipment.png) | ![Рюкзак: снятый шлем в герметичной кабине](docs/screenshots/inventory_no_helmet.png) |
@@ -15,7 +15,7 @@
 | ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_generator.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
 | ![Руки на руле v0.20: поворот и перехват, приборы читаются](docs/screenshots/van_cockpit_steer.png) | ![Открытая боковая дверь и выдвижные ступени](docs/screenshots/van_door_open.png) |
 | ![Трап в сложенном виде](docs/screenshots/stairs_folded.png) | ![Бронешторка окна и стекло](docs/screenshots/armor_window_open.png) |
-| ![Персонаж в превью рюкзака](docs/screenshots/player_preview.png) | ![Взгляд вниз: тело, ноги и руки](docs/screenshots/body_look_down.png) |
+| ![Персонаж в превью рюкзака](docs/screenshots/player_preview.png) | ![Взгляд вниз: анимированное тело, ноги и руки](docs/screenshots/body_look_down.png) |
 | ![Обучение v0.19: панель «Бортовой инструктаж» с кнопкой «Пропустить обучение (F1)»](docs/screenshots/tutorial_step1.png) | ![Контекстная подсказка «Бортового ассистента»](docs/screenshots/assistant_hint.png) |
 | ![Индикатор «Автосохранение...» в углу экрана](docs/screenshots/autosave_indicator.png) | ![Всплывающее описание предмета (тултип) с подсвеченным применением](docs/screenshots/item_tooltip.png) |
 | ![Кабина v0.21: центральная консоль с подписанными механическими кнопками](docs/screenshots/van_v021_cockpit_buttons.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
@@ -23,6 +23,28 @@
 ---
 
 ## История версий
+
+### v0.22.0 — Animator персонажа, предметы в руках от 1-го/3-го лица и сетевая синхронизация
+**Добавлено:**
+- `AnimatorAssetSetup` + ассеты в `Assets/Resources/Prototype/Anim`: `PlayerLocomotion.controller` с **Blend Tree 2D** по осям **VelocityX/VelocityZ** (Idle, Walk/Run вперёд/назад/влево/вправо), состояниями **Jump** и **Land**, параметрами `VelocityX`, `VelocityZ`, `Sprint`, `IsGrounded`, `Jump`, `Land` и 11 плавными процедурными клипами.
+- `PlayerBody`: Animator на модели, плавные процедурные клипы конечностей, триггеры Jump/Land, кость правой кисти `RightHandSocket`; публичные `AnimatorComponent`, `AnimatorReady`, `RightHandSocket`, `JumpAnimCount`, `LandAnimCount`, `LastVelocityX/Z`.
+- `FootstepSystem`: бег на Shift учащает шаги (длина шага 1.65 м), мягкое приземление `PlayLanding()` по текущей поверхности (тон 0.84–0.96), а также `PlayRemoteLanding` для коопа.
+- `HandItemVisualizer` + `HandItemModels`: 3D-модели предметов в руках (резак/сканер, кирка, мини-буровая, кристалл, фильтр от радиации, ремкомплект и все остальные предметы инвентаря).
+  - `FirstPersonHandSocket` на камере игрока (только локальный игрок, правый нижний угол, не перекрывает прицел), покачивание при ходьбе/беге, инерция при повороте камеры (Sway), анимация удара/работы резака.
+  - `ThirdPersonHandSocket` на кости правой кисти `PlayerBody.RightHandSocket`: у локального игрока отключён, у удалённых игроков виден всем; `HandItemVisualizer.CreateRemote(body, itemId)`.
+  - Модель появляется/меняется по активному быстрому слоту и мгновенно исчезает при пустых руках/расходе предмета (например, заправке кристалла).
+- `PlayerNetworkState` + `CaptureNetworkState`/`ApplyNetworkState`: передача позиции/поворота, `VelocityX/Z`, `Sprint`, `IsGrounded`, счётчиков Jump/Land (триггеры Animator), `handItemId` и `handUseCounter` (анимация использования у напарника).
+- PlayMode-тест `PlayerV022_Animator_BlendTree_HandItems_Landing_And_Network` (**18/18**).
+
+**Изменено:**
+- `PlayerRig`: скорость/спринт передаются в Animator как локальные `VelocityX/Z` (ходьба 4 м/с → 1, бег 5.6 м/с → 2), прыжок/приземление ставят триггеры Jump/Land, приземление озвучивается по поверхности; `HandItems` синхронизирует предмет с активным слотом; ЛКМ сканером запускает анимацию работы резака.
+- `PlayerBody.Animate` оставлен как процедурный fallback, основной путь — `AnimateLocomotion` через Animator.
+- Управление, FootstepSystem, кастомизация/экипировка (5 слотов), локальные координаты в движущемся броневике и все прежние системы сохранены.
+
+**Удалено:**
+- —
+
+---
 
 ### v0.21.0 — механические кнопки и тумблеры на приборке и центральной консоли (ЛКМ-Raycast, сеть)
 **Добавлено:**

@@ -3228,6 +3228,169 @@ namespace LunarVan.Tests
         }
 
         [UnityTest]
+        public IEnumerator PlayerV022_Animator_BlendTree_HandItems_Landing_And_Network() // Проверка v0.22: Animator Controller (Blend Tree VelocityX/VelocityZ, Sprint, Jump/Land), звук приземления, HandItemVisualizer 1-е/3-е лицо, покачивание/использование, сетевая синхронизация.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Сцена игры.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(3.0f); // Мир и игрок построены.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            PlayerRig pl = world.Player; Inventory inv = world.Inventory; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(inv); // Проверка.
+            if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            PlayerBody body = Field<PlayerBody>(pl, "_body"); Assert.IsNotNull(body); // Тело игрока.
+
+            // --- 1. Animator Controller: параметры, клипы, Blend Tree по VelocityX/VelocityZ, Sprint/IsGrounded/Jump/Land ---
+            Animator anim = body.AnimatorComponent; Assert.IsNotNull(anim, "У PlayerBody должен быть Animator"); // Animator.
+            Assert.IsTrue(body.AnimatorReady, "Animator Controller должен быть назначен (Resources/Prototype/Anim/PlayerLocomotion)"); // Контроллер.
+            Assert.AreEqual("PlayerLocomotion", anim.runtimeAnimatorController.name, "Имя контроллера"); // Имя.
+            var pars = new Dictionary<string, AnimatorControllerParameter>(); foreach (AnimatorControllerParameter p in anim.parameters) pars[p.name] = p; // Параметры.
+            foreach (string pn in new[] { "VelocityX", "VelocityZ", "Sprint", "IsGrounded", "Jump", "Land" }) Assert.IsTrue(pars.ContainsKey(pn), "В Animator нет параметра " + pn); // Все параметры.
+            Assert.AreEqual(AnimatorControllerParameterType.Float, pars["VelocityX"].type); Assert.AreEqual(AnimatorControllerParameterType.Float, pars["VelocityZ"].type); // Оси Blend Tree.
+            Assert.AreEqual(AnimatorControllerParameterType.Bool, pars["Sprint"].type); Assert.AreEqual(AnimatorControllerParameterType.Bool, pars["IsGrounded"].type); // Спринт/опора.
+            Assert.AreEqual(AnimatorControllerParameterType.Trigger, pars["Jump"].type); Assert.AreEqual(AnimatorControllerParameterType.Trigger, pars["Land"].type); // Триггеры.
+            var clipNames = new HashSet<string>(); foreach (AnimationClip c in anim.runtimeAnimatorController.animationClips) if (c != null) clipNames.Add(c.name); // Клипы контроллера.
+            foreach (string cn in new[] { "Idle", "WalkForward", "WalkBackward", "WalkLeft", "WalkRight", "RunForward", "RunBackward", "RunLeft", "RunRight", "Jump", "Land" }) Assert.IsTrue(clipNames.Contains(cn), "В Animator Controller нет клипа " + cn); // Все клипы Blend Tree/состояний.
+            // Плавное движение конечностей через Animator (на тестовой модели, чтобы PlayerRig не перезаписывал параметры).
+            PlayerBody testBody = PlayerBody.Create(world.transform, "AnimTestBody", true); // Временная модель с Animator.
+            yield return null; // Кадр инициализации Animator.
+            Transform testArmL = testBody.transform.Find("ArmL"); Assert.IsNotNull(testArmL); // Левая рука.
+            Quaternion arm0 = testArmL.localRotation; // Исходный поворот.
+            float maxDelta = 0f; // Максимальное отклонение руки за цикл бега.
+            for (int i = 0; i < 20; i++) // ~0.3 с в batchmode.
+            {
+                testBody.AnimateLocomotion(0f, 2f, 5.6f, true, true, false, false, 0.016f); // Бег вперёд (RunForward, радиус 2).
+                yield return null; // Кадр Animator.
+                maxDelta = Mathf.Max(maxDelta, Quaternion.Angle(arm0, testArmL.localRotation)); // Отклонение.
+            }
+            Assert.Greater(maxDelta, 3f, $"Animator должен плавно двигать конечностями в беге (макс. отклонение {maxDelta:0.0}°)"); // Анимация живая.
+            Assert.Greater(testBody.AnimatorComponent.GetFloat("VelocityZ"), 1.5f); Assert.IsTrue(testBody.AnimatorComponent.GetBool("Sprint")); Assert.IsTrue(testBody.AnimatorComponent.GetBool("IsGrounded")); // Параметры.
+            int jumpTrigBefore = testBody.JumpAnimCount, landTrigBefore = testBody.LandAnimCount; // До.
+            testBody.AnimateLocomotion(0f, 0f, 0f, false, false, true, false, 0.016f); // Прыжок (триггер Jump, IsGrounded=false).
+            yield return new WaitForSecondsRealtime(0.12f); // Переход Animator Locomotion → Jump.
+            Assert.IsFalse(testBody.AnimatorComponent.GetBool("IsGrounded"), "IsGrounded=false в полёте"); // В воздухе.
+            Assert.AreEqual(jumpTrigBefore + 1, testBody.JumpAnimCount, "Триггер Jump отправлен"); // Jump.
+            Assert.AreEqual(Animator.StringToHash("Jump"), testBody.AnimatorComponent.GetCurrentAnimatorStateInfo(0).shortNameHash, "Animator должен перейти в состояние Jump"); // Состояние Jump.
+            testBody.AnimateLocomotion(0f, 0f, 0f, true, false, false, true, 0.016f); // Приземление (IsGrounded=true, Land).
+            yield return new WaitForSecondsRealtime(0.06f); // Переход Animator Jump → Land.
+            Assert.AreEqual(landTrigBefore + 1, testBody.LandAnimCount, "Триггер Land отправлен"); // Land.
+            Assert.IsTrue(testBody.AnimatorComponent.GetBool("IsGrounded"), "IsGrounded=true после приземления"); // На земле.
+            int landHash = testBody.AnimatorComponent.GetCurrentAnimatorStateInfo(0).shortNameHash; Assert.IsTrue(landHash == Animator.StringToHash("Land") || landHash == Animator.StringToHash("Locomotion") || landHash == Animator.StringToHash("Jump"), "Animator в состоянии приземления/перехода"); // Состояние.
+            UnityEngine.Object.Destroy(testBody.gameObject); yield return null; // Убираем тестовую модель.
+            Debug.Log($"[LunarVanTest] v0.22 animator ok: clips={clipNames.Count}, maxArmDelta={maxDelta:0.0}°, Jump/Land triggers ok"); // Лог.
+
+            // --- 2. Спринт на Shift: скорость/параметр анимации плавно растут, шаги учащаются; прыжок и приземление со звуком по поверхности ---
+            int steps0 = pl.Footsteps.StepCount; // До ходьбы.
+            SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(0.55f); // Идём шагом.
+            float walkVz = body.LastVelocityZ; int stepsWalk = pl.Footsteps.StepCount - steps0; // Замер ходьбы.
+            SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.65f); // Бежим на Shift.
+            float sprintVz = body.LastVelocityZ; bool sprintFlag = pl.IsSprinting; int stepsSprint = pl.Footsteps.StepCount - steps0 - stepsWalk; // Замер бега.
+            SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Останавливаемся.
+            Assert.Greater(walkVz, 0.5f, "При ходьбе VelocityZ растёт (Blend Tree ходьбы)"); // Ходьба.
+            Assert.Greater(sprintVz, walkVz + 0.25f, $"При беге на Shift параметр VelocityZ плавно переходит в бег (ходьба {walkVz:0.00} → бег {sprintVz:0.00})"); // Бег.
+            Assert.IsTrue(sprintFlag, "IsSprinting активен при беге на Shift"); // Флаг.
+            Assert.Greater(pl.Footsteps.StepCount - steps0, 1, "Шаги срабатывают при движении"); // Шаги.
+            int jumpBefore = pl.JumpCount, landBefore = pl.LandCount, footLandBefore = pl.Footsteps.LandingCount; // До прыжка.
+            SetPressed(GameAction.Jump); yield return null; SetPressed(); // Прыжок.
+            float waitJump = 0f; // Ждём приземления.
+            while (!pl.IsGrounded && waitJump < 2.2f) { waitJump += Time.unscaledDeltaTime; yield return null; } // Ждём.
+            yield return null; // Кадр приземления.
+            Assert.AreEqual(jumpBefore + 1, pl.JumpCount, "Прыжок засчитан"); // Прыжок.
+            Assert.AreEqual(landBefore + 1, pl.LandCount, "Приземление засчитано"); // Приземление.
+            Assert.Greater(pl.Footsteps.LandingCount, footLandBefore, "Приземление должно озвучиваться через FootstepSystem"); // Звук приземления.
+            Assert.AreEqual(pl.Footsteps.LastLandingSurface, pl.LastLandingSurface, "Поверхность приземления совпадает с FootstepSystem"); // Поверхность.
+            Assert.That(pl.Footsteps.LastStepPitch, Is.InRange(0.84f, 0.96f), "Звук приземления ниже тоном обычного шага"); // Тон.
+            Assert.Greater(body.JumpAnimCount, 0, "PlayerBody получил триггер Jump"); Assert.Greater(body.LandAnimCount, 0, "PlayerBody получил триггер Land"); // Триггеры.
+            Debug.Log($"[LunarVanTest] v0.22 movement ok: walkVz={walkVz:0.00}, sprintVz={sprintVz:0.00}, steps walk={stepsWalk}/sprint={stepsSprint}, landing={pl.LastLandingSurface}, pitch={pl.Footsteps.LastStepPitch:0.00}"); // Лог.
+
+            // --- 3. HandItemVisualizer локального игрока: FirstPersonHandSocket на камере, ThirdPersonHandSocket отключён ---
+            HandItemVisualizer hands = pl.HandItems; Assert.IsNotNull(hands, "У игрока должен быть HandItemVisualizer"); // Компонент.
+            Assert.IsTrue(hands.IsLocalPlayer); // Локальный.
+            Assert.IsNotNull(hands.FirstPersonSocket, "FirstPersonHandSocket должен быть создан"); Assert.AreEqual(pl.PlayerCamera.transform, hands.FirstPersonSocket.parent, "FirstPersonHandSocket привязан к основной камере игрока"); // Сокет 1-го лица.
+            Assert.Greater(hands.FirstPersonSocket.localPosition.x, 0.1f, "Предмет справа (не перекрывает центр прицела)"); Assert.Less(hands.FirstPersonSocket.localPosition.y, -0.1f, "Предмет в нижней части экрана"); Assert.Greater(hands.FirstPersonSocket.localPosition.z, 0.2f, "Перед камерой"); // Позиция.
+            Assert.IsNotNull(hands.ThirdPersonSocket, "ThirdPersonHandSocket должен существовать на кости правой кисти"); Assert.AreEqual(body.RightHandSocket, hands.ThirdPersonSocket.parent, "ThirdPersonHandSocket привязан к правой кисти"); Assert.IsFalse(hands.ThirdPersonSocket.gameObject.activeSelf, "ThirdPersonHandSocket отключён у локального игрока"); // Сокет 3-го лица.
+            yield return null; // Кадр обновления.
+            Assert.AreEqual("scanner", hands.CurrentItemId, "В активном слоте по умолчанию сканер (резак) — модель в руке"); // Предмет.
+            Assert.AreEqual("laser_cutter", hands.VisualKey, "Сканер отображается как ручной лазерный резак"); // Ключ.
+            Assert.IsTrue(hands.FirstPersonVisible, "Модель предмета видна локальному игроку от 1-го лица"); // Видна.
+            Assert.IsFalse(hands.ThirdPersonVisible, "Модель от 3-го лица у локального игрока не показывается"); // Скрыта.
+            Assert.IsNotNull(hands.FirstPersonModel); Assert.IsNull(hands.ThirdPersonModel); // Модели.
+            // Покачивание при ходьбе/беге.
+            SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.45f); // Бег.
+            Assert.Greater(hands.MoveBlend, 0.25f, "При движении появляется покачивание предмета (Item Bobbing)"); // MoveBlend.
+            Assert.Greater(hands.BobOffset.magnitude, 0.0015f, "BobOffset ненулевой при ходьбе/беге"); // Bobbing.
+            Assert.That(hands.BobOffset.x, Is.InRange(-0.03f, 0.03f)); Assert.That(hands.BobOffset.y, Is.InRange(-0.01f, 0.03f)); // Амплитуда аккуратная.
+            // Инерция при повороте камеры (Sway).
+            Vector3 oldLook = Field<Vector3>(pl, "_lookForward"); // Текущий взгляд.
+            SetField(pl, "_lookForward", Quaternion.AngleAxis(22f, Vector3.up) * oldLook); yield return null; yield return null; // Резко поворачиваем камеру.
+            Assert.Greater(hands.SwayEuler.magnitude, 0.05f, "При повороте камеры появляется инерция предмета (Item Sway)"); // Sway.
+            SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Останавливаемся.
+            // Анимация использования (резак/сканер).
+            int useBefore = hands.UseCounter; hands.PlayUseAnimation(); yield return null; // Запуск удара/работы.
+            Assert.AreEqual(useBefore + 1, hands.UseCounter, "Счётчик использования увеличился"); // Счётчик.
+            Assert.Greater(hands.Use01, 0.0f, "Анимация удара/работы резака запущена"); // Use01.
+            Vector3 useBase = hands.FirstPersonBasePosition; Assert.Greater(Vector3.Distance(hands.FirstPersonSocket.localPosition, useBase), 0.0005f, "Сокет предмета двигается при использовании"); // Смещение.
+            yield return new WaitForSecondsRealtime(0.45f); Assert.Less(hands.Use01, 0.05f, "Анимация использования плавно завершается"); // Завершение.
+            // Смена активного слота: multitool → мини-буровая, пустой слот → пустые руки.
+            inv.SelectedQuick = 1; yield return null; // Второй быстрый слот — мультитул.
+            Assert.AreEqual("multitool", hands.CurrentItemId); Assert.AreEqual("minidrill", hands.VisualKey, "Мультитул отображается как переносная мини-буровая"); Assert.IsTrue(hands.FirstPersonVisible); // Модель.
+            inv.SelectedQuick = 4; yield return null; // Пустой быстрый слот.
+            Assert.AreEqual("", hands.CurrentItemId, "Пустой слот — пустые руки"); Assert.IsNull(hands.FirstPersonModel, "Модель исчезает при пустых руках"); Assert.IsFalse(hands.FirstPersonVisible); // Скрыта.
+            // Кристалл в активном слоте → показ; заправка баллона расходует кристалл → модель мгновенно исчезает.
+            SetField(pl, "_oxygen", 40f); inv.Add("crystal", "Кристалл", 1, 60, true); int cslot = inv.FindSlot("crystal"); Assert.GreaterOrEqual(cslot, 0); inv.EquipToQuick(cslot, 2); inv.SelectedQuick = 2; yield return null; // Кристалл в руке.
+            Assert.AreEqual("crystal", hands.CurrentItemId); Assert.IsTrue(hands.FirstPersonVisible, "Кристалл виден в руке"); // Кристалл.
+            Assert.IsTrue(pl.TryRefuelFromCrystal(), "Кристалл заправлен в баллон"); yield return null; // Расход.
+            Assert.AreEqual("", hands.CurrentItemId, "Израсходованный кристалл исчезает из рук"); Assert.IsNull(hands.FirstPersonModel); Assert.IsFalse(hands.FirstPersonVisible); // Мгновенно исчез.
+            Debug.Log($"[LunarVanTest] v0.22 hands local ok: scanner→laser_cutter, multitool→minidrill, crystal→consumed hidden, bob={hands.BobOffset}, sway={hands.SwayEuler}"); // Лог.
+
+            // --- 4. Удалённый игрок (кооп): ThirdPersonHandSocket на правой кисти, все ключевые предметы и сетевой ID ---
+            GameObject remoteRoot = new GameObject("RemotePlayerV022"); remoteRoot.transform.SetParent(world.transform, false); // Корень удалённого игрока.
+            remoteRoot.transform.position = pl.transform.position + Vector3.right * 1.8f; // Рядом.
+            PlayerBody remoteBody = PlayerBody.Create(remoteRoot.transform, "RemoteBody", true); // Модель удалённого игрока.
+            HandItemVisualizer remoteHands = HandItemVisualizer.CreateRemote(remoteBody, "crystal"); // Визуализатор 3-го лица.
+            yield return null; // Кадр.
+            Assert.IsNotNull(remoteHands); Assert.IsFalse(remoteHands.IsLocalPlayer, "Визуализатор удалённого игрока — не локальный"); // Удалённый.
+            Assert.IsNull(remoteHands.FirstPersonSocket, "У удалённого игрока нет 1-го лица"); // Нет 1-го лица.
+            Assert.IsNotNull(remoteHands.ThirdPersonSocket, "ThirdPersonHandSocket создан на правой кисти"); Assert.AreEqual(remoteBody.RightHandSocket, remoteHands.ThirdPersonSocket.parent); Assert.IsTrue(remoteHands.ThirdPersonSocket.gameObject.activeSelf, "ThirdPersonHandSocket виден другим игрокам"); // Сокет.
+            Assert.IsTrue(remoteHands.ThirdPersonVisible, "Модель кристалла видна у напарника в руке"); Assert.IsNotNull(remoteHands.ThirdPersonModel); // Модель.
+            foreach (string id in new[] { "laser_cutter", "pickaxe", "crystal", "rad_filter", "minidrill", "repair_kit" }) // Ключевые предметы из ТЗ.
+            {
+                remoteHands.ApplyNetworkItem(id, 0); yield return null; // Синхронизация ID.
+                Assert.AreEqual(id, remoteHands.CurrentItemId, "Сетевой ID предмета в руке: " + id); // ID.
+                Assert.IsTrue(remoteHands.ThirdPersonVisible, "3D-модель предмета видна у напарника: " + id); // Видна.
+                Assert.IsNotNull(remoteHands.ThirdPersonModel); Assert.IsTrue(remoteHands.ThirdPersonModel.name.Contains("_" + HandItemModels.ResolveKey(id)), "Модель соответствует предмету " + id + ": " + remoteHands.ThirdPersonModel.name); // Соответствие.
+            }
+            int useRemoteBefore = remoteHands.UseCounter; remoteHands.ApplyNetworkItem("repair_kit", useRemoteBefore + 1); yield return null; // Сетевое использование.
+            Assert.AreEqual(useRemoteBefore + 1, remoteHands.UseCounter, "Счётчик использования синхронизирован"); Assert.Greater(remoteHands.Use01, 0.0f); // Анимация.
+            remoteHands.ApplyNetworkItem("", 0); yield return null; // Предмет убран/израсходован.
+            Assert.IsNull(remoteHands.ThirdPersonModel); Assert.IsFalse(remoteHands.ThirdPersonVisible, "При пустых руках модель у напарника исчезает"); // Скрыта.
+            Debug.Log("[LunarVanTest] v0.22 hands remote ok: laser_cutter/pickaxe/crystal/rad_filter/minidrill/repair_kit, socket on right hand, hide on empty"); // Лог.
+
+            // --- 5. Сетевая синхронизация Animator + предмета: PlayerNetworkState снимает и применяет параметры/ID/счётчик использования ---
+            inv.SelectedQuick = 0; yield return null; // Сканер/резак в руках.
+            hands.PlayUseAnimation(); // Использование резака.
+            SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.35f); // Скорость/спринт.
+            PlayerNetworkState net = pl.CaptureNetworkState(); // Снимок локального игрока во время бега.
+            SetHeld(); yield return null; // Останавливаемся.
+            Assert.AreEqual("scanner", net.handItemId, "В сетевой снимок попадает активный предмет в руках"); // Предмет.
+            Assert.GreaterOrEqual(net.handUseCounter, 1, "Счётчик использования предмета в снимке"); // Использование.
+            Assert.Greater(net.velocityZ, 0.2f, "В снимок попадает VelocityZ (Blend Tree) для удалённых игроков"); // Скорость.
+            Assert.IsTrue(net.jumpCounter >= 1 && net.landCounter >= 1, "Счётчики Jump/Land в снимке для триггеров Animator"); // Триггеры.
+            Assert.IsTrue(net.sprint || net.velocityZ > 1f, "В снимке отражён бег/скорость"); // Спринт.
+            // Применяем параметры анимации к модели напарника и предмет к его руке (как клиент Radmin VPN).
+            remoteBody.AnimateLocomotion(net.velocityX, net.velocityZ, 5.6f, net.isGrounded, net.sprint, net.jumpCounter > 0, net.landCounter > 0, 0.016f); // Animator напарника.
+            remoteHands.ApplyNetworkItem(net.handItemId, net.handUseCounter); yield return null; // Предмет и использование.
+            Assert.IsTrue(remoteBody.AnimatorComponent.GetBool("Sprint") || Mathf.Abs(remoteBody.AnimatorComponent.GetFloat("VelocityZ")) > 0.2f, "Параметры Animator применены к удалённой модели"); // Animator.
+            Assert.AreEqual("scanner", remoteHands.CurrentItemId); Assert.IsTrue(remoteHands.ThirdPersonVisible); Assert.Greater(remoteHands.Use01, 0.0f, "Анимация использования резака воспроизведена у напарника"); // Синхронизация.
+            Debug.Log($"[LunarVanTest] v0.22 network state ok: hand={net.handItemId}, use={net.handUseCounter}, vel=({net.velocityX:0.00},{net.velocityZ:0.00}), grounded={net.isGrounded}, jumps={net.jumpCounter}, lands={net.landCounter}"); // Лог.
+
+            UnityEngine.Object.Destroy(remoteRoot); yield return null; // Убираем удалённую модель.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария анимаций/рук v0.22 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
         public IEnumerator Audio_Mixer_UI_Footsteps_StormIsolation() // Проверка v0.13: MainAudioMixer (SFX/Music/VoiceChat), ползунки в дБ + PlayerPrefs, UI-звуки, шаги по 3 поверхностям, 3D-шаги других игроков, слои бури и LowPass в кабине.
         {
             Application.logMessageReceived += OnLog; // Ошибки.

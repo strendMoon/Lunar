@@ -31,6 +31,8 @@ namespace LunarVan // Пространство имён игры.
         public bool LocalLowPassActive => _lowPass != null && _lowPass.enabled; // Включён ли LowPass (шаг по кабине).
         public bool LocalReverbActive => _reverb != null && _reverb.enabled; // Включена ли реверберация кабины.
         public float StrideAccumulated => _stride; // Накопленная дистанция (для отладки).
+        public int LandingCount { get; private set; } // Сколько приземлений озвучено (v0.22).
+        public SurfaceType LastLandingSurface { get; private set; } // Поверхность последнего приземления.
 
         // Инициализация: создаёт локальный 2D-источник шагов с фильтрами (группа SFX).
         public void Initialize(PlayerRig player)
@@ -63,7 +65,7 @@ namespace LunarVan // Пространство имён игры.
             if (moved < 0.0005f) return; // Стоим на месте.
             float speed = moved / dt; // Фактическая скорость.
             bool sprint = mode == PlayerMode.OnFoot && speed > 4.5f; // Бег.
-            float strideLen = mode == PlayerMode.InVan ? 1.05f : (sprint ? 1.9f : 1.5f); // Длина шага (в салоне короче).
+            float strideLen = mode == PlayerMode.InVan ? 1.05f : (sprint ? 1.65f : 1.5f); // Длина шага: бег на Shift чаще (1.65 м), синхронно с Animator-бегом.
             _stride += moved; // Копим дистанцию.
             if (_stride >= strideLen) // Пора сделать шаг.
             {
@@ -128,7 +130,48 @@ namespace LunarVan // Пространство имён игры.
             StepCount++; LastSurface = surface; LastStepPitch = pitch; LastStepVolume = volume; // Счётчики/статистика.
         }
 
+        // v0.22: мягкое приземление — звук шага по текущей поверхности (чуть ниже тоном и громче), с фильтрами кабины.
+        public void PlayLanding()
+        {
+            SurfaceType surface = DetectSurface(); // Текущая поверхность под ногами.
+            AudioClip clip = Sfx.RandomFootstep(surface, out int variant); // Реальный CC0-сэмпл поверхности.
+            LastLandingSurface = surface; LandingCount++; // Счётчики/статистика.
+            if (clip == null) return; // Нет клипа.
+            float pitch = UnityEngine.Random.Range(0.84f, 0.96f); // Ниже обычного шага — мягкое приземление.
+            float baseVol = surface == SurfaceType.VanInterior ? 0.46f : (surface == SurfaceType.Metal ? 0.68f : 0.58f); // База по поверхности.
+            float volume = Mathf.Clamp01(baseVol * UnityEngine.Random.Range(0.92f, 1f) * 1.12f); // Чуть громче шага.
+            bool inCabin = surface == SurfaceType.VanInterior; // Кабина — приглушённо.
+            if (_lowPass != null) { _lowPass.enabled = inCabin; _lowPass.cutoffFrequency = inCabin ? 1500f : 22000f; } // LowPass кабины.
+            if (_reverb != null) { _reverb.enabled = inCabin; if (inCabin) _reverb.reverbPreset = AudioReverbPreset.Room; } // Реверб кабины.
+            if (_localSource != null) { _localSource.pitch = pitch; _localSource.PlayOneShot(clip, volume); } // 2D в группе SFX.
+            LastStepPitch = pitch; LastStepVolume = volume; // Для тестов/отладки.
+        }
+
         // --- Мультиплеер: шаги других игроков в 3D-пространстве (spatialBlend = 1.0), группа SFX ---
+        // Приземление удалённого игрока (v0.22): 3D-звук по поверхности в точке модели.
+        public static AudioSource PlayRemoteLanding(Transform remotePlayerModel, SurfaceType surface)
+        {
+            Vector3 pos = remotePlayerModel != null ? remotePlayerModel.position : Vector3.zero; // Позиция модели.
+            return PlayRemoteLanding(pos, surface); // Общий метод.
+        }
+
+        public static AudioSource PlayRemoteLanding(Vector3 pos, SurfaceType surface)
+        {
+            AudioClip clip = Sfx.RandomFootstep(surface, out int variant); // Клип поверхности.
+            if (clip == null) return null; // Нет клипа.
+            float pitch = UnityEngine.Random.Range(0.84f, 0.96f); // Ниже тоном.
+            float baseVol = surface == SurfaceType.VanInterior ? 0.46f : (surface == SurfaceType.Metal ? 0.68f : 0.58f); // Громкость.
+            GameObject go = new GameObject("RemoteLanding"); go.transform.position = pos; // Объект в точке приземления.
+            AudioSource s = go.AddComponent<AudioSource>(); // Источник.
+            s.playOnAwake = false; s.loop = false; s.spatialBlend = 1f; s.rolloffMode = AudioRolloffMode.Logarithmic; s.minDistance = 1.4f; s.maxDistance = 28f; s.dopplerLevel = 0f; s.spread = 30f; // 3D.
+            s.clip = clip; s.pitch = pitch; s.volume = Mathf.Clamp01(baseVol * 1.12f); // Параметры.
+            AudioManager.Route(s, AudioChannel.Sfx); // Группа SFX.
+            if (surface == SurfaceType.VanInterior) { AudioLowPassFilter lp = go.AddComponent<AudioLowPassFilter>(); lp.cutoffFrequency = 1500f; lp.lowpassResonanceQ = 1f; } // Кабина.
+            s.Play(); // Играем.
+            SfxAutoDestroy.AutoDestroy(go, clip.length / Mathf.Max(0.1f, Mathf.Abs(pitch)) + 0.15f); // Удаляем после окончания.
+            return s; // Источник.
+        }
+
         // Вызывается сетевым слоем/скриптом удалённого игрока в точке его модели (Transform) при шаге.
         public static AudioSource PlayRemoteFootstep(Transform remotePlayerModel, SurfaceType surface, bool sprint = false)
         {

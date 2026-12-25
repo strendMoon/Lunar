@@ -48,6 +48,13 @@ namespace LunarVan // Пространство имён игры.
         public bool IsRespawning => _respawning; // Идёт ли сейчас смерть/возрождение.
         public bool IsGrounded => _grounded; // Стоит ли игрок на поверхности (для FootstepSystem).
         public FootstepSystem Footsteps { get; private set; } // Система шагов по поверхностям (реголит/металл/кабина).
+        public HandItemVisualizer HandItems { get; private set; } // Предметы в руках от 1-го лица / для сети (v0.22).
+        public PlayerBody Body => _body; // 3D-модель персонажа (для HandItemVisualizer/сети).
+        public float MoveSpeed => Mode == PlayerMode.OnFoot ? _velocity.magnitude : _vanMoveSpeed; // Скорость для анимации/покачивания предмета.
+        public bool IsSprinting => Mode == PlayerMode.OnFoot && _grounded && _velocity.magnitude > 4.4f; // Бег на Shift (для Animator/шагов).
+        public int JumpCount { get; private set; } // Сколько прыжков совершено (для сети/тестов).
+        public int LandCount { get; private set; } // Сколько приземлений (для сети/тестов).
+        public SurfaceType LastLandingSurface { get; private set; } // Поверхность последнего приземления (звук по поверхности).
         public DamageCause LastDeathCause { get; private set; } // Причина последней гибели.
         public int DeathCount => Health != null ? Health.DeathCount : 0; // Сколько раз игрок погиб.
         AudioSource _sfx; // Источник процедурных звуков игрока (удушье, радиация).
@@ -76,6 +83,7 @@ namespace LunarVan // Пространство имён игры.
         const float VanZMin = -2.60f; // Дальше назад — кухня/шкаф (не заходим).
         const float VanZMax = 2.80f; // Дальше вперёд — приборная панель.
         bool _passengerSeated; // Сидит ли игрок на месте переднего пассажира (Raycast-E по креслу).
+        bool _jumpAnimPending, _landAnimPending; // Одноразовые триггеры Animator Jump/Land (v0.22).
         float _fuseHoldTime; // Удержание E на щитке предохранителей (сброс сбоев без ремкомплекта).
         const float FuseHoldSeconds = 1.2f; // Сколько держать E для сброса электроники.
         float _driveYaw; // Поворот головы водителя влево-вправо.
@@ -104,6 +112,8 @@ namespace LunarVan // Пространство имён игры.
             p.InitHealthAndAudio(); // Система здоровья (HealthSystem) и процедурные звуки удушья/радиации.
             p.Footsteps = root.AddComponent<FootstepSystem>(); // Система шагов: Raycast вниз, 3 типа поверхностей, разброс тона 0.92–1.08.
             p.Footsteps.Initialize(p); // Локальный 2D-источник шагов (группа SFX) + API для удалённых игроков (3D).
+            p.HandItems = root.AddComponent<HandItemVisualizer>(); // v0.22: 3D-предмет в руке от 1-го лица и сокет для 3-го лица.
+            p.HandItems.InitializeLocal(p, cam, p._body); // FirstPersonHandSocket на камере, ThirdPersonHandSocket на кисти (выключен локально).
             Cursor.lockState = CursorLockMode.Locked; // Прячем курсор и фиксируем его в центре.
             Cursor.visible = false; // Курсор не виден (UI управляется клавиатурой).
             return p; // Возвращаем игрока.
@@ -118,6 +128,7 @@ namespace LunarVan // Пространство имён игры.
             _lookForward = LunarMath.Tangent(forward, up).normalized; // Направление взгляда вдоль дороги.
             _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // Сбрасываем скорости.
             _passengerSeated = false; _fuseHoldTime = 0f; // Сброс посадки на кресло пассажира и удержания щитка.
+            _jumpAnimPending = false; _landAnimPending = false; // Сброс триггеров анимации прыжка/приземления.
             _hp = 100f; _respawning = false; _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; // Полное здоровье, чистый баллон, фильтра нет.
             EnsureSuitOn(); // На новом месте гарантированно надеваем шлем/куртку/штаны/обувь/рюкзак, если они лежат в рюкзаке.
             _helmetOn = HelmetEquipped; // Шлем надет, если он в слоте головы.
@@ -246,11 +257,14 @@ namespace LunarVan // Пространство имён игры.
             // Шаг по горизонтали: сталкиваемся только с фургоном и декором, рельеф обрабатываем «прилипанием» к земле ниже.
             MoveCapsule(ref p, _velocity * dt, up, ObstacleMask); // Не даём пройти сквозь фургон/камни.
             // Прыжок.
+            bool landedThisFrame = false; // Приземлились ли в этом кадре.
+            bool jumpedThisFrame = false; // Оттолкнулись ли в этом кадре.
             if (_grounded && GameSettings.Pressed(GameAction.Jump)) // Клавиша прыжка на земле.
             {
                 _verticalSpeed = JumpSpeed; // Импульс вверх.
                 _grounded = false; // Теперь в воздухе.
                 p += up * 0.05f; // Чуть отрываемся от поверхности, чтобы луч не «прилип» сразу.
+                jumpedThisFrame = true; // Триггер анимации отрыва.
             }
             // Если мы на земле — притягиваем ноги к рельефу лучом сверху вниз. Это исключает проваливание.
             if (_grounded) // На земле.
@@ -286,9 +300,17 @@ namespace LunarVan // Пространство имён игры.
                     p = landPos; // Приземляемся на меш.
                     _verticalSpeed = 0f; // Гасим падение.
                     _grounded = true; // Снова на земле.
+                    landedThisFrame = true; // Триггер мягкого приземления.
                 }
             }
             transform.position = p; // Применяем итоговую позицию.
+            if (jumpedThisFrame) { _jumpAnimPending = true; JumpCount++; } // Animator Jump + счётчик.
+            if (landedThisFrame) // Приземление: звук по текущей поверхности + Animator Land.
+            {
+                LandCount++; _landAnimPending = true; // Счётчики/триггер.
+                LastLandingSurface = Footsteps != null ? Footsteps.DetectSurface() : SurfaceType.Regolith; // Поверхность под ногами.
+                if (Footsteps != null) Footsteps.PlayLanding(); // Мягкий звук приземления по поверхности (SFX).
+            }
             UpdateCameraTransform(); // Ставим камеру (направление взгляда уже обновлено мышью выше).
             // Бесшовный вход: подходим снаружи по ступеням к порогу, дверь уже открыта автоматически — шагаем внутрь без телепорта и клавиш.
             if (Van != null) // Если фургон есть.
@@ -333,6 +355,7 @@ namespace LunarVan // Пространство имён игры.
             // Сканер: ЛКМ, если выбран слот со сканером.
             if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && Inventory.SelectedQuickItem() != null && Inventory.SelectedQuickItem().Id == "scanner") // Выбран сканер и нажата ЛКМ.
             {
+                if (HandItems != null) HandItems.PlayUseAnimation(); // v0.22: анимация работы резака/сканера в руке.
                 if (_scanCooldown <= 0f) { World.FireScanner(transform.position); _scanCooldown = 5f; } // Импульс раз в 5 секунд.
                 else UI.Toast($"Сканер перезаряжается: {_scanCooldown:0.0} с"); // Ещё не готов.
             }
@@ -1036,8 +1059,27 @@ namespace LunarVan // Пространство имён игры.
             Vector3 bodyForward = flat.normalized; // Куда смотрит игрок.
             _body.transform.position = transform.position - bodyForward * 0.40f; // Тело позади камеры: при взгляде вниз видны кисти/рукава по бокам, ноги и ботинки, а грудь не закрывает весь обзор.
             _body.transform.rotation = Quaternion.LookRotation(bodyForward, up); // Корпус развёрнут туда же, куда смотрит игрок.
-            float speed = Mode == PlayerMode.OnFoot ? _velocity.magnitude : _vanMoveSpeed; // Скорость для амплитуды шага.
-            _body.Animate(speed, Mode == PlayerMode.OnFoot ? _grounded : true, dt); // Анимация рук и ног.
+            // v0.22: Animator Blend Tree (VelocityX/VelocityZ), спринт, прыжок/приземление и процедурный fallback.
+            float vx = 0f, vz = 0f, animSpeed; bool animGrounded = true, animSprint = false; // Параметры анимации.
+            if (Mode == PlayerMode.OnFoot) // Пешком — скорость в локальных осях персонажа (вперёд/назад/стрейфы).
+            {
+                animSpeed = _velocity.magnitude; animGrounded = _grounded; animSprint = IsSprinting; // Скорость/опора/бег.
+                if (animSpeed > 0.01f) // Есть движение.
+                {
+                    float fwdSpeed = Vector3.Dot(_velocity, LunarMath.Tangent(_lookForward, Up).normalized); // Вперёд/назад.
+                    Vector3 fwdDir = LunarMath.Tangent(_lookForward, Up).normalized; Vector3 rightDir = Vector3.Cross(Up, fwdDir).normalized; // Оси персонажа.
+                    float mag = animSpeed <= 4.05f ? animSpeed / 4f : 1f + (animSpeed - 4f) / 1.6f; // Нормировка: ходьба 4 м/с → 1, бег 5.6 м/с → 2.
+                    Vector3 vdir = _velocity.normalized; // Направление.
+                    vx = Vector3.Dot(vdir, rightDir) * mag; vz = Vector3.Dot(vdir, fwdDir) * mag; // X — стрейфы, Z — вперёд/назад.
+                }
+            }
+            else // В салоне (или за рулём — тело скрыто): ходьба по салону.
+            {
+                animSpeed = _vanMoveSpeed; vx = 0f; vz = Mathf.Clamp(_vanMoveSpeed / 2.2f, 0f, 1f); // Вперёд по салону.
+                animGrounded = true; animSprint = false; // Опора/без бега.
+            }
+            _body.AnimateLocomotion(vx, vz, animSpeed, animGrounded, animSprint, _jumpAnimPending, _landAnimPending, dt); // Animator/fallback.
+            _jumpAnimPending = false; _landAnimPending = false; // Триггеры одноразовые.
         }
 
         // Ставит камеру относительно корня игрока: снаружи выше, в салоне — ниже (потолок фургона).
@@ -1136,5 +1178,50 @@ namespace LunarVan // Пространство имён игры.
             _respawning = false; // Разрешаем ввод.
             UI.Toast(atCheckpoint ? "Возрождение на последнем чекпоинте. HP 50, баллон заправлен." : "Возрождение рядом с фургоном. HP 50, баллон заправлен.", 4f); // Пояснение.
         }
+
+        // ——— v0.22: сетевой снимок параметров Animator (VelocityX/Z, Sprint, IsGrounded, Jump/Land) и предмета в руках ———
+        int _netLastJump = -1, _netLastLand = -1; // Последние полученные счётчики прыжков/приземлений.
+
+        public PlayerNetworkState CaptureNetworkState()
+        {
+            return new PlayerNetworkState // Снимок для хоста/клиентов (аналог NetworkAnimator + NetworkVariable предмета).
+            {
+                position = transform.position, rotation = transform.rotation, // Позиция/поворот.
+                velocityX = _body != null ? _body.LastVelocityX : 0f, velocityZ = _body != null ? _body.LastVelocityZ : 0f, // Оси Blend Tree.
+                sprint = IsSprinting, isGrounded = _grounded, // Спринт/опора.
+                jumpCounter = JumpCount, landCounter = LandCount, // Триггеры Jump/Land (по счётчикам).
+                handItemId = HandItems != null ? HandItems.CurrentItemId : "", // Активный предмет в руках (SyncVar/NetworkVariable).
+                handUseCounter = HandItems != null ? HandItems.UseCounter : 0 // Счётчик использования (анимация удара/работы).
+            };
+        }
+
+        // Применяет сетевой снимок (удалённый игрок/клиент): обновляет Animator-параметры и модель предмета в руке.
+        public void ApplyNetworkState(PlayerNetworkState s)
+        {
+            transform.position = s.position; transform.rotation = s.rotation; // Позиция/поворот в мире.
+            bool jump = _netLastJump >= 0 && s.jumpCounter > _netLastJump; // Новый прыжок.
+            bool land = _netLastLand >= 0 && s.landCounter > _netLastLand; // Новое приземление.
+            _netLastJump = s.jumpCounter; _netLastLand = s.landCounter; // Запоминаем счётчики.
+            if (_body != null) _body.AnimateLocomotion(s.velocityX, s.velocityZ, Mathf.Max(Mathf.Abs(s.velocityX), Mathf.Abs(s.velocityZ)) * 4f, s.isGrounded, s.sprint, jump, land, Time.deltaTime); // Animator.
+            if (HandItems != null) HandItems.ApplyNetworkItem(s.handItemId, s.handUseCounter); // Предмет в руке (мгновенно).
+            if (jump) JumpCount = Mathf.Max(JumpCount, s.jumpCounter); // Счётчики для последующих снимков.
+            if (land) { LandCount = Mathf.Max(LandCount, s.landCounter); if (Footsteps != null) FootstepSystem.PlayRemoteLanding(Body != null ? Body.transform : transform, LastLandingSurface); } // Звук приземления удалённого игрока.
+        }
+    }
+
+
+    /// <summary>Сетевой снимок игрока v0.22: позиция, параметры Animator (VelocityX/Z, Sprint, IsGrounded, Jump/Land) и предмет в руках.</summary>
+    [System.Serializable]
+    public struct PlayerNetworkState
+    {
+        public Vector3 position; // Позиция корня.
+        public Quaternion rotation; // Поворот.
+        public float velocityX, velocityZ; // Оси Blend Tree (стрейф/вперёд-назад).
+        public bool sprint; // Бег на Shift.
+        public bool isGrounded; // На земле.
+        public int jumpCounter; // Счётчик прыжков (триггер Jump).
+        public int landCounter; // Счётчик приземлений (триггер Land).
+        public string handItemId; // Активный предмет в руках (ID для HandItemVisualizer).
+        public int handUseCounter; // Счётчик использования предмета (анимация удара/работы).
     }
 }

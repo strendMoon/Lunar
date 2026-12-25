@@ -19,6 +19,10 @@ namespace LunarVan // Пространство имён игры.
         bool _eqHelmet = true, _eqJacket = true, _eqPants = true, _eqShoes = true, _eqBackpack = true; // Текущее состояние экипировки.
         bool _eqInit; // Применялись ли уже настройки экипировки.
         Transform _armL, _armR, _elbowL, _elbowR; // Руки: плечевые и локтевые пивоты.
+        Transform _rightHandSocket; // Кость правой кисти (ThirdPersonHandSocket крепится сюда, v0.22).
+        Animator _animator; // Animator персонажа (Blend Tree VelocityX/VelocityZ + Jump/Land, v0.22).
+        int _jumpTriggers, _landTriggers; // Счётчики отправленных триггеров (для тестов/отладки).
+        float _lastVelocityX, _lastVelocityZ; // Последние переданные параметры скорости (для сети/тестов).
         Transform _legL, _legR, _kneeL, _kneeR; // Ноги: тазобедренные и коленные пивоты.
         Quaternion _armLBase, _armRBase, _legLBase, _legRBase; // Базовые позы конечностей (лёгкий разворот в стороны).
         bool _firstPerson; // Текущий режим отображения (true — камера в голове, голову прячем).
@@ -117,8 +121,15 @@ namespace LunarVan // Пространство имён игры.
             // Штаны (съёмные накладки на бёдра и голени) и ботинки (съёмные детали) — крепятся к пивотам ног, чтобы двигаться при ходьбе.
             BuildLegEquipment(_legL, _kneeL, "L", pantsMat, jacketTrim, layer); // Штаны и ботинки левой ноги.
             BuildLegEquipment(_legR, _kneeR, "R", pantsMat, jacketTrim, layer); // Штаны и ботинки правой ноги.
+            _rightHandSocket = RuntimeKit.Child("HandSocket", _elbowR, new Vector3(0f, -0.38f, 0.07f)); // Кость правой кисти для 3D-предмета в руке.
+            _rightHandSocket.localRotation = Quaternion.Euler(-12f, -8f, 0f); // Предмет направлен вперёд/чуть вверх.
             _eqInit = false; // Экипировка применится при первом вызове SetEquipment (или сразу — все детали включены).
             ApplyEquipment(); // Применяем текущее состояние (всё надето).
+            // Animator Controller (v0.22): Blend Tree движения + Jump/Land. Если ассет не найден — остаётся процедурный fallback Animate.
+            _animator = gameObject.AddComponent<Animator>(); // Компонент Animator.
+            RuntimeAnimatorController ctrl = Resources.Load<RuntimeAnimatorController>("Prototype/Anim/PlayerLocomotion"); // Контроллер из Resources.
+            if (ctrl != null) { _animator.runtimeAnimatorController = ctrl; _animator.applyRootMotion = false; _animator.updateMode = AnimatorUpdateMode.Normal; _animator.cullingMode = AnimatorCullingMode.AlwaysAnimate; } // Подключаем контроллер.
+            else Debug.LogWarning("[LunarVan] Animator Controller Prototype/Anim/PlayerLocomotion не найден — используется процедурная анимация."); // Диагностика.
         }
 
         // Добавляет съёмные детали штанов и запоминает ботинки для конкретной ноги (крепятся к пивотам, чтобы двигаться при ходьбе).
@@ -195,8 +206,30 @@ namespace LunarVan // Пространство имён игры.
             for (int i = 0; i < parts.Count; i++) if (parts[i] != null && parts[i].activeSelf != on) parts[i].SetActive(on); // Переключаем только при изменении.
         }
 
-        // Анимирует руки и ноги в такт ходьбе: speed — скорость перемещения, grounded — стоим ли на опоре, dt — шаг времени.
+        // v0.22: обновляет Animator (VelocityX/VelocityZ, Sprint, IsGrounded, Jump/Land) и/или процедурный fallback.
+        public void AnimateLocomotion(float velocityX, float velocityZ, float speed, bool grounded, bool sprint, bool justJumped, bool justLanded, float dt)
+        {
+            _lastVelocityX = velocityX; _lastVelocityZ = velocityZ; // Запоминаем параметры для сети/тестов.
+            if (AnimatorReady) // Animator Controller доступен — он ведёт позы конечностей.
+            {
+                _animator.SetFloat("VelocityX", velocityX); _animator.SetFloat("VelocityZ", velocityZ); // Оси Blend Tree.
+                _animator.SetBool("Sprint", sprint); _animator.SetBool("IsGrounded", grounded); // Спринт и опора.
+                if (justJumped) { _animator.SetTrigger("Jump"); _jumpTriggers++; JumpAnimCount++; } // Триггер отрыва/полёта.
+                if (justLanded) { _animator.SetTrigger("Land"); _landTriggers++; LandAnimCount++; } // Мягкое приземление.
+                return; // Не перезаписываем позы процедурно (иначе «деревянный» конфликт с Animator).
+            }
+            AnimateProcedural(speed, grounded, dt); // Fallback без контроллера.
+        }
+
+        // Совместимый метод: анимирует процедурно (используется, если Animator Controller не назначен).
         public void Animate(float speed, bool grounded, float dt)
+        {
+            if (AnimatorReady) { AnimateLocomotion(0f, speed, speed, grounded, speed > 4.4f, false, false, dt); return; } // Через Animator.
+            AnimateProcedural(speed, grounded, dt); // Процедурный fallback.
+        }
+
+        // Процедурная анимация рук/ног (fallback и для моделей без контроллера).
+        void AnimateProcedural(float speed, bool grounded, float dt)
         {
             if (dt <= 0f) return; // На паузе ничего не меняем.
             float target = Mathf.Clamp01(speed / 4.0f); // Нормируем скорость к ходьбе 4 м/с.
@@ -222,5 +255,13 @@ namespace LunarVan // Пространство имён игры.
         public bool PantsVisualActive => _pantsParts.Count > 0 && _pantsParts[0] != null && _pantsParts[0].activeSelf; // Видны ли штаны.
         public bool ShoesVisualActive => _shoesParts.Count > 0 && _shoesParts[0] != null && _shoesParts[0].activeSelf; // Видна ли обувь.
         public bool BackpackVisualActive => _backpackParts.Count > 0 && _backpackParts[0] != null && _backpackParts[0].activeSelf; // Виден ли рюкзак.
+        // --- v0.22: публичные ссылки/состояние Animator и кости руки для HandItemVisualizer ---
+        public Animator AnimatorComponent => _animator; // Компонент Animator.
+        public bool AnimatorReady => _animator != null && _animator.runtimeAnimatorController != null; // Назначен ли контроллер.
+        public Transform RightHandSocket => _rightHandSocket; // Кость правой кисти для ThirdPersonHandSocket.
+        public int JumpAnimCount { get; private set; } // Сколько раз отправлен триггер Jump.
+        public int LandAnimCount { get; private set; } // Сколько раз отправлен триггер Land.
+        public float LastVelocityX => _lastVelocityX; // Последний VelocityX.
+        public float LastVelocityZ => _lastVelocityZ; // Последний VelocityZ.
     }
 }

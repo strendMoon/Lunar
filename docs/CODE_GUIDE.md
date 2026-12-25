@@ -1165,3 +1165,42 @@
 ### Тесты
 - `CockpitV021_MechanicalButtons_MouseRaycast_Actions_And_Network`: 7 кнопок/коллайдеров/подсказок/подписей; из кресла водителя — дверь/трап с прожиманием/SFX/LED, тумблеры фар/салона, аварийная герметизация, сброс сбоя, форсаж (заряд/порог/перезарядка), клаксон (3D/SFX/60 м); из кресла пассажира — Raycast и нажатие; сетевой снимок/применение: дверь, шторки, счётчики анимаций, клик, LED, гудок, форсаж.
 - Итого **17/17 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
+
+
+---
+
+## 36. v0.22.0 — Animator персонажа, предметы в руках (1-е/3-е лицо) и сетевая синхронизация
+
+### `AnimatorAssetSetup.cs` + `Resources/Prototype/Anim`
+- `EnsureAnimatorAssets()` (вызывается из `SetupAndTest`, `CreateSceneMenu`, `BuildWindows`; меню «Lunar Van → Анимации — пересоздать контроллер персонажа»).
+- Клипы (локальные повороты `ArmL`, `ArmR`, `LegL`, `LegR`, `LegL/LegLKnee`, `LegR/LegRKnee`): `Idle`, `WalkForward/Backward/Left/Right`, `RunForward/Backward/Left/Right`, `Jump`, `Land`.
+- `PlayerLocomotion.controller`: параметры `VelocityX` float, `VelocityZ` float, `Sprint` bool, `IsGrounded` bool, `Jump` trigger, `Land` trigger. Blend Tree `SimpleDirectional2D` (`blendParameter=VelocityX`, `blendParameterY=VelocityZ`): Idle (0,0), Walk по радиусу 1, Run по радиусу 2. Состояния: `Locomotion` (default), `Jump`, `Land`; переходы Locomotion→Jump (Jump), Jump→Land (IsGrounded=true), Land→Locomotion (exit 0.72), Land→Jump (Jump).
+- `PlayerBody.Build` добавляет `Animator` и загружает контроллер через `Resources.Load<RuntimeAnimatorController>("Prototype/Anim/PlayerLocomotion")`; при отсутствии — процедурный fallback.
+
+### `PlayerBody.cs`
+- `AnimateLocomotion(velocityX, velocityZ, speed, grounded, sprint, justJumped, justLanded, dt)`: при `AnimatorReady` ставит `SetFloat("VelocityX/Z")`, `SetBool("Sprint")`, `SetBool("IsGrounded")`, `SetTrigger("Jump"/"Land")`, считает `JumpAnimCount/LandAnimCount`; иначе вызывает `AnimateProcedural`.
+- `Animate` совместимо делегирует в `AnimateLocomotion`/fallback. `RightHandSocket` — дочерний `_elbowR` в точке перчатки для ThirdPersonHandSocket.
+
+### `FootstepSystem.cs`
+- Sprint: `strideLen = 1.65` (было 1.9) — шаги бега чаще и синхронны с анимацией.
+- `PlayLanding()`: `DetectSurface()` + `Sfx.RandomFootstep(surface)`, pitch 0.84–0.96, громкость ×1.12, LowPass/реверб для кабины, `LandingCount/LastLandingSurface`.
+- `PlayRemoteLanding(Transform/Vector3, SurfaceType)` — 3D-звук приземления удалённого игрока (SFX).
+
+### `HandItemVisualizer.cs` / `HandItemModels`
+- `HandItemModels.ResolveKey`: `scanner|laser_cutter → laser_cutter`, `multitool|minidrill → minidrill`, `pickaxe`, `crystal`, `rad_filter`, `repair_kit`, остальные id — собственные/универсальная модель. `Build(itemId, parent, name)` создаёт 3D-примитивы в локальных осях +Z без коллайдеров.
+- `InitializeLocal(PlayerRig, Camera, PlayerBody)`: `FirstPersonHandSocket` — дочерний камеры в `(0.34,-0.27,0.52)` (правый нижний угол, не перекрывает прицел), `ThirdPersonHandSocket` — дочерний `body.RightHandSocket`, `SetActive(false)` у локального игрока. `RefreshNow()` опрашивает `Inventory.SelectedQuickItem()`.
+- `CreateRemote(PlayerBody, itemId)` / `InitializeRemote`: только `ThirdPersonHandSocket` активен, `FirstPersonSocket=null`.
+- `ApplyNetworkItem(itemId, useCounter)`: при смене id мгновенно пересоздаёт/убирает модель (`DestroyModel` сначала `SetActive(false)`), при росте счётчика запускает анимацию использования.
+- `UpdateFirstPerson`: `MoveBlend` по скорости/опоре, `_bobPhase` (7.5 ходьба / 11.5 бег), `BobOffset = (sin*0.014, |cos|*0.011, 0) * MoveBlend`, `SwayEuler` из дельты поворота камеры, `PlayUseAnimation()` → `UseCounter++`, `_useTimer=0.36`, выпад/удар сокета; модель видна только при `Mode==OnFoot`, не в `Driving`/респавне.
+- `UpdateRemote`: анимация использования на 3-м лице, скрытие сокета при пустых руках.
+
+### `PlayerRig.cs`
+- В `Create` создаётся `HandItems` и `InitializeLocal(p, cam, p._body)`.
+- `UpdateOnFoot`: прыжок → `_jumpAnimPending`, `JumpCount++`; приземление → `LandCount++`, `LastLandingSurface = Footsteps.DetectSurface()`, `Footsteps.PlayLanding()`, `_landAnimPending`; ЛКМ сканером → `HandItems.PlayUseAnimation()`.
+- `UpdateBody`: для OnFoot считает локальные `VelocityX/VelocityZ` (нормировка ходьба=1, бег=2), `IsSprinting`, `IsGrounded`; для InVan — ходьба по салону; вызывает `_body.AnimateLocomotion(...)` и сбрасывает pending-триггеры.
+- `PlayerNetworkState { position, rotation, velocityX, velocityZ, sprint, isGrounded, jumpCounter, landCounter, handItemId, handUseCounter }`; `CaptureNetworkState()`/`ApplyNetworkState()` обновляют Animator (включая триггеры по счётчикам), `HandItems.ApplyNetworkItem(...)` и проигрывают `PlayRemoteLanding` при новом приземлении.
+- Публичные свойства: `HandItems`, `Body`, `MoveSpeed`, `IsSprinting`, `JumpCount`, `LandCount`, `LastLandingSurface`.
+
+### Тесты
+- `PlayerV022_Animator_BlendTree_HandItems_Landing_And_Network`: параметры/11 клипов Animator, Blend Tree движение конечностей (maxDelta ≈ 22°), Jump→Land состояния; Sprint VelocityZ 1→2, шаги, звук приземления по поверхности; локальные сокеты/модели, Bobbing/Sway/Use, смена слотов, исчезновение при расходе кристалла; удалённый игрок (ThirdPersonHandSocket на правой кисти, laser_cutter/pickaxe/crystal/rad_filter/minidrill/repair_kit, пустые руки); PlayerNetworkState capture/apply.
+- Итого **18/18 PlayMode**; `SetupAndTest` OK; Windows x64 — сборка успешна.
