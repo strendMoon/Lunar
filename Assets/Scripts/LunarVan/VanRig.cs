@@ -51,7 +51,17 @@ namespace LunarVan // Пространство имён игры.
         Transform _stairsRoot; // Отдельный корень ступеней (не под Rigidbody, чтобы коллайдеры были статичными).
         readonly System.Collections.Generic.List<Collider> _stepColliders = new System.Collections.Generic.List<Collider>(); // Коллайдеры ступеней (включаются только когда ступени выдвинуты).
         float _stepsExtend; // 0 — ступени убраны под фургон, 1 — выдвинуты.
-        bool _stepCollidersOn; // Включены ли сейчас коллайдеры ступеней.
+        readonly Transform[] _stepRoots = new Transform[3]; // Независимые ступени: [0] верхняя, [1] средняя, [2] нижняя.
+        readonly Vector3[] _stepDeployed = new Vector3[3]; // Локальные позиции ступеней в разложенном виде.
+        readonly Vector3[] _stepFolded = new Vector3[3]; // Локальные позиции ступеней в сложенном каскаде под порожком.
+        readonly float[] _stepT = new float[3]; // Прогресс каждой ступени 0..1 (своя плавная интерполяция).
+        float _stairsPhase; // Общая фаза трапа 0 (сложен) .. 1 (разложен); ступени идут с задержками от неё.
+        Transform _landingRoot; // Неподвижный порожек на уровне пола у двери.
+        readonly Transform[] _railSections = new Transform[6]; // Телескопические боковые направляющие: 2 стороны × 3 секции.
+        readonly Vector3[] _railDeployed = new Vector3[6]; // Позиции секций направляющих в разложенном виде.
+        readonly Vector3[] _railFolded = new Vector3[6]; // Позиции секций в сложенном виде под порожком.
+        static readonly float[] StairStarts = { 0.00f, 0.25f, 0.52f }; // Фазы начала движения ступеней 1/2/3 при раскладывании.
+        static readonly float[] StairEnds = { 0.44f, 0.73f, 1.00f }; // Фазы окончания движения ступеней 1/2/3.
         bool _manualDoorOpen; // Дверь открыта кнопкой изнутри (тогда ступени выезжают и снаружи никто не нужен).
         float _manualAwayTimer; // Таймер авто-закрытия двери, открытой изнутри, если игрок отошёл.
         bool _parked; // Фургон припаркован (физика заморожена, чтобы не уезжал сам).
@@ -835,55 +845,140 @@ namespace LunarVan // Пространство имён игры.
             gameObject.layer = Layers.Van; // Слой.
         }
 
-        // Простая выдвижная лестница сбоку у двери (как у кемпера): тонкие ступени-пластины на лёгком каркасе.
-        // Вся лестница — отдельный объект VanStairs (не ребёнок Rigidbody), слой Step; выезжает сдвигом по X вместе с дверью.
+        // Выдвижной трап сбоку у двери: неподвижный порожек на уровне пола + три независимые ступени (свои Transform и коллайдеры),
+        // складывающиеся каскадом под порожком, и две телескопические боковые направляющие (3 секции каждая).
         void BuildStairs()
         {
-            _stairsRoot = RuntimeKit.Empty("VanStairs", transform.parent).transform; // Отдельный корень в Actors.
-            _stepColliders.Clear(); // Список коллайдеров ступеней.
+            _stairsRoot = RuntimeKit.Empty("VanStairs", transform.parent).transform; // Отдельный корень ступеней (слой Step).
+            _stepColliders.Clear(); // Список коллайдеров: [0] порожек, [1] верхняя, [2] средняя, [3] нижняя ступень.
             Material stepMat = RuntimeKit.Lit("HxStepAlu", new Color(0.52f, 0.56f, 0.60f), 0.60f, 0.38f); // Холодный алюминий.
             Material gripMat = RuntimeKit.Lit("HxStepGrip", new Color(0.08f, 0.09f, 0.11f), 0.2f, 0.3f); // Тёмные противоскользящие полосы.
             Material noseMat = RuntimeKit.Lit("HxStepNose", new Color(0.96f, 0.72f, 0.16f), 0.15f, 0.35f, new Color(0.30f, 0.20f, 0.03f)); // Жёлтая спасательная кромка.
             const float stepZ = 1.0f; // Центр ступеней по Z — напротив двери.
-            // Площадка-порожек на уровне пола (верх 0.95) и три ступени с равным шагом ~0,27 м до грунта (грунт в локальных координатах ~ -0.13).
-            AddStep("Landing", 1.46f, 0.95f, 0.34f, 1.30f, 0.05f, stepZ, stepMat, gripMat, noseMat); // Площадка у двери.
-            AddStep("Step1", 1.80f, 0.68f, 0.32f, 1.26f, 0.045f, stepZ, stepMat, gripMat, noseMat); // Верхняя ступень.
-            AddStep("Step2", 2.14f, 0.41f, 0.32f, 1.22f, 0.045f, stepZ, stepMat, gripMat, noseMat); // Средняя ступень.
-            AddStep("Step3", 2.48f, 0.14f, 0.32f, 1.18f, 0.045f, stepZ, stepMat, gripMat, noseMat); // Нижняя ступень.
-            // Две тонкие наклонные направляющие по бокам лестницы (декор, без коллайдеров).
+            // Неподвижный порожек на уровне пола (верх 0.95): остаётся у двери всегда и задаёт «крышу» для сложенного каскада.
+            _landingRoot = BuildStepSection("Landing", _stairsRoot, new Vector3(1.46f, 0.925f, stepZ), 0.34f, 0.05f, 1.30f, stepMat, gripMat, noseMat, out Collider landingCol);
+            _stepColliders.Add(landingCol); // [0] коллайдер порожка.
+            // Три независимые ступени: разложенные позиции (верх 0.68 / 0.41 / 0.14) и сложенный каскад под порожком.
+            string[] names = { "Step1", "Step2", "Step3" }; // Имена объектов: верхняя, средняя, нижняя.
+            float[] widthsX = { 0.32f, 0.32f, 0.32f }; // Ширина ступеней по X (сохранена).
+            float[] widthsZ = { 1.26f, 1.22f, 1.18f }; // Ширина ступеней по Z (сохранена).
+            const float thickness = 0.045f; // Толщина ступеней.
+            Vector3[] deployed = // Разложенное положение (центры пластин): шаг ~0.27 м вниз до грунта.
+            {
+                new Vector3(1.80f, 0.68f - thickness * 0.5f, stepZ), // Верхняя ступень (верх 0.68).
+                new Vector3(2.14f, 0.41f - thickness * 0.5f, stepZ), // Средняя ступень (верх 0.41).
+                new Vector3(2.48f, 0.14f - thickness * 0.5f, stepZ)  // Нижняя ступень (верх 0.14).
+            };
+            Vector3[] folded = // Сложенный каскад под порожком: три отдельные пластины с зазором 1.5 см, чуть утоплены друг за другом.
+            {
+                new Vector3(1.46f, 0.8625f, stepZ), // Верхняя — прямо под порожком (низ порожка 0.90, зазор 1.5 см).
+                new Vector3(1.44f, 0.8025f, stepZ), // Средняя — на 4 см ниже и на 2 см ближе к корпусу.
+                new Vector3(1.42f, 0.7425f, stepZ)  // Нижняя — ещё ниже и ближе к корпусу.
+            };
+            for (int i = 0; i < 3; i++) // Создаём три независимые ступени.
+            {
+                _stepDeployed[i] = deployed[i]; // Запоминаем разложенную позицию.
+                _stepFolded[i] = folded[i]; // Запоминаем сложенную позицию.
+                _stepT[i] = 0f; // Изначально сложены.
+                _stepRoots[i] = BuildStepSection(names[i], _stairsRoot, folded[i], widthsX[i], thickness, widthsZ[i], stepMat, gripMat, noseMat, out Collider col); // Свой Transform + BoxCollider.
+                _stepColliders.Add(col); // [1] Step1, [2] Step2, [3] Step3.
+            }
+            // Две телескопические боковые направляющие: по 3 вложенные секции, которые выдвигаются вместе со ступенями.
+            float railLen = 0.56f; // Длина одной секции направляющей.
             for (int side = 0; side < 2; side++) // Левая и правая направляющие.
             {
-                float z = side == 0 ? stepZ - 0.56f : stepZ + 0.56f; // По краям ступеней.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "Rail" + side, _stairsRoot, new Vector3(1.97f, 0.50f, z), new Vector3(1.46f, 0.05f, 0.05f), stepMat, Layers.Step, false, 0.4f, new Vector3(0f, 0f, -32f)); // Наклонная направляющая.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "RailTop" + side, _stairsRoot, new Vector3(1.40f, 0.86f, z), new Vector3(0.10f, 0.16f, 0.05f), stepMat, Layers.Step, false); // Крепление к кузову.
+                float z = side == 0 ? stepZ - 0.70f : stepZ + 0.70f; // По краям ступеней (вне их ширины, чтобы не пересекались в сложенном виде).
+                for (int k = 0; k < 3; k++) // Три секции: наружная, средняя, внутренняя.
+                {
+                    int idx = side * 3 + k; // Индекс секции.
+                    _railFolded[idx] = new Vector3(1.40f + k * 0.02f, 0.868f - k * 0.04f, z); // Сложены стопкой под порожком.
+                    float s = 0.27f + k * 0.46f; // Положение вдоль наклонной линии трапа (0.27 / 0.73 / 1.19 из 1.46 м).
+                    _railDeployed[idx] = new Vector3(1.35f + 0.84805f * s, 0.89f - 0.52992f * s, z); // Наклонная линия A→B (угол -32°, как у прежних направляющих).
+                    Transform sec = RuntimeKit.Child($"Rail{side}_{k}", _stairsRoot, _railFolded[idx], Quaternion.identity); // Секция-контейнер.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "Tube", sec, Vector3.zero, new Vector3(railLen, 0.045f, 0.045f), stepMat, Layers.Step, false, 0.4f); // Алюминиевая труба секции.
+                    if (k == 2) RuntimeKit.Primitive(PrimitiveType.Cube, "Tip", sec, new Vector3(railLen * 0.5f - 0.03f, 0f, 0f), new Vector3(0.045f, 0.05f, 0.05f), noseMat, Layers.Step, false); // Жёлтый наконечник внутренней секции.
+                    _railSections[idx] = sec; // Запоминаем секцию.
+                }
             }
         }
 
-        // Одна ступень: тонкая металлическая пластина с тёмными полосами и оранжевой кромкой; коллайдер — только сама пластина.
-        void AddStep(string name, float x, float topY, float widthX, float widthZ, float thickness, float z, Material stepMat, Material gripMat, Material noseMat)
+        // Создаёт одну секцию ступени/порожка: пустой корень со своим BoxCollider, пластина, полосы и жёлтая кромка — как в прежнем виде.
+        Transform BuildStepSection(string name, Transform parent, Vector3 localPosition, float widthX, float thickness, float widthZ,
+            Material stepMat, Material gripMat, Material noseMat, out Collider collider)
         {
-            GameObject plate = RuntimeKit.Primitive(PrimitiveType.Cube, name, _stairsRoot, new Vector3(x, topY - thickness * 0.5f, z), new Vector3(widthX, thickness, widthZ), stepMat, Layers.Step, true); // Пластина с коллайдером.
-            Collider col = plate.GetComponent<Collider>(); // Коллайдер пластины.
-            if (col != null) { col.enabled = false; _stepColliders.Add(col); } // Прячем коллайдер, пока лестница убрана.
+            Transform root = RuntimeKit.Child(name, parent, localPosition); // Собственный Transform секции.
+            root.gameObject.layer = Layers.Step; // Слой ступеней.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Plate", root, Vector3.zero, new Vector3(widthX, thickness, widthZ), stepMat, Layers.Step, false, 0.35f); // Пластина ступени.
+            float gripY = thickness * 0.5f + 0.008f; // Высота полос/кромки над верхней плоскостью пластины.
             for (int i = -1; i <= 1; i++) // Три противоскользящие полосы вдоль Z.
-                RuntimeKit.Primitive(PrimitiveType.Cube, name + "_Grip" + (i + 1), _stairsRoot, new Vector3(x + i * 0.075f, topY + 0.008f, z), new Vector3(0.028f, 0.012f, widthZ * 0.84f), gripMat, Layers.Step, false); // Полоса.
-            RuntimeKit.Primitive(PrimitiveType.Cube, name + "_Nose", _stairsRoot, new Vector3(x + widthX * 0.5f - 0.025f, topY + 0.008f, z), new Vector3(0.05f, 0.016f, widthZ), noseMat, Layers.Step, false); // Оранжевая кромка с внешней стороны.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Grip" + (i + 1), root, new Vector3(i * 0.075f, gripY, 0f), new Vector3(0.028f, 0.012f, widthZ * 0.84f), gripMat, Layers.Step, false); // Полоса.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Nose", root, new Vector3(widthX * 0.5f - 0.025f, gripY, 0f), new Vector3(0.05f, 0.016f, widthZ), noseMat, Layers.Step, false); // Жёлтая кромка с внешней стороны.
+            BoxCollider bc = root.gameObject.AddComponent<BoxCollider>(); // Свой отдельный коллайдер секции.
+            bc.center = Vector3.zero; bc.size = new Vector3(widthX, thickness, widthZ); bc.isTrigger = false; // Точно по пластине.
+            collider = bc; // Возвращаем коллайдер.
+            return root; // Готово.
         }
 
-        // Синхронизирует ступени с фургоном и плавно выдвигает/убирает их: 0 — убраны под кузов, 1 — выдвинуты.
+        // Плавная кривая одной ступени в зависимости от общей фазы трапа (0..1): окно [start..end] со SmoothStep.
+        static float StairWindow(float phase, int index)
+        {
+            float t = Mathf.InverseLerp(StairStarts[index], StairEnds[index], phase); // Локальный прогресс 0..1 в своём окне задержки.
+            return Mathf.SmoothStep(0f, 1f, t); // Плавный механический ход с мягким началом и остановкой.
+        }
+
+        // Последовательная анимация трапа: при открытии Step1 → Step2 → Step3, при закрытии Step3 → Step2 → Step1.
+        void UpdateStairsAnimation(float dt)
+        {
+            float target = SideDoorClosed ? 0f : 1f; // Куда движется трап: 0 — сложен, 1 — разложен.
+            if (!Mathf.Approximately(_stairsPhase, target)) // Если ещё не в целевом положении.
+            {
+                float duration = target > _stairsPhase ? 0.95f : 0.85f; // Полное раскладывание 0.95 с, складывание 0.85 с.
+                _stairsPhase = Mathf.MoveTowards(_stairsPhase, target, dt / duration); // Линейная общая фаза, ступени сглаживаются окнами.
+            }
+            float sum = 0f; // Сумма прогрессов для общей совместимой переменной _stepsExtend.
+            for (int i = 0; i < 3; i++) // По трём ступеням.
+            {
+                _stepT[i] = StairWindow(_stairsPhase, i); // Своя плавная интерполяция каждой ступени.
+                sum += _stepT[i]; // Копим.
+            }
+            _stepsExtend = sum / 3f; // 0 — все сложены, 1 — все разложены (используется тестами/совместимостью).
+        }
+
+        // Применяет текущее положение ступеней/направляющих и включает коллайдеры готовых секций; корень трапа всегда следует за фургоном.
         void SyncStairs()
         {
-            if (_stairsRoot == null) return; // Нет ступеней.
-            float hidden = 1f - _stepsExtend; // 0 — лестница выдвинута, 1 — полностью убрана.
-            float slide = 1.56f * hidden; // Убираем ступени глубже под кузов (порожек уходит к центру салона).
-            float drop = 0.09f * hidden; // И опускаем их ниже уровня пола, чтобы убранный порожек не накладывался на пол (z-fighting).
-            _stairsRoot.SetPositionAndRotation(transform.TransformPoint(new Vector3(-slide, -drop, 0f)), transform.rotation); // Позиция с учётом выдвижения и уборки.
-            bool on = _stepsExtend > 0.82f; // Коллайдеры включаем только у полностью выдвинутой лестницы.
-            if (on != _stepCollidersOn) // Состояние изменилось?
+            if (_stairsRoot == null) return; // Нет трапа.
+            _stairsRoot.SetPositionAndRotation(transform.position, transform.rotation); // Корень строго на фургоне (без монолитного сдвига внутрь).
+            for (int i = 0; i < 3; i++) // Независимые ступени.
             {
-                _stepCollidersOn = on; // Запоминаем.
-                for (int i = 0; i < _stepColliders.Count; i++) if (_stepColliders[i] != null) _stepColliders[i].enabled = on; // Вкл/выкл коллайдеры.
+                if (_stepRoots[i] == null) continue; // Нет ступени.
+                _stepRoots[i].localPosition = Vector3.Lerp(_stepFolded[i], _stepDeployed[i], _stepT[i]); // Плавная интерполяция каждая по своей кривой.
             }
+            Quaternion deployRot = Quaternion.Euler(0f, 0f, -32f); // Наклон направляющих в разложенном виде.
+            for (int side = 0; side < 2; side++) // Телескопические направляющие.
+            {
+                for (int k = 0; k < 3; k++) // Три секции на сторону.
+                {
+                    Transform rail = _railSections[side * 3 + k]; // Секция.
+                    if (rail == null) continue; // Нет секции.
+                    float e = StairWindow(_stairsPhase, k); // Своя задержка: наружная → средняя → внутренняя.
+                    rail.localPosition = Vector3.Lerp(_railFolded[side * 3 + k], _railDeployed[side * 3 + k], e); // Выезд по линии трапа.
+                    rail.localRotation = Quaternion.Slerp(Quaternion.identity, deployRot, e); // Одновременно наклоняется вдоль трапа.
+                }
+            }
+            // Коллайдеры: порожек и каждая ступень включаются, только когда эта секция уже разложилась (чтобы не стоять на полпути).
+            SetStepCollider(0, _stepT[0] > 0.86f); // Порожек — вместе с верхней ступенью.
+            SetStepCollider(1, _stepT[0] > 0.86f); // Верхняя ступень.
+            SetStepCollider(2, _stepT[1] > 0.86f); // Средняя ступень.
+            SetStepCollider(3, _stepT[2] > 0.86f); // Нижняя ступень.
+        }
+
+        // Включает/выключает коллайдер секции трапа по индексу (0 — порожек, 1..3 — ступени).
+        void SetStepCollider(int index, bool on)
+        {
+            if (index < 0 || index >= _stepColliders.Count) return; // Нет такого коллайдера.
+            Collider c = _stepColliders[index]; // Коллайдер.
+            if (c != null && c.enabled != on) c.enabled = on; // Меняем только при необходимости.
         }
 
         // --- Дверь и ступени: снаружи открываются сами при подходе; изнутри — только по кнопке E; закрываются автоматически, ступени едут вместе с дверью ---
@@ -925,7 +1020,7 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Можно ли сейчас физически войти/выйти: дверь открыта и ступени уже выдвинуты.
-        public bool DoorOpenForEntry => !SideDoorClosed && _doorOpen > 0.55f && _stepsExtend > 0.82f; // Готовность прохода.
+        public bool DoorOpenForEntry => !SideDoorClosed && _doorOpen > 0.55f && _stepT[0] > 0.94f && _stepT[1] > 0.94f && _stepT[2] > 0.94f; // Готовность прохода: дверь открыта и все три ступени разложены.
 
         // Совместимость с сохранением/загрузкой и телепортом: принудительно задать состояние двери.
         public bool TrySetSideDoor(bool closed)
@@ -1063,6 +1158,7 @@ namespace LunarVan // Пространство имён игры.
             InputEnabled = false; // Ввод включит PlayerRig при посадке.
             SetParked(true); // Без водителя фургон стоит на месте (isKinematic = true).
             _doorOpen = 0f; _stepsExtend = 0f; _doorHold = 0f; _manualDoorOpen = false; // Дверь и ступени убраны.
+            _stairsPhase = 0f; for (int i = 0; i < 3; i++) _stepT[i] = 0f; // Трап полностью сложен (все ступени в каскаде под порожком).
             SideDoorClosed = true; // Дверь закрыта.
             SyncStairs(); // Ступени следуют за фургоном.
         }
@@ -1115,8 +1211,8 @@ namespace LunarVan // Пространство имён игры.
             // Дверь плавно едет по направляющей (открыта — сдвинута назад на 1.55 м), ступени выезжают/убираются синхронно с ней.
             _doorOpen = LunarMath.Damp(_doorOpen, SideDoorClosed ? 0f : 1f, 9f, dt); // Плавно.
             if (_sideDoor != null) _sideDoor.localPosition = new Vector3(1.345f, 2.03f, 1.0f - 1.55f * _doorOpen); // Позиция двери.
-            _stepsExtend = LunarMath.Damp(_stepsExtend, SideDoorClosed ? 0f : 1f, 7f, dt); // Выдвижение ступеней вместе с дверью.
-            SyncStairs(); // Применяем выдвижение и коллайдеры ступеней.
+            UpdateStairsAnimation(dt); // Последовательное раскладывание/складывание ступеней (Step1→Step2→Step3 / обратно).
+            SyncStairs(); // Применяем позиции ступеней/направляющих и коллайдеры секций.
 
             // Руль: вправо (D, _steer>0) — по часовой стрелке, влево — против. Ось Z пивота смотрит вперёд.
             if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Знак как в реальном авто.

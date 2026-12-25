@@ -306,7 +306,7 @@ namespace LunarVan.Tests
             Assert.Greater(localAfterEnter.z, 0.3f); Assert.Less(localAfterEnter.z, 1.7f); // Остались в дверном проёме.
             Assert.Greater(maxStepHeight, 0.85f, "Игрок не поднялся по ступеням на уровень пола перед входом"); // Баг 2: ступени реально работают.
             Debug.Log($"[LunarVanTest] seamless entry ok: entered at {enteredAt:0.0}s, local={localAfterEnter}, climbedTo={maxStepHeight:0.00}"); // Лог.
-            yield return new WaitForSecondsRealtime(1.0f); // Дверь сама закрывается после входа.
+            yield return new WaitForSecondsRealtime(1.7f); // Дверь сама закрывается после входа, ступени складываются каскадом (0.65 с удержание + 0.85 с анимация).
             Assert.IsTrue(van.SideDoorClosed, "После входа дверь должна автоматически закрыться"); // Авто-закрытие.
             Assert.Less(Field<float>(van, "_stepsExtend"), 0.15f, "Ступени должны убраться после закрытия двери"); // Ступени прячутся.
 
@@ -333,7 +333,7 @@ namespace LunarVan.Tests
             SetPressed(GameAction.Interact); // Виртуально нажимаем E.
             yield return null; yield return null; // Кадры нажатия.
             SetPressed(); // Отпускаем.
-            yield return new WaitForSecondsRealtime(0.75f); // Дверь и ступени выезжают.
+            yield return new WaitForSecondsRealtime(1.15f); // Дверь открывается, ступени последовательно раскладываются (0.95 с).
             Assert.IsFalse(van.SideDoorClosed, "Кнопка E из салона должна открыть дверь"); // Кнопка.
             Assert.IsTrue(van.DoorOpenForEntry, "При открытии двери изнутри ступени должны выехать"); // Ступени.
             SetHeld(GameAction.Right); // Виртуально D — идём вправо к выходу.
@@ -355,7 +355,7 @@ namespace LunarVan.Tests
             SetHeld(GameAction.Forward); // Виртуально W — вправо по ступеням.
             yield return new WaitForSecondsRealtime(1.0f); // Спуск и отход.
             SetHeld(); // Отпускаем.
-            yield return new WaitForSecondsRealtime(1.0f); // Авто-закрытие.
+            yield return new WaitForSecondsRealtime(1.8f); // Авто-закрытие и складывание трапа (0.65 с + 0.85 с).
             Vector3 localFar = van.transform.InverseTransformPoint(pl.transform.position); // Где ушли.
             Assert.Greater(localFar.x, 2.6f, "Персонаж не спустился по ступеням на грунт"); // Спуск.
             Assert.IsTrue(van.SideDoorClosed, "После ухода дверь должна закрыться сама"); // Авто-закрытие.
@@ -413,15 +413,34 @@ namespace LunarVan.Tests
             VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; // Ссылки.
             Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); // Проверка.
 
-            // --- Баг 2: убранные ступени не накладываются на пол (опущены ниже пола и глубже под кузов) ---
-            Transform stairs = Field<Transform>(van, "_stairsRoot"); // Корень ступеней.
-            Transform landing = stairs.Find("Landing"); // Порожек.
-            Assert.IsNotNull(landing, "Не найден порожек ступеней"); // Проверка.
-            Vector3 landingLocal = van.transform.InverseTransformPoint(landing.position); // Центр порожка в локальных осях фургона.
-            float landingTopClosed = landingLocal.y + 0.025f; // Верх порожка (толщина 0,05).
-            Assert.Less(landingTopClosed, 0.905f, "Убранный порожек накладывается на пол (должен быть ниже уровня пола 0,95)"); // Баг 2.
-            Assert.Less(landingLocal.x, 0.10f, "Убранный порожек должен уходить под кузов глубже (к центру салона)"); // Баг 2.
-            Debug.Log($"[LunarVanTest] stairs hidden ok: landing local={landingLocal}, top={landingTopClosed:0.000} (floor 0.95)"); // Лог.
+            // --- Трап в сложенном виде: порожек на месте, три отдельные ступени собраны каскадом под порожком с зазором ---
+            Transform stairs = Field<Transform>(van, "_stairsRoot"); // Корень трапа.
+            Transform landing = stairs.Find("Landing"); // Неподвижный порожек.
+            Assert.IsNotNull(landing, "Не найден порожек трапа"); // Проверка.
+            Vector3 landingLocal = stairs.InverseTransformPoint(landing.position); // Локальная позиция порожка.
+            float landingTop = landingLocal.y + 0.025f; // Верх порожка (толщина 0,05).
+            Assert.That(landingLocal.x, Is.InRange(1.41f, 1.51f), "Порожек должен оставаться у двери на своём месте"); // Порожек не убирается внутрь.
+            Assert.That(landingTop, Is.InRange(0.93f, 0.97f), "Порожек должен быть на уровне пола 0,95"); // Уровень пола.
+            Transform fs1 = stairs.Find("Step1"), fs2 = stairs.Find("Step2"), fs3 = stairs.Find("Step3"); // Три независимые ступени.
+            Assert.IsNotNull(fs1); Assert.IsNotNull(fs2); Assert.IsNotNull(fs3); // Все три существуют отдельными объектами.
+            Vector3 f1 = stairs.InverseTransformPoint(fs1.position), f2 = stairs.InverseTransformPoint(fs2.position), f3 = stairs.InverseTransformPoint(fs3.position); // Их позиции в сложенном виде.
+            Assert.Greater(f1.y, f2.y, "Верхняя ступень в сложенном каскаде должна быть выше средней"); // Каскад сверху вниз.
+            Assert.Greater(f2.y, f3.y, "Средняя ступень в сложенном каскаде должна быть выше нижней"); // Каскад сверху вниз.
+            Assert.Greater(f1.x, f2.x, "Ступени в сложенном виде чуть утоплены друг за другом"); // Лёгкий каскад по X.
+            Assert.Greater(f2.x, f3.x); // Продолжение каскада.
+            float gap12 = (f1.y - 0.0225f) - (f2.y + 0.0225f); // Зазор между верхней и средней (толщина 0,045).
+            float gap23 = (f2.y - 0.0225f) - (f3.y + 0.0225f); // Зазор между средней и нижней.
+            Assert.That(gap12, Is.InRange(0.008f, 0.03f), "Между сложенными ступенями 1 и 2 должен быть небольшой зазор"); // Видно отдельные ступени.
+            Assert.That(gap23, Is.InRange(0.008f, 0.03f), "Между сложенными ступенями 2 и 3 должен быть небольшой зазор"); // Видно отдельные ступени.
+            Assert.Less(f1.y + 0.0225f, 0.90f, "Сложенный каскад должен помещаться под порожком (низ порожка 0,90)"); // Не пересекает порожек.
+            Assert.Greater(f3.x + 0.16f, 1.40f, "Сложенные ступени должны быть видны снаружи из-под порожка, а не прятаться в корпусе"); // Видимость снаружи.
+            List<Collider> foldedCols = Field<List<Collider>>(van, "_stepColliders"); // Коллайдеры секций.
+            Assert.AreEqual(4, foldedCols.Count, "Ожидались 4 коллайдера: порожек + 3 ступени"); // Проверка.
+            Assert.IsNotNull(fs1.GetComponent<BoxCollider>()); Assert.IsNotNull(fs2.GetComponent<BoxCollider>()); Assert.IsNotNull(fs3.GetComponent<BoxCollider>()); // У каждой ступени свой BoxCollider.
+            Assert.IsNotNull(fs1.Find("Plate")); Assert.IsNotNull(fs2.Find("Plate")); Assert.IsNotNull(fs3.Find("Plate")); // Сохранённый внешний вид (пластина/полосы/кромка).
+            Assert.IsNotNull(fs1.Find("Nose")); Assert.IsNotNull(fs2.Find("Nose")); Assert.IsNotNull(fs3.Find("Nose")); // Жёлтые кромки.
+            for (int i = 0; i < 4; i++) Assert.IsFalse(foldedCols[i].enabled, "В сложенном виде коллайдеры трапа должны быть выключены"); // Не мешают и не ловят игрока раньше времени.
+            Debug.Log($"[LunarVanTest] stairs folded cascade ok: landing={landingLocal}, folded=({f1},{f2},{f3}), gaps=({gap12:0.000},{gap23:0.000})"); // Лог.
 
             // --- Баг 3 + 1: рюкзак показывает персонажа (типовая модель), курсор виден, ячейки кликабельны ---
             ui.SetInventoryOpen(true); // Открываем рюкзак.
@@ -569,6 +588,109 @@ namespace LunarVan.Tests
         }
 
         [UnityTest]
+        public IEnumerator Stairs_Fold_Sequence_And_Individual_Steps() // Проверка трапа: независимые ступени, каскад, последовательное раскладывание/складывание, телескопические направляющие.
+        {
+            Application.logMessageReceived += OnLog; // Подписываемся на ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем сцену.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.5f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); // Проверка.
+            Transform stairs = Field<Transform>(van, "_stairsRoot"); // Корень трапа.
+            float[] stepT = Field<float[]>(van, "_stepT"); // Прогресс каждой ступени.
+            Transform[] stepRoots = Field<Transform[]>(van, "_stepRoots"); // Корни ступеней.
+            Vector3[] deployed = Field<Vector3[]>(van, "_stepDeployed"); // Разложенные позиции.
+            Vector3[] folded = Field<Vector3[]>(van, "_stepFolded"); // Сложенные позиции.
+            Transform[] rails = Field<Transform[]>(van, "_railSections"); // Телескопические направляющие.
+            Vector3[] railDeployed = Field<Vector3[]>(van, "_railDeployed"); // Разложенные позиции направляющих.
+            Vector3[] railFolded = Field<Vector3[]>(van, "_railFolded"); // Сложенные позиции направляющих.
+            List<Collider> cols = Field<List<Collider>>(van, "_stepColliders"); // Коллайдеры секций.
+            Assert.AreEqual(3, stepRoots.Length); Assert.AreEqual(6, rails.Length); Assert.AreEqual(4, cols.Count); // Структура.
+            for (int i = 0; i < 3; i++) // Исходно всё сложено.
+            {
+                Assert.AreEqual(0f, stepT[i], 0.001f, $"Ступень {i + 1} должна быть сложена на старте"); // Прогресс 0.
+                Assert.Less(Vector3.Distance(stairs.InverseTransformPoint(stepRoots[i].position), folded[i]), 0.01f, $"Ступень {i + 1} не в сложенном каскаде"); // Позиция сложена.
+            }
+            for (int i = 0; i < 4; i++) Assert.IsFalse(cols[i].enabled); // Коллайдеры выключены.
+            for (int i = 0; i < 6; i++) Assert.Less(Vector3.Distance(rails[i].localPosition, railFolded[i]), 0.01f, "Направляющая должна быть сложена"); // Направляющие сложены.
+            Debug.Log("[LunarVanTest] stairs initial folded ok: 3 independent steps in cascade + 6 telescopic rail sections"); // Лог.
+            // Скриншот сложенного трапа снаружи (каскад из трёх ступеней под порожком).
+            GameObject foldedCamGo = new GameObject("StairsFoldedProbeCam"); // Временная камера.
+            Camera foldedCam = foldedCamGo.AddComponent<Camera>(); // Компонент камеры.
+            foldedCam.fieldOfView = 42f; foldedCam.nearClipPlane = 0.1f; foldedCam.farClipPlane = 4000f; foldedCam.clearFlags = CameraClearFlags.SolidColor; foldedCam.backgroundColor = new Color(0.01f, 0.015f, 0.03f); // Параметры.
+            Vector3 fcp = van.transform.TransformPoint(new Vector3(4.1f, 1.25f, 1.0f)); // Точка камеры снаружи у трапа.
+            Vector3 fct = van.transform.TransformPoint(new Vector3(1.45f, 0.82f, 1.0f)); // Смотрим на каскад под порожком.
+            foldedCamGo.transform.position = fcp; foldedCamGo.transform.rotation = Quaternion.LookRotation(fct - fcp, Vector3.up); // Ориентация.
+            CaptureCamera(foldedCam, "Logs/stairs_folded.png"); // Скриншот.
+            UnityEngine.Object.Destroy(foldedCamGo); // Убираем камеру.
+            yield return null; // Кадр.
+
+            // --- Автоматический триггер: подходим к фургону справа — дверь и трап начинают раскладываться ---
+            Vector3 nearXZ = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Точка рядом со ступенями.
+            Vector3 nearPos = new Vector3(nearXZ.x, world.Planet.SurfaceHeight(nearXZ.x, nearXZ.z) + 0.04f, nearXZ.z); // На грунте.
+            pl.transform.position = nearPos; // Ставим игрока.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Гасим скорости.
+            // t≈0.30 с: первая (верхняя) ступень уже выехала, вторая только начала, третья ещё в каскаде.
+            yield return new WaitForSecondsRealtime(0.30f); // Первая фаза.
+            Assert.Greater(stepT[0], 0.55f, "Верхняя ступень должна выезжать первой"); // Step1 уже далеко.
+            Assert.Less(stepT[1], 0.25f, "Средняя ступень ещё не должна выехать полностью на первой фазе"); // Step2 отстаёт.
+            Assert.Less(stepT[2], 0.03f, "Нижняя ступень на первой фазе ещё в сложенном каскаде"); // Step3 ещё ждёт.
+            Assert.Greater(stepT[0], stepT[1] + 0.35f, "На первой фазе верхняя ступень опережает среднюю"); // Порядок.
+            Debug.Log($"[LunarVanTest] stairs phase 1 ok: t=({stepT[0]:0.00},{stepT[1]:0.00},{stepT[2]:0.00})"); // Лог.
+            // t≈0.60 с: вторая ступень выехала и опускается, третья только начинает движение.
+            yield return new WaitForSecondsRealtime(0.30f); // Вторая фаза.
+            Assert.Greater(stepT[0], 0.97f, "Верхняя ступень уже разложена на второй фазе"); // Step1 готов.
+            Assert.Greater(stepT[1], 0.55f, "Средняя ступень должна выезжать вслед за верхней"); // Step2 в движении.
+            Assert.Greater(stepT[1], stepT[2] + 0.25f, "На второй фазе средняя ступень опережает нижнюю"); // Порядок.
+            Debug.Log($"[LunarVanTest] stairs phase 2 ok: t=({stepT[0]:0.00},{stepT[1]:0.00},{stepT[2]:0.00})"); // Лог.
+            // t≈1.30 с: все три ступени разложены, коллайдеры включены, трап готов.
+            yield return new WaitForSecondsRealtime(0.70f); // Завершение раскладывания.
+            Assert.Greater(stepT[0], 0.99f); Assert.Greater(stepT[1], 0.99f); Assert.Greater(stepT[2], 0.99f, "Все три ступени должны разложиться"); // Полностью открыт.
+            Assert.IsTrue(van.DoorOpenForEntry, "После раскладывания трапа вход должен быть разрешён"); // Готовность.
+            for (int i = 0; i < 4; i++) Assert.IsTrue(cols[i].enabled, "Коллайдеры всех ступеней и порожка должны быть включены в разложенном виде"); // Подъём по ступеням.
+            for (int i = 0; i < 3; i++) Assert.Less(Vector3.Distance(stairs.InverseTransformPoint(stepRoots[i].position), deployed[i]), 0.012f, $"Ступень {i + 1} не встала в разложенную позицию"); // Позиции.
+            for (int i = 0; i < 6; i++) // Направляющие выдвинуты и наклонены вдоль трапа.
+            {
+                Assert.Less(Vector3.Distance(rails[i].localPosition, railDeployed[i]), 0.015f, "Секция направляющей не выдвинулась"); // Позиция.
+                Assert.Less(Quaternion.Angle(rails[i].localRotation, Quaternion.Euler(0f, 0f, -32f)), 2f, "Направляющая должна наклониться вдоль трапа"); // Наклон.
+            }
+            Assert.AreEqual(1f, Field<float>(van, "_stepsExtend"), 0.02f, "Общий прогресс трапа должен быть 1"); // Совместимость.
+            Debug.Log($"[LunarVanTest] stairs deployed ok: t=({stepT[0]:0.00},{stepT[1]:0.00},{stepT[2]:0.00}), colliders=4, rails=6"); // Лог.
+
+            // --- Отходим: дверь закрывается, ступени складываются в обратном порядке (сначала нижняя Step3) ---
+            Vector3 farXZ = van.transform.TransformPoint(new Vector3(6.6f, 0f, 1.0f)); // Вне зоны авто-открытия (x > 5.4).
+            Vector3 farPos = new Vector3(farXZ.x, world.Planet.SurfaceHeight(farXZ.x, farXZ.z) + 0.04f, farXZ.z); // На грунте.
+            pl.transform.position = farPos; // Отходим.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            float closePhase = 1f; // Фаза во время складывания.
+            for (float wait = 0f; wait < 3.0f; wait += 0.03f) // Ждём начало складывания (0.65 с удержания + анимация).
+            {
+                yield return new WaitForSecondsRealtime(0.03f); // Шаг.
+                closePhase = Field<float>(van, "_stairsPhase"); // Текущая фаза.
+                if (closePhase < 0.80f && closePhase > 0.55f) break; // Поймали середину обратного складывания.
+            }
+            Assert.That(closePhase, Is.InRange(0.55f, 0.80f), "Не удалось застать процесс складывания трапа"); // Проверка.
+            Assert.IsTrue(van.SideDoorClosed, "При отходе дверь должна закрыться"); // Дверь.
+            Assert.Less(stepT[2], stepT[1] - 0.15f, "При закрытии нижняя ступень (Step3) должна задвигаться первой"); // Обратный порядок.
+            Assert.Greater(stepT[1], 0.95f, "Средняя ступень при закрытии ещё не должна убираться, пока нижняя не ушла"); // Порядок.
+            Assert.Greater(stepT[0], 0.95f, "Верхняя ступень при закрытии убирается последней"); // Порядок.
+            Debug.Log($"[LunarVanTest] stairs closing order ok: phase={closePhase:0.00}, t=({stepT[0]:0.00},{stepT[1]:0.00},{stepT[2]:0.00})"); // Лог.
+            yield return new WaitForSecondsRealtime(1.2f); // Ждём полного складывания.
+            Assert.Less(Field<float>(van, "_stairsPhase"), 0.001f, "Трап должен полностью сложиться"); // Фаза 0.
+            Assert.Less(Field<float>(van, "_stepsExtend"), 0.01f); // Общий прогресс 0.
+            for (int i = 0; i < 4; i++) Assert.IsFalse(cols[i].enabled, "После складывания коллайдеры трапа должны выключиться"); // Коллайдеры.
+            for (int i = 0; i < 3; i++) Assert.Less(Vector3.Distance(stairs.InverseTransformPoint(stepRoots[i].position), folded[i]), 0.012f, $"Ступень {i + 1} не вернулась в сложенный каскад"); // Каскад.
+            for (int i = 0; i < 6; i++) Assert.Less(Vector3.Distance(rails[i].localPosition, railFolded[i]), 0.015f, "Направляющая не сложилась обратно"); // Направляющие.
+            Assert.IsFalse(van.DoorOpenForEntry, "В сложенном виде вход должен быть недоступен до нового подхода"); // Готовность.
+            Debug.Log("[LunarVanTest] stairs reverse fold + folded cascade ok"); // Лог.
+            yield return new WaitForSecondsRealtime(0.2f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария трапа были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
         public IEnumerator ArmoredWindows_Shutters_Raycast_Radiation_And_Storm() // Проверка бронеокон: индивидуальные шторки, Raycast+E, буря и радиация.
         {
             Application.logMessageReceived += OnLog; // Подписываемся на ошибки.
@@ -651,10 +773,13 @@ namespace LunarVan.Tests
             Assert.Greater(world.StormIntensity, 0.4f, "Интенсивность бури должна расти"); // Проверка.
             Assert.AreEqual(0f, van.WindowRadiationFraction, 0.001f); // При закрытых шторках радиация в салон не идёт.
 
-            // Входим в фургон (открываем дверь и ставим игрока в проём — сработает бесшовный вход).
-            van.TrySetSideDoor(false); // Открыть дверь и выдвинуть ступени.
-            yield return new WaitForSecondsRealtime(0.8f); // Дверь и ступени выехали.
-            Vector3 entry = van.transform.TransformPoint(new Vector3(1.24f, 1.0f, 1.0f)); // Точка в дверном проёме.
+            // Входим в фургон: подходим к ступеням (z=1.0) — дверь и трап раскладываются автоматически, затем ставим игрока в проём.
+            Vector3 nearXZ = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Точка снаружи у ступеней.
+            pl.transform.position = new Vector3(nearXZ.x, world.Planet.SurfaceHeight(nearXZ.x, nearXZ.z) + 0.04f, nearXZ.z); // Ставим игрока к трапу.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Гасим скорости.
+            yield return new WaitForSecondsRealtime(1.25f); // Дверь открыта, все три ступени последовательно разложились.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап должен автоматически разложиться при подходе к ступеням"); // Автотриггер.
+            Vector3 entry = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Точка на порожке в дверном проёме (x < 1.34 — сработает вход).
             pl.transform.position = entry; // Ставим игрока в проём.
             SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
             yield return new WaitForSecondsRealtime(0.35f); // Кадры входа.
