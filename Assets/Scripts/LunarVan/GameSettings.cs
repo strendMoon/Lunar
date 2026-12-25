@@ -139,9 +139,14 @@ namespace LunarVan // Пространство имён игры.
             Save();
         }
 
+        // Тестовый ввод для автотестов (в обычной игре — null): позволяет прогонять сценарии без физической клавиатуры.
+        public static System.Collections.Generic.HashSet<GameAction> SimHeld; // Виртуально удерживаемые действия.
+        public static System.Collections.Generic.HashSet<GameAction> SimPressed; // Виртуально нажатые в этом кадре действия.
+
         // Нажата ли клавиша действия в этом кадре.
         public static bool Pressed(GameAction a)
         {
+            if (SimPressed != null && SimPressed.Contains(a)) return true; // Тестовое нажатие.
             Keyboard k = Keyboard.current; // Текущая клавиатура.
             if (k == null) return false;
             KeyControl ctrl = k[KeyFor(a)]; // Контрол нужной клавиши.
@@ -151,6 +156,7 @@ namespace LunarVan // Пространство имён игры.
         // Удерживается ли клавиша действия.
         public static bool Held(GameAction a)
         {
+            if (SimHeld != null && SimHeld.Contains(a)) return true; // Тестовое удержание.
             Keyboard k = Keyboard.current;
             if (k == null) return false;
             KeyControl ctrl = k[KeyFor(a)];

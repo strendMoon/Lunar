@@ -35,8 +35,8 @@ namespace LunarVan // Пространство имён игры.
         const float SuspensionRest = 1.22f; // Максимальная длина луча подвески.
         const float SpringStiffness = 11000f; // Жёсткость пружины.
         const float SpringDamper = 3600f; // Демпфер (гасит колебания).
-        const float DriveForce = 12000f; // Тяга.
-        const float LateralGrip = 6000f; // Боковое сцепление.
+        const float DriveForce = 28000f; // Суммарная тяга (делится на 4 колеса; уверенный разгон тяжёлого RV).
+        const float LateralGrip = 9000f; // Боковое сцепление.
         const float AlignTorque = 160000f; // Выравнивание по нормали.
         const float AlignDamping = 22000f; // Гашение наклона.
         const float Downforce = 4500f; // Прижимная сила.
@@ -47,6 +47,12 @@ namespace LunarVan // Пространство имён игры.
         // --- Дверь, ступени, камера, зеркала ---
         Transform _sideDoor; // Сдвижная дверь.
         Transform _stairsRoot; // Отдельный корень ступеней (не под Rigidbody, чтобы коллайдеры были статичными).
+        readonly System.Collections.Generic.List<Collider> _stepColliders = new System.Collections.Generic.List<Collider>(); // Коллайдеры ступеней (включаются только когда ступени выдвинуты).
+        float _stepsExtend; // 0 — ступени убраны под фургон, 1 — выдвинуты.
+        bool _stepCollidersOn; // Включены ли сейчас коллайдеры ступеней.
+        bool _manualDoorOpen; // Дверь открыта кнопкой изнутри (тогда ступени выезжают и снаружи никто не нужен).
+        float _manualAwayTimer; // Таймер авто-закрытия двери, открытой изнутри, если игрок отошёл.
+        bool _parked; // Фургон припаркован (физика заморожена, чтобы не уезжал сам).
         float _doorOpen; // 0 закрыта, 1 открыта.
         float _doorHold; // Таймер авто-закрытия.
         Transform _steeringWheel; // Пивот руля (вращается вокруг локальной Z).
@@ -77,6 +83,7 @@ namespace LunarVan // Пространство имён игры.
             van.BuildMirrors(); // Зеркала.
             van.BuildRadio(); // Радио.
             van.SyncStairs(); // Ступени на место.
+            van.SetParked(true); // Сразу паркуем: без водителя фургон стоит как вкопанный.
             return van; // Готово.
         }
 
@@ -101,12 +108,16 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Floor", visual, new Vector3(0f, 0.90f, -0.35f), new Vector3(2.56f, 0.10f, 7.5f), deck, Layers.Van, false); // Пол (верх на 0.95).
             RuntimeKit.Primitive(PrimitiveType.Cube, "Roof", visual, new Vector3(0f, 3.31f, -0.25f), new Vector3(2.72f, 0.12f, 7.7f), body, Layers.Van, false); // Крыша (низ ~3.25).
             RuntimeKit.Primitive(PrimitiveType.Cube, "LeftLower", visual, new Vector3(-1.33f, 1.40f, -0.25f), new Vector3(0.09f, 0.90f, 7.6f), body, Layers.Van, false); // Левый борт ниже окон.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "RightLower", visual, new Vector3(1.33f, 1.40f, -0.25f), new Vector3(0.09f, 0.90f, 7.6f), body, Layers.Van, false); // Правый борт ниже окон.
+            // Правый борт ниже окон разбит на две части: между ними — реальный дверной проём (z 0.17…1.83), ничто не перекрывает вход.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RightLowerFront", visual, new Vector3(1.33f, 1.40f, 2.69f), new Vector3(0.09f, 0.90f, 1.72f), body, Layers.Van, false); // Правый борт впереди двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RightLowerRear", visual, new Vector3(1.33f, 1.40f, -1.94f), new Vector3(0.09f, 0.90f, 4.22f), body, Layers.Van, false); // Правый борт позади двери.
             // Две цветные полосы по бортам (как у кемпера).
             RuntimeKit.Primitive(PrimitiveType.Cube, "StripeOrangeL", visual, new Vector3(-1.385f, 1.40f, -0.25f), new Vector3(0.025f, 0.26f, 7.5f), orange, Layers.Van, false); // Оранжевая слева.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeOrangeR", visual, new Vector3(1.385f, 1.40f, -0.25f), new Vector3(0.025f, 0.26f, 7.5f), orange, Layers.Van, false); // Оранжевая справа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeOrangeRFront", visual, new Vector3(1.385f, 1.40f, 2.69f), new Vector3(0.025f, 0.26f, 1.72f), orange, Layers.Van, false); // Оранжевая справа впереди двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeOrangeRRear", visual, new Vector3(1.385f, 1.40f, -1.94f), new Vector3(0.025f, 0.26f, 4.22f), orange, Layers.Van, false); // Оранжевая справа позади двери.
             RuntimeKit.Primitive(PrimitiveType.Cube, "StripeRustL", visual, new Vector3(-1.385f, 1.67f, -0.25f), new Vector3(0.025f, 0.08f, 7.5f), rust, Layers.Van, false); // Тонкая тёмная слева.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeRustR", visual, new Vector3(1.385f, 1.67f, -0.25f), new Vector3(0.025f, 0.08f, 7.5f), rust, Layers.Van, false); // Тонкая тёмная справа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeRustRFront", visual, new Vector3(1.385f, 1.67f, 2.69f), new Vector3(0.025f, 0.08f, 1.72f), rust, Layers.Van, false); // Тонкая тёмная справа впереди двери.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "StripeRustRRear", visual, new Vector3(1.385f, 1.67f, -1.94f), new Vector3(0.025f, 0.08f, 4.22f), rust, Layers.Van, false); // Тонкая тёмная справа позади двери.
             // Верхние балки крыши и стойки.
             RuntimeKit.Primitive(PrimitiveType.Cube, "LeftRoofRail", visual, new Vector3(-1.33f, 3.12f, -0.25f), new Vector3(0.09f, 0.16f, 7.6f), body, Layers.Van, false); // Левая балка.
             RuntimeKit.Primitive(PrimitiveType.Cube, "RightRoofRail", visual, new Vector3(1.33f, 3.12f, -0.25f), new Vector3(0.09f, 0.16f, 7.6f), body, Layers.Van, false); // Правая балка (над дверью тоже).
@@ -121,8 +132,8 @@ namespace LunarVan // Пространство имён игры.
                 }
                 else // Справа — стойки по краям дверного проёма (z=1.76 и z=0.24) и задняя.
                 {
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorFront", visual, new Vector3(side, py, 1.78f), new Vector3(0.09f, ph, 0.12f), body, Layers.Van, false);
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorRear", visual, new Vector3(side, py, 0.22f), new Vector3(0.09f, ph, 0.12f), body, Layers.Van, false);
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorFront", visual, new Vector3(side, py, 1.88f), new Vector3(0.09f, ph, 0.10f), body, Layers.Van, false);
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "PillarDoorRear", visual, new Vector3(side, py, 0.12f), new Vector3(0.09f, ph, 0.10f), body, Layers.Van, false);
                     RuntimeKit.Primitive(PrimitiveType.Cube, "PillarC_R", visual, new Vector3(side, py, -1.25f), new Vector3(0.09f, ph, 0.12f), body, Layers.Van, false);
                 }
                 RuntimeKit.Primitive(PrimitiveType.Cube, "PillarD", visual, new Vector3(side, py, -3.97f), new Vector3(0.09f, ph, 0.16f), body, Layers.Van, false); // Задняя угловая.
@@ -188,35 +199,48 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "DoorMat", visual, new Vector3(0.98f, 0.96f, 1.0f), new Vector3(0.5f, 0.015f, 1.2f), rust, Layers.Van, false); // Коврик.
 
             // --- Рулевое колесо: пивот с идентичным поворотом, чтобы знак вращения был однозначным ---
-            Transform wheelPivot = RuntimeKit.Child("SteeringWheel", visual, new Vector3(-0.68f, 2.32f, 2.70f)); // Пивот руля (ось Z — ось вращения).
-            Transform wheelRig = RuntimeKit.Child("WheelRig", wheelPivot, Vector3.zero, Quaternion.Euler(90f, 0f, 0f)); // Наклоняем плоскость руля к водителю.
-            RuntimeKit.Primitive(PrimitiveType.Cylinder, "Rim", wheelRig, Vector3.zero, new Vector3(0.5f, 0.03f, 0.5f), dark, Layers.Van, false); // Обод R=0.25.
-            // В системе wheelRig (повёрнут на 90° по X): local X — вправо, local Z — вниз (отрицательный Z — вверх), local Y — вперёд/назад.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SpokeV", wheelRig, Vector3.zero, new Vector3(0.045f, 0.05f, 0.5f), metal, Layers.Van, false); // Вертикальная спица (вдоль local Z).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SpokeH", wheelRig, Vector3.zero, new Vector3(0.48f, 0.05f, 0.045f), metal, Layers.Van, false); // Горизонтальная спица.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "Hub", wheelRig, new Vector3(0f, -0.03f, 0f), new Vector3(0.14f, 0.09f, 0.14f), orange, Layers.Van, false); // Ступица.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveL", wheelRig, new Vector3(-0.17f, -0.01f, -0.19f), new Vector3(0.10f, 0.075f, 0.13f), body, Layers.Van, false); // Левая перчатка на ободе сверху.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveR", wheelRig, new Vector3(0.17f, -0.01f, -0.19f), new Vector3(0.10f, 0.075f, 0.13f), body, Layers.Van, false); // Правая перчатка на ободе.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveL", wheelRig, new Vector3(-0.24f, -0.03f, 0.03f), new Vector3(0.10f, 0.085f, 0.42f), orange, Layers.Van, false, 0.3f, new Vector3(0f, 18f, 0f)); // Левый рукав вниз к водителю.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveR", wheelRig, new Vector3(0.24f, -0.03f, 0.03f), new Vector3(0.10f, 0.085f, 0.42f), orange, Layers.Van, false, 0.3f, new Vector3(0f, -18f, 0f)); // Правый рукав.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "SteeringColumn", visual, new Vector3(-0.68f, 2.18f, 2.95f), new Vector3(0.12f, 0.12f, 0.42f), dark, Layers.Van, false); // Колонка.
+            // Простое круглое рулевое колесо, как в обычной машине: гладкий тор-обод + три спицы + круглая ступица.
+            // Наклоняем плоскость руля к водителю (верх чуть дальше от глаз), внутри наклонного узла пивот вращается вокруг локальной Z.
+            Transform wheelTilt = RuntimeKit.Child("SteeringTilt", visual, new Vector3(-0.68f, 2.30f, 2.52f), Quaternion.Euler(-20f, 0f, 0f)); // Наклон рулевой колонки.
+            Transform wheelPivot = RuntimeKit.Child("SteeringWheel", wheelTilt, Vector3.zero); // Пивот вращения руля (ось Z).
+            const float wr = 0.23f; // Радиус обода (диаметр 46 см).
+            GameObject rimGo = RuntimeKit.MeshObject("Rim", wheelPivot, BuildTorusMesh(wr, 0.028f, 36, 10), dark, Layers.Van, false); // Гладкий круглый обод.
+            Renderer rimR = rimGo.GetComponent<Renderer>(); if (rimR != null) rimR.shadowCastingMode = ShadowCastingMode.On; // Тень от руля.
+            for (int k = 0; k < 3; k++) // Три спицы.
+            {
+                float a = Mathf.PI * 0.5f + k * Mathf.PI * 2f / 3f; // Углы спиц (одна вверх, две вниз-вбок).
+                Vector3 pos = new Vector3(Mathf.Cos(a) * wr * 0.5f, Mathf.Sin(a) * wr * 0.5f, 0f); // Середина спицы.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Spoke" + k, wheelPivot, pos, new Vector3(wr * 0.92f, 0.035f, 0.035f), metal, Layers.Van, false, 0.3f, new Vector3(0f, 0f, a * Mathf.Rad2Deg)); // Спица от ступицы к ободу.
+            }
+            RuntimeKit.Primitive(PrimitiveType.Cylinder, "Hub", wheelPivot, new Vector3(0f, 0f, 0.01f), new Vector3(0.14f, 0.05f, 0.14f), orange, Layers.Van, false, 0.3f, new Vector3(90f, 0f, 0f)); // Круглая ступица (ось вдоль Z).
+            // Перчатки и рукава — дети руля, поэтому поворачиваются вместе с ним.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveL", wheelPivot, new Vector3(-0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), body, Layers.Van, false); // Левая перчатка на ободе.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "GloveR", wheelPivot, new Vector3(0.18f, 0.14f, 0.035f), new Vector3(0.10f, 0.13f, 0.085f), body, Layers.Van, false); // Правая перчатка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveL", wheelPivot, new Vector3(-0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), orange, Layers.Van, false, 0.3f, new Vector3(0f, 0f, -18f)); // Левый рукав вниз.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SleeveR", wheelPivot, new Vector3(0.25f, -0.06f, -0.02f), new Vector3(0.10f, 0.42f, 0.09f), orange, Layers.Van, false, 0.3f, new Vector3(0f, 0f, 18f)); // Правый рукав.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "SteeringColumn", visual, new Vector3(-0.68f, 2.23f, 2.88f), new Vector3(0.10f, 0.10f, 0.66f), dark, Layers.Van, false, 0.25f, new Vector3(-20f, 0f, 0f)); // Колонка от панели к рулю.
             _steeringWheel = wheelPivot; // Запоминаем пивот.
 
             // --- Боковая сдвижная дверь (авто-открытие при подходе/выходе) ---
             Transform door = RuntimeKit.Child("SideDoor", visual, new Vector3(1.345f, 2.03f, 1.0f)); // Центр дверного проёма.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorLower", door, new Vector3(0f, -0.72f, 0f), new Vector3(0.08f, 0.60f, 1.46f), body, Layers.Van, false); // Нижняя часть.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorStripeO", door, new Vector3(0.05f, -0.63f, 0f), new Vector3(0.02f, 0.26f, 1.4f), orange, Layers.Van, false); // Оранжевая полоса.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorGlass", door, new Vector3(0f, 0.10f, 0f), new Vector3(0.05f, 0.92f, 1.14f), glass, Layers.Van, false); // Большое окно.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTop", door, new Vector3(0f, 0.93f, 0f), new Vector3(0.08f, 0.24f, 1.46f), body, Layers.Van, false); // Верх.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHandle", door, new Vector3(0.075f, -0.22f, -0.52f), new Vector3(0.05f, 0.07f, 0.26f), dark, Layers.Van, false); // Ручка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorLower", door, new Vector3(0f, -0.72f, 0f), new Vector3(0.08f, 0.60f, 1.66f), body, Layers.Van, false); // Нижняя часть.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorStripeO", door, new Vector3(0.05f, -0.63f, 0f), new Vector3(0.02f, 0.26f, 1.6f), orange, Layers.Van, false); // Оранжевая полоса.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorGlass", door, new Vector3(0f, 0.10f, 0f), new Vector3(0.05f, 0.92f, 1.32f), glass, Layers.Van, false); // Большое окно.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTop", door, new Vector3(0f, 0.93f, 0f), new Vector3(0.08f, 0.24f, 1.66f), body, Layers.Van, false); // Верх.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHandle", door, new Vector3(0.075f, -0.22f, -0.58f), new Vector3(0.05f, 0.07f, 0.26f), dark, Layers.Van, false); // Ручка.
             _sideDoor = door; // Запоминаем.
 
             // --- Зеркала: салонное и боковые ---
-            MirrorHousing(visual, "InteriorMirrorHousing", new Vector3(0f, 2.95f, 3.25f), new Vector3(0.5f, 0.15f, 0.04f)); // Салонное.
-            MirrorHousing(visual, "MirrorLeftHousing", new Vector3(-1.72f, 2.35f, 3.1f), new Vector3(0.3f, 0.21f, 0.05f)); // Левое.
-            MirrorHousing(visual, "MirrorRightHousing", new Vector3(1.72f, 2.35f, 3.1f), new Vector3(0.3f, 0.21f, 0.05f)); // Правое.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmL", visual, new Vector3(-1.58f, 2.35f, 3.14f), new Vector3(0.18f, 0.04f, 0.04f), dark, Layers.Van, false); // Кронштейн левого.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmR", visual, new Vector3(1.58f, 2.35f, 3.14f), new Vector3(0.18f, 0.04f, 0.04f), dark, Layers.Van, false); // Кронштейн правого.
+            // Верхняя балка лобового стекла: к ней крепится салонное зеркало (раньше оно висело в воздухе).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "WindshieldHeader", visual, new Vector3(0f, 3.14f, 3.53f), new Vector3(2.66f, 0.14f, 0.14f), body, Layers.Van, false); // Балка между передними стойками.
+            // Салонное зеркало: корпус + ножка, реально примыкающая к балке.
+            MirrorHousing(visual, "InteriorMirrorHousing", new Vector3(0f, 2.99f, 3.40f), new Vector3(0.48f, 0.14f, 0.05f)); // Салонное.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "InteriorMirrorBracket", visual, new Vector3(0f, 3.07f, 3.42f), new Vector3(0.06f, 0.16f, 0.06f), dark, Layers.Van, false); // Ножка от корпуса к балке.
+            // Боковые зеркала на кронштейнах, закреплённых на передних стойках кузова.
+            MirrorHousing(visual, "MirrorLeftHousing", new Vector3(-1.72f, 2.52f, 3.45f), new Vector3(0.32f, 0.22f, 0.06f)); // Левое.
+            MirrorHousing(visual, "MirrorRightHousing", new Vector3(1.72f, 2.52f, 3.45f), new Vector3(0.32f, 0.22f, 0.06f)); // Правое.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmL", visual, new Vector3(-1.53f, 2.52f, 3.45f), new Vector3(0.36f, 0.05f, 0.06f), dark, Layers.Van, false); // Кронштейн левого к стойке.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmR", visual, new Vector3(1.53f, 2.52f, 3.45f), new Vector3(0.36f, 0.05f, 0.06f), dark, Layers.Van, false); // Кронштейн правого.
 
             // --- Крыша: багажник, ящик, маркиза, орбитальный модуль ---
             RuntimeKit.Primitive(PrimitiveType.Cube, "RoofRackL", visual, new Vector3(-1.05f, 3.46f, -0.1f), new Vector3(0.07f, 0.07f, 5.8f), dark, Layers.Van, false); // Левая направляющая.
@@ -231,7 +255,7 @@ namespace LunarVan // Пространство имён игры.
             // --- Камера водителя: высоко, над приборной панелью, дорога хорошо видна ---
             GameObject camGo = new GameObject("CockpitCamera"); // Камера.
             camGo.transform.SetParent(transform, false); // Дочерняя.
-            camGo.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.02f); // Голова водителя.
+            camGo.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.12f); // Голова водителя (ближе к рулю).
             camGo.transform.localRotation = Quaternion.Euler(7f, 0f, 0f); // Лёгкий взгляд вниз на приборы.
             _cockpitCamera = camGo.AddComponent<Camera>(); // Камера.
             _cockpitCamera.fieldOfView = 78f; // Обзор.
@@ -251,6 +275,49 @@ namespace LunarVan // Пространство имён игры.
             }
             RuntimeKit.SetLayer(transform.gameObject, Layers.Van); // Всё на слой фургона.
             _cockpitCamera.gameObject.layer = 0; // Камере слой не важен.
+        }
+
+        // Строит гладкий тор (обод руля) в плоскости XY с осью Z: majorR — радиус обода, tubeR — толщина, segU/segV — сегменты.
+        static Mesh BuildTorusMesh(float majorR, float tubeR, int segU, int segV)
+        {
+            int vCount = (segU + 1) * (segV + 1); // Число вершин сетки.
+            Vector3[] verts = new Vector3[vCount]; // Позиции.
+            Vector3[] normals = new Vector3[vCount]; // Нормали (гладкое затенение).
+            Vector2[] uvs = new Vector2[vCount]; // UV.
+            int[] tris = new int[segU * segV * 6]; // Два треугольника на ячейку.
+            int vi = 0; // Индекс вершины.
+            for (int i = 0; i <= segU; i++) // По большому кругу.
+            {
+                float u = i / (float)segU * Mathf.PI * 2f; // Угол вдоль обода.
+                float cu = Mathf.Cos(u), su = Mathf.Sin(u); // Косинус/синус.
+                for (int j = 0; j <= segV; j++) // По сечению трубки.
+                {
+                    float v = j / (float)segV * Mathf.PI * 2f; // Угол вокруг трубки.
+                    float cv = Mathf.Cos(v), sv = Mathf.Sin(v); // Косинус/синус.
+                    float r = majorR + tubeR * cv; // Радиус точки от центра тора.
+                    verts[vi] = new Vector3(r * cu, r * su, tubeR * sv); // Точка на торе.
+                    normals[vi] = new Vector3(cv * cu, cv * su, sv); // Нормаль.
+                    uvs[vi] = new Vector2(i / (float)segU, j / (float)segV); // UV.
+                    vi++; // Следующая вершина.
+                }
+            }
+            int ti = 0; // Индекс треугольника.
+            for (int i = 0; i < segU; i++) // Ячейки по большому кругу.
+            {
+                for (int j = 0; j < segV; j++) // Ячейки по сечению.
+                {
+                    int a = i * (segV + 1) + j; // Вершина 0.
+                    int b = (i + 1) * (segV + 1) + j; // Вершина 1.
+                    int c = (i + 1) * (segV + 1) + j + 1; // Вершина 2.
+                    int d = i * (segV + 1) + j + 1; // Вершина 3.
+                    tris[ti++] = a; tris[ti++] = b; tris[ti++] = c; // Первый треугольник.
+                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = d; // Второй треугольник.
+                }
+            }
+            Mesh mesh = new Mesh { name = "SteeringRimTorus" }; // Новый меш.
+            mesh.vertices = verts; mesh.normals = normals; mesh.uv = uvs; mesh.triangles = tris; // Заполняем.
+            mesh.RecalculateBounds(); // Границы.
+            return mesh; // Готово.
         }
 
         // Материал столешницы кухни (оранжево-коричневый).
@@ -274,87 +341,131 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, name, parent, pos, size, RuntimeKit.Lit("RvMirrorHousing", new Color(0.08f, 0.09f, 0.11f), 0.2f, 0.3f), Layers.Van, false); // Тёмный корпус.
         }
 
-        // Физика: масса 3000 кг, большой коробчатый коллайдер.
+        // Физика: масса 3000 кг; коллайдеры разбиты так, чтобы дверной проём справа был реально открыт для прохода.
         void BuildPhysics()
         {
             _rb = gameObject.AddComponent<Rigidbody>(); // Rigidbody.
-            _rb.mass = 3000f; // Масса.
+            _rb.mass = 3000f; // Масса жилого RV.
             _rb.useGravity = false; // Гравитацию считаем сами.
             _rb.linearDamping = 0.05f; // Сопротивление.
-            _rb.angularDamping = 1.2f; // Гашение вращения.
+            _rb.angularDamping = 1.6f; // Гашение вращения.
             _rb.interpolation = RigidbodyInterpolation.Interpolate; // Интерполяция.
             _rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic; // Не проскакивать препятствия.
-            BoxCollider box = gameObject.AddComponent<BoxCollider>(); // Коллайдер кузова.
-            box.center = new Vector3(0f, 1.9f, 0.1f); // Центр.
-            box.size = new Vector3(2.70f, 2.45f, 8.5f); // Габариты (низ ~0.675 м над землёй).
+            _rb.centerOfMass = new Vector3(0f, 1.0f, 0f); // Центр масс низко — устойчивее.
+            // Левая часть кузова (от левого борта до внутренней границы двери): x -1.36…0.58.
+            BoxCollider left = gameObject.AddComponent<BoxCollider>(); // Основной объём.
+            left.center = new Vector3(-0.39f, 1.94f, 0.10f); left.size = new Vector3(1.94f, 2.50f, 8.45f); // Центр и размер.
+            // Правый борт впереди двери: z 1.88…4.325.
+            BoxCollider front = gameObject.AddComponent<BoxCollider>(); // Передняя правая часть.
+            front.center = new Vector3(0.97f, 1.94f, 3.1025f); front.size = new Vector3(0.78f, 2.50f, 2.445f); // Центр и размер.
+            // Правый борт позади двери: z -4.125…0.12.
+            BoxCollider rear = gameObject.AddComponent<BoxCollider>(); // Задняя правая часть.
+            rear.center = new Vector3(0.97f, 1.94f, -2.0025f); rear.size = new Vector3(0.78f, 2.50f, 4.245f); // Центр и размер.
+            // Нижний порог под дверью (до уровня пола 0.92): сквозь него не проваливаемся.
+            BoxCollider sill = gameObject.AddComponent<BoxCollider>(); // Порог.
+            sill.center = new Vector3(0.97f, 0.805f, 1.00f); sill.size = new Vector3(0.78f, 0.23f, 1.76f); // Центр и размер.
+            // Верхняя перемычка над дверью (выше 2.85 — игрок ростом 1.8 м проходит свободно).
+            BoxCollider header = gameObject.AddComponent<BoxCollider>(); // Перемычка.
+            header.center = new Vector3(0.97f, 3.02f, 1.00f); header.size = new Vector3(0.78f, 0.34f, 1.76f); // Центр и размер.
             gameObject.layer = Layers.Van; // Слой.
         }
 
-        // Ступени сбоку у двери: отдельный корень, статичные коллайдеры на слое Step (по ним ходит игрок).
+        // Простая выдвижная лестница сбоку у двери (как у кемпера): тонкие ступени-пластины на лёгком каркасе.
+        // Вся лестница — отдельный объект VanStairs (не ребёнок Rigidbody), слой Step; выезжает сдвигом по X вместе с дверью.
         void BuildStairs()
         {
-            _stairsRoot = RuntimeKit.Empty("VanStairs", transform.parent).transform; // Отдельный объект в Actors (не ребёнок Rigidbody!).
-            Material stepMat = RuntimeKit.Lit("RvStepMetal", new Color(0.22f, 0.24f, 0.27f), 0.4f, 0.3f); // Тёмный металл ступеней.
+            _stairsRoot = RuntimeKit.Empty("VanStairs", transform.parent).transform; // Отдельный корень в Actors.
+            _stepColliders.Clear(); // Список коллайдеров ступеней.
+            Material stepMat = RuntimeKit.Lit("RvStepAlu", new Color(0.50f, 0.53f, 0.56f), 0.6f, 0.35f); // Светлый алюминий.
+            Material gripMat = RuntimeKit.Lit("RvStepGrip", new Color(0.10f, 0.11f, 0.13f), 0.2f, 0.3f); // Тёмные противоскользящие полосы.
             Material noseMat = RuntimeKit.Lit("RvStepNose", new Color(0.95f, 0.55f, 0.18f), 0.1f, 0.3f, new Color(0.45f, 0.22f, 0.05f)); // Оранжевая кромка.
-            // (имя, центр, размер) — четыре уровня: площадка на уровне пола + три ступени вниз.
-            (string name, Vector3 center, Vector3 size)[] steps =
+            const float stepZ = 1.0f; // Центр ступеней по Z — напротив двери.
+            // Площадка-порожек на уровне пола (верх 0.95) и три ступени с равным шагом ~0,27 м до грунта (грунт в локальных координатах ~ -0.13).
+            AddStep("Landing", 1.46f, 0.95f, 0.34f, 1.30f, 0.05f, stepZ, stepMat, gripMat, noseMat); // Площадка у двери.
+            AddStep("Step1", 1.80f, 0.68f, 0.32f, 1.26f, 0.045f, stepZ, stepMat, gripMat, noseMat); // Верхняя ступень.
+            AddStep("Step2", 2.14f, 0.41f, 0.32f, 1.22f, 0.045f, stepZ, stepMat, gripMat, noseMat); // Средняя ступень.
+            AddStep("Step3", 2.48f, 0.14f, 0.32f, 1.18f, 0.045f, stepZ, stepMat, gripMat, noseMat); // Нижняя ступень.
+            // Две тонкие наклонные направляющие по бокам лестницы (декор, без коллайдеров).
+            for (int side = 0; side < 2; side++) // Левая и правая направляющие.
             {
-                ("Landing", new Vector3(1.56f, 0.475f, 1.0f), new Vector3(0.46f, 0.95f, 1.56f)),
-                ("Step3", new Vector3(2.05f, 0.36f, 1.0f), new Vector3(0.50f, 0.72f, 1.56f)),
-                ("Step2", new Vector3(2.56f, 0.24f, 1.0f), new Vector3(0.50f, 0.48f, 1.56f)),
-                ("Step1", new Vector3(3.07f, 0.12f, 1.0f), new Vector3(0.50f, 0.24f, 1.56f)),
-            };
-            foreach (var st in steps) // Создаём ступени.
-            {
-                RuntimeKit.Primitive(PrimitiveType.Cube, st.name, _stairsRoot, st.center, st.size, stepMat, Layers.Step, true); // Коллайдер остаётся, слой Step.
-                float top = st.center.y + st.size.y * 0.5f; // Верх ступени.
-                RuntimeKit.Primitive(PrimitiveType.Cube, st.name + "_Nose", _stairsRoot, new Vector3(st.center.x + st.size.x * 0.5f - 0.04f, top + 0.012f, st.center.z), new Vector3(0.08f, 0.025f, st.size.z), noseMat, Layers.Step, false); // Оранжевая кромка (без коллайдера).
+                float z = side == 0 ? stepZ - 0.56f : stepZ + 0.56f; // По краям ступеней.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Rail" + side, _stairsRoot, new Vector3(1.97f, 0.50f, z), new Vector3(1.46f, 0.05f, 0.05f), stepMat, Layers.Step, false, 0.4f, new Vector3(0f, 0f, -32f)); // Наклонная направляющая.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RailTop" + side, _stairsRoot, new Vector3(1.40f, 0.86f, z), new Vector3(0.10f, 0.16f, 0.05f), stepMat, Layers.Step, false); // Крепление к кузову.
             }
-            // Перила у входа (декоративные, без коллайдеров).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PorchPostL", _stairsRoot, new Vector3(1.42f, 2.25f, 0.22f), new Vector3(0.07f, 2.4f, 0.07f), stepMat, Layers.Step, false); // Левый столб.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PorchPostR", _stairsRoot, new Vector3(1.42f, 2.25f, 1.78f), new Vector3(0.07f, 2.4f, 0.07f), stepMat, Layers.Step, false); // Правый столб.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PorchRoof", _stairsRoot, new Vector3(1.82f, 3.42f, 1.0f), new Vector3(0.86f, 0.07f, 1.7f), noseMat, Layers.Step, false); // Козырёк над входом.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "PorchLight", _stairsRoot, new Vector3(1.42f, 3.32f, 1.0f), new Vector3(0.08f, 0.08f, 0.22f), RuntimeKit.Lit("RvHeadlight", new Color(1f, 0.86f, 0.55f), 0f, 0.3f, new Color(1.6f, 1.25f, 0.7f)), Layers.Step, false); // Фонарь над дверью.
         }
 
-        // Синхронизирует ступени с фургоном (они не дети Rigidbody, чтобы коллайдеры были статичными).
+        // Одна ступень: тонкая металлическая пластина с тёмными полосами и оранжевой кромкой; коллайдер — только сама пластина.
+        void AddStep(string name, float x, float topY, float widthX, float widthZ, float thickness, float z, Material stepMat, Material gripMat, Material noseMat)
+        {
+            GameObject plate = RuntimeKit.Primitive(PrimitiveType.Cube, name, _stairsRoot, new Vector3(x, topY - thickness * 0.5f, z), new Vector3(widthX, thickness, widthZ), stepMat, Layers.Step, true); // Пластина с коллайдером.
+            Collider col = plate.GetComponent<Collider>(); // Коллайдер пластины.
+            if (col != null) { col.enabled = false; _stepColliders.Add(col); } // Прячем коллайдер, пока лестница убрана.
+            for (int i = -1; i <= 1; i++) // Три противоскользящие полосы вдоль Z.
+                RuntimeKit.Primitive(PrimitiveType.Cube, name + "_Grip" + (i + 1), _stairsRoot, new Vector3(x + i * 0.075f, topY + 0.008f, z), new Vector3(0.028f, 0.012f, widthZ * 0.84f), gripMat, Layers.Step, false); // Полоса.
+            RuntimeKit.Primitive(PrimitiveType.Cube, name + "_Nose", _stairsRoot, new Vector3(x + widthX * 0.5f - 0.025f, topY + 0.008f, z), new Vector3(0.05f, 0.016f, widthZ), noseMat, Layers.Step, false); // Оранжевая кромка с внешней стороны.
+        }
+
+        // Синхронизирует ступени с фургоном и плавно выдвигает/убирает их: 0 — убраны под кузов, 1 — выдвинуты.
         void SyncStairs()
         {
-            if (_stairsRoot != null) _stairsRoot.SetPositionAndRotation(transform.position, transform.rotation); // Копируем позу фургона.
+            if (_stairsRoot == null) return; // Нет ступеней.
+            float slide = 1.48f * (1f - _stepsExtend); // На сколько метров ступени убраны внутрь (в сторону кузова).
+            _stairsRoot.SetPositionAndRotation(transform.TransformPoint(new Vector3(-slide, 0f, 0f)), transform.rotation); // Позиция с учётом выдвижения.
+            bool on = _stepsExtend > 0.82f; // Коллайдеры включаем только у полностью выдвинутой лестницы.
+            if (on != _stepCollidersOn) // Состояние изменилось?
+            {
+                _stepCollidersOn = on; // Запоминаем.
+                for (int i = 0; i < _stepColliders.Count; i++) if (_stepColliders[i] != null) _stepColliders[i].enabled = on; // Вкл/выкл коллайдеры.
+            }
         }
 
-        // --- Автоматическая дверь: открывается при подходе к ступеням/выходе, закрывается сама ---
+        // --- Дверь и ступени: снаружи открываются сами при подходе; изнутри — только по кнопке E; закрываются автоматически, ступени едут вместе с дверью ---
         void UpdateAutoDoor(float dt)
         {
-            bool wantOpen = false; // Нужно ли открыть дверь.
+            bool exteriorApproach = false; // Игрок снаружи подходит к ступеням.
+            bool inside = false; // Игрок в салоне.
             if (!LaunchLocked && World != null && World.Player != null) // Не на взлёте и игрок есть.
             {
                 PlayerRig pl = World.Player; // Игрок.
-                Vector3 lp = transform.InverseTransformPoint(pl.transform.position); // Его локальная позиция относительно фургона.
-                bool inDoorZ = lp.z > 0.08f && lp.z < 1.95f; // Напротив дверного проёма.
+                Vector3 lp = transform.InverseTransformPoint(pl.transform.position); // Локальная позиция относительно фургона.
+                bool inDoorZ = lp.z > 0.05f && lp.z < 1.95f; // Напротив дверного проёма.
                 if (pl.Mode == PlayerMode.OnFoot) // Снаружи.
-                    wantOpen = inDoorZ && lp.x > 1.25f && lp.x < 4.2f && lp.y > -0.5f && lp.y < 2.6f; // Подходит к ступеням/двери.
+                    exteriorApproach = inDoorZ && lp.x > 1.05f && lp.x < 5.4f && lp.y > -0.8f && lp.y < 2.8f; // Подходит к ступеням/двери.
                 else if (pl.Mode == PlayerMode.InVan) // В салоне.
-                    wantOpen = inDoorZ && lp.x > 0.15f; // Идёт к выходу.
-                // Driving — дверь закрыта.
+                    inside = true; // Запоминаем.
             }
+            // Снаружи дверь открывается автоматически; из салона — только если её открыли кнопкой (_manualDoorOpen).
+            bool wantOpen = exteriorApproach || (inside && _manualDoorOpen);
             if (wantOpen) // Нужно открыть.
             {
-                _doorHold = 0f; // Сбрасываем таймер.
-                SideDoorClosed = false; // Открываем.
+                _doorHold = 0f; // Сбрасываем таймер закрытия.
+                if (SideDoorClosed) SideDoorClosed = false; // Открываем (ступени поедут вместе с дверью).
             }
-            else if (!SideDoorClosed) // Никто не у двери, но она открыта.
+            else if (!SideDoorClosed) // Открыта, но больше не нужна.
             {
                 _doorHold += dt; // Копим время.
-                if (_doorHold >= 0.55f) SideDoorClosed = true; // Закрываем через 0,55 с.
+                if (_doorHold >= 0.65f) { SideDoorClosed = true; _manualDoorOpen = false; _doorHold = 0f; } // Закрываем и сбрасываем ручной режим.
             }
+            else _doorHold = 0f; // Дверь закрыта — таймер не нужен.
         }
+
+        // Кнопка двери из салона: открыть (и выдвинуть ступени) или закрыть (и убрать ступени).
+        public void ToggleDoorFromInside()
+        {
+            _manualDoorOpen = !_manualDoorOpen; // Переключаем ручной режим.
+            SideDoorClosed = !_manualDoorOpen; // Открыта, если ручной режим включён.
+            _doorHold = 0f; // Сброс таймера.
+        }
+
+        // Можно ли сейчас физически войти/выйти: дверь открыта и ступени уже выдвинуты.
+        public bool DoorOpenForEntry => !SideDoorClosed && _doorOpen > 0.55f && _stepsExtend > 0.82f; // Готовность прохода.
 
         // Совместимость с сохранением/загрузкой и телепортом: принудительно задать состояние двери.
         public bool TrySetSideDoor(bool closed)
         {
-            SideDoorClosed = closed; // Дверь всегда управляема (авто-логикой или загрузкой).
-            if (!closed) _doorHold = 0f; // Если открыли — сброс таймера.
+            SideDoorClosed = closed; // Желаемое состояние двери.
+            _manualDoorOpen = !closed; // Открытую дверь считаем открытой вручную (закроется, когда игрок уйдёт или сядет за руль).
+            _doorHold = 0f; // Сброс таймера.
             return true; // Успех.
         }
 
@@ -365,8 +476,9 @@ namespace LunarVan // Пространство имён игры.
             if (unlit == null) unlit = Shader.Find("Sprites/Default"); // Запасной.
             Vector3[] camPos = { new Vector3(0f, 3.05f, -4.35f), new Vector3(-1.95f, 2.4f, -4.45f), new Vector3(1.95f, 2.4f, -4.45f) }; // Задняя, левая, правая.
             Vector3[] camEuler = { new Vector3(8f, 180f, 0f), new Vector3(8f, 202f, 0f), new Vector3(8f, 158f, 0f) }; // Назад.
-            Vector3[] screenPos = { new Vector3(0f, 2.95f, 3.225f), new Vector3(-1.72f, 2.35f, 3.07f), new Vector3(1.72f, 2.35f, 3.07f) }; // Экраны.
-            Vector3[] screenScale = { new Vector3(0.42f, 0.105f, 0.02f), new Vector3(0.24f, 0.15f, 0.024f), new Vector3(0.24f, 0.15f, 0.024f) }; // Размеры.
+            // Экраны стоят ровно на передних (обращённых к водителю) плоскостях корпусов зеркал.
+            Vector3[] screenPos = { new Vector3(0f, 2.99f, 3.388f), new Vector3(-1.72f, 2.52f, 3.412f), new Vector3(1.72f, 2.52f, 3.412f) }; // Экраны.
+            Vector3[] screenScale = { new Vector3(0.42f, 0.10f, 0.02f), new Vector3(0.26f, 0.16f, 0.024f), new Vector3(0.26f, 0.16f, 0.024f) }; // Размеры.
             for (int i = 0; i < 3; i++) // Три зеркала.
             {
                 RenderTexture rt = new RenderTexture(256, 144, 16, RenderTextureFormat.Default); // Текстура.
@@ -425,22 +537,44 @@ namespace LunarVan // Пространство имён игры.
             _drivingViewActive = active; // Флаг.
             if (_cockpitCamera != null) _cockpitCamera.enabled = active; // Камера водителя.
             for (int i = 0; i < _mirrorCameras.Length; i++) if (_mirrorCameras[i] != null) _mirrorCameras[i].enabled = active; // Зеркала.
+            if (active) { _manualDoorOpen = false; SideDoorClosed = true; _doorHold = 0f; } // За рулём дверь и ступени убираются.
+        }
+
+        // Парковка: без водителя фургон — кинематический статичный объект (не уезжает и не дрожит от гравитации/склона).
+        public void SetParked(bool parked)
+        {
+            _parked = parked; // Запоминаем состояние.
+            if (_rb != null) // Если физика уже создана.
+            {
+                if (parked) // Ставим на стоянку.
+                {
+                    _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; // Гасим скорости.
+                    _rb.isKinematic = true; // Замораживаем физику.
+                }
+                else // Готовим к движению.
+                {
+                    _rb.isKinematic = false; // Размораживаем.
+                    _rb.WakeUp(); // Будим тело.
+                }
+            }
+            if (parked) { _throttle = 0f; _steer = 0f; _handbrake = 0f; _steerSmooth = 0f; } // Сбрасываем ввод и руль.
         }
 
         // Телепорт фургона в точку (старт/посадка/загрузка): синхронизирует Rigidbody, Transform и ступени.
         public void Teleport(Vector3 pos, Vector3 up, Vector3 forward)
         {
             Quaternion rot = Quaternion.LookRotation(forward, up); // Поворот.
-            _rb.isKinematic = true; // Заморозка.
+            _rb.isKinematic = true; // Заморозка на время переноса.
             _rb.position = pos; _rb.rotation = rot; // Физическое тело.
             transform.position = pos; transform.rotation = rot; // Визуал.
             _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; // Скорости.
             Physics.SyncTransforms(); // Синхронизация коллайдеров.
-            _rb.isKinematic = false; // Разморозка.
-            _rb.position = pos; _rb.rotation = rot; // Повторная фиксация.
-            SyncStairs(); // Ступени следуют за фургоном.
             LaunchLocked = false; // Снимаем блокировку.
             InputEnabled = false; // Ввод включит PlayerRig при посадке.
+            SetParked(true); // Без водителя фургон стоит на месте (isKinematic = true).
+            _doorOpen = 0f; _stepsExtend = 0f; _doorHold = 0f; _manualDoorOpen = false; // Дверь и ступени убраны.
+            SideDoorClosed = true; // Дверь закрыта.
+            SyncStairs(); // Ступени следуют за фургоном.
         }
 
         // Ставит фургон на колёса по удержанию R.
@@ -454,7 +588,9 @@ namespace LunarVan // Пространство имён игры.
             transform.rotation = Quaternion.LookRotation(forward, up); // Выравнивание.
             transform.position += up * 1.6f; // Приподнимаем.
             _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; // Скорости.
-            _rb.isKinematic = false; // Разморозка.
+            _rb.isKinematic = false; // Разморозка (мы за рулём).
+            _parked = false; // Фургон снова управляемый.
+            Physics.SyncTransforms(); // Синхронизация коллайдеров.
             if (World != null && World.UI != null) World.UI.Toast("Фургон поставлен на колёса"); // Сообщение.
         }
 
@@ -464,9 +600,11 @@ namespace LunarVan // Пространство имён игры.
             if (World == null || _rb == null) return; // Не готово.
             if (Time.timeScale <= 0f || (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen)) return; // Пауза.
             float dt = Time.deltaTime; // Шаг.
-            UpdateAutoDoor(dt); // Автоматическая дверь (без клавиш).
+            // Синхронизация стоянки: без активного ввода фургон заморожен, с вводом — физика включается.
+            if (!LaunchLocked) { bool shouldPark = !InputEnabled; if (shouldPark != _parked) SetParked(shouldPark); } // Авто-парковка.
+            UpdateAutoDoor(dt); // Автоматическая дверь и ступени.
             float targetThrottle = 0f, targetSteer = 0f, handbrake = 0f; // Ввод.
-            if (InputEnabled && !LaunchLocked && Keyboard.current != null) // Вождение.
+            if (InputEnabled && !LaunchLocked && !_parked && Keyboard.current != null) // Вождение.
             {
                 if (GameSettings.Held(GameAction.Forward)) targetThrottle += 1f; // Газ.
                 if (GameSettings.Held(GameAction.Back)) targetThrottle -= 1f; // Тормоз/назад.
@@ -484,9 +622,11 @@ namespace LunarVan // Пространство имён игры.
             _steer = LunarMath.Damp(_steer, targetSteer, 8f, dt); // Сглаживание руля.
             _handbrake = handbrake; // Ручник.
 
-            // Дверь плавно едет по направляющей (открыта — сдвинута назад на 1.55 м).
+            // Дверь плавно едет по направляющей (открыта — сдвинута назад на 1.55 м), ступени выезжают/убираются синхронно с ней.
             _doorOpen = LunarMath.Damp(_doorOpen, SideDoorClosed ? 0f : 1f, 9f, dt); // Плавно.
             if (_sideDoor != null) _sideDoor.localPosition = new Vector3(1.345f, 2.03f, 1.0f - 1.55f * _doorOpen); // Позиция двери.
+            _stepsExtend = LunarMath.Damp(_stepsExtend, SideDoorClosed ? 0f : 1f, 7f, dt); // Выдвижение ступеней вместе с дверью.
+            SyncStairs(); // Применяем выдвижение и коллайдеры ступеней.
 
             // Руль: вправо (D, _steer>0) — по часовой стрелке, влево — против. Ось Z пивота смотрит вперёд.
             if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Знак как в реальном авто.
@@ -503,7 +643,7 @@ namespace LunarVan // Пространство имён игры.
         // Физика: гравитация, подвеска, тяга, сцепление, стабилизация.
         void FixedUpdate()
         {
-            if (_rb == null || World == null || World.Planet == null || LaunchLocked || _rb.isKinematic) return; // Нельзя.
+            if (_rb == null || World == null || World.Planet == null || LaunchLocked || _parked || _rb.isKinematic) return; // Нельзя (на стоянке физика выключена).
             Vector3 up = LunarMath.Up(transform.position, World.Planet.Center); // Нормаль.
             float dt = Time.fixedDeltaTime; // Шаг.
             _rb.AddForce(-up * Gravity * _rb.mass, ForceMode.Force); // Гравитация.
@@ -533,20 +673,20 @@ namespace LunarVan // Пространство имён игры.
                 float fwdSpeed = Vector3.Dot(contactVel, wheelForward); // Продольная скорость.
                 float latSpeed = Vector3.Dot(contactVel, wheelRight); // Боковая скорость.
                 float drive = 0f; // Тяга.
-                if (_throttle > 0.01f && forwardSpeed < MaxSpeed) drive = _throttle * DriveForce * 0.25f; // Вперёд.
-                else if (_throttle < -0.01f && forwardSpeed > -MaxReverse) drive = _throttle * DriveForce * 0.18f; // Назад.
-                float brake = Mathf.Abs(_throttle) < 0.05f ? 1100f : 0f; // Накат.
-                if (_handbrake > 0.5f) brake = 6200f; // Ручник.
-                float longForce = drive - Mathf.Sign(fwdSpeed) * Mathf.Min(Mathf.Abs(fwdSpeed) * 700f, brake); // Продольная сила.
+                if (_throttle > 0.01f && forwardSpeed < MaxSpeed) drive = _throttle * DriveForce * 0.25f; // Вперёд (четверть общей тяги на колесо).
+                else if (_throttle < -0.01f && forwardSpeed > -MaxReverse) drive = _throttle * DriveForce * 0.65f * 0.25f; // Назад (четверть от 65% тяги).
+                float brake = Mathf.Abs(_throttle) < 0.05f ? 5200f : 0f; // Накат.
+                if (_handbrake > 0.5f) brake = 40000f; // Ручник.
+                float longForce = drive - Mathf.Sign(fwdSpeed) * Mathf.Min(Mathf.Abs(fwdSpeed) * 1400f, brake); // Продольная сила.
                 _rb.AddForceAtPosition(wheelForward * longForce, hit.point, ForceMode.Force); // Тяга/тормоз.
-                float lateralForce = Mathf.Clamp(-latSpeed * LateralGrip, -22000f, 22000f); // Боковое трение.
+                float lateralForce = Mathf.Clamp(-latSpeed * LateralGrip, -36000f, 36000f); // Боковое трение.
                 _rb.AddForceAtPosition(wheelRight * lateralForce, hit.point, ForceMode.Force); // Боковая сила.
                 _spin[i] += fwdSpeed / WheelRadius * dt; // Вращение колеса.
             }
             if (groundedCount > 0) // Помощь рулю.
             {
-                float speedFactor = Mathf.Clamp01(Mathf.Abs(forwardSpeed) / 3f); // На месте не крутимся.
-                _rb.AddTorque(up * (_steer * (forwardSpeed >= -0.1f ? 1f : -1f) * speedFactor * 8500f), ForceMode.Force); // Момент рыскания.
+                float speedFactor = Mathf.Clamp01(Mathf.Abs(forwardSpeed) / 1.5f); // На месте не крутимся.
+                _rb.AddTorque(up * (_steer * (forwardSpeed >= -0.1f ? 1f : -1f) * speedFactor * 42000f), ForceMode.Force); // Момент рыскания.
             }
         }
 

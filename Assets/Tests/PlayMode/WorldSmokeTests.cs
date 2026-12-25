@@ -38,6 +38,43 @@ namespace LunarVan.Tests
             return (T)f.GetValue(target); // Возвращаем значение.
         }
 
+        static void SetField<T>(object target, string name, T value) // Запись приватного поля через рефлексию.
+        {
+            FieldInfo f = target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); // Ищем поле.
+            Assert.IsNotNull(f, "Не найдено поле " + name); // Проверка.
+            f.SetValue(target, value); // Записываем значение.
+        }
+
+        static void SetHeld(params GameAction[] actions) // Виртуально удерживать игровые действия (тестовый ввод в обход клавиатуры).
+        {
+            GameSettings.SimHeld = actions == null || actions.Length == 0 ? null : new HashSet<GameAction>(actions); // Новый набор удерживаемых действий.
+        }
+
+        static void SetPressed(params GameAction[] actions) // Виртуально нажать действия в этом кадре.
+        {
+            GameSettings.SimPressed = actions == null || actions.Length == 0 ? null : new HashSet<GameAction>(actions); // Набор нажатий.
+        }
+
+        static void AimLook(WorldBootstrap world, Vector3 target) // Наводит взгляд игрока (OnFoot/InVan) на мировую точку.
+        {
+            PlayerRig pl = world.Player; // Игрок.
+            Vector3 up = pl.Mode == PlayerMode.OnFoot ? (pl.transform.position - world.Planet.Center).normalized : world.Van.transform.up; // Верх.
+            Vector3 camPos = pl.transform.position + up * 1.62f; // Позиция глаз.
+            Vector3 dir = (target - camPos).normalized; // Направление на цель.
+            Vector3 flat = LunarMath.Tangent(dir, up).normalized; // Горизонтальная составляющая взгляда.
+            if (flat.sqrMagnitude < 0.001f) flat = LunarMath.Tangent(world.Van.transform.forward, up).normalized; // Защита.
+            SetField(pl, "_lookForward", flat); // Горизонтальный взгляд.
+            SetField(pl, "_pitch", Mathf.Asin(Mathf.Clamp(Vector3.Dot(dir, up), -1f, 1f)) * Mathf.Rad2Deg); // Наклон (вверх положительный).
+            Priv(pl, "UpdateCameraTransform"); // Применяем камеру.
+        }
+
+        [TearDown]
+        public void TearDown() // После каждого теста убираем тестовый ввод, чтобы он не протекал в следующие тесты.
+        {
+            GameSettings.SimHeld = null; // Сброс удержаний.
+            GameSettings.SimPressed = null; // Сброс нажатий.
+        }
+
         [UnityTest]
         public IEnumerator PrototypeScene_Boots_LaunchFlow_And_NextPlanet()
         {
@@ -94,19 +131,19 @@ namespace LunarVan.Tests
             world.UI.SetInventoryOpen(false); // Закрываем.
             yield return null; // Кадр.
 
-            // --- Проверка ходьбы/прыжка: симулируем клавиши через Input System и убеждаемся, что игрок не провалился ---
-            Keyboard testKb = InputSystem.AddDevice<Keyboard>(); // Тестовая клавиатура.
-            yield return null; // Кадр на регистрацию устройства.
+            // --- Проверка ходьбы/прыжка: виртуальный ввод (Input System в batchmode может быть без фокуса) и убеждаемся, что игрок не провалился ---
             Vector3 moveStart = world.Player.transform.position; // Старт.
-            InputSystem.QueueStateEvent(testKb, new KeyboardState(Key.W, Key.LeftShift)); // Идём вперёд бегом.
+            SetHeld(GameAction.Forward, GameAction.Sprint); // Идём вперёд бегом.
             yield return new WaitForSecondsRealtime(1.0f); // Секунда движения.
-            InputSystem.QueueStateEvent(testKb, new KeyboardState(Key.W, Key.Space)); // Прыжок на ходу.
+            SetHeld(GameAction.Forward); // Убираем бег, оставляем шаг.
+            SetPressed(GameAction.Jump); // Прыжок на ходу.
+            yield return null; // Кадр нажатия.
+            SetPressed(); // Отпускаем прыжок.
             yield return new WaitForSecondsRealtime(0.2f); // В воздухе.
-            InputSystem.QueueStateEvent(testKb, new KeyboardState(Key.S)); // Назад.
+            SetHeld(GameAction.Back); // Назад.
             yield return new WaitForSecondsRealtime(0.8f); // Приземление/движение.
-            InputSystem.QueueStateEvent(testKb, new KeyboardState()); // Отпускаем всё.
+            SetHeld(); // Отпускаем всё.
             yield return new WaitForSecondsRealtime(2.2f); // Стоим после прыжка.
-            InputSystem.RemoveDevice(testKb); // Убираем тестовую клавиатуру.
             Vector3 moveEnd = world.Player.transform.position; // Финиш.
             Vector3 moveUp = (moveEnd - world.Planet.Center).normalized; // Нормаль.
             float moveR = Vector3.Distance(moveEnd, world.Planet.Center); // Радиус.
@@ -114,6 +151,7 @@ namespace LunarVan.Tests
             float moved = Vector3.Distance(moveStart, moveEnd); // Пройденный путь.
             Debug.Log($"[LunarVanTest] move+jump ok: moved={moved:0.0} m, player delta={moveR - moveSurface:0.00} m, mode={world.Player.Mode}"); // Лог.
             Assert.Less(Mathf.Abs(moveR - moveSurface), 3.5f, "После ходьбы/прыжка игрок провалился под рельеф"); // Не провалился.
+            Assert.Greater(moved, 1.5f, "Игрок не двигается по вводу (W/Shift/S) или проваливается"); // Ввод и движение работают.
             // Возвращаем игрока на старт, чтобы дальнейший сценарий был предсказуем.
             world.Player.transform.position = moveStart; // Назад на старт.
             yield return null; // Кадр.
@@ -201,6 +239,164 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(0.4f); // Пара кадров.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время загрузки/сценария были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок быть не должно.
+        }
+
+        [UnityTest]
+        public IEnumerator Van_Door_Steps_SeamlessEntry_CameraMovement_And_Drive() // Проверка багов 1–9: дверь/ступени, бесшовный вход, управление от камеры, езда.
+        {
+            Application.logMessageReceived += OnLog; // Подписываемся на ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем сцену.
+            yield return null; // Кадр загрузки.
+            yield return new WaitForSecondsRealtime(2.5f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); // Мир.
+            Assert.IsNotNull(world, "WorldBootstrap не найден"); // Проверка.
+            VanRig van = world.Van; PlayerRig pl = world.Player; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); // Проверка.
+            Rigidbody vanRb = van.GetComponent<Rigidbody>(); // Физика фургона.
+            Assert.IsTrue(vanRb.isKinematic, "Фургон без водителя должен стоять на стоянке (isKinematic)"); // Баг 3.
+            yield return new WaitForSecondsRealtime(1.5f); // Ждём.
+            Assert.Less(van.SpeedMps, 0.05f, "Фургон сам уезжает со стоянки"); // Баг 3: скорость 0.
+            Assert.IsTrue(van.SideDoorClosed, "Изначально дверь должна быть закрыта"); // Проверка.
+            float ext0 = Field<float>(van, "_stepsExtend"); // Выдвижение ступеней.
+            Assert.Less(ext0, 0.1f, "Изначально ступени должны быть убраны"); // Баг 2.
+            Debug.Log($"[LunarVanTest] parked ok: kinematic={vanRb.isKinematic}, speed={van.SpeedMps:0.00}, steps={ext0:0.00}"); // Лог.
+
+            // --- Баг 3 (персонаж): стоит на склоне без ввода и не сползает ---
+            Vector3 standStart = pl.transform.position; // Старт.
+            yield return new WaitForSecondsRealtime(1.0f); // Секунда без ввода.
+            float standDrift = Vector3.Distance(pl.transform.position, standStart); // Смещение.
+            Assert.Less(standDrift, 0.05f, "Персонаж сам сползает с места без нажатий"); // Баг 3.
+            Debug.Log($"[LunarVanTest] player stands still ok: drift={standDrift:0.000} m"); // Лог.
+
+            // --- Баг 2 + 9: снаружи подходим к фургону — дверь и ступени выезжают сами, поднимаемся и бесшовно входим ---
+            Vector3 outsideLocal = new Vector3(4.6f, 0.25f, 1.0f); // Точка снаружи у ступеней (локально фургону).
+            pl.transform.position = van.transform.TransformPoint(outsideLocal); // Ставим игрока туда.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Гасим скорости.
+            yield return new WaitForSecondsRealtime(0.25f); // Приземление/прилипание.
+            AimLook(world, van.transform.TransformPoint(new Vector3(1.46f, 1.5f, 1.0f))); // Смотрим на дверь и ступени.
+            yield return new WaitForSecondsRealtime(0.95f); // Дверь открывается, ступени выезжают.
+            Assert.IsFalse(van.SideDoorClosed, "Снаружи дверь должна открыться автоматически"); // Авто-дверь.
+            Assert.IsTrue(van.DoorOpenForEntry, "Ступени должны выехать вместе с открытием двери"); // Ступени.
+            float extOpen = Field<float>(van, "_stepsExtend"); // Выдвижение.
+            List<Collider> stepCols = Field<List<Collider>>(van, "_stepColliders"); // Коллайдеры ступеней.
+            Assert.IsTrue(stepCols.Count >= 4 && stepCols[0].enabled, "Коллайдеры выдвинутых ступеней должны быть включены"); // Ходим по ступеням.
+            CaptureCamera(pl.PlayerCamera, "Logs/van_door_open.png"); // Скриншот открытой двери и ступеней.
+            Debug.Log($"[LunarVanTest] exterior auto door ok: stepsExtend={extOpen:0.00}, colliders={stepCols.Count}"); // Лог.
+
+            // Идём вперёд (взгляд на дверь) — поднимаемся по ступеням и входим без клавиш.
+            SetHeld(GameAction.Forward); // Виртуально удерживаем W.
+            float enteredAt = -1f; // Момент входа.
+            Vector3 prevLocal = van.transform.InverseTransformPoint(pl.transform.position); // Для проверки подъёма по ступеням.
+            float maxStepHeight = 0f; // Максимальная высота, на которую поднялся игрок (должна быть ~0.95 — уровень пола).
+            for (float t = 0f; t < 2.6f; t += 0.1f) // Ждём до 2,6 с.
+            {
+                yield return new WaitForSecondsRealtime(0.1f); // Шаг.
+                if (pl.Mode == PlayerMode.InVan) { enteredAt = t; maxStepHeight = Mathf.Max(maxStepHeight, prevLocal.y); break; } // Вошли.
+                Vector3 cur = van.transform.InverseTransformPoint(pl.transform.position); // Текущая локальная позиция.
+                if (cur.y > -0.2f) maxStepHeight = Mathf.Max(maxStepHeight, cur.y); // Запоминаем высоту на ступенях.
+                prevLocal = cur; // Обновляем.
+                AimLook(world, van.transform.TransformPoint(new Vector3(1.1f, 1.75f, 1.0f))); // Держим взгляд на проёме.
+            }
+            SetHeld(); // Отпускаем W.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Персонаж не вошёл в фургон по ступеням (дверной проём/ступени мешают)"); // Баг 1, 2, 9.
+            Vector3 localAfterEnter = van.transform.InverseTransformPoint(pl.transform.position); // Где оказались.
+            Assert.Less(localAfterEnter.x, 1.3f, "После входа игрок должен быть внутри, за порогом"); // Проверка.
+            Assert.Greater(localAfterEnter.z, 0.3f); Assert.Less(localAfterEnter.z, 1.7f); // Остались в дверном проёме.
+            Assert.Greater(maxStepHeight, 0.85f, "Игрок не поднялся по ступеням на уровень пола перед входом"); // Баг 2: ступени реально работают.
+            Debug.Log($"[LunarVanTest] seamless entry ok: entered at {enteredAt:0.0}s, local={localAfterEnter}, climbedTo={maxStepHeight:0.00}"); // Лог.
+            yield return new WaitForSecondsRealtime(1.0f); // Дверь сама закрывается после входа.
+            Assert.IsTrue(van.SideDoorClosed, "После входа дверь должна автоматически закрыться"); // Авто-закрытие.
+            Assert.Less(Field<float>(van, "_stepsExtend"), 0.15f, "Ступени должны убраться после закрытия двери"); // Ступени прячутся.
+
+            // --- Баг 8: в салоне движение относительно камеры (смотрим вправо на дверь — W ведёт к двери, а не к лобовому) ---
+            SetField(pl, "_vanLocal", new Vector3(0f, 0.95f, 0.75f)); // Ставим в центр салона.
+            Vector3 vanRight = LunarMath.Tangent(van.transform.right, van.transform.up).normalized; // Вправо по фургону (к двери).
+            SetField(pl, "_lookForward", vanRight); // Смотрим вправо, на дверь.
+            SetField(pl, "_pitch", 0f); // Горизонт.
+            yield return null; // Кадр.
+            SetHeld(GameAction.Forward); // Виртуально W.
+            yield return new WaitForSecondsRealtime(0.35f); // Шаг.
+            SetHeld(); // Отпускаем.
+            yield return null; // Кадр.
+            Vector3 locCam = Field<Vector3>(pl, "_vanLocal"); // Локальная позиция.
+            Assert.Greater(locCam.x, 0.35f, "При взгляде вправо W должен вести к двери (по камере)"); // Баг 8.
+            Assert.Less(Mathf.Abs(locCam.z - 0.75f), 0.15f, "При взгляде вправо W не должен вести к лобовому стеклу"); // Баг 8.
+            Debug.Log($"[LunarVanTest] camera-relative interior move ok: local={locCam}"); // Лог.
+
+            // --- Баг 2: из салона дверь открывается только кнопкой E; после открытия выходим вправо на площадку ---
+            SetField(pl, "_vanLocal", new Vector3(0.55f, 0.95f, 0.9f)); // Подходим к двери.
+            SetField(pl, "_lookForward", LunarMath.Tangent(van.transform.forward, van.transform.up).normalized); // Смотрим вперёд (чтобы D = вправо).
+            yield return null; yield return null; // Кадры.
+            Assert.IsTrue(van.SideDoorClosed, "Дверь изнутри не должна открываться сама"); // Только по кнопке.
+            SetPressed(GameAction.Interact); // Виртуально нажимаем E.
+            yield return null; yield return null; // Кадры нажатия.
+            SetPressed(); // Отпускаем.
+            yield return new WaitForSecondsRealtime(0.75f); // Дверь и ступени выезжают.
+            Assert.IsFalse(van.SideDoorClosed, "Кнопка E из салона должна открыть дверь"); // Кнопка.
+            Assert.IsTrue(van.DoorOpenForEntry, "При открытии двери изнутри ступени должны выехать"); // Ступени.
+            SetHeld(GameAction.Right); // Виртуально D — идём вправо к выходу.
+            float exitedAt = -1f; // Момент выхода.
+            for (float t = 0f; t < 1.2f; t += 0.1f) // Ждём выхода.
+            {
+                yield return new WaitForSecondsRealtime(0.1f); // Шаг.
+                if (pl.Mode == PlayerMode.OnFoot) { exitedAt = t; break; } // Вышли.
+            }
+            SetHeld(); // Отпускаем.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Персонаж не вышел через открытую дверь"); // Выход.
+            Vector3 localAfterExit = van.transform.InverseTransformPoint(pl.transform.position); // Где оказались.
+            Assert.Less(Mathf.Abs(localAfterExit.x - 1.46f), 0.35f, "После выхода игрок должен стоять на площадке у двери"); // Площадка.
+            Assert.Greater(localAfterExit.y, 0.8f, "После выхода игрок должен быть на высоте площадки, а не проваливаться"); // Площадка.
+            Debug.Log($"[LunarVanTest] interior button exit ok: exited at {exitedAt:0.0}s, local={localAfterExit}"); // Лог.
+            // Спускаемся по ступеням вправо и отходим — дверь и ступени сами убираются.
+            Vector3 pdir = (pl.transform.position - world.Planet.Center).normalized; // Нормаль под игроком.
+            AimLook(world, pl.transform.position + LunarMath.Tangent(van.transform.right, pdir).normalized * 4f - pdir * 0.8f); // Смотрим вправо-вниз.
+            SetHeld(GameAction.Forward); // Виртуально W — вправо по ступеням.
+            yield return new WaitForSecondsRealtime(1.0f); // Спуск и отход.
+            SetHeld(); // Отпускаем.
+            yield return new WaitForSecondsRealtime(1.0f); // Авто-закрытие.
+            Vector3 localFar = van.transform.InverseTransformPoint(pl.transform.position); // Где ушли.
+            Assert.Greater(localFar.x, 2.6f, "Персонаж не спустился по ступеням на грунт"); // Спуск.
+            Assert.IsTrue(van.SideDoorClosed, "После ухода дверь должна закрыться сама"); // Авто-закрытие.
+            Assert.Less(Field<float>(van, "_stepsExtend"), 0.15f, "После ухода ступени должны убраться"); // Уборка.
+            Debug.Log($"[LunarVanTest] steps descent + auto close ok: local={localFar}"); // Лог.
+
+            // --- Баги 3, 4: езда. Ставим фургон на ровную финальную площадку, садимся за руль, едем и поворачиваем ---
+            Vector3 pad = Field<Vector3>(world, "_padCenter"); // Центр площадки.
+            Vector3 up = Field<Vector3>(world, "_padUp"); // Нормаль.
+            world.Planet.Refresh(pad + up * 0.2f); // Строим чанки у площадки.
+            Vector3 fwd = Vector3.Cross(up, Vector3.up).normalized; if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.Cross(up, Vector3.right).normalized; // Касательное направление.
+            Vector3 startPos = pad - fwd * 4.5f - up * 0.06f; // Чуть в глубине площадки, чтобы было куда ехать.
+            pl.transform.position = pad + up * 0.4f; // Игрок рядом, чтобы чанки не выгрузились.
+            yield return new WaitForSecondsRealtime(0.35f); // Ждём.
+            van.Teleport(startPos, up, fwd); // Фургон на площадке.
+            yield return new WaitForSecondsRealtime(0.3f); // Пауза.
+            Priv(pl, "EnterDriving"); // Садимся за руль.
+            yield return new WaitForSecondsRealtime(0.25f); // Кадры.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "Не удалось сесть за руль"); // Проверка.
+            Assert.IsFalse(vanRb.isKinematic, "С водителем фургон должен стать динамическим (не на стоянке)"); // Баг 4.
+            CaptureCamera(van.CockpitCamera, "Logs/van_cockpit.png"); // Скриншот вида водителя.
+            Vector3 driveStart = van.transform.position; // Старт замера.
+            Quaternion startRot = van.transform.rotation; // Стартовый поворот.
+            SetHeld(GameAction.Forward); // Виртуально W — газ.
+            yield return new WaitForSecondsRealtime(0.9f); // Разгон.
+            float speedAfterGas = van.SpeedMps; // Скорость.
+            float distAfterGas = Vector3.Distance(van.transform.position, driveStart); // Путь.
+            Assert.Greater(speedAfterGas, 2.5f, "Фургон почти не едет (баг 4)"); // Баг 4.
+            Assert.Greater(distAfterGas, 1.5f, "Фургон не проехал достаточное расстояние за 0,9 с газа"); // Баг 4.
+            SetHeld(GameAction.Forward, GameAction.Right); // Газ и руль вправо.
+            yield return new WaitForSecondsRealtime(0.55f); // Поворот.
+            SetHeld(); // Отпускаем.
+            float turned = Quaternion.Angle(startRot, van.transform.rotation); // Угол поворота корпуса.
+            Assert.Greater(turned, 4f, "Фургон не реагирует на руль (D)"); // Управляемость.
+            Debug.Log($"[LunarVanTest] driving ok: speed={speedAfterGas:0.0} m/s, dist={distAfterGas:0.0} m, turned={turned:0.0} deg"); // Лог.
+            yield return null; // Кадр.
+            Priv(pl, "ExitDriving"); // Выходим из-за руля.
+            yield return new WaitForSecondsRealtime(0.35f); // Ждём.
+            Assert.IsTrue(vanRb.isKinematic, "После выхода из-за руля фургон должен снова встать на стоянку"); // Баг 3.
+            Assert.Less(van.SpeedMps, 0.05f, "Фургон должен остановиться после выхода водителя"); // Баг 3.
+            yield return new WaitForSecondsRealtime(0.3f); // Кадр.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время сценария вождения/двери были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         // Рендерит камеру в PNG через RenderTexture (работает в batchmode без Game view).
