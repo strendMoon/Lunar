@@ -57,7 +57,7 @@ namespace LunarVan // Пространство имён игры.
                 case GameAction.Right: return "Вправо";
                 case GameAction.Jump: return "Прыжок / ручник";
                 case GameAction.Sprint: return "Бег";
-                case GameAction.Interact: return "Взаимодействие / сесть / выйти";
+                case GameAction.Interact: return "Взаимодействие (E)";
                 case GameAction.Inventory: return "Рюкзак";
                 case GameAction.Helmet: return "Шлем";
                 case GameAction.Door: return "Боковая дверь";
@@ -144,6 +144,18 @@ namespace LunarVan // Пространство имён игры.
         // Тестовый ввод для автотестов (в обычной игре — null): позволяет прогонять сценарии без физической клавиатуры.
         public static System.Collections.Generic.HashSet<GameAction> SimHeld; // Виртуально удерживаемые действия.
         public static System.Collections.Generic.HashSet<GameAction> SimPressed; // Виртуально нажатые в этом кадре действия.
+        public static bool SimSeatPressed; // v0.39: тестовое нажатие фиксированной клавиши посадки/выхода из кресла (F).
+
+        // v0.39: фиксированная клавиша посадки в кресло водителя/пассажира и выхода из него — строго F (KeyCode.F / Key.F).
+        // Не привязана к переназначаемому действию Interact (E), чтобы E/ЛКМ в кресле работали только с кнопками приборной панели.
+        public static bool SeatPressed()
+        {
+            if (SimSeatPressed) return true; // Тестовое нажатие.
+            Keyboard k = Keyboard.current; // Текущая клавиатура.
+            if (k == null) return false; // Нет клавиатуры.
+            KeyControl f = k.fKey; // Физическая клавиша F (KeyCode.F).
+            return f != null && f.wasPressedThisFrame; // Нажата в этом кадре.
+        }
 
         // Нажата ли клавиша действия в этом кадре.
         public static bool Pressed(GameAction a)

@@ -642,16 +642,20 @@ namespace LunarVan // Пространство имён игры.
                 UpdateCameraTransform(); // Камера с чуть опущенными глазами.
                 if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
                 if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем.
-                string seatKey = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша E.
-                // v0.21: пассажир может наводить камеру и нажимать механические кнопки ЛКМ через Raycast (как водитель).
+                // v0.39: выход из кресла пассажира — строго F; E и ЛКМ в кресле работают только с кнопками/тумблерами/монитором приборки.
                 CockpitInteractiveButton aimedCockpit = Van.FindAimedCockpitButton(_camera, 4f); // Кнопка/тумблер под центром экрана.
                 if (aimedCockpit != null) // Навели на кнопку.
                 {
                     UI.ShowPrompt(aimedCockpit.GetHint()); // Подсказка «[ЛКМ] ...».
-                    if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !UI.MapOpen && !UI.InventoryOpen && !UI.NoteOpen) aimedCockpit.Press(); // ЛКМ — нажать.
+                    if (!UI.MapOpen && !UI.InventoryOpen && !UI.NoteOpen) // Не мешаем открытым окнам.
+                    {
+                        bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame; // ЛКМ.
+                        bool interactE = GameSettings.Pressed(GameAction.Interact); // E.
+                        if (click || interactE) aimedCockpit.Press(); // E или ЛКМ — нажать кнопку/тумблер/монитор; из кресла не высаживает.
+                    }
                 }
-                else UI.ShowPrompt($"{seatKey} — встать с кресла пассажира · Q — радио · H — шлем"); // Обычная подсказка.
-                if (GameSettings.Pressed(GameAction.Interact)) { _passengerSeated = false; _vanLocal = new Vector3(0.55f, VanFloor, 1.35f); } // Встаём в проход.
+                else UI.ShowPrompt("F — встать с кресла пассажира · Q — радио · H — шлем"); // Обычная подсказка: выход только F.
+                if (GameSettings.SeatPressed()) { _passengerSeated = false; _vanLocal = new Vector3(0.55f, VanFloor, 1.35f); } // Встаём в проход строго по F.
                 return; // Выходим из кадра.
             }
             transform.position = Van.transform.TransformPoint(_vanLocal); // Ставим корень игрока в салоне.
@@ -664,7 +668,7 @@ namespace LunarVan // Пространство имён игры.
             FrontArmorShutter aimedFront = FindAimedFrontShutter(); // v0.24: лобовые бронешторки под прицелом.
             Workbench aimedWorkbench = FindAimedWorkbench(); // Верстак под прицелом (Raycast по слою Workbench).
             VanInteriorInteractable aimedVan = FindAimedVanInteractable(); // Новая интерактивная точка салона под прицелом.
-            bool interactPressed = GameSettings.Pressed(GameAction.Interact); // E нажата в этом кадре.
+            bool interactPressed = GameSettings.Pressed(GameAction.Interact); // E нажата в этом кадре (взаимодействие с верстаком/окнами/щитком/тумблерами/генератором).
             bool interactHeld = GameSettings.Held(GameAction.Interact); // E удерживается (для сброса на щитке).
             bool fuseAimed = aimedVan != null && aimedVan.Kind == VanInteractKind.FusePanel; // Смотрим на щиток предохранителей.
             if (!fuseAimed) _fuseHoldTime = 0f; // Ушли со щитка — сброс удержания.
@@ -681,12 +685,12 @@ namespace LunarVan // Пространство имён игры.
             }
             else if (aimedVan != null) // Интерактивная точка салона (v0.17).
             {
-                HandleVanInteractable(aimedVan, key, interactPressed, interactHeld, dt); // Кресла, генератор, щиток, тумблеры.
+                HandleVanInteractable(aimedVan, key, interactPressed, interactHeld, dt); // Кресла (посадка строго F), генератор, щиток, тумблеры.
             }
             else if (nearDriver) // У водительского сиденья (резервная зона, если луч не попал в триггер кресла).
             {
-                UI.ShowPrompt($"{key} — сесть за руль"); // Подсказка.
-                if (interactPressed) EnterDriving(); // Садимся.
+                UI.ShowPrompt("[F] Сесть за руль"); // v0.39: посадка строго на F (вместо E).
+                if (GameSettings.SeatPressed()) EnterDriving(); // Садимся строго по F.
             }
             else if (nearDoor) // У двери.
             {
@@ -720,12 +724,12 @@ namespace LunarVan // Пространство имён игры.
             switch (it.Kind) // По типу точки.
             {
                 case VanInteractKind.DriverSeat: // Водительское кресло.
-                    UI.ShowPrompt($"{key} — сесть за руль"); // Подсказка.
-                    if (pressed) EnterDriving(); // Садимся за руль (штатная механика).
+                    UI.ShowPrompt("[F] Сесть за руль"); // v0.39: подсказка [F] вместо [E].
+                    if (GameSettings.SeatPressed()) EnterDriving(); // Садимся за руль строго по F (E игнорируется).
                     break;
                 case VanInteractKind.PassengerSeat: // Кресло переднего пассажира.
-                    UI.ShowPrompt($"{key} — сесть на место переднего пассажира"); // Подсказка.
-                    if (pressed) { _passengerSeated = true; _vanLocal = new Vector3(0.85f, VanFloor, 1.72f); UI.Toast("Вы сели на место переднего пассажира. E — встать."); } // Садимся.
+                    UI.ShowPrompt("[F] Сесть в кресло"); // v0.39: подсказка [F] вместо [E].
+                    if (GameSettings.SeatPressed()) { _passengerSeated = true; _vanLocal = new Vector3(0.85f, VanFloor, 1.72f); UI.Toast("Вы сели на место переднего пассажира. F — встать."); } // Садимся строго по F.
                     break;
                 case VanInteractKind.ToggleHeadlights: // Тумблер внешних фар.
                     UI.ShowPrompt($"{key} — {(Van.HeadlightsOn ? "выключить" : "включить")} внешние фары"); // Подсказка.
@@ -1040,13 +1044,14 @@ namespace LunarVan // Пространство имён игры.
             // v0.34: старая дефолтная подсказка «За рулём. W/S — газ и тормоз…» удалена.
         }
 
-        // Выйти из-за руля обратно в салон.
+        // Выйти из-за руля обратно в салон (v0.39: строго F). На скорости фургон продолжает плавный накат по инерции.
         void ExitDriving()
         {
+            float exitSpeed = Van != null ? Van.SpeedMps : 0f; // Скорость в момент выхода.
             Mode = PlayerMode.InVan; // Снова в салоне.
             Van.SetDrivingView(false); // Выключаем вид из кабины.
             Van.InputEnabled = false; // Управление фургоном недоступно.
-            Van.SetParked(true); // Фургон остаётся на месте (кинематический).
+            if (exitSpeed > 0.8f) Van.BeginCoast(); else Van.SetParked(true); // На скорости — плавный накат по инерции; на месте — стоянка (кинематический).
             _camera.enabled = true; // Включаем камеру игрока.
             _driveYaw = 0f; _drivePitch = 0f; // Сбрасываем обзор водителя.
             _vanLocal = new Vector3(-0.20f, VanFloor, 1.60f); // Встаём сразу за водительским сиденьем (не в зоне посадки).
@@ -1077,7 +1082,7 @@ namespace LunarVan // Пространство имён игры.
             if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
             if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери).
             if (GameSettings.Pressed(GameAction.Map)) World.TryOpenMap(this); // Орбитальная карта.
-            if (GameSettings.Pressed(GameAction.Interact)) ExitDriving(); // Выйти из-за руля в салон (в любой момент).
+            if (GameSettings.SeatPressed()) ExitDriving(); // v0.39: выйти из-за руля в салон — строго F (E в кресле не высаживает).
             // Лёгкая вибрация камеры водителя от порывов бури (аттенюирована в кабине) + базовые позиция/наклон.
             if (cock != null) // Камера кабины существует.
             {
@@ -1093,9 +1098,11 @@ namespace LunarVan // Пространство имён игры.
                 if (aimedCockpit != null) // Навели на кнопку.
                 {
                     UI.ShowPrompt(aimedCockpit.GetHint()); // Аккуратная подсказка «[ЛКМ] ...».
-                    if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame) aimedCockpit.Press(); // ЛКМ — нажать (прожатие/щелчок/LED/действие).
+                    bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame; // ЛКМ.
+                    bool interactE = GameSettings.Pressed(GameAction.Interact); // E.
+                    if (click || interactE) aimedCockpit.Press(); // v0.39: E или ЛКМ нажимают только кнопку/тумблер/монитор; из-за руля не высаживают.
                 }
-                else UI.ShowPrompt(World.DrivingPrompt(this)); // Обычная подсказка водителю.
+                else UI.ShowPrompt(World.DrivingPrompt(this)); // Обычная подсказка водителю (F — выйти из-за руля).
             }
         }
 

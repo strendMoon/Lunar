@@ -1726,3 +1726,26 @@
 
 ### Тесты
 - Новый `CharacterV038_HeadAndHairAlwaysActiveWithoutHelmet_LocalFirstPersonUsesShadowsOnly`. Обновлены ожидания: `Inventory_Cursor_Preview_Stairs_Body_Mirrors_And_SteeringArms` (HeadRoot активен, `HeadRenderersShadowsOnly`, `HeadHidden`), `Survival_Equipment_Oxygen_Filter_And_Crystals` (превью: под шлемом `BareHeadVisualActive && !HairVisualActive`, без шлема `BareHeadVisualActive && HairVisualActive`), `CharacterV026_...` (под шлемом голова/лицо/визор включены, скрыта только причёска). Итого **34/34** PlayMode.
+
+---
+
+## 52. Клавиша F для кресел и плавный накат · v0.39-dev
+
+### `GameSettings.cs`
+- `public static bool SimSeatPressed` — тестовое нажатие F.
+- `public static bool SeatPressed()` — `SimSeatPressed || Keyboard.current.fKey.wasPressedThisFrame` (физическая F, не зависит от переназначения `GameAction.Interact`).
+- `ActionLabel(GameAction.Interact)` → «Взаимодействие (E)».
+
+### `PlayerRig.cs`
+- `UpdateInVan` (пассажир seated): `aimedCockpit = Van.FindAimedCockpitButton(_camera, 4f)`; если кнопка под прицелом — `CockpitInteractiveButton.Press()` по ЛКМ **или** `GameSettings.Pressed(GameAction.Interact)` (E), игрок остаётся на кресле; иначе подсказка «F — встать с кресла пассажира · Q — радио · H — шлем»; выход — `if (GameSettings.SeatPressed()) { _passengerSeated=false; _vanLocal=(0.55,VanFloor,1.35); }`.
+- `HandleVanInteractable`: `DriverSeat` — подсказка `[F] Сесть за руль`, вход по `GameSettings.SeatPressed()`; `PassengerSeat` — `[F] Сесть в кресло`, вход по F, тост «…F — встать.». E (`pressed`) для этих кейсов игнорируется. `nearDriver` fallback — `[F] Сесть за руль`, вход по F.
+- `UpdateDriving`: выход `if (GameSettings.SeatPressed()) ExitDriving();` (E больше не выходит). Для кнопок приборки: `if (aimedCockpit != null) { click = LMB.wasPressedThisFrame; interactE = GameSettings.Pressed(GameAction.Interact); if (click || interactE) aimedCockpit.Press(); }` — E/ЛКМ только нажимают кнопки/тумблеры/монитор и не высаживают; иначе `UI.ShowPrompt(World.DrivingPrompt(this))`.
+- `ExitDriving`: `exitSpeed = Van.SpeedMps`; `Van.InputEnabled = false`; если `exitSpeed > 0.8f` → `Van.BeginCoast()`, иначе `Van.SetParked(true)`.
+
+### `VanRig.cs` / `WorldBootstrap.cs`
+- `VanRig`: поля `_coasting`, `public bool Coasting`; `BeginCoast()` — `SetParked(false)` (без гашения `linearVelocity`), `_coasting=true`, `InputEnabled=false`, сброс `_throttle/_steer/_handbrake`. `SetParked()` сбрасывает `_coasting`. В `Update`: при `_coasting` авто-парковка откладывается, пока `SpeedMps > 0.35f`; затем `_coasting=false` и `SetParked(true)`. `FixedUpdate` при этом продолжает работать (гравитация/подвеска/накат `brake=5200`), давая плавное замедление.
+- `WorldBootstrap.DrivingPrompt`: все упоминания выхода из-за руля заменены на `F` («Выйдите из-за руля (F)…», «M — орбитальная карта и запуск · F — выйти из-за руля в салон», «F — выйти из-за руля · мышь — осмотреться…»).
+- `TutorialManager`/`ContextHintManager` не содержали E для кресел (только верстак/энергоприёмник/щиток) — не менялись.
+
+### Тесты
+- Новый `VanV039_SeatKeysF_DriverPassenger_NoEExit_CockpitE_Coasting_AndSync`; обновлены `Van_Door_Steps_SeamlessEntry_CameraMovement_And_Drive` (коастинг), `VanV017_...` (F/подсказки), `CockpitV021_...` (пассажир по F). Хелпер `SetSeatPressed(bool)`, сброс `SimSeatPressed` в `TearDown`. Итого **35/35** PlayMode.

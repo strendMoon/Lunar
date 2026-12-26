@@ -78,6 +78,8 @@ namespace LunarVan // Пространство имён игры.
         bool _manualDoorOpen; // Дверь открыта кнопкой изнутри (тогда ступени выезжают и снаружи никто не нужен).
         float _manualAwayTimer; // Таймер авто-закрытия двери, открытой изнутри, если игрок отошёл.
         bool _parked; // Фургон припаркован (физика заморожена, чтобы не уезжал сам).
+        bool _coasting; // v0.39: плавный накат по инерции после выхода водителя из-за руля на скорости (до полной остановки).
+        public bool Coasting => _coasting; // Идёт ли накат по инерции (для тестов/подсказок).
         // v0.32: удалённое управление движением (клиенты-не-водители плавно интерполируют кузов от водителя).
         bool _remoteDriven; Vector3 _remoteTargetPos; Quaternion _remoteTargetRot; Vector3 _remoteLinVel; float _remoteSteer; // Цели интерполяции.
         float _doorOpen; // 0 закрыта, 1 открыта.
@@ -2375,9 +2377,18 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Парковка: без водителя фургон — кинематический статичный объект (не уезжает и не дрожит от гравитации/склона).
+        // v0.39: начать плавный накат по инерции после выхода из-за руля на скорости (ввод водителя снят, физика и импульс сохранены).
+        public void BeginCoast()
+        {
+            if (_rb == null) return; // Нет физики.
+            SetParked(false); // Разморозить тело, сохранив текущие linearVelocity/angularVelocity (без гашения).
+            _coasting = true; InputEnabled = false; // Водителя нет, инерция продолжает катить броневик.
+            _throttle = 0f; _steer = 0f; _handbrake = 0f; // Педали/руль отпущены — работает штатный накат (brake 5200 в FixedUpdate).
+        }
+
         public void SetParked(bool parked)
         {
-            _parked = parked; // Запоминаем состояние.
+            _parked = parked; _coasting = false; // Запоминаем состояние; парковка/возврат в строй сбрасывают накат.
             if (_rb != null) // Если физика уже создана.
             {
                 if (parked) // Ставим на стоянку.
@@ -2451,7 +2462,8 @@ namespace LunarVan // Пространство имён игры.
                 return; // Локальный ввод/физика не участвуют.
             }
             // Синхронизация стоянки: без активного ввода фургон заморожен, с вводом — физика включается.
-            if (!LaunchLocked) { bool shouldPark = !InputEnabled; if (shouldPark != _parked) SetParked(shouldPark); } // Авто-парковка.
+            // v0.39: при накате по инерции после выхода из-за руля физика остаётся активной, пока скорость > 0.35 м/с.
+            if (!LaunchLocked) { bool shouldPark = !InputEnabled; if (_coasting) { if (SpeedMps > 0.35f) shouldPark = false; else { _coasting = false; shouldPark = true; } } if (shouldPark != _parked) SetParked(shouldPark); } // Авто-парковка/накат.
             UpdateAutoDoor(dt); // Автоматическая дверь и ступени.
             float targetThrottle = 0f, targetSteer = 0f, handbrake = 0f; // Ввод.
             if (InputEnabled && !LaunchLocked && !_parked && Keyboard.current != null) // Вождение.

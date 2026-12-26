@@ -58,6 +58,11 @@ namespace LunarVan.Tests
             GameSettings.SimPressed = actions == null || actions.Length == 0 ? null : new HashSet<GameAction>(actions); // Набор нажатий.
         }
 
+        static void SetSeatPressed(bool down = true) // v0.39: виртуально нажать/отпустить фиксированную клавишу кресла F.
+        {
+            GameSettings.SimSeatPressed = down; // Симуляция F (KeyCode.F / Key.F).
+        }
+
         static void AimLook(WorldBootstrap world, Vector3 target) // Наводит взгляд игрока (OnFoot/InVan) на мировую точку.
         {
             PlayerRig pl = world.Player; // Игрок.
@@ -106,6 +111,7 @@ namespace LunarVan.Tests
         {
             GameSettings.SimHeld = null; // Сброс удержаний.
             GameSettings.SimPressed = null; // Сброс нажатий.
+            GameSettings.SimSeatPressed = false; // v0.39: сброс виртуального F кресла.
         }
 
         [UnityTest]
@@ -429,10 +435,14 @@ namespace LunarVan.Tests
             Assert.Greater(turned, 4f, "Фургон не реагирует на руль (D)"); // Управляемость.
             Debug.Log($"[LunarVanTest] driving ok: speed={speedAfterGas:0.0} m/s, dist={distAfterGas:0.0} m, turned={turned:0.0} deg"); // Лог.
             yield return null; // Кадр.
-            Priv(pl, "ExitDriving"); // Выходим из-за руля.
-            yield return new WaitForSecondsRealtime(0.35f); // Ждём.
-            Assert.IsTrue(vanRb.isKinematic, "После выхода из-за руля фургон должен снова встать на стоянку"); // Баг 3.
-            Assert.Less(van.SpeedMps, 0.05f, "Фургон должен остановиться после выхода водителя"); // Баг 3.
+            Priv(pl, "ExitDriving"); // Выходим из-за руля на скорости (v0.39: плавный накат по инерции).
+            yield return null; // Кадр выхода.
+            Assert.IsTrue(van.Coasting, "v0.39: при выходе из-за руля на скорости фургон переходит в плавный накат по инерции"); Assert.IsFalse(vanRb.isKinematic, "На выходе с хода физика ещё активна (не мгновенная остановка)"); // Накат.
+            float coastWait = 0f; while ((van.Coasting || !vanRb.isKinematic) && coastWait < 4.0f) { coastWait += Time.deltaTime; yield return null; } // Ждём плавной остановки по инерции.
+            Assert.Greater(coastWait, 0.05f, "Накат по инерции длится заметное время (плавное торможение)"); // Плавность.
+            yield return new WaitForSecondsRealtime(0.15f); // Ждём.
+            Assert.IsTrue(vanRb.isKinematic, "После остановки наката фургон снова встаёт на стоянку (кинематический)"); // Баг 3.
+            Assert.Less(van.SpeedMps, 0.05f, "Фургон должен остановиться после завершения наката"); // Баг 3.
             yield return new WaitForSecondsRealtime(0.3f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария вождения/двери были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
@@ -2539,25 +2549,28 @@ namespace LunarVan.Tests
             VanInteriorInteractable driverIt = null, passengerIt = null; foreach (VanInteriorInteractable it in van.InteriorInteractables) { if (it.Kind == VanInteractKind.DriverSeat) driverIt = it; else if (it.Kind == VanInteractKind.PassengerSeat) passengerIt = it; } // Кресла.
             Assert.IsNotNull(driverIt); Assert.IsNotNull(passengerIt);
 
-            // 3.1 Кресло водителя: Raycast-E садится за руль (штатная механика), затем выходим обратно в салон.
+            // 3.1 Кресло водителя: Raycast-F садится за руль (v0.39: посадка строго F, E не садит), затем выходим обратно в салон.
             SetField(pl, "_vanLocal", new Vector3(-0.10f, 0.95f, 1.40f)); yield return null; yield return null; // Встаём у водительского кресла.
             AimLook(world, driverIt.AimPoint); yield return null; yield return null; // Наводим на кресло.
             Ray seatRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); // Луч.
             Assert.IsTrue(Physics.Raycast(seatRay, out RaycastHit seatHit, 3.4f, 1 << Layers.Interactable, QueryTriggerInteraction.Collide), "Raycast не попадает в кресло водителя"); // Raycast.
             Assert.AreEqual(VanInteractKind.DriverSeat, seatHit.collider.GetComponentInParent<VanInteriorInteractable>().Kind); // Тип.
-            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("сесть за руль"), "Подсказка у водительского кресла должна предлагать сесть за руль: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("[F] Сесть за руль"), "v0.39: подсказка у водительского кресла — [F] Сесть за руль: " + Field<Text>(ui, "_prompt").text); // Подсказка.
             CaptureCamera(pl.PlayerCamera, "Logs/van_v017_dashboard.png"); // Скриншот приборки из салона.
-            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — садимся за руль.
-            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "E по водительскому креслу должно сажать за руль (Raycast)"); // Водитель.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E больше не садит в кресло.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "v0.39: E по креслу водителя не садит (посадка перенесена на F)"); // E игнорируется.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // F — садимся за руль.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "v0.39: F по водительскому креслу садит за руль (Raycast)"); // Водитель.
             Priv(pl, "ExitDriving"); yield return null; yield return null; // Выходим обратно в салон.
             Assert.AreEqual(PlayerMode.InVan, pl.Mode, "После выхода из-за руля игрок снова в салоне"); // В салоне.
 
-            // 3.2 Кресло пассажира: E садит на место пассажира, повторное E — встаём.
+            // 3.2 Кресло пассажира: F садит на место пассажира, повторное F — встаём (v0.39).
             SetField(pl, "_vanLocal", new Vector3(0.85f, 0.95f, 1.00f)); yield return null; yield return null; // Встаём перед креслом пассажира.
             AimLook(world, passengerIt.AimPoint); yield return null; yield return null; // Наводим на кресло пассажира.
-            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("пассажир"), "Подсказка у кресла пассажира должна быть про место пассажира: " + Field<Text>(ui, "_prompt").text); // Подсказка.
-            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // Садимся и встаём (два нажатия E).
-            Assert.IsFalse(Field<bool>(pl, "_passengerSeated"), "Повторное E должно поднимать игрока с кресла пассажира"); // Проверка.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("[F] Сесть в кресло"), "v0.39: подсказка у кресла пассажира — [F] Сесть в кресло: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; Assert.IsTrue(Field<bool>(pl, "_passengerSeated"), "v0.39: F садит на кресло пассажира"); // Садимся по F.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // Повторное F — встаём.
+            Assert.IsFalse(Field<bool>(pl, "_passengerSeated"), "v0.39: повторное F поднимает игрока с кресла пассажира"); // Проверка.
 
             // 3.3 Тумблеры на приборке (Raycast-E): внешние фары и свет салона; звук щелчка в группе SFX.
             VanInteriorInteractable toggleHead = van.ToggleHeadlightsInteractable; Assert.IsNotNull(toggleHead); // Тумблер фар.
@@ -3211,7 +3224,7 @@ namespace LunarVan.Tests
             VanInteriorInteractable passengerIt = null; foreach (VanInteriorInteractable it in van.InteriorInteractables) if (it.Kind == VanInteractKind.PassengerSeat) passengerIt = it; Assert.IsNotNull(passengerIt); // Кресло пассажира.
             SetField(pl, "_vanLocal", new Vector3(0.85f, 0.95f, 1.00f)); yield return null; yield return null; // Встаём перед креслом пассажира.
             AimLook(world, passengerIt.AimPoint); yield return null; yield return null; // Наводим на кресло.
-            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — садимся.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // v0.39: F — садимся на кресло пассажира.
             Assert.IsTrue(pl.PassengerSeated, "Игрок должен сидеть на месте переднего пассажира"); // Пассажир.
             bool paxIntBefore = van.InteriorLightsOn; // До нажатия пассажиром.
             AimCameraAtTarget(world, intBtn.transform.position); yield return null; yield return null; // Пассажир наводит камеру на тумблер света салона.
@@ -5365,6 +5378,75 @@ namespace LunarVan.Tests
             Debug.Log($"[LunarVanTest] v0.38 head ok: localFP headRootActive={body.HeadRootActive} shadowsOnly={body.HeadRenderersShadowsOnly} (renderers={postRs.Length}); withoutHelmet hair={body.HairVisualActive} head={body.BareHeadVisualActive}; freeCam headOn={body.HeadRenderersVisibleOn}; remote/prev hair+head visible On; helmet hides only hair"); // Лог.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки головы/причёски v0.38 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator VanV039_SeatKeysF_DriverPassenger_NoEExit_CockpitE_Coasting_AndSync() // v0.39: посадка в кресла водителя/пассажира и выход из них — строго F (KeyCode.F/Key.F); E и ЛКМ в кресле работают только с кнопками/тумблерами/монитором приборки и не высаживают; подсказки [F] Сесть за руль / [F] Сесть в кресло / F — выйти; при выходе на скорости фургон плавно катится по инерции; сетевые флаги seated/driving сохраняются.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир и игрок.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; VanRig van = world.Van; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(ui); if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            // Входим в салон (как в остальных тестах).
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // К трапу.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); // В салон.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок в салоне"); // Салон.
+            VanInteriorInteractable driverIt = null, passengerIt = null; foreach (VanInteriorInteractable it in van.InteriorInteractables) { if (it.Kind == VanInteractKind.DriverSeat) driverIt = it; else if (it.Kind == VanInteractKind.PassengerSeat) passengerIt = it; } Assert.IsNotNull(driverIt); Assert.IsNotNull(passengerIt); // Кресла.
+            GameObject proxyGo = new GameObject("SyncProbeV039"); CoopPlayerNetwork proxy = proxyGo.AddComponent<CoopPlayerNetwork>(); SetField(proxy, "_world", world); // Зонд сетевого снимка (без спавна).
+            Rigidbody rb = van.GetComponent<Rigidbody>(); Assert.IsNotNull(rb); // Физика.
+
+            // --- 1. Водительское кресло: подсказка [F], E не садит, F садит; E в кресле нажимает кнопки и не высаживает ---
+            SetField(pl, "_vanLocal", new Vector3(-0.10f, 0.95f, 1.40f)); yield return null; yield return null; AimLook(world, driverIt.AimPoint); yield return null; yield return null; // Наводим на кресло водителя.
+            string promptDriver = Field<Text>(ui, "_prompt").text; Assert.IsTrue(promptDriver.Contains("[F] Сесть за руль"), "v0.39: подсказка на кресле водителя — [F] Сесть за руль: " + promptDriver); Assert.IsFalse(promptDriver.Contains("[E]") || promptDriver.Contains("E — сесть"), "Старая подсказка [E] Сесть за руль убрана"); // Подсказка.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E — не должно садить.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "v0.39: E на кресле водителя не садит (конфликт с кнопками устранён)"); // E игнор.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // F — садимся.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "v0.39: F на кресле водителя садит за руль"); Assert.IsTrue(van.InputEnabled && !rb.isKinematic, "Управление и физика фургона включены за рулём"); // За рулём.
+            string dp = world.DrivingPrompt(pl); Assert.IsTrue(dp.Contains("F — выйти из-за руля"), "Подсказка водителю показывает F — выйти из-за руля: " + dp); Assert.IsFalse(dp.Contains("E — выйти из-за руля"), "Старая подсказка E — выйти из-за руля удалена"); // Текст.
+            PlayerSyncState stDrive = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue((stDrive.flags & 16) != 0 && (stDrive.flags & 1) != 0, "v0.39: сетевой снимок водителя сохраняет флаги Driving+InVan"); // Сеть.
+            CockpitInteractiveButton intBtn = van.GetCockpitButton(CockpitButtonId.InteriorLights); Assert.IsNotNull(intBtn); // Тумблер света салона на приборке.
+            AimCameraAtTarget(world, intBtn.transform.position); yield return null; yield return null; // Наводим камеру водителя на тумблер.
+            Assert.AreEqual(intBtn, pl.AimedCockpitButton(van.CockpitCamera), "Водитель навёл прицел на тумблер приборки"); string btnPrompt = Field<Text>(ui, "_prompt").text; Assert.IsTrue(btnPrompt.Contains("[ЛКМ] Свет в салоне"), "Подсказка кнопки приборки сохранена: " + btnPrompt); // Наведение.
+            bool lightsBefore = van.InteriorLightsOn; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; yield return new WaitForSecondsRealtime(0.12f); // E в кресле — нажимает тумблер.
+            Assert.AreNotEqual(lightsBefore, van.InteriorLightsOn, "v0.39: E в кресле водителя нажимает механический тумблер приборной панели"); Assert.AreEqual(PlayerMode.Driving, pl.Mode, "E в кресле водителя НЕ высаживает из-за руля — только взаимодействует с приборкой"); // E.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; yield return new WaitForSecondsRealtime(0.12f); Assert.AreEqual(lightsBefore, van.InteriorLightsOn, "Повторное E возвращает тумблер обратно"); Assert.AreEqual(PlayerMode.Driving, pl.Mode, "Игрок всё ещё за рулём"); // Возврат.
+            AimCameraAtTarget(world, van.transform.TransformPoint(new Vector3(0f, 5.5f, 12f))); yield return null; yield return null; // Смотрим вперёд-вверх мимо кнопок.
+            Assert.IsNull(pl.AimedCockpitButton(van.CockpitCamera), "Под прицелом нет кнопки приборки"); SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E без наведения на кнопку.
+            Assert.AreEqual(PlayerMode.Driving, pl.Mode, "v0.39: E в кресле без наведения на кнопку не высаживает водителя"); // Не высадило.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // F — выходим из-за руля (на месте).
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "v0.39: F высаживает водителя из-за руля в салон"); Assert.IsFalse(van.InputEnabled || van.Coasting || !rb.isKinematic, "На месте после F фургон припаркован (кинематический), без наката"); // Выход.
+            Debug.Log("[LunarVanTest] v0.39 driver seat ok: prompt=[F] Сесть за руль, E ignored for seating, F enters, E in seat presses dashboard toggle without exiting, F exits"); // Лог.
+
+            // --- 2. Плавный накат по инерции при выходе из-за руля на скорости через F ---
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.12f); Assert.AreEqual(PlayerMode.Driving, pl.Mode); Assert.IsFalse(rb.isKinematic, "За рулём физика активна"); // Снова за руль.
+            rb.linearVelocity = van.transform.forward * 6.5f; yield return new WaitForFixedUpdate(); yield return null; float coastBefore = van.SpeedMps; Assert.Greater(coastBefore, 2.5f, "Фургон разогнан перед выходом (Speed=" + coastBefore.ToString("0.0") + ")"); // Скорость.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // F на скорости.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "v0.39: F на скорости высаживает из-за руля в салон"); Assert.IsTrue(van.Coasting, "v0.39: после выхода на скорости включён плавный накат по инерции (Van.Coasting)"); Assert.IsFalse(rb.isKinematic, "Фургон не тормозит мгновенно в кинематику — физика и импульс сохранены"); float coast1 = van.SpeedMps; Assert.Greater(coast1, 0.5f, "Скорость после выхода сохраняется (накат): " + coast1.ToString("0.00")); // Накат.
+            PlayerSyncState stCoast = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue((stCoast.flags & 1) != 0 && (stCoast.flags & 16) == 0, "v0.39: сетевой снимок во время наката — InVan без Driving"); // Сеть.
+            yield return new WaitForSecondsRealtime(0.20f); float coast2 = van.SpeedMps; Assert.Less(coast2, coast1 - 0.1f, $"Накат плавно замедляется по инерции ({coast1:0.00} → {coast2:0.00} м/с)"); Assert.Greater(coast2, 0.05f, "Фургон не остановился мгновенно (плавный накат)"); // Плавность.
+            float waitPark = 0f; while ((van.Coasting || !rb.isKinematic) && waitPark < 4.0f) { waitPark += Time.deltaTime; yield return null; } // Ждём полной остановки и парковки.
+            Assert.IsFalse(van.Coasting, "Накат завершён после остановки"); Assert.IsTrue(rb.isKinematic && van.SpeedMps < 0.1f, "После остановки фургон снова припаркован (кинематический)"); Assert.Greater(waitPark, 0.12f, "Накат длился заметное время (не мгновенная остановка)"); // Парковка.
+            Debug.Log($"[LunarVanTest] v0.39 coasting ok: exit speed={coastBefore:0.00}→{coast1:0.00}, after 0.2s={coast2:0.00}, park after {waitPark:0.00}s, sync flags InVan"); // Лог.
+
+            // --- 3. Пассажирское кресло: [F] подсказка, E не садит, F садит; E/ЛКМ в кресле нажимают кнопку и не встают; F выходит ---
+            SetField(pl, "_vanLocal", new Vector3(0.85f, 0.95f, 1.00f)); SetField(pl, "_passengerSeated", false); yield return null; yield return null; AimLook(world, passengerIt.AimPoint); yield return null; yield return null; // Наводим на кресло пассажира.
+            string promptPax = Field<Text>(ui, "_prompt").text; Assert.IsTrue(promptPax.Contains("[F] Сесть в кресло"), "v0.39: подсказка на кресле пассажира — [F] Сесть в кресло: " + promptPax); Assert.IsFalse(promptPax.Contains("[E]") || promptPax.Contains("E — сесть"), "Старая подсказка [E] для пассажира убрана"); // Подсказка.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; Assert.IsFalse(pl.PassengerSeated, "v0.39: E на кресле пассажира не садит"); // E игнор.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; Assert.IsTrue(pl.PassengerSeated, "v0.39: F садит на кресло переднего пассажира"); // Пассажир.
+            PlayerSyncState stPax = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue((stPax.flags & 8) != 0 && (stPax.flags & 16) == 0, "v0.39: сетевой снимок пассажира сохраняет флаг Seated без Driving"); // Сеть.
+            AimCameraAtTarget(world, intBtn.transform.position); yield return null; yield return null; Assert.AreEqual(intBtn, pl.AimedCockpitButton(pl.PlayerCamera), "Пассажир навёл кнопку приборки"); // Наведение.
+            bool paxBefore = van.InteriorLightsOn; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; yield return new WaitForSecondsRealtime(0.12f); // E пассажира по кнопке.
+            Assert.AreNotEqual(paxBefore, van.InteriorLightsOn, "v0.39: E на кресле пассажира нажимает кнопку/тумблер приборки"); Assert.IsTrue(pl.PassengerSeated, "E в кресле пассажира НЕ поднимает с кресла"); // E.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; yield return new WaitForSecondsRealtime(0.12f); Assert.AreEqual(paxBefore, van.InteriorLightsOn); Assert.IsTrue(pl.PassengerSeated, "Пассажир остаётся на месте"); // Возврат.
+            AimCameraAtTarget(world, pl.PlayerCamera.transform.position + van.transform.forward * 6f + van.transform.up * 5f); yield return null; yield return null; // Взгляд вверх мимо кнопок.
+            Assert.IsNull(pl.AimedCockpitButton(pl.PlayerCamera), "Пассажир не наводит кнопку"); string paxIdle = Field<Text>(ui, "_prompt").text; Assert.IsTrue(paxIdle.Contains("F — встать с кресла пассажира"), "Подсказка пассажиру: F — встать с кресла пассажира: " + paxIdle); Assert.IsFalse(paxIdle.Contains("E — встать"), "Старая подсказка E — встать удалена"); // Подсказка.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; Assert.IsTrue(pl.PassengerSeated, "v0.39: E без наведения на кнопку не поднимает пассажира с кресла"); // E игнор.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; Assert.IsFalse(pl.PassengerSeated, "v0.39: F поднимает пассажира с кресла"); Assert.AreEqual(PlayerMode.InVan, pl.Mode); // F выход.
+            Debug.Log("[LunarVanTest] v0.39 passenger seat ok: prompt=[F] Сесть в кресло, E ignored for seating, F enters, E in seat presses toggle without standing, prompt F — встать с кресла пассажира, F exits; sync flags Seated"); // Лог.
+
+            UnityEngine.Object.Destroy(proxyGo); yield return null; // Уборка.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки клавиши F для кресел v0.39 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static PlayerSyncState SnapshotAtProxy(PlayerSyncState s, Vector3 worldPos) // Переносит снимок удалённого игрока в отдельную точку (не в позицию локального игрока), чтобы прокси не стоял в камере.
