@@ -1678,3 +1678,37 @@
 
 ### Тесты
 - Новый `PlayerV036_TwoHandHelmetAnim_BusyIgnoreSpam_And_AutoReturnItem_CoopSync`. Обновлены ожидания времени анимации шлема (0.95 с) в `Survival_Equipment_...`, `Storm...` (рад. шторки/лобовые шторки), `UiV034_...`. Итого **32/32** PlayMode.
+
+---
+
+## 50. Детализированный корпус и колёса броневика из Blender · v0.37-dev
+
+### Blender-генератор (`Tools/Blender/generate_lunar_rover.py`)
+- Запуск: `BLENDER_SYSTEM_SCRIPTS=.../5.3/scripts BLENDER_SYSTEM_PYTHON=.../5.3/python /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python Tools/Blender/generate_lunar_rover.py` (на этой машине symlink `/usr/local/bin/blender` не находил ресурсы — используем прямой бинарь с env; в скрипте это не зашито, только команда запуска).
+- Координаты: `B(p) = (-p.x, p.y, p.z)` + экспорт `axis_forward='-Z', axis_up='Y', apply_unit_scale=True, apply_scale_options='FBX_SCALE_ALL'` → после импорта Unity локальные оси совпадают с осями броневика (X вправо, Y вверх, Z вперёд). Габариты FBX: 5,57×4,23×9,18 м, `Wheel_FL=(-2.12,0.72,2.70)`, `SideDoor=(1.60,2.03,1.00)`, `Body=(0,0,0)`.
+- `MB` (MeshBuilder) — bmesh-кубы с Bevel (`bmesh.ops.bevel`, `affect='EDGES'`), цилиндры, сферы, торы; 12 материалов (`RoverArmor`, `RoverArmorDark`, `RoverArmorLight`, `RoverSteel`, `RoverBolt`, `RoverChassisDark`, `RoverRubber`, `RoverGlass`, `RoverHeadlight`, `RoverAccent`, `RoverHazard`, `RoverTail`).
+- Иерархия FBX: корень `LunarRover_Exterior` → `Body` (`Hull_Armor`, `Hull_ArmorDark`, `Hull_ArmorLight`, `Hull_Steel`, `Hull_ChassisDark`, `Hull_Bolts`, `Hull_Accent`, `Hull_Hazard`, `Hull_Glass`, `Hull_Headlights`, `Hull_TailLights`), `Wheel_FL/FR/RL/RR` (`*_Tire`, `*_Tread`, `*_Rim`, `*_Bolts`, `*_Hub`, `*_Accent`), `SideDoor` (`SideDoor_*`), `Shutter_0..5` (`Shutter_i_*`), `Step1..3` (`Step*_Plate/Grip/Nose/Frame`), `Suspension_FL/FR/RL/RR` (`*_Arms/Shock/Steel`). Экспорт: `Assets/Models/Vehicle/LunarRover_Exterior.fbx`.
+- Габариты/компоновка повторяют `VanRig`: ширина кузова `±1.625` (+0.25 м), колёса `|x|=2.12`, `z=2.70/-2.55`, радиус 0.72, ширина 0.52; арки `cx=±2.14, cy=0.74, R=0.94, widthX=1.08`, 7 сегментов; дверной проём z 0.17…1.83; колёсная база 5.25 м; 6 боковых окон с ширинами 1.88/2.63/2.58/1.51/1.26/2.58 и центрами z 2.50/0.125/-2.60/2.685/-0.56/-2.60.
+
+### Editor-скрипт (`Assets/Editor/LunarRoverAssetSetup.cs`)
+- `EnsureAssets()` вызывается из `PrototypeSetup.SetupAndTest/BuildWindows/CreateSceneMenu` и пункта меню «Lunar Board/Броневик — импортировать LunarRover_Exterior.fbx и собрать prefab».
+- `ModelImporter`: `animationType=None`, `importAnimation/Cameras/Lights=false`, `materialImportMode=ImportStandard`.
+- `EnsureMaterials()` создаёт/обновляет `Assets/Models/Vehicle/Materials/Rover*.mat` (URP Lit; `RoverGlass` — URP Unlit Transparent). `ResolveMatName`: точное совпадение → самый длинный префикс (важно: `RoverArmorDark`/`RoverArmorLight` не мапятся в `RoverArmor`).
+- `PrefabUtility.SaveAsPrefabAsset` → `Assets/Resources/Prototype/Vehicle/LunarRover_Exterior.prefab`; `LogModelInfo()` печатает `LUNAR_ROVER_MODEL_INFO` (габариты/узлы/материалы) и `LUNAR_ROVER_ASSETS_OK`.
+
+### Рантайм-привязка (`Assets/Scripts/LunarVan/LunarRoverExteriorBinder.cs`, `VanRig`)
+- `VanRig`: поле `_visual`, свойство `Exterior`, вызов `BindExteriorModel()` в `Create()` после `SyncStairs()` (чтобы корень ступеней уже стоял на броневике).
+- `LunarRoverExteriorBinder.Bind(van, visual, wheels, sideDoor, stepRoots, windows)`:
+  - инстанс `Resources.Load<GameObject>("Prototype/Vehicle/LunarRover_Exterior")` в `Visual` (`localPosition=0`);
+  - `Wheel_FL/FR/RL/RR` → `_wheels[0..3]` (нулевые локальные координаты, слой Van); старые дочерние примитивы скрываются `HideExistingChildren` (корень/пивот/подвеска не трогаются);
+  - `SideDoor` → `_sideDoor` (нулевые локальные координаты; старые Door* скрыты);
+  - `Shutter_0..5` → `ArmorWindow.Shutter` (нулевые локальные координаты; слой Window; `BoxCollider`-триггер на корне шторки и скрипт `ArmorWindow` сохранены);
+  - `Step1/2/3` → `_stepRoots[0..2]` (нулевые локальные координаты; слой Step; `BoxCollider` на корне ступени сохранён);
+  - `Suspension_*` из FBX деактивируются (в игре работают родные динамические рычаги/амортизаторы/кольца);
+  - старые внешние примитивы кузова (список префиксов `LegacyPrefixes`: Roof, LeftRoofRail/RightRoofRail, LeftLower/RightLower, ArmorL/ArmorRFront/ArmorRRear/ArmorSeam, AccentL/RFront/RRear, TrimL/RFront/RRear, SillL/RFront/RRear, HeaderL/RFront/RRear, Pillar, SideWeld, SeamV, Rear, Tail, Nose, Bumper, TowHook, Winch, Grille, HeadlightL/HeadlightR/HeadlightRing/HeadlightGuard, FrontMarker, Windshield, MirrorLeftHousing/MirrorRightHousing/MirrorArm/MirrorBrace, ShutterHood, Fender_, Nozzle, Exhaust, OrbitalPack, AntennaMast/AntennaTip) деактивируются; `MirrorScreen0..2`, `HeadlightBeam*` (свет), `Dashboard`, `DriverSeat`, `PassengerSeat`, `Workbench`, `Generator`, `FusePanel`, `UpperCabinet*`, `CeilingLight*`, `Suspension`, `ArmorWindow_*`, `FrontArmorShutter` остаются активными.
+  - `ModelLocalBounds` считается по локальным границам мешей всех привязанных узлов через `visual.worldToLocalMatrix * r.transform.localToWorldMatrix` (не зависит от поворота броневика на рельефе), `BoundMeshRenderers`, `HiddenLegacyVisuals`.
+- Если `Resources/Prototype/Vehicle/LunarRover_Exterior` отсутствует — биндер не ломает игру, остаются исходные примитивы.
+- `PrototypeSetup.BuildWindows` и `BuildWindows` теперь выставляют `PlayerSettings.productName = "Lunar Board"` (исправлен сброс на LunarVan), `ProjectSettings.asset` — `productName: Lunar Board`.
+
+### Тест
+- `VanV037_BlenderExteriorFBX_SwappedMeshes_PreservesPhysicsDoorStairsShuttersInterior_AndNetwork`: проверяет FBX-файл и Resources-prefab, габариты/рендереры/скрытые примитивы, 4 колеса в исходных пивотах, дверь/3 ступени/6 шторок в исходных узлах с коллайдерами-триггерами, `Rigidbody`/5 коллайдеров/`VanInteriorTrigger`/интерьер/28 элементов подвески/12 материалов, реальное открытие двери и трапа, подъём шторки и лобовых шторок, герметичность/сетевой снимок. Итого **33/33** PlayMode.

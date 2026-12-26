@@ -22,6 +22,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Animator Controller персонажа (Blend Tree VelocityX/VelocityZ, Jump/Land, v0.22).
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             LunarVan.EditorTools.CoopAssetSetup.EnsureAssets(); // v0.32: сетевые префабы кооператива (CoopSession/CoopPlayer) с GlobalObjectIdHash.
+            LunarVan.EditorTools.LunarRoverAssetSetup.EnsureAssets(); // v0.37: детализированная модель броневика из FBX (Blender) → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Потом сцена.
             RunSelfTest(); // И быстрый самотест математики/чанков.
@@ -38,6 +39,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Создаём/обновляем Animator Controller персонажа (v0.22).
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             LunarVan.EditorTools.CoopAssetSetup.EnsureAssets(); // v0.32: сетевые префабы кооператива (CoopSession/CoopPlayer) с GlobalObjectIdHash.
+            LunarVan.EditorTools.LunarRoverAssetSetup.EnsureAssets(); // v0.37: детализированная модель броневика из FBX (Blender) → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Создаём сцену.
             bool ok = RunSelfTest(); // Проверяем генерацию.
@@ -258,6 +260,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Гарантируем наличие Animator Controller и клипов в Resources/Prototype/Anim.
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             LunarVan.EditorTools.CoopAssetSetup.EnsureAssets(); // v0.32: сетевые префабы кооператива (CoopSession/CoopPlayer) с GlobalObjectIdHash.
+            LunarVan.EditorTools.LunarRoverAssetSetup.EnsureAssets(); // v0.37: детализированная модель броневика из FBX (Blender) → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.
@@ -266,7 +269,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             PlayerSettings.SetScriptingBackend(standalone, ScriptingImplementation.Mono2x); // Windows Build Support (Mono) — без IL2CPP.
             PlayerSettings.SetApiCompatibilityLevel(standalone, ApiCompatibilityLevel.NET_Standard); // Совместимость .NET Standard.
             PlayerSettings.companyName = "LunarVanTeam"; // Компания.
-            PlayerSettings.productName = "LunarVan"; // Имя продукта.
+            PlayerSettings.productName = "Lunar Board"; // Имя продукта.
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed; // Оконный режим по умолчанию (удобно для проверки).
             PlayerSettings.defaultScreenWidth = 1600; // Ширина окна.
             PlayerSettings.defaultScreenHeight = 900; // Высота окна.

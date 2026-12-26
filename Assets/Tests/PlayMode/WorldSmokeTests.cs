@@ -5226,6 +5226,90 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время проверки анимации шлема v0.36 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        [UnityTest]
+        public IEnumerator VanV037_BlenderExteriorFBX_SwappedMeshes_PreservesPhysicsDoorStairsShuttersInterior_AndNetwork() // v0.37: детализированная внешняя модель броневика из Blender (FBX) — кузов, 4 колеса, дверь, 3 секции лестницы, 6 боковых бронешторок, открытая подвеска в FBX; подмена только визуальных примитивов в существующих узлах с сохранением Rigidbody, коллайдеров, гермозоны, логики двери/лестницы, индивидуальных шторок, интерьера и сети.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир и броневик.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); VanRig van = world.Van; PlayerRig pl = world.Player; // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            Assert.IsTrue(File.Exists(Path.GetFullPath("Assets/Models/Vehicle/LunarRover_Exterior.fbx")), "FBX-модель из Blender лежит в Assets/Models/Vehicle/LunarRover_Exterior.fbx"); // Файл FBX.
+            GameObject resModel = Resources.Load<GameObject>("Prototype/Vehicle/LunarRover_Exterior"); Assert.IsNotNull(resModel, "Prefab модели броневика собран в Resources/Prototype/Vehicle/LunarRover_Exterior"); // Prefab.
+            LunarRoverExteriorBinder bind = van.Exterior; Assert.IsNotNull(bind, "К броневику подключён LunarRoverExteriorBinder"); Assert.IsTrue(bind.Applied && bind.ModelInstance != null && bind.BodyModel != null, "Детализированная модель подключена к существующему броневику"); // Привязка.
+            Bounds lb = bind.ModelLocalBounds; // Габариты новой модели в локальных осях броневика.
+            Assert.That(lb.size.x, Is.InRange(5.1f, 5.9f), "Ширина модели с расширенными колёсами/зеркалами ≈ 5.57 м (+0.5 м к кузову и колея +0.25 м): " + lb.size); // Ширина.
+            Assert.That(lb.size.y, Is.InRange(4.0f, 4.5f), "Высота модели с антеннами/рейлингами ≈ 4.2 м: " + lb.size); // Высота.
+            Assert.That(lb.size.z, Is.InRange(8.8f, 9.5f), "Длина модели с бампером и лебёдкой ≈ 9.2 м: " + lb.size); // Длина.
+            Assert.Greater(bind.BoundMeshRenderers, 60, "Детализированная модель состоит из десятков мешей (а не примитивов)"); // Детализация.
+            Assert.Greater(bind.HiddenLegacyVisuals, 20, "Старые внешние примитивы кузова/арок скрыты"); // Подмена.
+            Debug.Log($"[LunarVanTest] v0.37 model ok: bounds={lb.size}, renderers={bind.BoundMeshRenderers}, hiddenLegacy={bind.HiddenLegacyVisuals}"); // Лог.
+
+            // --- 1. 4 колеса: FBX-детали встроены в существующие пивоты _wheels, старые примитивы скрыты, пивоты/подвеска живы ---
+            Transform[] wheels = Field<Transform[]>(van, "_wheels"); Assert.AreEqual(4, wheels.Length); // Пивоты.
+            for (int i = 0; i < 4; i++)
+            {
+                Transform w = wheels[i]; Assert.IsNotNull(w, "Пивот колеса " + i + " сохранён"); Transform m = bind.WheelModels[i]; Assert.IsNotNull(m, "FBX-колесо " + i + " привязано"); Assert.AreEqual(w, m.parent, "FBX-колесо встроено в существующий пивот Wheel" + i); Assert.Less(m.localPosition.magnitude, 0.001f, "Локальная позиция модели колеса нулевая (геометрия вокруг центра)"); Assert.IsTrue(m.gameObject.activeInHierarchy, "Модель колеса активна"); // Колесо.
+                int activeRenderers = m.GetComponentsInChildren<Renderer>(true).Length; Assert.Greater(activeRenderers, 3, "У колеса " + i + " детализированные шина/протектор/диск/ступица/болты"); // Детали.
+                Transform oldTire = w.Find("Tire"); Assert.IsTrue(oldTire != null && !oldTire.gameObject.activeSelf, "Старая примитивная шина скрыта, но пивот и его структура сохранены"); // Старьё скрыто.
+            }
+            yield return null; yield return null; Assert.AreEqual(van.transform, wheels[0].parent, "Пивот колеса остался на корне броневика (его ведёт существующая подвеска LateUpdate)"); Assert.Less(wheels[0].localPosition.x, -1.5f, "Пивот колеса спозиционирован расширенной колеёй (~ -2.12 м): " + wheels[0].localPosition); Assert.Less(bind.WheelModels[0].localPosition.magnitude, 0.001f, "FBX-колесо следует за пивотом без смещения"); // Подвеска.
+            Debug.Log("[LunarVanTest] v0.37 wheels ok: 4 FBX wheels in original Wheel0..3 pivots, legacy tires hidden"); // Лог.
+
+            // --- 2. Дверь, 3 секции лестницы и 6 боковых бронешторок: FBX-детали в существующих узлах, коллайдеры/триггеры на месте ---
+            Transform sideDoor = Field<Transform>(van, "_sideDoor"); Assert.IsNotNull(sideDoor); Assert.AreEqual(sideDoor, bind.DoorModel.parent, "FBX-дверь встроена в существующий SideDoor"); Assert.Less(bind.DoorModel.localPosition.magnitude, 0.001f); // Дверь.
+            Assert.IsTrue(sideDoor.Find("DoorLower") != null && !sideDoor.Find("DoorLower").gameObject.activeSelf, "Старые примитивы двери скрыты, Transform SideDoor сохранён"); // Старьё.
+            Transform[] steps = Field<Transform[]>(van, "_stepRoots"); Assert.AreEqual(3, steps.Length); // Секции лестницы.
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.IsNotNull(steps[i]); Assert.IsNotNull(bind.StepModels[i], "FBX Step" + (i + 1) + " привязана"); Assert.AreEqual(steps[i], bind.StepModels[i].parent, "FBX-ступень встроена в существующий Step" + (i + 1)); Assert.Less(bind.StepModels[i].localPosition.magnitude, 0.001f); // Привязка.
+                BoxCollider sc = steps[i].GetComponent<BoxCollider>(); Assert.IsNotNull(sc, "BoxCollider ступени сохранён"); Assert.IsFalse(sc.isTrigger, "Коллайдер ступени твёрдый (по нему ходят)"); Assert.Greater(sc.size.z, 1.1f, "Размер коллайдера ступени сохранён"); // Коллайдер.
+                Assert.IsTrue(steps[i].Find("Plate") != null && !steps[i].Find("Plate").gameObject.activeSelf, "Старая пластина ступени скрыта"); // Старьё.
+            }
+            Assert.AreEqual(6, van.ArmorWindows.Count, "Все 6 индивидуальных боковых бронеокон сохранены"); Assert.AreEqual(7, van.WindowCount, "6 боковых + 1 лобовая система шторок сохранены"); // Окна.
+            for (int i = 0; i < 6; i++)
+            {
+                ArmorWindow aw = van.ArmorWindows[i]; Assert.IsNotNull(aw); Assert.IsNotNull(aw.Shutter); Assert.IsNotNull(bind.ShutterModels[i], "FBX-шторка Shutter_" + i + " привязана"); Assert.AreEqual(aw.Shutter, bind.ShutterModels[i].parent, "FBX-шторка встроена в существующий ArmorWindow.Shutter #" + i); Assert.Less(bind.ShutterModels[i].localPosition.magnitude, 0.001f); // Шторка.
+                BoxCollider shc = aw.Shutter.GetComponent<BoxCollider>(); Assert.IsTrue(shc != null && shc.isTrigger && shc.enabled, "Триггер-коллайдер шторки #" + i + " сохранён"); // Коллайдер шторки.
+                BoxCollider wc = aw.GetComponent<BoxCollider>(); Assert.IsTrue(wc != null && wc.isTrigger && wc.enabled, "Триггер-коллайдер окна #" + i + " сохранён"); Assert.IsNotNull(aw.Lamp, "Индикатор окна #" + i + " сохранён"); Assert.IsNotNull(aw.Shutter.Find("ArmorPlate")); Assert.IsFalse(aw.Shutter.Find("ArmorPlate").gameObject.activeSelf, "Старая примитивная бронешторка #" + i + " скрыта"); // Окно.
+            }
+            Assert.IsNotNull(van.FrontShutter, "Лобовые бронешторки сохранены"); Assert.IsNotNull(van.FrontShutter.GetComponent<BoxCollider>()); Assert.IsTrue(van.FrontShutter.GetComponent<BoxCollider>().isTrigger, "Триггер лобовых шторок сохранён"); // Лобовые.
+            Debug.Log("[LunarVanTest] v0.37 parts ok: door+3 steps+6 shutters bound into original transforms/colliders, front shutter kept"); // Лог.
+
+            // --- 3. Физика, гермозона, интерьер, подвеска, фары/зеркала и материалы ---
+            Rigidbody rb = van.GetComponent<Rigidbody>(); Assert.IsNotNull(rb, "Rigidbody броневика сохранён"); Assert.AreEqual(3000f, rb.mass, 0.01f, "Масса Rigidbody не изменилась"); // Физика.
+            BoxCollider[] rootColliders = van.GetComponents<BoxCollider>(); Assert.AreEqual(5, rootColliders.Length, "5 корневых BoxCollider-ов кузова (левый борт, правый перед/зад, порог, перемычка) сохранены"); // Коллайдеры.
+            for (int i = 0; i < rootColliders.Length; i++) Assert.IsTrue(rootColliders[i].enabled && !rootColliders[i].isTrigger, "Коллайдер кузова " + i + " включён"); // Кузов.
+            Transform trig = van.transform.Find("VanInteriorTrigger"); Assert.IsNotNull(trig, "Триггер гермозоны/салона VanInteriorTrigger сохранён"); BoxCollider tc = trig.GetComponent<BoxCollider>(); Assert.IsTrue(tc != null && tc.isTrigger && tc.enabled, "Триггер VanInteriorTrigger включён"); Assert.AreEqual(new Vector3(2.8f, 0.08f, 5.4f), tc.size, "Размер гермозоны не изменился"); // Гермозона.
+            Assert.IsTrue(van.CabinHermetic, "Кабина герметична при закрытых двери/шторках (логика не сломана)"); // Герметичность.
+            Transform visual = Field<Transform>(van, "_visual"); Assert.IsNotNull(visual.Find("Dashboard"), "Приборная панель (интерьер) не тронута"); Assert.IsNotNull(visual.Find("DriverSeat")); Assert.IsNotNull(visual.Find("PassengerSeat")); Assert.IsNotNull(visual.Find("Workbench")); Assert.IsNotNull(van.CockpitCamera, "Камера водителя сохранена"); Assert.Greater(van.InteriorInteractables.Count, 4, "Интерактивные точки салона сохранены"); // Интерьер.
+            Transform susp = visual.Find("Suspension"); Assert.IsNotNull(susp, "Динамическая открытая подвеска сохранена"); Assert.AreEqual(28, susp.childCount, "4×(верхний рычаг + нижний рычаг + корпус амортизатора + шток) + 12 колец пружин = 28 элементов подвески сохранены"); // Подвеска.
+            string[] mustMats = { "RoverArmor", "RoverArmorDark", "RoverRubber", "RoverGlass", "RoverHeadlight", "RoverSteel", "RoverChassisDark" }; HashSet<string> usedMats = new HashSet<string>(); // Материалы.
+            List<Transform> boundRoots = new List<Transform>(); boundRoots.Add(bind.BodyModel); for (int i = 0; i < 4; i++) if (bind.WheelModels[i] != null) boundRoots.Add(bind.WheelModels[i]); if (bind.DoorModel != null) boundRoots.Add(bind.DoorModel); for (int i = 0; i < 6; i++) if (bind.ShutterModels[i] != null) boundRoots.Add(bind.ShutterModels[i]); for (int i = 0; i < 3; i++) if (bind.StepModels[i] != null) boundRoots.Add(bind.StepModels[i]); // Все привязанные узлы.
+            for (int bi = 0; bi < boundRoots.Count; bi++) foreach (Renderer r in boundRoots[bi].GetComponentsInChildren<Renderer>(false)) foreach (Material m in r.sharedMaterials) if (m != null) usedMats.Add(m.name); // Собираем материалы всех привязанных деталей.
+            foreach (string mn in mustMats) Assert.IsTrue(usedMats.Contains(mn), "В модели используется материал " + mn); // Проверка.
+            bool anyOldExteriorActive = false; foreach (Transform ch in visual) { if (ch != null && LunarRoverExteriorBinder.IsLegacyExteriorName(ch.name) && ch.gameObject.activeSelf) anyOldExteriorActive = true; } Assert.IsFalse(anyOldExteriorActive, "Старые внешние примитивы кузова деактивированы"); // Подмена.
+            Debug.Log($"[LunarVanTest] v0.37 physics/interior ok: rb.mass={rb.mass}, bodyColliders={rootColliders.Length}, hermetic={van.CabinHermetic}, suspensionParts={susp.childCount}, materials={usedMats.Count}"); // Лог.
+
+            // --- 4. Скриншоты модели (снаружи) + проверка работы двери/лестницы/шторок/сети ---
+            Vector3 lookCenter = van.transform.TransformPoint(new Vector3(0f, 1.9f, 0.2f)); Vector3 camL = van.transform.TransformPoint(new Vector3(-5.4f, 0f, 7.2f)); camL.y = world.Planet.SurfaceHeight(camL.x, camL.z) + 2.8f; CaptureTerrainShot(camL, lookCenter, 48f, "Logs/v037_rover_front_left.png"); // Спереди-слева.
+            Vector3 camR = van.transform.TransformPoint(new Vector3(5.4f, 0f, -7.0f)); camR.y = world.Planet.SurfaceHeight(camR.x, camR.z) + 2.8f; CaptureTerrainShot(camR, lookCenter, 48f, "Logs/v037_rover_rear_right.png"); // Сзади-справа.
+            Vector3 camW = van.transform.TransformPoint(new Vector3(-4.2f, 0f, 3.6f)); camW.y = world.Planet.SurfaceHeight(camW.x, camW.z) + 1.3f; CaptureTerrainShot(camW, wheels[0].position + Vector3.up * 0.15f, 52f, "Logs/v037_rover_wheel.png"); // Крупно колесо/арка/подвеска.
+            Debug.Log("[LunarVanTest] v0.37 door/stairs: testing original animation with new FBX visuals"); // Лог.
+            Vector3 doorClosedLocal = sideDoor.localPosition; Vector3 stepFolded0 = steps[0].localPosition; // До открытия.
+            Assert.IsTrue(van.SideDoorClosed); Vector3 doorApproach = van.transform.TransformPoint(new Vector3(4.4f, 0f, 1.0f)); doorApproach.y = world.Planet.SurfaceHeight(doorApproach.x, doorApproach.z) + 0.06f; pl.transform.position = doorApproach; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // Игрок подошёл к двери снаружи — дверь открывается автоматически и трап раскладывается.
+            Assert.IsFalse(van.SideDoorClosed, "Дверь открылась"); Assert.IsTrue(van.DoorOpenForEntry, "Дверь открыта и все 3 ступени разложены (логика трапа работает)"); Assert.Less(sideDoor.localPosition.z, doorClosedLocal.z - 1.4f, "Существующий SideDoor сдвинулся по направляющей с новой FBX-дверью"); Assert.Less(steps[0].localPosition.y, stepFolded0.y - 0.1f, "Step1 выехал из сложенного каскада с новой FBX-ступенью"); Assert.AreEqual(sideDoor, bind.DoorModel.parent, "FBX-дверь едет вместе с SideDoor"); Assert.AreEqual(steps[0], bind.StepModels[0].parent, "FBX-ступень едет вместе с Step1"); // Движение.
+            BoxCollider stepCol0 = steps[0].GetComponent<BoxCollider>(); Assert.IsTrue(stepCol0.enabled && !stepCol0.isTrigger, "Коллайдер выехавшей ступени работает"); // Коллайдер.
+            Vector3 camD = van.transform.TransformPoint(new Vector3(6.6f, 0f, 0.4f)); camD.y = world.Planet.SurfaceHeight(camD.x, camD.z) + 2.1f; CaptureTerrainShot(camD, van.transform.TransformPoint(new Vector3(1.6f, 1.35f, 1.0f)), 50f, "Logs/v037_rover_door_open.png"); // Скриншот открытой двери/трапа.
+            Vector3 away = van.transform.TransformPoint(new Vector3(-5.0f, 0f, 1.0f)); away.y = world.Planet.SurfaceHeight(away.x, away.z) + 0.06f; pl.transform.position = away; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(1.15f); Assert.IsTrue(van.SideDoorClosed && !van.DoorOpenForEntry, "Дверь и трап сложились обратно"); // Закрытие.
+            // Индивидуальные шторки: открываем окно 0 и лобовые, проверяем движение FBX-шторки и коллайдеры/герметичность.
+            ArmorWindow aw0 = van.ArmorWindows[0]; Vector3 shClosed = aw0.Shutter.localPosition; aw0.Toggle(); yield return new WaitForSecondsRealtime(0.7f); Assert.IsTrue(aw0.IsOpen && aw0.OpenAmount > 0.85f, "Боковая шторка #0 открылась (ArmorWindow.Update)"); Assert.Greater(aw0.Shutter.localPosition.y, shClosed.y + 0.55f, "FBX-шторка #0 поднялась вместе с ArmorWindow.Shutter"); Assert.AreEqual(aw0.Shutter, bind.ShutterModels[0].parent); Assert.IsTrue(van.OpenWindowCount >= 1 && !van.CabinHermetic, "Открытая шторка нарушает герметичность (логика радиации/бури сохранена)"); // Шторка.
+            van.SetFrontShutterOpen(true); yield return new WaitForSecondsRealtime(0.8f); Assert.IsTrue(van.FrontShutterOpen && van.FrontShutterOpenAmount > 0.9f, "Лобовые шторки открываются (логика сохранена)"); // Лобовые.
+            VanRig.VehicleNetworkState net = van.CaptureVehicleNetworkState(); Assert.IsTrue(net.frontShutterOpen && net.v024Synced, "Сетевой снимок броневика сохраняет состояние лобовых шторок/систем"); // Сеть.
+            aw0.SetOpen(false); van.SetFrontShutterOpen(false); yield return new WaitForSecondsRealtime(0.8f); Assert.IsTrue(van.CabinHermetic && van.OpenWindowCount == 0, "После закрытия шторок кабина снова герметична"); // Закрыто.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки модели броневика v0.37 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static PlayerSyncState SnapshotAtProxy(PlayerSyncState s, Vector3 worldPos) // Переносит снимок удалённого игрока в отдельную точку (не в позицию локального игрока), чтобы прокси не стоял в камере.
         {
             s.flags &= unchecked((byte)~1); s.worldPos = worldPos; s.worldRot = Quaternion.identity; s.vanLocalPos = Vector3.zero; s.vanLocalRot = Quaternion.identity; return s; // Вне фургона, в своей точке.

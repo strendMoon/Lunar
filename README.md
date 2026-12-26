@@ -2,7 +2,14 @@
 
 Текущая версия: **v0.26.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.26.0](https://github.com/strendMoon/Lunar/releases/download/v0.26.0/LunarVan_Windows_x64_v0.26.0.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.36-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.37-dev)
+
+### Детализированный корпус и колёса броневика из Blender · v0.37-dev: LunarRover_Exterior.fbx и подмена визуальных примитивов без ломки физики/логики/сети
+
+| | |
+|---|---|
+| ![Детализированный лунный броневик Lunar Board (3/4 спереди-слева): скошенная бронекабина с козырьком, бампер с лебёдкой и фарами, расширенные арки, рельефные шины с грунтозацепами, рейлинги и антенны](docs/screenshots/v037_rover_front_left.png) | ![Броневик сзади-справа: кормовая бронедверь с жалюзи и фонарями, сопла орбитального блока, багажные рейлинги, расширенные колёсные арки и детализированные колёса](docs/screenshots/v037_rover_rear_right.png) |
+| ![Крупный план колеса из FBX: дутой профиль шины, глубокий рельефный протектор, диск, ступица, болты и синее кольцо](docs/screenshots/v037_rover_wheel.png) | ![Открытая боковая дверь и выдвинутая телескопическая лестница с новыми FBX-деталями (логика двери/трапа/гермозоны сохранена)](docs/screenshots/v037_rover_door_open.png) |
 
 ### Двухручная анимация шлема · v0.36-dev: флаг занятости isHelmetAnimating, автовозврат предмета в RightHandSocket и синхронизация по сети
 
@@ -79,6 +86,36 @@
 ---
 
 ## История версий
+
+### Детализированный корпус и колёса броневика из Blender · v0.37-dev — генерация FBX, Editor-импорт и подмена примитивов с сохранением физики/логики/сети
+
+**Сделано (генерация 3D-модели в Blender через `blender --background --python`):**
+- Написан и выполнен скрипт `Tools/Blender/generate_lunar_rover.py` (Blender 5.3.1, bpy/bmesh, без ручного моделирования): строит детализированный внешний корпус тяжёлого лунного броневика в точных габаритах существующей машины (учтены расширение кузова +0,5 м, колея `|x|=2,12` м, колёсные арки `FenderCenterY=0,74`, `FenderArcRadius=0,94`, `FenderWidthX=1,08`, дверной проём z 0,17…1,83, 6 боковых окон `ArmorWindow_0..5`).
+- Смоделировано: скошенная бронекабина с защитным козырьком и рамой лобового стекла, рельефные бронеплиты со швами, болтами и фасками (Bevel), выступающие расширенные колёсные арки из 7 сегментов с болтами/жёлтой накладкой, крупные боковые зеркала с кронштейнами и растяжками, мощный передний бампер с лебёдкой (барабан/трос/кронштейны/направляющие), решётка, фары-прожекторы в бронекольцах с эмиссией и защитными прутьями, задняя бронедверь с жалюзи/фонарями/сцепкой, багажные рейлинги и антенны на крыше (без турелей), орбитальный блок с соплами и выхлопом, статические элементы открытой подвески с жёлтыми амортизаторами и пружинными кольцами (`Suspension_FL/FR/RL/RR` в FBX; в рантайме работают родные динамические рычаги/амортизаторы).
+- Отдельными дочерними объектами в FBX: **4 детализированных дунных колеса** (`Wheel_FL/FR/RL/RR`: баллонная шина-тор, 24+ грунтозацепа в шахматном порядке, боковые зацепы, диски с рёбрами, ступица, 12 болтов, синие кольца), **единственная боковая дверь** (`SideDoor`: бронеплиты, каркас окна, стекло, ручка, замок, молдинги, болты), **3 секции телескопической лестницы** (`Step1/Step2/Step3`: алюминиевая пластина с фаской, 5 противоскользящих полос, жёлтая кромка, рамка/рёбра), **6 металлических бронешторок боковых окон** (`Shutter_0..5` под ширины окон 1,88/2,63/2,58/1,51/1,26/2,58 м) и **кузов** (`Body`: `Hull_Armor`, `Hull_ArmorDark`, `Hull_ArmorLight`, `Hull_Steel`, `Hull_ChassisDark`, `Hull_Bolts`, `Hull_Accent`, `Hull_Hazard`, `Hull_Glass`, `Hull_Headlights`, `Hull_TailLights`).
+- Назначены 12 чистых базовых материалов по цветам: `RoverArmor` (матовая броня), `RoverArmorDark`, `RoverArmorLight`, `RoverSteel`, `RoverBolt`, `RoverChassisDark` (тёмное шасси), `RoverRubber` (резина), `RoverGlass` (прозрачное стекло), `RoverHeadlight` (эмиссия), `RoverAccent`, `RoverHazard`, `RoverTail`.
+- Экспорт в **`Assets/Models/Vehicle/LunarRover_Exterior.fbx`** с `apply_unit_scale=True`, `apply_scale_options='FBX_SCALE_ALL'`, `axis_forward='-Z'`, `axis_up='Y'`; оси/масштаб проверены импортом Unity (габариты модели 5,57 × 4,23 × 9,18 м, узлы `Wheel_FL=(-2.12, 0.72, 2.70)`, `SideDoor=(1.60, 2.03, 1.00)`).
+
+**Сделано (Editor-скрипт подключения `Assets/Editor/LunarRoverAssetSetup.cs`):**
+- `LunarRoverAssetSetup.EnsureAssets()` (вызывается из `SetupAndTest`, `BuildWindows`, `CreateSceneMenu`, пункт меню «Lunar Board/Броневик — импортировать LunarRover_Exterior.fbx и собрать prefab»): настраивает `ModelImporter` (без анимации/камер/света, материалы ImportStandard), создаёт/обновляет 12 материалов в `Assets/Models/Vehicle/Materials/*.mat` (URP Lit/Unlit, стекло прозрачное), переназначает материалы всем 90 рендерерам FBX по именам с приоритетом точного/длинного совпадения (`RoverArmorDark` не путается с `RoverArmor`), сохраняет prefab **`Assets/Resources/Prototype/Vehicle/LunarRover_Exterior.prefab`**, логирует габариты и наличие ключевых узлов (`LUNAR_ROVER_MODEL_INFO`, `LUNAR_ROVER_ASSETS_OK`).
+- Поскольку в проекте броневик собирается в рантайме (`VanRig.Create`, префаба `LunarHauler` в сцене нет), Editor-скрипт готовит визуальный prefab из FBX, а подмена выполняется в `LunarRoverExteriorBinder` (v0.37) на существующем объекте `LunarHauler` — с теми же привязками к исходным Transform-узлам, какие были бы в префабе.
+
+**Сделано (подмена только визуальных примитивов — `LunarRoverExteriorBinder.cs` + `VanRig`):**
+- `VanRig.BindExteriorModel()` вызывается после `SyncStairs()` и подключает `LunarRoverExteriorBinder.Bind(...)`: инстанс `LunarRoverExterior` добавляется в существующий `Visual`, детализированные узлы FBX встраиваются в **существующие** узлы с нулевыми локальными координатами:
+  - `Wheel_FL/FR/RL/RR` → в исходные пивоты `_wheels[0..3]` (позицию/вращение/подвеску ведёт существующий `LateUpdate`, старые `Tire/Tread/Rim/...` скрыты);
+  - `SideDoor` → в существующий `_sideDoor` (его двигает логика `_doorOpen`, старые `DoorLower/DoorArmor/...` скрыты);
+  - `Shutter_0..5` → в существующие `ArmorWindow.Shutter` (их двигает `ArmorWindow.Update`, `BoxCollider`-триггеры на корнях шторок/окон сохранены, старые `ArmorPlate/...` скрыты);
+  - `Step1/2/3` → в существующие `_stepRoots[0..2]` (их двигает `SyncStairs`, `BoxCollider` ступеней сохранены, старые `Plate/Grip/Nose` скрыты);
+  - `Body` → детализированный кузов в `Visual`; старые внешние примитивы (`Roof*`, `Nose*`, `Bumper*`, `Winch*`, `Grille*`, `HeadlightL/R/Ring/Guard*`, `Rear*`, `Tail*`, `Fender_*`, `Pillar*`, `Sill*`, `Header*`, `Armor*`, `Accent*`, `Trim*`, `SideWeld*`, `Windshield*` и др. — 424 объекта) деактивированы; интерьер (`Dashboard`, сиденья, верстак, генератор, щиток, шкафы, светильники), стёкла/корпуса `ArmorWindow`, лобовые шторки `FrontArmorShutter`, динамическая подвеска (`Suspension`, 28 элементов), фары-свет `HeadlightBeamL/R`, зеркальные экраны и `MirrorCamera` не тронуты.
+- `LunarRoverExteriorBinder` публично отдаёт `Applied`, `ModelInstance`, `BodyModel`, `WheelModels`, `DoorModel`, `ShutterModels`, `StepModels`, `HiddenLegacyVisuals`, `BoundMeshRenderers`, `ModelLocalBounds`.
+- **Сохранность:** `Rigidbody` (mass 3000), 5 корневых `BoxCollider` кузова, `VanInteriorTrigger` (гермозона 2,8×0,08×5,4), дверь/трап, 6 индивидуальных `ArmorWindow` + `FrontArmorShutter`, динамическая подвеска, фары, зеркала, интерьер, `CaptureVehicleNetworkState/ApplyVehicleNetworkState` и вся сетевая синхронизация не изменялись. При отсутствии FBX/prefab — безопасный откат к прежней примитивной геометрии.
+
+**Проверка:**
+- PlayMode: **33/33** — добавлен `VanV037_BlenderExteriorFBX_SwappedMeshes_PreservesPhysicsDoorStairsShuttersInterior_AndNetwork` (габариты 5,36×4,37×9,18 в рантайме / 5,57×4,23×9,18 в модели, 78 привязанных рендереров, 424 скрытых старых объекта, 4 FBX-колеса в исходных пивотах, FBX-дверь/3 ступени/6 шторок в исходных узлах, коллайдеры/триггеры/гермозона/интерьер/28 элементов подвески/12 материалов, открытие двери и раскладывание трапа с новыми мешами, подъём индивидуальной шторки и лобовых шторок, герметичность и сетевой снимок; скриншоты `Logs/v037_rover_front_left.png`, `rear_right`, `wheel`, `door_open`). Исправлен `productName` в `PrototypeSetup.BuildWindows` и `ProjectSettings.asset` — снова **Lunar Board** (после сборки Windows он сбрасывался на LunarVan). Все прежние 32 теста проходят.
+- `SetupAndTest`: `SETUP_AND_SELFTEST_OK` (+ `LUNAR_ROVER_ASSETS_OK`, `LUNAR_ROVER_MODEL_INFO`); Windows-сборка v0.37-dev: `BUILD_WINDOWS_RESULT=Succeeded` (176 075 395 байт).
+- Скриншоты: `docs/screenshots/v037_rover_front_left.png`, `v037_rover_rear_right.png`, `v037_rover_wheel.png`, `v037_rover_door_open.png`.
+
+---
 
 ### Двухручная анимация шлема · v0.36-dev — жёсткий флаг занятости, игнор повторных нажатий/кликов, автовозврат активного предмета в правую руку и сеть
 

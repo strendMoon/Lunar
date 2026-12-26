@@ -104,6 +104,8 @@ namespace LunarVan // Пространство имён игры.
         public int OpenWindowCount { get { int n = 0; for (int i = 0; i < _armorWindows.Count; i++) if (_armorWindows[i] != null && _armorWindows[i].IsOpen) n++; if (_frontShutter != null && _frontShutter.IsOpen) n++; return n; } } // Сколько шторок открыто (боковые + лобовые).
         public int ClosedWindowCount => WindowCount - OpenWindowCount; // Сколько закрыто.
         public float WindowRadiationFraction => WindowCount > 0 ? (float)OpenWindowCount / WindowCount : 0f; // Доля радиации через открытые шторки (0..1), включая лобовые (v0.24).
+        Transform _visual; // Корень визуала броневика (сюда подключается детализированная модель FBX, v0.37).
+        public LunarRoverExteriorBinder Exterior { get; private set; } // v0.37: привязка детализированной модели кузова/колёс/двери/ступеней/шторок (FBX Blender).
         Transform _suspensionRoot; // Контейнер видимой открытой подвески.
         readonly Transform[] _axleArm = new Transform[4]; // Верхние рычаги/полуоси к колёсам.
         readonly Transform[] _lowerArm = new Transform[4]; // Нижние рычаги подвески.
@@ -266,6 +268,7 @@ namespace LunarVan // Пространство имён игры.
             van.BuildVehicleAudio(); // Двигатель, подвеска и сервопривод трапа (группа SFX).
             van.BuildInteriorTrigger(); // Триггер «внутри кабины» для определения поверхности шагов (Raycast вниз).
             van.SyncStairs(); // Ступени на место.
+            van.BindExteriorModel(); // v0.37: подключаем детализированную модель из FBX к существующим пивотам/коллайдерам/скриптам (ступени уже синхронизированы).
             van.SetParked(true); // Сразу паркуем: без водителя фургон стоит как вкопанный.
             return van; // Готово.
         }
@@ -277,6 +280,7 @@ namespace LunarVan // Пространство имён игры.
         void BuildVisuals()
         {
             Transform visual = RuntimeKit.Child("Visual", transform, Vector3.zero); // Контейнер визуала.
+            _visual = visual; // v0.37: запоминаем корень визуала для подключения FBX-модели.
             Material hull = RuntimeKit.Lit("ArHull", new Color(0.42f, 0.48f, 0.52f), 0.35f, 0.34f); // Основные бронеплиты кабины (совпадает с дверью).
             Material plate = RuntimeKit.Lit("ArPlate", new Color(0.27f, 0.31f, 0.35f), 0.45f, 0.32f); // Стальные плиты.
             Material armor = RuntimeKit.Lit("ArArmor", new Color(0.12f, 0.15f, 0.18f), 0.45f, 0.30f); // Тяжёлая графитовая броня.
@@ -2213,6 +2217,13 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Зеркала заднего вида: три камеры смотрят назад и рисуют в RenderTexture на экранах; экраны с развёрнутыми UV дают правильную (не зеркальную) картину.
+        // v0.37: подключает детализированную внешнюю модель (FBX Blender) к существующим узлам броневика: кузов, 4 колеса, дверь,
+        // 3 секции лестницы, 6 боковых бронешторок. Сохраняет Rigidbody, коллайдеры, триггеры, дверь/ступени, шторки, подвеску и сеть.
+        void BindExteriorModel()
+        {
+            Exterior = LunarRoverExteriorBinder.Bind(this, _visual, _wheels, _sideDoor, _stepRoots, _armorWindows); // Привязка (при отсутствии модели — безопасный откат к примитивам).
+        }
+
         void BuildMirrors()
         {
             Shader unlit = Shader.Find("Universal Render Pipeline/Unlit"); // Unlit для экранов.
