@@ -1779,3 +1779,31 @@
 - Новый `PlayerV040_MouseInvertSeats_Coasting_NoHandBobOnItem_LowHoldPose`; обновлён `PlayerV022_Animator_BlendTree_HandItems_Landing_And_Network` (модель с нулевым смещением, боббинг/Sway/удар на плече, модель следует за кистью). Хелпер `GameSettings.SimMouseDelta`, сброс в `TearDown`. Итого **36/36** PlayMode.
 
 - Скриншот v0.40: `docs/screenshots/v040_fp_hold_low.png` — рука с резаком в нижней правой части кадра 1-го лица.
+
+---
+
+## 54. Кликабельный UI, Drag & Drop, обучение с Enter и Windows x64 · v0.41-dev
+
+### `GameUI.cs` / `UiWidgets.cs` / `PlayerRig.cs`
+- `GameUI.Instance`, `GameUI.IsAnyUIOpen` (InventoryOpen || NoteOpen || MapOpen || CraftOpen || PauseMenu.Instance.IsOpen), `GameUI.ApplyCursorState(bool free)` (free → None + visible; иначе Locked + скрыт).
+- `PlayerRig.Update` в начале кадра вызывает `GameUI.ApplyCursorState(GameUI.IsAnyUIOpen)`; обзор в салоне/за рулём проверяет `!GameUI.IsAnyUIOpen`. `SetInventoryOpen` открывает курсор строго `ApplyCursorState(true)`, закрывает — только если `!IsAnyUIOpen`. Аналогично `CraftingSystem`/`PauseMenu`.
+- Причина бага кликов: последний элемент `UI_Canvas` — прозрачный полноэкранный `Fade` с `raycastTarget = true` — перехватывал все рейкасты поверх инвентаря/записки/карты. Теперь `Fade.raycastTarget = false` и `Fade.enabled = alpha > 0.001f`; `TransparentHit` также применён к Crosshair, PromptPanel, ToastPanel, StormPanel и HUD-слотам быстрого доступа.
+- `UiWidgets.EnsureEventSystem()`: находит/создаёт EventSystem, отключает несовместимые BaseInputModule, гарантирует включённый `InputSystemUIInputModule` с `actionsAsset` (при необходимости `AssignDefaultActions()`), `sendNavigationEvents = false`.
+- `BuildInventory` подключает к основным/быстрым/экипировочным ячейкам `UiSlotDrag`; `BeginSlotDrag/MoveSlotDrag/EndSlotDrag/DropSlot` + `SlotDragGhost` (CanvasGroup blocksRaycasts=false).
+- `UiSlotDrag.cs`: `BeginAction/DragAction/EndAction/DropAction` (IBeginDragHandler/IDragHandler/IEndDragHandler/IDropHandler).
+- `Inventory.cs`: `SwapMainSlots(a,b)`, `SwapQuickSlots(a,b)`, `SwapQuickWithMain(q,m)`.
+
+### `TutorialManager.cs` / `GameSettings.cs`
+- Кнопка `NextButton`: «ДАЛЕЕ [ENTER]» → на последнем шаге «ГОТОВО [ENTER]»; `SkipButton`: «ПРОПУСТИТЬ [F1]»; подсказка «Enter / N — далее · F1 — пропустить…».
+- `GameSettings.SimTutorialNextPressed`, `GameSettings.TutorialNextPressed()` = Enter / NumpadEnter / N (`wasPressedThisFrame`). В `TutorialManager.Update`: F1 → `SkipTutorial()`, иначе если `!GameUI.IsAnyUIOpen && TutorialNextPressed()` → `NextStep()`. Управление персонажем/камерой не блокируется.
+- `CompleteTutorial` ставит `IsTutorialCompleted = true`, сохраняет через `AutoSave.SaveNow("tutorial", false)`; если AutoSave недоступен — резервно `SaveSystem.Save(CreateSaveData())` с `saveReason = "tutorial"`.
+
+### `PrototypeSetup.cs` (BuildWindows)
+- `BuildVersion = "v0.41-dev"`; zip `Builds/LunarVan_Windows_x64_v0.41-dev.zip`.
+- `CleanWindowsBuildFolder(outDir)` перед сборкой (сохраняет `README_WINDOWS.txt`), `RemoveBackupFolders(outDir)` после (`*BackUpThisFolder*`).
+- Архитектура: `string winPlatform = BuildPipeline.GetBuildTargetName(BuildTarget.StandaloneWindows64)` (Win64), `EditorUserBuildSettings.SetPlatformSettings(winPlatform, "Architecture", "x64")` + совместимо `"Standalone"`; бэкенд `ScriptingImplementation.Mono2x`; `SwitchActiveBuildTarget` до настройки архитектуры; лог `BUILD_ARCH ... architectureAfter=x64 backend=Mono2x`; `BuildPlayer` с `BuildTarget.StandaloneWindows64`; после сборки `ZipFile.CreateFromDirectory(outDir, zipPath, Optimal, false)`.
+- Проверено `file`: `LunarVan.exe` и `UnityPlayer.dll` — PE32+ x86-64.
+
+### Тесты
+- Новый `PlayerV041_InventoryClicks_Raycast_EventSystem_DragDrop_TutorialEnter`; хелпер `SetTutorialNext`, сброс `SimTutorialNextPressed` в `TearDown`. Итого **37/37** PlayMode.
+- Скриншот: `docs/screenshots/v041_tutorial_enter_button.png`.

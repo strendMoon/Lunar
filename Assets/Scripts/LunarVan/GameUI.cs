@@ -1,6 +1,7 @@
 using System.Collections; // IEnumerator для плавного затемнения.
 using System.Collections.Generic; // List для слотов.
 using UnityEngine; // Unity API.
+using UnityEngine.EventSystems; // PointerEventData.
 using UnityEngine.UI; // uGUI: Canvas, Text, Image.
 
 namespace LunarVan // Пространство имён игры.
@@ -88,6 +89,10 @@ namespace LunarVan // Пространство имён игры.
         Image _o2BarFill; // Полоса кислорода на слоте рюкзака с баллоном.
         Button _useButton; // Контекстная кнопка «Использовать / Надеть / Заправить баллон».
         Text _useButtonLabel; // Подпись контекстной кнопки.
+        // v0.41: Drag & Drop по ячейкам рюкзака/быстрых слотов (перенос/обмен предметов мышью).
+        enum SlotKind { Main, Quick, Equip }
+        RectTransform _dragGhost; Image _dragGhostIcon; // Перетаскиваемая иконка-призрак.
+        bool _dragActive; SlotKind _dragKind; int _dragIndex; // Источник перетаскивания.
         PlayerBody _previewBody; // Модель персонажа в превью рюкзака (обновляется по экипировке).
         Camera _previewCamera; // Камера предпросмотра персонажа в рюкзаке.
         RenderTexture _previewRT; // Текстура предпросмотра.
@@ -120,6 +125,20 @@ namespace LunarVan // Пространство имён игры.
         bool _hudNoO2, _hudO2Low; // Нет кислорода / низкий остаток (для мигания индикатора O₂).
         float _hudWarnAlpha = 1f; // Текущая прозрачность тревожных элементов (для тестов/отладки).
         public bool CraftOpen => Crafting != null && Crafting.IsOpen; // Открыто ли окно крафта (блокирует обзор/движение игрока).
+        public static GameUI Instance { get; private set; } // v0.41: глобальный доступ к UI для проверки модальных окон.
+        // v0.41: глобальный флаг любого открытого модального UI (рюкзак, записка, карта, верстак, пауза/настройки).
+        // Пока он true, курсор свободен/виден, а обзор и машина не перехватывают мышь и не ставят CursorLockMode.Locked.
+        public static bool IsAnyUIOpen => Instance != null && (Instance.InventoryOpen || Instance.NoteOpen || Instance.MapOpen || Instance.CraftOpen || (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen));
+
+        void Awake() { Instance = this; } // v0.41: регистрируем единственный экземпляр UI.
+        void OnDestroy() { if (Instance == this) Instance = null; } // Сброс ссылки.
+
+        // v0.41: единое управление курсором. free=true — открыт UI (None + visible), иначе захват для обзора (Locked + скрыт).
+        public static void ApplyCursorState(bool free)
+        {
+            if (free) { if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None; if (!Cursor.visible) Cursor.visible = true; }
+            else { if (Cursor.lockState != CursorLockMode.Locked) Cursor.lockState = CursorLockMode.Locked; if (Cursor.visible) Cursor.visible = false; }
+        }
 
         // Инициализация: создаём Canvas и все элементы. Вызывается из WorldBootstrap после создания UI-объекта.
         public void Build()
@@ -173,10 +192,11 @@ namespace LunarVan // Пространство имён игры.
             _objectiveSubLayout = _objectiveSub.gameObject.AddComponent<LayoutElement>(); _objectiveSubLayout.preferredHeight = 18f; // Высота текста (пересчитывается в SetObjective).
             _objectiveRoot.gameObject.SetActive(false); // До первого задания баннер скрыт.
             // Прицел в центре экрана — маленькая точка.
-            RuntimeKit.UiPanel("Crosshair", root, new Color(1f, 1f, 1f, 0.82f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(6f, 6f));
+            TransparentHit(RuntimeKit.UiPanel("Crosshair", root, new Color(1f, 1f, 1f, 0.82f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(6f, 6f))); // v0.41: прицел не ловит клики.
             // (Текстовая инструкция управления в правом верхнем углу удалена: остаются обучение и контекстные подсказки.)
             // Панель контекстной подсказки внизу по центру — ВНЕ визор-корня, чтобы интерактивные подсказки прицела работали и без шлема.
             _promptPanel = RuntimeKit.UiPanel("PromptPanel", root.parent, PanelBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 252f), new Vector2(980f, 46f)); // Над панелью жизнеобеспечения (не перекрывает её).
+            TransparentHit(_promptPanel); // v0.41: панель подсказки не перехватывает клики.
             _prompt = RuntimeKit.UiText("Prompt", _promptPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 4f), new Vector2(-14f, -4f));
 
             // ================= ПАНЕЛЬ ЖИЗНЕОБЕСПЕЧЕНИЯ (слева снизу): HP, O₂, RAD, фильтр, статус =================
@@ -229,16 +249,18 @@ namespace LunarVan // Пространство имён игры.
             {
                 float x = (i - (Inventory.QuickCount - 1) * 0.5f) * 88f; // Смещение по X относительно центра.
                 RectTransform slot = RuntimeKit.UiPanel($"Quick{i + 1}", root, SlotBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(x, 28f), new Vector2(78f, 78f)); // Подложка слота.
-                _quickBgs[i] = slot.GetComponent<Image>(); // Запоминаем Image для подсветки.
+                _quickBgs[i] = slot.GetComponent<Image>(); TransparentHit(slot); // v0.41: HUD-слоты декоративные и не ловят клики.
                 RuntimeKit.UiText("Num", slot, (i + 1).ToString(), _font, 15, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(7f, 4f), new Vector2(-6f, -6f)); // Номер слота.
                 _quickNames[i] = RuntimeKit.UiText("Name", slot, "", _font, 11, Ink, TextAnchor.LowerCenter, Vector2.zero, Vector2.one, new Vector2(2f, 4f), new Vector2(-2f, -50f)); // Название предмета (внизу).
                 _quickIcons[i] = MakeIcon(slot, 42f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f)); // Иконка предмета сверху по центру.
             }
             // Всплывающее сообщение сверху по центру.
             _toastPanel = RuntimeKit.UiPanel("ToastPanel", root, new Color(0.04f, 0.07f, 0.12f, 0.92f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -132f), new Vector2(980f, 52f));
+            TransparentHit(_toastPanel); // v0.41: баннер уведомлений не перехватывает клики.
             _toast = RuntimeKit.UiText("Toast", _toastPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(16f, 4f), new Vector2(-16f, -4f));
             // Панель состояния планетарной бури/радиации (под всплывающим сообщением).
             _stormPanel = RuntimeKit.UiPanel("StormPanel", root, new Color(0.12f, 0.06f, 0.03f, 0.90f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -196f), new Vector2(1220f, 44f)); // Тёмно-янтарная подложка.
+            TransparentHit(_stormPanel); // v0.41: панель бури не перехватывает клики.
             _stormText = RuntimeKit.UiText("StormText", _stormPanel, "", _font, 18, new Color(1f, 0.78f, 0.42f), TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 3f), new Vector2(-14f, -3f)); // Текст.
             _stormPanel.gameObject.SetActive(false); // Пока нет бури — скрыта.
             // ================= v0.19: ПАНЕЛЬ КОНТЕКСТНЫХ ПОДСКАЗОК «БОРТОВОЙ АССИСТЕНТ» (слева сверху под целью) =================
@@ -365,6 +387,7 @@ namespace LunarVan // Пространство имён игры.
                 _slotButtons[i] = MakeSlotButton(cell, _slotBgs[i], () => OnMainSlotClicked(idx)); // Делаем ячейку кликабельной.
                 UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnMainSlotRightClicked(idx); // ПКМ — использовать/заправить/надеть.
                 _slotTooltips[idx] = cell.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: всплывающее описание предмета при наведении.
+                BindSlotDrag(cell, SlotKind.Main, idx); // v0.41: перетаскивание предметов мышью.
                 RuntimeKit.UiText("Num", cell, (i + 1).ToString(), _font, 13, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 6f), new Vector2(-8f, -6f)); // Номер.
                 _slotIcons[i] = MakeIcon(cell, 54f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(10f, -14f), new Vector2(54f, 54f)); // Иконка предмета слева вверху.
                 _slotNames[i] = RuntimeKit.UiText("Name", cell, "", _font, 15, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(70f, 26f), new Vector2(-8f, -14f)); // Название справа от иконки.
@@ -378,6 +401,7 @@ namespace LunarVan // Пространство имён игры.
                 int idx = i; // Локальная копия индекса.
                 _quickSlotButtons[i] = MakeSlotButton(cell, _quickSlotBgs[i], () => OnQuickSlotClicked(idx)); // Кнопка быстрого слота.
                 _quickSlotTooltips.Add(cell.gameObject.AddComponent<UiTooltipTrigger>()); // v0.19: тултип быстрого слота в рюкзаке.
+                BindSlotDrag(cell, SlotKind.Quick, idx); // v0.41: перетаскивание из/в быстрый слот.
                 RuntimeKit.UiText("Num", cell, $"БЫСТРЫЙ {i + 1}", _font, 11, Muted, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(54f, 4f), new Vector2(-8f, -6f)); // Подпись.
                 Text quickName = RuntimeKit.UiText("Name", cell, "", _font, 15, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(54f, 6f), new Vector2(-8f, -28f)); // Название.
                 _quickSlotNames.Add(quickName); // Запоминаем для обновления.
@@ -393,6 +417,7 @@ namespace LunarVan // Пространство имён игры.
                 _equipButtons[e] = MakeSlotButton(cell, _equipBgs[e], () => OnEquipSlotClicked(slot)); // Клик — надеть/снять/вставить фильтр/заправить.
                 UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnEquipSlotClicked(slot); // ПКМ — то же действие.
                 _equipTooltips[e] = cell.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: тултип слота экипировки.
+                BindSlotDrag(cell, SlotKind.Equip, slot); // v0.41: приём предмета перетаскиванием на слот экипировки.
                 // v0.34: заголовок категории ровно по центру в верхней части ячейки (Голова / Куртка / Штаны / Обувь / Рюкзак).
                 string[] equipTitles = { "Голова", "Куртка", "Штаны", "Обувь", "Рюкзак" }; // Точные названия категорий.
                 RuntimeKit.UiText("Label", cell, equipTitles[Mathf.Clamp(e, 0, equipTitles.Length - 1)], _font, 12, Accent, TextAnchor.UpperCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(4f, -23f), new Vector2(-4f, -5f)); // Центрированный заголовок.
@@ -465,6 +490,93 @@ namespace LunarVan // Пространство имён игры.
             ItemStack s = _inventory.Slots[_selectedSlot]; if (s == null) return; // Пусто.
             if (Player.UseInventoryItem(_selectedSlot, false)) _selectedSlot = -1; // Предмет использован/надет/перемещён.
             RefreshInventoryUI(); RefreshHotbar(); // Обновляем окно и HUD.
+        }
+
+        // v0.41: подключает Drag & Drop обработчики к ячейке (основной/быстрый/экипировка).
+        void BindSlotDrag(RectTransform cell, SlotKind kind, int index)
+        {
+            UiSlotDrag d = cell.gameObject.AddComponent<UiSlotDrag>(); // Компонент событий перетаскивания.
+            d.BeginAction = e => BeginSlotDrag(kind, index, e); // Начало перетаскивания.
+            d.DragAction = MoveSlotDrag; // Ведение призрака за курсором.
+            d.EndAction = e => EndSlotDrag(); // Отпускание кнопки мыши.
+            d.DropAction = e => DropSlot(kind, index, e); // Сброс на целевую ячейку.
+        }
+
+        // v0.41: начинаем перетаскивание, если в исходной ячейке есть предмет (из экипировки не тянем — там клик/ПКМ).
+        void BeginSlotDrag(SlotKind kind, int index, PointerEventData e)
+        {
+            if (!InventoryOpen || _inventory == null || e == null || e.button != PointerEventData.InputButton.Left) return; // Только в открытом рюкзаке ЛКМ.
+            if (kind == SlotKind.Equip) return; // Экипировку перетаскиванием не снимаем.
+            ItemStack item = kind == SlotKind.Main ? (_inventory.Slots[index]) : _inventory.Quick[index]; // Что тянем.
+            if (item == null) return; // Пустая ячейка — нечего тащить.
+            _dragActive = true; _dragKind = kind; _dragIndex = index; // Запоминаем источник.
+            if (ItemTooltipSystem.Instance != null) ItemTooltipSystem.Instance.HideImmediate(); // Прячем тултип на время перетаскивания.
+            EnsureDragGhost(); // Создаём/показываем иконку-призрак.
+            if (_dragGhostIcon != null) { _dragGhostIcon.sprite = RuntimeKit.IconSprite(item.Id); _dragGhostIcon.enabled = _dragGhostIcon.sprite != null; } // Иконка предмета.
+            _dragGhost.gameObject.SetActive(true); _dragGhost.SetAsLastSibling(); // Поверх окна рюкзака.
+            MoveSlotDrag(e); // Ставим призрак под курсор.
+        }
+
+        // v0.41: создаёт полупрозрачную иконку-призрак, следующую за курсором (не перехватывает рейкасты).
+        void EnsureDragGhost()
+        {
+            if (_dragGhost != null) return; // Уже создан.
+            Transform canvasRt = _inventoryRoot != null ? _inventoryRoot.parent : transform; // Корень Canvas.
+            GameObject go = new GameObject("SlotDragGhost", typeof(RectTransform), typeof(Image), typeof(CanvasGroup)); // Объект.
+            go.transform.SetParent(canvasRt, false); // В Canvas (последним — поверх рюкзака).
+            _dragGhost = go.GetComponent<RectTransform>(); _dragGhost.anchorMin = _dragGhost.anchorMax = new Vector2(0.5f, 0.5f); _dragGhost.pivot = new Vector2(0.5f, 0.5f); _dragGhost.sizeDelta = new Vector2(64f, 64f); // По центру в точке курсора.
+            _dragGhostIcon = go.GetComponent<Image>(); _dragGhostIcon.preserveAspect = true; _dragGhostIcon.raycastTarget = false; // Иконка.
+            CanvasGroup cg = go.GetComponent<CanvasGroup>(); cg.blocksRaycasts = false; cg.interactable = false; cg.alpha = 0.85f; // Не мешает Drop.
+            go.SetActive(false); // Скрыт до перетаскивания.
+        }
+
+        // v0.41: двигает иконку-призрак за курсором мыши.
+        void MoveSlotDrag(PointerEventData e)
+        {
+            if (!_dragActive || _dragGhost == null || e == null) return; // Нет активного перетаскивания.
+            RectTransform canvasRt = _inventoryRoot != null ? _inventoryRoot.parent as RectTransform : null; // RectTransform Canvas.
+            if (canvasRt != null && RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRt, e.position, e.pressEventCamera, out Vector2 lp)) _dragGhost.anchoredPosition = lp; // Позиция в координатах Canvas.
+        }
+
+        // v0.41: завершение перетаскивания (сброс/отмена) — прячем призрак и очищаем состояние.
+        void EndSlotDrag()
+        {
+            _dragActive = false; // Больше не тащим.
+            if (_dragGhost != null) _dragGhost.gameObject.SetActive(false); // Прячем призрак.
+        }
+
+        // v0.41: обработка сброса предмета на целевую ячейку (обмен/перенос/экипировка).
+        void DropSlot(SlotKind dstKind, int dstIndex, PointerEventData e)
+        {
+            if (!_dragActive || _inventory == null) return; // Нет активного перетаскивания.
+            SlotKind srcKind = _dragKind; int srcIndex = _dragIndex; // Источник.
+            EndSlotDrag(); // Завершаем до изменения данных.
+            if (srcKind == dstKind && srcIndex == dstIndex) return; // Сбросили на ту же ячейку.
+            if (srcKind == SlotKind.Main && dstKind == SlotKind.Main) // Обмен двух слотов рюкзака.
+            {
+                if (_inventory.SwapMainSlots(srcIndex, dstIndex)) { _selectedSlot = -1; Sfx.PlayUi(SfxId.UiClick, 0.5f); RefreshInventoryUI(); }
+            }
+            else if (srcKind == SlotKind.Main && dstKind == SlotKind.Quick) // Перенос/обмен рюкзак → быстрый слот (та же логика, что клик по слоту с выбранным предметом).
+            {
+                _selectedSlot = srcIndex; OnQuickSlotClicked(dstIndex); // Использует EquipToQuick/обмен и обновляет UI/HUD.
+            }
+            else if (srcKind == SlotKind.Quick && dstKind == SlotKind.Main) // Обмен быстрый слот ↔ рюкзак.
+            {
+                if (_inventory.SwapQuickWithMain(srcIndex, dstIndex)) { Sfx.PlayUi(SfxId.UiClick, 0.5f); Toast("Предметы перемещены"); RefreshInventoryUI(); RefreshHotbar(); if (Player != null && Player.HandItems != null) Player.HandItems.RefreshNow(); }
+            }
+            else if (srcKind == SlotKind.Quick && dstKind == SlotKind.Quick) // Обмен быстрых слотов.
+            {
+                if (_inventory.SwapQuickSlots(srcIndex, dstIndex)) { Sfx.PlayUi(SfxId.UiClick, 0.5f); Toast("Быстрые слоты обменяны"); RefreshInventoryUI(); RefreshHotbar(); if (Player != null && Player.HandItems != null) Player.HandItems.RefreshNow(); }
+            }
+            else if (srcKind == SlotKind.Main && dstKind == SlotKind.Equip) // Надеть/вставить фильтр/заправить — как клик по слоту экипировки с выбранным предметом.
+            {
+                _selectedSlot = srcIndex; OnEquipSlotClicked(dstIndex);
+            }
+            else if (srcKind == SlotKind.Quick && dstKind == SlotKind.Equip) // Из быстрого слота на экипировку: сначала переносим в выбранный, затем применяем.
+            {
+                ItemStack q = _inventory.Quick[srcIndex]; if (q != null && q.Id == "crystal" && dstIndex == (int)EquipmentSlot.Backpack) { _inventory.SelectedQuick = srcIndex; if (Player != null) Player.TryRefuelFromCrystal(); RefreshInventoryUI(); RefreshHotbar(); }
+                else Toast("Перетащите предмет из рюкзака на слот экипировки"); // Для остальных — подсказка.
+            }
         }
 
         // Делает ячейку кнопкой: подсветка при наведении/нажатии и вызов onClick по клику мышью.
@@ -618,6 +730,7 @@ namespace LunarVan // Пространство имён игры.
             _flightTitle = RuntimeKit.UiText("Title", titleGo.transform, "", _font, 46, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(0f, 30f), new Vector2(0f, 0f), true); // Крупный титр.
             _flightSub = RuntimeKit.UiText("Sub", titleGo.transform, "", _font, 22, Accent, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(0f, -28f), new Vector2(0f, 28f), true); // Подзаголовок.
             _fade = RuntimeKit.UiPanel("Fade", root, Color.black, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero).GetComponent<Image>(); // Полноэкранный чёрный прямоугольник.
+            _fade.raycastTarget = false; // v0.41: затемнение/затемняющий оверлей НЕ должен перехватывать клики по инвентарю/записке/карте.
             _fade.color = new Color(0f, 0f, 0f, 0f); // Прозрачный по умолчанию.
         }
 
@@ -881,24 +994,20 @@ namespace LunarVan // Пространство имён игры.
             bool changed = InventoryOpen != open; // Реально ли меняется состояние (не играем звук при повторном вызове).
             if (open && !InventoryOpen) _selectedSlot = -1; // При новом открытии сбрасываем выбор предмета.
             InventoryOpen = open; // Состояние.
+            if (!open) EndSlotDrag(); // v0.41: при закрытии рюкзака отменяем перетаскивание.
             if (changed) Sfx.PlayUi(open ? SfxId.UiOpen : SfxId.UiClose, open ? 0.55f : 0.48f); // Мягкий звук открытия/закрытия рюкзака (локально).
             if (_inventoryRoot != null) _inventoryRoot.gameObject.SetActive(open); // Показ/скрытие.
             if (!open && ItemTooltipSystem.Instance != null) ItemTooltipSystem.Instance.HideImmediate(); // При закрытии рюкзака прячем тултип.
             if (_previewCamera != null) _previewCamera.enabled = open; // Камера предпросмотра персонажа работает только в рюкзаке.
             if (open) // Открыли рюкзак.
             {
-                Cursor.lockState = CursorLockMode.None; // Освобождаем курсор, чтобы можно было кликать по ячейкам.
-                Cursor.visible = true; // Показываем курсор мыши.
+                ApplyCursorState(true); // v0.41: строго None + visible для кликов по ячейкам.
                 RefreshInventoryUI(); // Перерисовываем ячейки.
             }
             else // Закрыли рюкзак.
             {
                 _selectedSlot = -1; // Сбрасываем выбор.
-                if (PauseMenu.Instance == null || !PauseMenu.Instance.IsOpen) // Если пауза не открыта поверх.
-                {
-                    Cursor.lockState = CursorLockMode.Locked; // Снова захватываем курсор для обзора мышью.
-                    Cursor.visible = false; // Прячем курсор.
-                }
+                if (!IsAnyUIOpen) ApplyCursorState(false); // v0.41: захватываем курсор только если не открыт другой UI (верстак/пауза/карта/записка).
             }
         }
 
@@ -1062,7 +1171,7 @@ namespace LunarVan // Пространство имён игры.
         // Устанавливает прозрачность затемнения (0 — прозрачно, 1 — чёрный экран).
         public void SetFade(float alpha)
         {
-            if (_fade != null) _fade.color = new Color(0f, 0f, 0f, Mathf.Clamp01(alpha)); // Меняем альфу.
+            if (_fade != null) { float a = Mathf.Clamp01(alpha); _fade.color = new Color(0f, 0f, 0f, a); _fade.enabled = a > 0.001f; _fade.raycastTarget = false; } // v0.41: меняем альфу, не перехватываем клики.
         }
 
         // Плавно меняет затемнение за duration секунд.

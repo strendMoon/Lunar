@@ -143,6 +143,30 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Экипирует предмет из основной ячейки в быстрый слот (если там что-то было — меняет местами). Возвращает true при успехе.
+        // v0.41: обмен двух основных ячеек рюкзака (Drag & Drop).
+        public bool SwapMainSlots(int a, int b)
+        {
+            if (a < 0 || a >= SlotCount || b < 0 || b >= SlotCount || a == b) return false; // Проверка границ.
+            if (Slots[a] == null && Slots[b] == null) return false; // Обе пустые — менять нечего.
+            ItemStack tmp = Slots[a]; Slots[a] = Slots[b]; Slots[b] = tmp; return true; // Обмен.
+        }
+
+        // v0.41: обмен двух быстрых слотов (Drag & Drop).
+        public bool SwapQuickSlots(int a, int b)
+        {
+            if (a < 0 || a >= QuickCount || b < 0 || b >= QuickCount || a == b) return false; // Проверка границ.
+            if (Quick[a] == null && Quick[b] == null) return false; // Обе пустые.
+            ItemStack tmp = Quick[a]; Quick[a] = Quick[b]; Quick[b] = tmp; return true; // Обмен.
+        }
+
+        // v0.41: обмен предмета из быстрого слота с основной ячейкой рюкзака (Drag & Drop).
+        public bool SwapQuickWithMain(int quickIndex, int mainIndex)
+        {
+            if (quickIndex < 0 || quickIndex >= QuickCount || mainIndex < 0 || mainIndex >= SlotCount) return false; // Границы.
+            if (Quick[quickIndex] == null && Slots[mainIndex] == null) return false; // Обе пустые.
+            ItemStack tmp = Quick[quickIndex]; Quick[quickIndex] = Slots[mainIndex]; Slots[mainIndex] = tmp; return true; // Обмен.
+        }
+
         public bool EquipToQuick(int mainIndex, int quickIndex)
         {
             if (mainIndex < 0 || mainIndex >= Slots.Length || quickIndex < 0 || quickIndex >= Quick.Length) return false; // Индексы в пределах массива.

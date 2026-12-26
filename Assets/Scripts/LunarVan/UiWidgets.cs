@@ -9,12 +9,31 @@ namespace LunarVan // Пространство имён игры.
     /// <summary>Простые конструкторы кнопок и слайдеров для меню (только код, без префабов).</summary>
     public static class UiWidgets
     {
-        // Гарантирует наличие EventSystem с модулем ввода нового Input System (иначе кнопки не нажимаются мышью).
+        // v0.41: гарантирует активный EventSystem именно с InputSystemUIInputModule и назначенными default-действиями
+        // (в проекте activeInputHandler = Input System only; StandaloneInputModule/пустой модуль не получают клики мыши).
         public static void EnsureEventSystem()
         {
-            if (UnityEngine.Object.FindFirstObjectByType<EventSystem>() != null) return; // Уже есть.
-            GameObject go = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule)); // Создаём.
-            EventSystem es = go.GetComponent<EventSystem>(); // Компонент.
+            EventSystem es = UnityEngine.Object.FindFirstObjectByType<EventSystem>(); // Ищем существующий.
+            if (es == null) // Нет — создаём.
+            {
+                GameObject go = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule)); // Создаём.
+                es = go.GetComponent<EventSystem>(); // Компонент.
+            }
+            if (es == null) return; // Защита.
+            for (int i = 0; i < es.transform.childCount; i++) es.transform.GetChild(i).gameObject.SetActive(true); // Модуль может быть выключенным дочерним объектом.
+            InputSystemUIInputModule module = es.GetComponent<InputSystemUIInputModule>(); // Нужный модуль нового Input System.
+            if (module == null) // Модуля нет (например, остался старый StandaloneInputModule).
+            {
+                BaseInputModule[] old = es.GetComponents<BaseInputModule>(); // Все старые модули.
+                for (int i = 0; i < old.Length; i++) if (old[i] != null) old[i].enabled = false; // Отключаем несовместимые.
+                module = es.gameObject.AddComponent<InputSystemUIInputModule>(); // Добавляем правильный.
+            }
+            if (module != null) // Настраиваем.
+            {
+                module.enabled = true; // Активен.
+                if (module.actionsAsset == null) module.AssignDefaultActions(); // Без default-действий клики/наведение не работают.
+            }
+            es.enabled = true; // EventSystem активен.
             es.sendNavigationEvents = false; // Отключаем навигацию Tab/стрелками, чтобы они не перехватывали игровые клавиши.
         }
 

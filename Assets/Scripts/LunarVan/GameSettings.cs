@@ -176,6 +176,17 @@ namespace LunarVan // Пространство имён игры.
             return Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero; // Реальная мышь.
         }
 
+        // v0.41: тестовое нажатие «Далее» в обучении (Enter/NumpadEnter/N).
+        public static bool SimTutorialNextPressed = false;
+
+        // v0.41: переключение шага обучения с клавиатуры — Enter, NumpadEnter или N (работает на ходу, не забирая управление).
+        public static bool TutorialNextPressed()
+        {
+            if (SimTutorialNextPressed) return true; // Тестовый ввод.
+            if (Keyboard.current == null) return false; // Нет клавиатуры.
+            return Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame || Keyboard.current.nKey.wasPressedThisFrame;
+        }
+
         // Горизонтальная дельта обзора (yaw) — тоже единая для всех камер.
         public static float MouseLookYawDelta(float rawDeltaX)
         {

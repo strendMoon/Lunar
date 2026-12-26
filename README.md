@@ -1,8 +1,14 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.26.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.26.0](https://github.com/strendMoon/Lunar/releases/download/v0.26.0/LunarVan_Windows_x64_v0.26.0.zip)
+Текущая версия: **v0.41-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.41.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.41.0/LunarVan_Windows_x64_v0.41-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.40-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.41-dev)
+
+### Панель обучения с кнопкой «ДАЛЕЕ [ENTER]» (v0.41-dev)
+
+| |
+|---|
+| ![Панель «Бортовой инструктаж»: кнопки «ДАЛЕЕ [ENTER]» и «ПРОПУСТИТЬ [F1]», подсказка Enter / N — далее](docs/screenshots/v041_tutorial_enter_button.png) |
 
 ### Рука с резаком опущена в нижнюю правую часть кадра (v0.40-dev)
 
@@ -98,6 +104,23 @@
 ---
 
 ## История версий
+
+### Кликабельный инвентарь, Drag & Drop, обучение с Enter и Windows-билд x64 · v0.41-dev
+
+**Сделано (`GameUI.cs`, `UiWidgets.cs`, `PlayerRig.cs`, `CraftingSystem.cs`, `PauseMenu.cs`, `TutorialManager.cs`, `GameSettings.cs`, `Inventory.cs`, `UiSlotDrag.cs`, `PrototypeSetup.cs`):**
+- **Некликабельный инвентарь исправлен:** полноэкранное затемнение `Fade` (последний элемент `UI_Canvas`) больше не перехватывает клики (`raycastTarget = false`, компонент выключается при нулевой прозрачности). Все декоративные панели HUD (подсказка, тост, панель бури, прицел, быстрые слоты) также получили `raycastTarget = false`. Клики, наведение (ItemTooltipSystem) и Drag & Drop по ячейкам работают.
+- **Курсор и глобальный флаг UI:** `GameUI.Instance`, `GameUI.IsAnyUIOpen` (рюкзак/записка/карта/верстак/пауза/настройки) и `GameUI.ApplyCursorState(bool free)`. `PlayerRig.Update` каждый кадр синхронизирует курсор с флагом: пока открыт любой UI — `CursorLockMode.None` + `visible = true`, обзор/машина не перехватывают мышь; после закрытия — `Locked` + скрыт. Открытие инвентаря строго ставит None + visible, закрытие возвращает захват только если не открыт другой UI (аналогично верстак/пауза).
+- **EventSystem/GraphicRaycaster:** `UiWidgets.EnsureEventSystem()` гарантирует активный `EventSystem` с `InputSystemUIInputModule` и назначенными default-действиями (`AssignDefaultActions`), отключает несовместимые `StandaloneInputModule`/старые модули; Canvas инвентаря имеет включённый `GraphicRaycaster`.
+- **Drag & Drop:** добавлен `UiSlotDrag` (IBeginDrag/IDrag/IEndDrag/IDrop) и `Inventory.SwapMainSlots/SwapQuickSlots/SwapQuickWithMain`; предметы перетаскиваются между ячейками рюкзака (обмен), в быстрые слоты и обратно, на слоты экипировки (надеть/вставить фильтр/заправить); иконка-призрак следует за курсором и не перехватывает Drop.
+- **Обучение с клавиатуры:** кнопки **«ДАЛЕЕ [ENTER]»** / **«ГОТОВО [ENTER]»** и **«ПРОПУСТИТЬ [F1]»** рядом; `GameSettings.TutorialNextPressed()` (Enter, NumpadEnter или N; `SimTutorialNextPressed` для тестов) в `TutorialManager.Update` листает шаги на ходу, не блокируя управление персонажем и камерой. Enter/N не перехватываются при открытом модальном UI (карта/пауза). На последнем шаге Enter/«Готово» завершает обучение, ставит `IsTutorialCompleted = true` и сохраняет в файл сессии (`AutoSave.SaveNow("tutorial")`, резервно `SaveSystem.Save`).
+- **Исправлена архитектура Windows-билда:** `PrototypeSetup.BuildWindows` явно задаёт `BuildTarget.StandaloneWindows64`, архитектуру `x64` через `EditorUserBuildSettings.SetPlatformSettings(BuildPipeline.GetBuildTargetName(StandaloneWindows64), "Architecture", "x64")` (профиль Win64: ARM64 → x64) и `ScriptingImplementation.Mono2x`; чистая сборка (папка очищается перед билдом, служебный `*_BackUpThisFolder*` удаляется) и автоматическая упаковка в `Builds/LunarVan_Windows_x64_v0.41-dev.zip`. Проверено: `LunarVan.exe` и `UnityPlayer.dll` — PE32+ x86-64 (Intel/AMD), размер сборки 185 570 944 байт, zip 65 137 000 байт.
+
+**Проверка:**
+- PlayMode: **37/37** — добавлен `PlayerV041_InventoryClicks_Raycast_EventSystem_DragDrop_TutorialEnter` (EventSystem с InputSystemUIInputModule и default-действиями, GraphicRaycaster, Fade и декоративные панели без raycastTarget, реальный рейкаст по центру ячейки попадает в слот, клик выбирает/снимает выбор, PointerEnter показывает тултип, Drag & Drop меняет местами металлолом и лёд, курсор свободен и виден пока открыт рюкзак/пауза, `IsAnyUIOpen`; во время обучения игрок свободно ходит, кнопки «ДАЛЕЕ [ENTER]»/«ГОТОВО [ENTER]»/«ПРОПУСТИТЬ [F1]», Enter ведёт 1→2→3→4→завершение, `isTutorialCompleted` сохранён с причиной tutorial). Все прежние тесты (v0.37–v0.40, кооп, карта, UI) проходят.
+- `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.41-dev: `BUILD_WINDOWS_RESULT=Succeeded`, `architecture=x64`, `LunarVan.exe`/`UnityPlayer.dll` = x86-64, `LunarVan_Windows_x64_v0.41-dev.zip` (65 137 000 байт).
+- Скриншот: `docs/screenshots/v041_tutorial_enter_button.png` (панель обучения с кнопками «ДАЛЕЕ [ENTER]» и «ПРОПУСТИТЬ [F1]»).
+
+---
 
 ### Инверсия мыши в креслах, плавный накат, низкая поза руки и единый боббинг · v0.40-dev — четыре геймплейных и визуальных исправления
 

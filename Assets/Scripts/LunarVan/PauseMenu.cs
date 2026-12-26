@@ -68,7 +68,7 @@ namespace LunarVan // Пространство имён игры.
             if (IsOpen) return; // Уже открыта.
             IsOpen = true; // Флаг.
             Time.timeScale = 0f; // Останавливаем игровое время (одиночный прототип).
-            Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Показываем курсор.
+            GameUI.ApplyCursorState(true); // v0.41: показываем курсор (None + visible).
             if (_world != null && _world.Van != null) // Если фургон есть.
             {
                 _vanInputBeforePause = _world.Van.InputEnabled; // Запоминаем ввод.
@@ -86,7 +86,7 @@ namespace LunarVan // Пространство имён игры.
             if (!IsOpen) return; // Не открыта.
             IsOpen = false; // Флаг.
             Time.timeScale = 1f; // Возвращаем время.
-            Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; // Прячем курсор обратно.
+            if (!GameUI.IsAnyUIOpen) GameUI.ApplyCursorState(false); // v0.41: прячем курсор, если не открыт другой UI.
             if (_world != null && _world.Van != null && _world.Player != null) // Если мир жив.
             {
                 _world.Van.InputEnabled = _vanInputBeforePause && _world.Player.Mode == PlayerMode.Driving && !_world.IsLaunching; // Восстанавливаем ввод, если всё ещё за рулём.

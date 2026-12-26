@@ -175,6 +175,9 @@ namespace LunarVan // Пространство имён игры.
         void Update()
         {
             if (World == null || World.Planet == null || _respawning) return; // Мир ещё не готов или игрок без сознания.
+            // v0.41: единый курсор по глобальному флагу UI — пока открыт рюкзак/верстак/карта/записка/пауза, курсор строго свободен и виден;
+            // камера и машина не перезаписывают CursorLockMode.Locked каждый кадр.
+            GameUI.ApplyCursorState(GameUI.IsAnyUIOpen);
             if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) return; // Пауза открыта — игровой ввод не обрабатываем.
             float dt = Time.deltaTime; // Шаг кадра.
             if (_scanCooldown > 0f) _scanCooldown -= dt; // Тикает перезарядка сканера.
@@ -645,7 +648,7 @@ namespace LunarVan // Пространство имён игры.
                 if (aimedCockpit != null) // Навели на кнопку.
                 {
                     UI.ShowPrompt(aimedCockpit.GetHint()); // Подсказка «[ЛКМ] ...».
-                    if (!UI.MapOpen && !UI.InventoryOpen && !UI.NoteOpen) // Не мешаем открытым окнам.
+                    if (!GameUI.IsAnyUIOpen) // v0.41: не мешаем открытым окнам.
                     {
                         bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame; // ЛКМ.
                         bool interactE = GameSettings.Pressed(GameAction.Interact); // E.
@@ -1067,7 +1070,7 @@ namespace LunarVan // Пространство имён игры.
             _lookForward = LunarMath.Tangent(Van.transform.forward, Van.PlanetUp).normalized; // Направление фургона (не используется камерой кабины).
             // --- Обзор из кабины мышью (без вылетов: все чтения защищены, углы ограничены) ---
             Camera cock = Van.CockpitCamera; // Камера водителя.
-            if (cock != null && Mouse.current != null && !UI.MapOpen && !UI.InventoryOpen && !UI.NoteOpen) // Можно осматриваться.
+            if (cock != null && Mouse.current != null && !GameUI.IsAnyUIOpen) // v0.41: можно осматриваться, только если не открыт UI.
             {
                 Vector2 md = GameSettings.ReadMouseDelta(); // Дельта мыши (единый контроллер).
                 _driveYaw = Mathf.Clamp(_driveYaw + GameSettings.MouseLookYawDelta(md.x), -80f, 80f); // Влево-вправо, не дальше ±80° (единый контроллер).
@@ -1090,7 +1093,7 @@ namespace LunarVan // Пространство имён игры.
                 cock.transform.localRotation = Quaternion.Euler(7f - _drivePitch, _driveYaw, 0f) * Quaternion.Euler(se * 0.65f); // Взгляд + лёгкий доворот.
             }
             // v0.21: водитель наводит центр экрана на механическую кнопку/тумблер и нажимает ЛКМ через Raycast.
-            if (Mode == PlayerMode.Driving && !UI.MapOpen && !UI.InventoryOpen && !UI.NoteOpen) // Не мешаем открытым окнам.
+            if (Mode == PlayerMode.Driving && !GameUI.IsAnyUIOpen) // v0.41: не мешаем открытым окнам.
             {
                 CockpitInteractiveButton aimedCockpit = Van.FindAimedCockpitButton(cock, 4f); // Кнопка под прицелом.
                 if (aimedCockpit != null) // Навели на кнопку.

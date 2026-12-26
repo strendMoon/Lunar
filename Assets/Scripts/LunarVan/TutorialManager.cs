@@ -87,10 +87,10 @@ namespace LunarVan // Пространство имён игры.
             _title = T("Title", Titles[0], 19, Accent, TextAnchor.UpperLeft, 20f, 48f, 400f, 28f, true); // Заголовок шага.
             _body = T("Body", Bodies[0], 15, Ink, TextAnchor.UpperLeft, 20f, 84f, 400f, 118f); // Текст шага.
             _body.lineSpacing = 1.12f; // Читаемость.
-            _nextButton = UiWidgets.MakeButton(_panel, "ДАЛЕЕ →", 20f, 212f, 170f, 44f, NextStep, 16); // Кнопка перехода/завершения.
+            _nextButton = UiWidgets.MakeButton(_panel, "ДАЛЕЕ [ENTER]", 20f, 212f, 190f, 44f, NextStep, 15); // v0.41: заметная кнопка перехода/завершения.
             _nextLabel = _nextButton != null ? _nextButton.GetComponentInChildren<Text>() : null; // Подпись кнопки.
-            _skipButton = UiWidgets.MakeButton(_panel, "ПРОПУСТИТЬ ОБУЧЕНИЕ (F1)", 200f, 212f, 220f, 44f, SkipTutorial, 14); // Явная кнопка пропуска.
-            _hint = T("Hint", "F1 — пропустить · шаги сменяются сами при действии или кнопкой «Далее»", 12, Muted, TextAnchor.MiddleLeft, 20f, 262f, 400f, 18f); // Подсказка.
+            _skipButton = UiWidgets.MakeButton(_panel, "ПРОПУСТИТЬ [F1]", 220f, 212f, 200f, 44f, SkipTutorial, 14); // v0.41: кнопка пропуска рядом.
+            _hint = T("Hint", "Enter / N — далее · F1 — пропустить · шаги сменяются сами при действии", 12, Muted, TextAnchor.MiddleLeft, 20f, 260f, 400f, 18f); // Подсказка.
             ApplyVisibility(false); // По умолчанию скрыта до решения Initialize.
         }
 
@@ -148,7 +148,12 @@ namespace LunarVan // Пространство имён игры.
             if (_world != null) _world.IsTutorialCompleted = true; // Флаг сессии (попадёт в автосейв/чекпоинт и текущее сохранение).
             ApplyVisibility(false); // Прячем панель.
             if (_world != null && _world.UI != null) _world.UI.Toast(skipped ? "Обучение пропущено. Повторить можно в меню паузы." : "Бортовой инструктаж завершён. Хорошей экспедиции!", 3.5f); // Сообщение.
-            if (_world != null && _world.AutoSave != null) _world.AutoSave.SaveNow("tutorial", false); // Сразу сохраняем флаг в JSON (без индикатора).
+            bool saved = false; // Сохранён ли флаг в файл текущей сессии.
+            if (_world != null && _world.AutoSave != null) saved = _world.AutoSave.SaveNow("tutorial", false); // Сразу сохраняем флаг в JSON (без индикатора).
+            if (!saved && _world != null && _world.Player != null && _world.Van != null) // v0.41: резервная запись, даже если AutoSave ещё не готов.
+            {
+                SaveData data = _world.CreateSaveData(); data.saveReason = "tutorial"; SaveSystem.Save(data); // Пишем в слот текущей сессии.
+            }
         }
 
         // Сохранение прочитанного состояния из ApplySaveData: если обучение пройдено — не запускаем.
@@ -183,7 +188,7 @@ namespace LunarVan // Пространство имён игры.
             if (_title != null) _title.text = Titles[Mathf.Clamp(_stepIndex, 0, Titles.Length - 1)]; // Заголовок.
             if (_body != null) _body.text = Bodies[Mathf.Clamp(_stepIndex, 0, Bodies.Length - 1)]; // Текст.
             if (_stepCounter != null) _stepCounter.text = $"ШАГ {_stepIndex + 1} / {StepCount}"; // Счётчик.
-            if (_nextLabel != null) _nextLabel.text = _stepIndex >= StepCount - 1 ? "ЗАВЕРШИТЬ" : "ДАЛЕЕ →"; // Кнопка.
+            if (_nextLabel != null) _nextLabel.text = _stepIndex >= StepCount - 1 ? "ГОТОВО [ENTER]" : "ДАЛЕЕ [ENTER]"; // v0.41: подпись кнопки/клавиши Enter.
         }
 
         // Показ/скрытие панели обучения.
@@ -192,11 +197,14 @@ namespace LunarVan // Пространство имён игры.
             if (_panel != null) _panel.gameObject.SetActive(visible); // Только панель; Canvas остаётся активным.
         }
 
-        // Обрабатывает F1 (пропуск) и автоматическое продвижение по игровым действиям.
+        // Обрабатывает F1 (пропуск), Enter/N (следующий шаг/готово) и автоматическое продвижение по игровым действиям.
         void Update()
         {
             if (!IsActive) return; // Обучение не идёт.
             if (Keyboard.current != null && Keyboard.current.f1Key.wasPressedThisFrame) { SkipTutorial(); return; } // F1 — мгновенный пропуск.
+            // v0.41: Enter / NumpadEnter / N листают шаги инструктажа на ходу (управление персонажем и камерой не блокируются).
+            // Не перехватываем Enter, когда открыт модальный UI (например, карта: там Enter запускает ракету) или пауза.
+            if (!GameUI.IsAnyUIOpen && GameSettings.TutorialNextPressed()) { NextStep(); return; } // Следующий шаг или «Готово» на последнем.
             if (_world == null || _world.Player == null) return; // Мир не готов.
             if (_stepIndex == 0 && _world.Player.Mode != PlayerMode.OnFoot) { AdvanceToStep(1); return; } // Игрок зашёл в броневик — переходим к ресурсам.
             if (_stepIndex == 2 && _world.Crafting != null && _world.Crafting.IsOpen) { AdvanceToStep(3); return; } // Открыл верстак — переходим к цели маршрута.

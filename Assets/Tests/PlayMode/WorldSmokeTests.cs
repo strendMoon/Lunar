@@ -9,7 +9,9 @@ using UnityEngine.SceneManagement; // Загрузка сцены.
 using UnityEngine.TestTools; // UnityTest.
 using UnityEngine.InputSystem; // InputSystem, Keyboard.
 using UnityEngine.InputSystem.LowLevel; // KeyboardState.
-using UnityEngine.UI; // Image.
+using UnityEngine.InputSystem.UI; // InputSystemUIInputModule.
+using UnityEngine.UI; // Image, GraphicRaycaster.
+using UnityEngine.EventSystems; // EventSystem, PointerEventData, ExecuteEvents.
 using UnityEngine.Rendering; // ShadowCastingMode/FogMode в тесте качества.
 using Unity.Netcode; // Кооп-тест v0.32.
 using Unity.Collections; // FixedString64Bytes в кооп-тесте.
@@ -63,6 +65,11 @@ namespace LunarVan.Tests
             GameSettings.SimSeatPressed = down; // Симуляция F (KeyCode.F / Key.F).
         }
 
+        static void SetTutorialNext(bool down = true) // v0.41: виртуально нажать/отпустить Enter/N в обучении.
+        {
+            GameSettings.SimTutorialNextPressed = down; // Симуляция Enter / NumpadEnter / N.
+        }
+
         static void AimLook(WorldBootstrap world, Vector3 target) // Наводит взгляд игрока (OnFoot/InVan) на мировую точку.
         {
             PlayerRig pl = world.Player; // Игрок.
@@ -113,6 +120,7 @@ namespace LunarVan.Tests
             GameSettings.SimPressed = null; // Сброс нажатий.
             GameSettings.SimSeatPressed = false; // v0.39: сброс виртуального F кресла.
             GameSettings.SimMouseDelta = Vector2.zero; // v0.40: сброс тестовой дельты мыши.
+            GameSettings.SimTutorialNextPressed = false; // v0.41: сброс тестового Enter обучения.
         }
 
         [UnityTest]
@@ -5518,6 +5526,89 @@ namespace LunarVan.Tests
             Debug.Log($"[LunarVanTest] v0.40 coasting ok: speed before exit={beforeExit:0.00} m/s → coasting={cw:0.00}s, throttle=0, handbrake=0, velocity preserved"); // Лог.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки v0.40 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator PlayerV041_InventoryClicks_Raycast_EventSystem_DragDrop_TutorialEnter() // v0.41: 1) инвентарь кликабелен: Fade/декоративные панели не перехватывают Raycast, есть активный EventSystem с InputSystemUIInputModule и GraphicRaycaster; курсор свободен, пока открыт UI; Drag&Drop и тултип работают; 2) обучение листается Enter/N с клавиатуры (кнопка «Далее [Enter]» / «Готово [Enter]») и сохраняет isTutorialCompleted.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир, игрок, UI, обучение.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; GameUI ui = world.UI; Inventory inv = world.Inventory; TutorialManager tutorial = world.Tutorial; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(ui); Assert.IsNotNull(inv); Assert.IsNotNull(tutorial); // Всё создано.
+
+            // --- 1а. EventSystem с правильным модулем ввода, GraphicRaycaster на Canvas инвентаря ---
+            EventSystem es = EventSystem.current; Assert.IsNotNull(es, "В сцене должен быть активный EventSystem"); Assert.IsTrue(es.enabled && es.gameObject.activeInHierarchy, "EventSystem включён"); // EventSystem.
+            InputSystemUIInputModule uiModule = es.GetComponent<InputSystemUIInputModule>(); Assert.IsNotNull(uiModule, "EventSystem должен использовать InputSystemUIInputModule (Input System only проект)"); Assert.IsTrue(uiModule.enabled, "InputSystemUIInputModule включён"); Assert.IsNotNull(uiModule.actionsAsset, "У InputSystemUIInputModule назначены default-действия (иначе клики не работают)"); // Модуль.
+            BaseInputModule[] legacyModules = es.GetComponents<BaseInputModule>(); foreach (BaseInputModule bm in legacyModules) if (bm != null && bm != uiModule) Assert.IsFalse(bm.enabled, "Несовместимый Standalone/старый модуль ввода отключён: " + bm.GetType().Name); // Старые модули.
+            RectTransform invRootRt = Field<RectTransform>(ui, "_inventoryRoot"); Canvas invCanvas = invRootRt.GetComponentInParent<Canvas>(); Assert.IsNotNull(invCanvas); GraphicRaycaster invRaycaster = invCanvas.GetComponent<GraphicRaycaster>(); Assert.IsNotNull(invRaycaster, "На Canvas инвентаря есть GraphicRaycaster"); Assert.IsTrue(invRaycaster.enabled, "GraphicRaycaster включён"); // Рейкастер.
+
+            // --- 1б. Декоративные полноэкранные/фоновые панели не перехватывают клики ---
+            Image fadeImg = Field<Image>(ui, "_fade"); Assert.IsNotNull(fadeImg); Assert.IsFalse(fadeImg.raycastTarget, "v0.41: полноэкранный Fade (затемнение) не должен перехватывать клики поверх инвентаря"); // Fade.
+            Assert.IsFalse(Field<RectTransform>(ui, "_promptPanel").GetComponent<Image>().raycastTarget, "Панель подсказки не перехватывает клики"); // Prompt.
+            Assert.IsFalse(Field<RectTransform>(ui, "_toastPanel").GetComponent<Image>().raycastTarget, "Баннер уведомлений не перехватывает клики"); // Toast.
+            Assert.IsFalse(Field<RectTransform>(ui, "_stormPanel").GetComponent<Image>().raycastTarget, "Панель бури/радиации не перехватывает клики"); // Storm.
+            foreach (Transform t in invRootRt.GetComponentsInChildren<Transform>(true)) { Image im = t.GetComponent<Image>(); if (im == null || !im.raycastTarget) continue; // Все кликабельные Image внутри инвентаря.
+                bool allowed = t == invRootRt || t.name == "Panel" || t.name.StartsWith("Slot") || t.name.StartsWith("QuickSlot") || t.name.StartsWith("EquipSlot") || t.name.StartsWith("Btn_") || t.name.StartsWith("CharacterFrame"); Assert.IsTrue(allowed, "v0.41: декоративный элемент инвентаря с raycastTarget=true найден: " + t.name); } // Только интерактивные.
+
+            // --- 1в. Курсор свободен, пока открыт UI (PlayerRig.Update не перезаписывает lockState) ---
+            ui.SetInventoryOpen(true); yield return null; yield return null; // Открываем рюкзак и даём Update игрока отработать.
+            Assert.IsTrue(ui.InventoryOpen && GameUI.IsAnyUIOpen, "v0.41: глобальный флаг IsAnyUIOpen = true при открытом рюкзаке"); Assert.AreEqual(CursorLockMode.None, Cursor.lockState, "v0.41: при открытом рюкзаке Cursor.lockState = None (не перезаписывается камерой каждый кадр)"); Assert.IsTrue(Cursor.visible, "v0.41: курсор виден в открытом рюкзаке"); // Курсор.
+            yield return new WaitForSecondsRealtime(0.15f); yield return null; Assert.AreEqual(CursorLockMode.None, Cursor.lockState, "v0.41: курсор остаётся свободным спустя несколько кадров открытого инвентаря"); Assert.IsTrue(Cursor.visible, "v0.41: курсор остаётся видимым"); // Устойчивость.
+
+            // --- 1г. Реальный рейкаст по центру ячейки попадает в неё, а не в Fade/декоративный оверлей; клик выбирает слот ---
+            RectTransform slot0 = invRootRt.Find("Panel/Slot0") as RectTransform; Assert.IsNotNull(slot0); // Ячейка 0.
+            Vector2 slot0Screen = RectTransformUtility.WorldToScreenPoint(null, slot0.position); PointerEventData ped = new PointerEventData(es) { button = PointerEventData.InputButton.Left, position = slot0Screen }; // Событие в центре ячейки.
+            List<RaycastResult> hits = new List<RaycastResult>(); es.RaycastAll(ped, hits); Assert.Greater(hits.Count, 0, "Рейкаст EventSystem находит UI-элементы"); // Рейкаст.
+            GameObject topHit = hits[0].gameObject; Assert.IsTrue(topHit == slot0.gameObject || topHit.transform.IsChildOf(slot0), "v0.41: верхний хит под курсором — ячейка инвентаря, а не Fade/декоративная панель (hit=" + topHit.name + ")"); // Верхний хит.
+            int selBefore = Field<int>(ui, "_selectedSlot"); ExecuteEvents.Execute(slot0.gameObject, ped, ExecuteEvents.pointerClickHandler); // Реальный клик через EventSystem.
+            Assert.AreEqual(0, Field<int>(ui, "_selectedSlot"), "v0.41: клик по ячейке 0 выбирает её (было " + selBefore + ")"); // Клик работает.
+            ExecuteEvents.Execute(slot0.gameObject, ped, ExecuteEvents.pointerClickHandler); // Повторный клик снимает выбор.
+            Assert.AreEqual(-1, Field<int>(ui, "_selectedSlot"), "Повторный клик снимает выбор"); // Снятие выбора.
+
+            // --- 1д. Наведение (ItemTooltipSystem) через реальное событие PointerEnter ---
+            ItemTooltipSystem tips = ItemTooltipSystem.Instance; Assert.IsNotNull(tips); // Тултипы.
+            ExecuteEvents.Execute(slot0.gameObject, ped, ExecuteEvents.pointerEnterHandler); yield return null; // Наводимся на ячейку 0 (металлолом).
+            Assert.IsTrue(tips.IsVisible, "v0.41: наведение на ячейку показывает тултип"); Assert.AreEqual(inv.Slots[0].Id, tips.CurrentItemId, "Тултип показывает предмет ячейки 0"); // Тултип.
+            ExecuteEvents.Execute(slot0.gameObject, ped, ExecuteEvents.pointerExitHandler); yield return null; // Уходим.
+            Assert.IsFalse(tips.IsVisible, "При уходе курсора тултип скрывается"); // Скрытие.
+
+            // --- 1е. Drag & Drop: перетаскиваем предмет из ячейки 0 в ячейку 1 (обмен) ---
+            RectTransform slot1 = invRootRt.Find("Panel/Slot1") as RectTransform; Assert.IsNotNull(slot1); // Ячейка 1.
+            string id0 = inv.Slots[0] != null ? inv.Slots[0].Id : null; string id1 = inv.Slots[1] != null ? inv.Slots[1].Id : null; Assert.IsNotNull(id0, "В ячейке 0 стартовый предмет"); // Что меняем.
+            PointerEventData drag = new PointerEventData(es) { button = PointerEventData.InputButton.Left, position = slot0Screen }; // Событие перетаскивания.
+            ExecuteEvents.Execute(slot0.gameObject, drag, ExecuteEvents.beginDragHandler); // Начали тащить.
+            drag.position = RectTransformUtility.WorldToScreenPoint(null, slot1.position); ExecuteEvents.Execute(slot0.gameObject, drag, ExecuteEvents.dragHandler); // Ведём к ячейке 1.
+            ExecuteEvents.Execute(slot1.gameObject, drag, ExecuteEvents.dropHandler); // Бросили в ячейку 1.
+            ExecuteEvents.Execute(slot0.gameObject, drag, ExecuteEvents.endDragHandler); // Отпустили кнопку.
+            string after0 = inv.Slots[0] != null ? inv.Slots[0].Id : null; string after1 = inv.Slots[1] != null ? inv.Slots[1].Id : null; // После обмена.
+            Assert.AreEqual(id1, after0, "v0.41: Drag&Drop ячейка 0 → ячейка 1: в ячейке 0 оказался бывший предмет ячейки 1"); Assert.AreEqual(id0, after1, "v0.41: Drag&Drop ячейка 0 → ячейка 1: в ячейке 1 оказался бывший предмет ячейки 0"); // Обмен.
+            Assert.IsFalse(Field<bool>(ui, "_dragActive"), "После Drop перетаскивание завершено"); // Состояние.
+            Debug.Log($"[LunarVanTest] v0.41 ui ok: EventSystem={uiModule.GetType().Name} actions={(uiModule.actionsAsset != null)}, topHit={topHit.name}, dragSwap {id0}↔{id1}"); // Лог.
+
+            ui.SetInventoryOpen(false); yield return null; yield return null; // Закрываем рюкзак.
+            Assert.IsFalse(GameUI.IsAnyUIOpen, "После закрытия рюкзака IsAnyUIOpen = false"); Assert.IsFalse(Cursor.visible, "v0.41: после закрытия рюкзака курсор снова скрыт"); // Закрытие (Cursor.lockState в batchmode ОС может не применять — проверяем видимость и флаг UI).
+            // --- 2. Обучение: кнопка «Далее [Enter]», Enter/N листают шаги на ходу, последний шаг сохраняет isTutorialCompleted ---
+            Assert.IsTrue(tutorial.IsActive && tutorial.CurrentStep == 1, "Обучение активно на шаге 1"); Assert.IsFalse(GameUI.IsAnyUIOpen, "v0.41: панель обучения не считается модальным UI — она не блокирует управление"); // Не модалка.
+            string nextLabel1 = tutorial.NextButton.GetComponentInChildren<Text>().text; Assert.IsTrue(nextLabel1.Contains("ДАЛЕЕ") && nextLabel1.Contains("ENTER"), "v0.41: кнопка перехода подписана «Далее [Enter]»: " + nextLabel1); // Кнопка.
+            string skipLabel1 = tutorial.SkipButton.GetComponentInChildren<Text>().text; Assert.IsTrue(skipLabel1.Contains("ПРОПУСТИТЬ") && skipLabel1.Contains("F1"), "v0.41: кнопка пропуска «Пропустить [F1]»: " + skipLabel1); // Пропуск.
+            Assert.IsTrue(tutorial.NextButton.gameObject.activeInHierarchy && tutorial.SkipButton.gameObject.activeInHierarchy, "Обе кнопки обучения видимы и активны"); // Кнопки.
+            Vector3 startPos = pl.transform.position; SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(0.35f); SetHeld(); yield return null; Assert.Greater(Vector3.Distance(startPos, pl.transform.position), 0.1f, "v0.41: во время обучения игрок свободно ходит (управление не заблокировано)"); // Управление.
+            CaptureCanvas(tutorial.Canvas, "Logs/v041_tutorial_enter_button.png"); // Скриншот новой кнопки обучения.
+            yield return null; SetTutorialNext(); yield return null; SetTutorialNext(false); yield return null; Assert.AreEqual(2, tutorial.CurrentStep, "v0.41: Enter переводит обучение на шаг 2"); // Enter → шаг 2.
+            SetTutorialNext(); yield return null; SetTutorialNext(false); yield return null; Assert.AreEqual(3, tutorial.CurrentStep, "v0.41: Enter переводит обучение на шаг 3"); // → 3.
+            SetTutorialNext(); yield return null; SetTutorialNext(false); yield return null; Assert.AreEqual(4, tutorial.CurrentStep, "v0.41: Enter переводит обучение на шаг 4"); // → 4.
+            string nextLabel4 = tutorial.NextButton.GetComponentInChildren<Text>().text; Assert.IsTrue(nextLabel4.Contains("ГОТОВО") && nextLabel4.Contains("ENTER"), "v0.41: на последнем шаге кнопка подписана «Готово [Enter]»: " + nextLabel4); // Готово.
+            SetTutorialNext(); yield return null; SetTutorialNext(false); yield return null; // Enter на последнем шаге = Готово.
+            Assert.IsFalse(tutorial.IsActive, "v0.41: Enter на последнем шаге завершает обучение"); Assert.IsFalse(tutorial.IsPanelVisible, "Панель обучения скрыта после завершения"); Assert.IsTrue(world.IsTutorialCompleted, "v0.41: isTutorialCompleted = true после «Готово»"); // Завершение.
+            SaveData tutSave; Assert.IsTrue(SaveSystem.TryLoad(out tutSave), "v0.41: файл сохранения текущей сессии записан"); Assert.IsTrue(tutSave.isTutorialCompleted, "v0.41: isTutorialCompleted = true сохранён в JSON текущей сессии"); // Сохранение.
+            string lastReason = world.AutoSave != null ? world.AutoSave.LastSaveReason : ""; Assert.AreEqual("tutorial", lastReason, "Сохранение обучения выполнено с причиной tutorial"); // Причина.
+            Debug.Log($"[LunarVanTest] v0.41 tutorial ok: labels=«{nextLabel1}»/«{nextLabel4}», Enter→step2→3→4→done, isTutorialCompleted saved (reason={lastReason})"); // Лог.
+
+            // --- Пауза тоже учитывается в IsAnyUIOpen и держит курсор свободным ---
+            PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm); pm.Open(); yield return null; yield return null; Assert.IsTrue(GameUI.IsAnyUIOpen, "v0.41: открытая пауза входит в IsAnyUIOpen"); Assert.AreEqual(CursorLockMode.None, Cursor.lockState, "При паузе курсор свободен"); Assert.IsTrue(Cursor.visible, "При паузе курсор виден"); // Пауза.
+            pm.Close(); yield return null; yield return null; Assert.IsFalse(GameUI.IsAnyUIOpen, "После закрытия паузы UI не открыт"); // Закрытие паузы.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки v0.41 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static PlayerSyncState SnapshotAtProxy(PlayerSyncState s, Vector3 worldPos) // Переносит снимок удалённого игрока в отдельную точку (не в позицию локального игрока), чтобы прокси не стоял в камере.

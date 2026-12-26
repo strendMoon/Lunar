@@ -1,4 +1,6 @@
 using System.Collections.Generic; // List для проверок.
+using System.IO; // Пути/очистка/zip.
+using System.IO.Compression; // ZipFile для упаковки Windows-билда.
 using UnityEditor; // Редакторные API.
 using UnityEditor.SceneManagement; // Создание/сохранение сцен.
 using UnityEngine; // GameObject, Material и т. д.
@@ -10,6 +12,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     public static class PrototypeSetup
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
+        public const string BuildVersion = "v0.41-dev"; // v0.41: версия Windows-билда (имя zip-архива и документации).
 
         // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
         [MenuItem("Lunar Board/Создать сцену прототипа")]
@@ -265,9 +268,19 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.
             System.IO.Directory.CreateDirectory(outDir); // Создаём папку.
+            CleanWindowsBuildFolder(outDir); // v0.41: чистый билд — удаляем старые артефакты (сохраняем README_WINDOWS.txt).
             UnityEditor.Build.NamedBuildTarget standalone = UnityEditor.Build.NamedBuildTarget.Standalone; // Группа Standalone.
+            EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64); // Сначала переключаем активную платформу на Windows x64.
             PlayerSettings.SetScriptingBackend(standalone, ScriptingImplementation.Mono2x); // Windows Build Support (Mono) — без IL2CPP.
             PlayerSettings.SetApiCompatibilityLevel(standalone, ApiCompatibilityLevel.NET_Standard); // Совместимость .NET Standard.
+            // v0.41: жёстко задаём архитектуру Windows-билда Intel/AMD 64-bit (x64), чтобы на Apple Silicon не собрался ARM64.
+            // В Unity 6 архитектура Windows хранится в профиле платформы StandaloneWindows64 (ключ Architecture = "x64").
+            string winPlatform = BuildPipeline.GetBuildTargetName(BuildTarget.StandaloneWindows64); // "StandaloneWindows64".
+            string archBefore = EditorUserBuildSettings.GetPlatformSettings(winPlatform, "Architecture"); // Что было до правки (обычно ARM64 на Mac).
+            EditorUserBuildSettings.SetPlatformSettings(winPlatform, "Architecture", "x64"); // Принудительно Intel/AMD x86_64.
+            EditorUserBuildSettings.SetPlatformSettings("Standalone", "Architecture", "x64"); // Совместимость со старым ключом Standalone.
+            string platformArchAfter = EditorUserBuildSettings.GetPlatformSettings(winPlatform, "Architecture"); // Проверяем, что применилось.
+            Debug.Log($"[LunarVan] BUILD_ARCH target={BuildTarget.StandaloneWindows64} platform={winPlatform} architectureBefore={archBefore} architectureAfter={platformArchAfter} backend={PlayerSettings.GetScriptingBackend(standalone)}");
             PlayerSettings.companyName = "LunarVanTeam"; // Компания.
             PlayerSettings.productName = "Lunar Board"; // Имя продукта.
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed; // Оконный режим по умолчанию (удобно для проверки).
@@ -275,7 +288,6 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             PlayerSettings.defaultScreenHeight = 900; // Высота окна.
             PlayerSettings.resizableWindow = true; // Можно менять размер окна.
             PlayerSettings.runInBackground = true; // Не останавливать игру при потере фокуса.
-            EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64); // Переключаем активную платформу.
             string exe = System.IO.Path.Combine(outDir, "LunarVan.exe"); // Путь к exe.
             UnityEditor.Build.Reporting.BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
@@ -285,7 +297,43 @@ namespace LunarVan.EditorTools // Отдельное пространство и
                 options = BuildOptions.None // Без dev-флагов.
             });
             Debug.Log($"[LunarVan] BUILD_WINDOWS_RESULT={report.summary.result} size={report.summary.totalSize} errors={report.summary.totalErrors} path={exe}"); // Итог в лог.
-            if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded) EditorApplication.Exit(3); // Ненулевой код при ошибке.
+            if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded) { EditorApplication.Exit(3); return; } // Ненулевой код при ошибке.
+            RemoveBackupFolders(outDir); // v0.41: убираем только *_BackUpThisFolder_ButDontShipItWithYourGame (сам билд остаётся).
+            string zipPath = System.IO.Path.Combine(root, "Builds", $"LunarVan_Windows_x64_{BuildVersion}.zip"); // v0.41: версионированный архив.
+            if (File.Exists(zipPath)) File.Delete(zipPath); // Пересоздаём архив.
+            ZipFile.CreateFromDirectory(outDir, zipPath, System.IO.Compression.CompressionLevel.Optimal, false); // Упаковываем папку Windows в zip (без вложенной папки).
+            long zipSize = new FileInfo(zipPath).Length; // Размер архива.
+            Debug.Log($"[LunarVan] BUILD_WINDOWS_ZIP={zipPath} size={zipSize} version={BuildVersion}"); // Итог упаковки в лог.
+        }
+
+        // v0.41: очищает папку Windows-билда перед сборкой (README_WINDOWS.txt сохраняется для архива).
+        static void CleanWindowsBuildFolder(string dir, bool keepReadmeOnly = true)
+        {
+            if (!Directory.Exists(dir)) return; // Нет папки — нечего чистить.
+            foreach (string entry in Directory.GetFileSystemEntries(dir)) // Все файлы и папки внутри.
+            {
+                string name = System.IO.Path.GetFileName(entry); // Имя элемента.
+                if (Directory.Exists(entry)) // Подпапки: чистим всё, кроме возможной вложенной документации.
+                {
+                    if (keepReadmeOnly) { try { Directory.Delete(entry, true); } catch (System.Exception e) { Debug.LogWarning($"[LunarVan] CleanWindowsBuildFolder: не удалось удалить {entry}: {e.Message}"); } }
+                    else { try { Directory.Delete(entry, true); } catch (System.Exception e) { Debug.LogWarning($"[LunarVan] CleanWindowsBuildFolder: не удалось удалить {entry}: {e.Message}"); } }
+                    continue;
+                }
+                if (keepReadmeOnly && string.Equals(name, "README_WINDOWS.txt", System.StringComparison.OrdinalIgnoreCase)) continue; // README оставляем.
+                try { File.Delete(entry); } catch (System.Exception e) { Debug.LogWarning($"[LunarVan] CleanWindowsBuildFolder: не удалось удалить {entry}: {e.Message}"); } // Файл (exe, dll, pdb и т.д.).
+            }
+        }
+
+        // v0.41: после сборки удаляет служебные бэкап-папки Unity, которые не нужно класть в zip.
+        static void RemoveBackupFolders(string dir)
+        {
+            if (!Directory.Exists(dir)) return; // Нет папки.
+            foreach (string sub in Directory.GetDirectories(dir)) // Подпапки билда.
+            {
+                string name = System.IO.Path.GetFileName(sub); // Имя.
+                if (name.IndexOf("BackUpThisFolder", System.StringComparison.OrdinalIgnoreCase) < 0) continue; // Только бэкап-папки Unity.
+                try { Directory.Delete(sub, true); Debug.Log($"[LunarVan] Удалена служебная папка бэкапа: {name}"); } catch (System.Exception e) { Debug.LogWarning($"[LunarVan] Не удалось удалить {sub}: {e.Message}"); }
+            }
         }
     }
 }

@@ -128,7 +128,7 @@ namespace LunarVan // Пространство имён игры.
             _openedFrame = Time.frameCount; // Запоминаем кадр открытия.
             Sfx.PlayUi(SfxId.CraftOpen, 0.5f); // Мягкий звук открытия терминала (локально, группа SFX).
             _panel.Show(); // Показываем окно и обновляем данные.
-            Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Курсор свободен для кликов по рецептам.
+            GameUI.ApplyCursorState(true); // v0.41: курсор свободен для кликов по рецептам.
             _dirty = false; // Окно уже свежее.
         }
 
@@ -139,10 +139,7 @@ namespace LunarVan // Пространство имён игры.
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) EscConsumedFrame = Time.frameCount; // Esc обработан здесь — пауза не откроется.
             Sfx.PlayUi(SfxId.CraftClose, 0.45f); // Звук закрытия терминала.
             _panel.Hide(); // Прячем окно.
-            if (PauseMenu.Instance == null || !PauseMenu.Instance.IsOpen) // Если пауза не открыта поверх.
-            {
-                Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; // Возвращаем захват курсора.
-            }
+            if (!GameUI.IsAnyUIOpen) GameUI.ApplyCursorState(false); // v0.41: захватываем курсор только если не открыт другой UI.
             if (_world != null && _world.UI != null) // Освежаем HUD и рюкзак.
             {
                 _world.UI.RefreshHotbar(); // Быстрые слоты.
