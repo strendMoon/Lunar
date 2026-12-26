@@ -21,6 +21,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AudioAssetSetup.EnsureLibrary(); // Привязка реальных CC0-аудиофайлов к AudioLibrary.
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Animator Controller персонажа (Blend Tree VelocityX/VelocityZ, Jump/Land, v0.22).
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
+            LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Потом сцена.
             RunSelfTest(); // И быстрый самотест математики/чанков.
         }
@@ -35,6 +36,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AudioAssetSetup.EnsureLibrary(); // Назначаем реальные CC0-аудиофайлы в AudioLibrary.
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Создаём/обновляем Animator Controller персонажа (v0.22).
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
+            LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Создаём сцену.
             bool ok = RunSelfTest(); // Проверяем генерацию.
             Debug.Log(ok ? "[LunarVan] SETUP_AND_SELFTEST_OK" : "[LunarVan] SETUP_AND_SELFTEST_FAILED"); // Итог для парсера.
@@ -220,14 +222,17 @@ namespace LunarVan.EditorTools // Отдельное пространство и
                 float hStart = terrain.SurfaceHeight(p0.x, p0.z); // Высота поверхности в старте.
                 terrain.Refresh(p0); // Генерируем чанки вокруг старта.
                 terrain.ProcessQueue(1000); // Сразу достраиваем очередь (для самотеста).
-                int chunkCount = temp.GetComponentsInChildren<MeshFilter>(true).Length; // Сколько мешей построено.
-                int colliderCount = temp.GetComponentsInChildren<MeshCollider>(true).Length; // Сколько коллайдеров.
+                int terrainCount = temp.GetComponentsInChildren<Terrain>(true).Length; // Сколько тайлов Unity Terrain построено.
+                int colliderCount = temp.GetComponentsInChildren<TerrainCollider>(true).Length; // Сколько стандартных TerrainCollider.
+                int legacyChunkMeshes = 0; foreach (MeshFilter mf in temp.GetComponentsInChildren<MeshFilter>(true)) if (mf.gameObject.name.StartsWith("Chunk_")) legacyChunkMeshes++; // Старых чанковых мешей быть не должно.
+                int layerCount = terrain.TerrainLayers != null ? terrain.TerrainLayers.Length : 0; // Число слоёв реголита.
                 int routeIdx = terrain.RouteIndex(100f); // Точка дороги на 100 м.
                 Vector3 rp = terrain.RoutePoints[routeIdx]; // Плановая точка.
                 float roadFlat = Mathf.Abs(terrain.SurfaceHeight(rp.x, rp.z) - terrain.RouteRadiusAt(100f)); // Насколько ровно полотно на 100 м.
                 float craters = terrain.BaseHeight(rp.x, rp.z) - terrain.SurfaceHeight(rp.x, rp.z); // Насколько дорога сглаживает рельеф (не обязана быть > 0).
-                Debug.Log($"[LunarVan] SelfTest: len={len:0.0} m, flatSpan={span:0.0}, hStart={hStart:0.0}, chunks={chunkCount}, colliders={colliderCount}, roadFlat={roadFlat:0.000}"); // Диагностика.
-                bool ok = len > 600f && span > 300f && chunkCount >= 9 && colliderCount >= 1 && roadFlat < 0.05f; // Проверки плоской Луны.
+                Debug.Log($"[LunarVan] SelfTest: len={len:0.0} m, flatSpan={span:0.0}, hStart={hStart:0.0}, terrainTiles={terrainCount}, terrainColliders={colliderCount}, layers={layerCount}, legacyChunks={legacyChunkMeshes}, roadFlat={roadFlat:0.000}"); // Диагностика.
+                bool ok = len > 600f && span > 300f && terrainCount == PlanetTerrain.TerrainTilesX * PlanetTerrain.TerrainTilesZ && colliderCount == terrainCount && layerCount >= 5 && legacyChunkMeshes == 0 && roadFlat < 0.05f; // Проверки Terrain (v0.27).
+                terrain.Destroy(); // Убираем TerrainData/слои/текстуры (до DestroyImmediate временного корня).
                 return ok; // Результат.
             }
             catch (System.Exception e) // Любое исключение — провал теста.
@@ -250,6 +255,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.AudioAssetSetup.EnsureLibrary(); // Гарантируем наличие и привязку AudioLibrary в Resources/Audio.
             LunarVan.EditorTools.AnimatorAssetSetup.EnsureAnimatorAssets(); // Гарантируем наличие Animator Controller и клипов в Resources/Prototype/Anim.
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
+            LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.
             System.IO.Directory.CreateDirectory(outDir); // Создаём папку.

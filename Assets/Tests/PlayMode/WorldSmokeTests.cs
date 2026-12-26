@@ -123,9 +123,10 @@ namespace LunarVan.Tests
             Vector3 flatA = world.Planet.RouteWorldAt(0f), flatB = world.Planet.RouteWorldAt(world.Planet.RouteActualLength); // Старт и финиш плоской трассы.
             Assert.Greater(new Vector2(flatB.x - flatA.x, flatB.z - flatA.z).magnitude, 300f, "Плоский маршрут должен протягиваться по XZ"); // Плоская Луна.
             Assert.AreEqual(0f, world.Planet.SurfaceHeight(world.Planet.RoutePoints[0].x, world.Planet.RoutePoints[0].z) - world.Planet.RouteRadiusAt(0f), 0.15f, "Стартовая площадка должна быть выровнена на плоской Луне"); // Плоская Луна.
-            int colliders = UnityEngine.Object.FindObjectsByType<MeshCollider>(FindObjectsSortMode.None).Length; // Коллайдеры рельефа.
-            Assert.GreaterOrEqual(colliders, 1, "Нет коллайдеров рельефа рядом со стартом"); // Хотя бы один чанк с коллайдером.
-            Debug.Log($"[LunarVanTest] world ok: colliders={colliders}, player={world.Player.Mode}, van pos={world.Van.transform.position}"); // Диагностика.
+            int colliders = UnityEngine.Object.FindObjectsByType<TerrainCollider>(FindObjectsSortMode.None).Length; // Стандартные TerrainCollider рельефа (v0.27).
+            Assert.GreaterOrEqual(colliders, PlanetTerrain.TerrainTilesX * PlanetTerrain.TerrainTilesZ, "Рельеф должен использовать стандартные TerrainCollider (16 тайлов Terrain)"); // TerrainCollider.
+            Assert.AreEqual(0, UnityEngine.Object.FindObjectsByType<MeshCollider>(FindObjectsSortMode.None).Length, "Чанковых MeshCollider рельефа больше нет — только TerrainCollider"); // Без MeshCollider рельефа.
+            Debug.Log($"[LunarVanTest] world ok: terrainColliders={colliders}, terrainTiles={world.Planet.TerrainTileCount}, player={world.Player.Mode}, van pos={world.Van.transform.position}"); // Диагностика.
             yield return new WaitForSecondsRealtime(0.8f); // Кадры для камеры.
             // --- Скриншот стартового вида через RenderTexture (работает в batchmode без Game view) ---
             try
@@ -1859,10 +1860,12 @@ namespace LunarVan.Tests
             }
             Assert.AreEqual(0, decorMesh, "В декоративном окружении не должно остаться тяжёлых MeshCollider"); // Замена на примитивы.
             if (q.DecorWithColliders > 0) Assert.Greater(decorPrim, 0, "Коллайдеры декора должны быть заменены примитивными (Box/Sphere/Capsule), а не удалены"); // Примитивы есть.
-            int terrainMeshColliders = 0; bool chunkStatic = false; // Коллайдеры и Static-флаг рельефа.
-            foreach (MeshCollider mc in gen.GetComponentsInChildren<MeshCollider>(true)) { if (!mc.gameObject.name.StartsWith("Chunk_")) continue; terrainMeshColliders++; if (!chunkStatic) chunkStatic = mc.gameObject.isStatic; } // Только чанки рельефа.
-            Assert.GreaterOrEqual(terrainMeshColliders, 1, "Рельеф по-прежнему использует коллайдеры LOD0"); // Рельеф.
-            Assert.IsTrue(chunkStatic, "Чанки рельефа должны быть помечены Static"); // Static-чанки.
+            int terrainColliders = 0; bool terrainStatic = false, terrainMesh = false; // TerrainCollider, Static-флаг и Standard Terrain-рендер рельефа (v0.27).
+            foreach (Terrain t in gen.GetComponentsInChildren<Terrain>(true)) { TerrainCollider tc = t.GetComponent<TerrainCollider>(); if (tc == null || tc.terrainData == null) continue; terrainColliders++; if (!terrainStatic) terrainStatic = t.gameObject.isStatic; } // Terrain + TerrainCollider.
+            foreach (MeshCollider mc in gen.GetComponentsInChildren<MeshCollider>(true)) { if (mc.gameObject.name.StartsWith("Chunk_")) { terrainMesh = true; break; } } // Старых чанковых MeshCollider быть не должно.
+            Assert.GreaterOrEqual(terrainColliders, PlanetTerrain.TerrainTilesX * PlanetTerrain.TerrainTilesZ, "Рельеф должен использовать стандартные TerrainCollider на всех тайлах Terrain"); // Рельеф.
+            Assert.IsTrue(terrainStatic, "Тайлы Terrain должны быть помечены Static"); // Static-тайлы.
+            Assert.IsFalse(terrainMesh, "Чанковых MeshCollider рельефа больше нет — только TerrainCollider"); // Без Mesh.
             // Снимок физики и геймплея ДО переключения качества.
             string collidersHigh = CollidersFingerprint(gen); // Все коллайдеры мира.
             List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Ресурсы.
@@ -2046,14 +2049,16 @@ namespace LunarVan.Tests
             // Альфамапа чанка (аналог SetAlphamaps): у LOD0-чанков есть процедурная текстура, а не яркая лента дороги.
             Assert.IsNull(gen.Find("Road"), "Яркой отдельной ленты дороги быть не должно — колея впекается в альфамапу рельефа"); // Нет ленты.
             Assert.IsNull(gen.Find("RoadDash"), "Пунктирной разметки дороги быть не должно"); // Нет разметки.
-            bool chunkAlphamap = false; // Нашли ли текстуру-альфамапу.
-            foreach (MeshRenderer mr in gen.GetComponentsInChildren<MeshRenderer>(true)) // По всем рендерерам мира (чанки лежат в контейнере Chunks).
+            bool chunkAlphamap = false; // Есть ли у Terrain слои с процедурными текстурами и альфамапой.
+            Terrain[] foundTerrains = gen.GetComponentsInChildren<Terrain>(true); // Все тайлы Terrain.
+            if (foundTerrains.Length == PlanetTerrain.TerrainTilesX * PlanetTerrain.TerrainTilesZ && planet.TerrainLayers != null && planet.TerrainLayers.Length >= 5) // Есть тайлы и слои.
             {
-                if (mr == null || !mr.name.StartsWith("Chunk_") || !mr.name.EndsWith("_L0")) continue; // Только LOD0-чанки (сетка 32×32 с коллайдером).
-                MaterialPropertyBlock mpb = new MaterialPropertyBlock(); mr.GetPropertyBlock(mpb); // Свойства рендерера.
-                if (mpb.GetTexture("_BaseMap") != null) { chunkAlphamap = true; break; } // Текстура есть.
+                TerrainData td0 = foundTerrains[0].terrainData; // Данные первого тайла.
+                float[,,] am = td0.GetAlphamaps(0, 0, 1, 1); // Первый тексель альфамапы.
+                bool allTextured = true; for (int l = 0; l < planet.TerrainLayers.Length; l++) if (planet.TerrainLayers[l] == null || planet.TerrainLayers[l].diffuseTexture == null) { allTextured = false; break; } // У всех слоёв есть текстура.
+                chunkAlphamap = allTextured && am.GetLength(2) == planet.TerrainLayers.Length && td0.alphamapResolution > 1 && td0.heightmapResolution >= 257; // Альфамапа и слои Terrain на месте.
             }
-            Assert.IsTrue(chunkAlphamap, "У чанков рельефа должна быть процедурная альфамапа (мягкое смешивание грунта, колеи и биома)"); // Альфамапа.
+            Assert.IsTrue(chunkAlphamap, "У Terrain должна быть альфамапа слоёв (процедурные текстуры реголита: база/плато/низины/склоны/валы кратеров/колея)"); // Альфамапа Terrain.
             Color mixed = PlanetTerrain.BlendAlphamap(Color.black, Color.white, Color.red, new Color(0f, 1f, 0f, 0f)); // Проверка смешивания слоёв.
             Assert.Greater(mixed.r, 0.9f, "BlendAlphamap должен смешивать слои по весам (здесь — белая колея)"); // Смешивание.
             Debug.Log($"[LunarVanTest] v0.14 biomes ok: len={planet.RouteActualLength:0} m, sections=8, biomes=4, blendMid={tMid}, chunkAlphamap={chunkAlphamap}"); // Лог.
@@ -4248,6 +4253,213 @@ namespace LunarVan.Tests
             yield return null; // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария кастомизации персонажа v0.26 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // Рендер произвольной камеры (обзор рельефа) в PNG через RenderTexture; опционально временно выключает туман.
+        static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)
+        {
+            bool oldFog = RenderSettings.fog; float oldDensity = RenderSettings.fogDensity; // Запоминаем туман.
+            if (hideFog) RenderSettings.fog = false; // Для обзорных снимков отключаем туман.
+            GameObject camGo = new GameObject("TerrainShotCam"); // Временная камера.
+            Camera cam = camGo.AddComponent<Camera>(); // Камера.
+            cam.transform.position = pos; cam.transform.rotation = Quaternion.LookRotation((lookAt - pos).normalized, Vector3.up); // Позиция/взгляд.
+            cam.fieldOfView = fov; cam.nearClipPlane = 0.3f; cam.farClipPlane = 3000f; cam.clearFlags = CameraClearFlags.Skybox; cam.depth = 60f; // Параметры.
+            cam.cullingMask = ~(1 << Layers.Preview); // Всё, кроме превью-сцены.
+            RenderTexture rt = new RenderTexture(1600, 900, 24, RenderTextureFormat.ARGB32); // Буфер.
+            cam.targetTexture = rt; cam.Render(); // Рендерим.
+            RenderTexture prev = RenderTexture.active; RenderTexture.active = rt; // Читаем пиксели.
+            Texture2D tex = new Texture2D(1600, 900, TextureFormat.RGB24, false); tex.ReadPixels(new Rect(0, 0, 1600, 900), 0, 0); tex.Apply(); // Снимок.
+            File.WriteAllBytes(Path.GetFullPath(relativePath), tex.EncodeToPNG()); // Сохраняем.
+            RenderTexture.active = prev; cam.targetTexture = null; // Возвращаем.
+            UnityEngine.Object.Destroy(tex); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(camGo); // Чистим.
+            RenderSettings.fog = oldFog; RenderSettings.fogDensity = oldDensity; // Возвращаем туман.
+        }
+
+        [UnityTest]
+        public IEnumerator TerrainV027_Step1_UnityTerrain_Relief_Colors_Colliders_NoRoadMeshes() // Шаг 1 пересборки карты: масштабный Unity Terrain (16 тайлов, 2000×8000 м), многооктавный Перлин (каньоны, кратеры с валами, уступы, плато), контрастные слои реголита, TerrainCollider, без мешей дороги/чанков.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.5f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlanetTerrain planet = world.Planet; Transform gen = world.GeneratedRoot; Assert.IsNotNull(planet); Assert.IsNotNull(gen); // Ссылки.
+
+            // --- 1. Масштабный Terrain: 16 тайлов 1000×1000 м (2000×8000 м), карта высот 513, стандартные TerrainCollider, Static, слой Terrain ---
+            Terrain[] terrains = gen.GetComponentsInChildren<Terrain>(true); // Все тайлы Terrain.
+            Assert.AreEqual(PlanetTerrain.TerrainTilesX * PlanetTerrain.TerrainTilesZ, terrains.Length, "Terrain должен состоять из 16 тайлов 1000×1000 м (карта 2000×8000 м под экспедицию ~1,5 часа)"); // 16 тайлов.
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue, maxH = 0f; // Габариты.
+            for (int i = 0; i < terrains.Length; i++) // По тайлам.
+            {
+                Terrain t = terrains[i]; TerrainData td = t.terrainData; TerrainCollider tc = t.GetComponent<TerrainCollider>(); // Компоненты.
+                Assert.IsNotNull(td); Assert.IsNotNull(tc, "У каждого тайла Terrain должен быть стандартный TerrainCollider"); // Коллайдер.
+                Assert.AreEqual(td, tc.terrainData); Assert.AreEqual(Layers.Terrain, t.gameObject.layer); Assert.IsTrue(t.gameObject.isStatic, "Тайл Terrain должен быть Static"); // Слой/Static.
+                Assert.IsNull(t.GetComponent<MeshCollider>(), "У тайла Terrain не должно быть MeshCollider — только TerrainCollider"); // Без Mesh.
+                Assert.AreEqual(PlanetTerrain.TerrainHeightmapRes, td.heightmapResolution, "Разрешение карты высот тайла — 513×513 (~1,95 м)"); // Разрешение.
+                Assert.AreEqual(1000f, td.size.x, 0.01f); Assert.AreEqual(1000f, td.size.z, 0.01f); Assert.Greater(td.size.y, 200f, "Диапазон высот Terrain должен быть масштабным"); // Размер тайла.
+                Vector3 p = t.transform.position; minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x + td.size.x); minZ = Mathf.Min(minZ, p.z); maxZ = Mathf.Max(maxZ, p.z + td.size.z); maxH = Mathf.Max(maxH, p.y + td.size.y); // Габариты.
+            }
+            Assert.AreEqual(2000f, maxX - minX, 0.5f, "Ширина карты Terrain — 2000 м"); Assert.AreEqual(8000f, maxZ - minZ, 0.5f, "Длина карты Terrain — 8000 м"); // Габариты.
+            Assert.AreEqual(PlanetTerrain.TerrainXMin, minX, 0.5f); Assert.AreEqual(PlanetTerrain.TerrainZMin, minZ, 0.5f); // Начало координат.
+            Assert.AreEqual(0, gen.GetComponentsInChildren<MeshCollider>(true).Length, "В мире не должно остаться MeshCollider (ни чанков рельефа, ни декора)"); // Без MeshCollider.
+            int legacyChunks = 0; foreach (MeshFilter mf in gen.GetComponentsInChildren<MeshFilter>(true)) if (mf.gameObject.name.StartsWith("Chunk_")) legacyChunks++; // Старые чанки.
+            Assert.AreEqual(0, legacyChunks, "Старые чанковые меши рельефа удалены — используется Unity Terrain"); // Чанков нет.
+            Assert.IsNull(gen.Find("Road"), "Плоских мешей дороги поверх земли быть не должно (Z-fighting исключён)"); Assert.IsNull(gen.Find("RoadDash"), "Разметки дороги мешами быть не должно"); // Нет дороги-меша.
+            Debug.Log($"[LunarVanTest] v0.27 terrain ok: tiles={terrains.Length}, size={maxX - minX:0}×{maxZ - minZ:0} m, res={terrains[0].terrainData.heightmapResolution}, layers={planet.TerrainLayers.Length}"); // Лог.
+
+            // --- 2. Слои реголита: 6 TerrainLayer с процедурными текстурами; альфамапы реально смешивают низины/склоны/плато/валы/колею ---
+            TerrainLayer[] layers = planet.TerrainLayers; Assert.IsNotNull(layers); Assert.AreEqual(6, layers.Length, "6 слоёв реголита: база, плато, низины, скалы, валы кратеров, колея"); // 6 слоёв.
+            for (int l = 0; l < layers.Length; l++) { Assert.IsNotNull(layers[l], "Слой " + l); Assert.IsNotNull(layers[l].diffuseTexture, "У слоя должна быть процедурная текстура"); Assert.AreEqual(TextureWrapMode.Repeat, layers[l].diffuseTexture.wrapMode, "Текстура слоя бесшовная (Repeat)"); Assert.Greater(layers[l].tileSize.x, 0f); } // Текстуры.
+            float[] avgLum = new float[layers.Length]; // Средняя яркость слоёв (контраст).
+            for (int l = 0; l < layers.Length; l++) // По слоям.
+            {
+                Texture2D tex = layers[l].diffuseTexture; // Текстура.
+                Color[] px = tex.GetPixels(); double sum = 0; for (int k = 0; k < px.Length; k++) sum += px[k].r * 0.299 + px[k].g * 0.587 + px[k].b * 0.114; avgLum[l] = (float)(sum / px.Length); // Яркость.
+            }
+            Assert.Less(avgLum[LunarTerrainBuilder.LayerLowland], avgLum[LunarTerrainBuilder.LayerBase] * 0.70f, "Низины заметно темнее базового реголита"); // Тёмные низины.
+            Assert.Less(avgLum[LunarTerrainBuilder.LayerScarp], avgLum[LunarTerrainBuilder.LayerBase] * 0.90f, "Крутые скалистые склоны темнее базового реголита"); // Тёмные склоны.
+            Assert.Greater(avgLum[LunarTerrainBuilder.LayerHighland], avgLum[LunarTerrainBuilder.LayerBase] * 1.25f, "Плато/возвышенности светлее базового реголита"); // Светлые плато.
+            Assert.Greater(avgLum[LunarTerrainBuilder.LayerCraterRim], avgLum[LunarTerrainBuilder.LayerBase] * 1.15f, "Валы кратеров — светлый контрастный лунный камень"); // Светлые валы.
+            Assert.Less(avgLum[LunarTerrainBuilder.LayerTrack], avgLum[LunarTerrainBuilder.LayerBase] * 0.95f, "Уплотнённая колея темнее окружающего грунта"); // Колея.
+            int[] layerCover = new int[layers.Length]; float[] layerMax = new float[layers.Length]; // Покрытие слоёв (тексели с весом > 0.25).
+            for (int t = 0; t < terrains.Length; t++) // По тайлам.
+            {
+                TerrainData td = terrains[t].terrainData; int ar = td.alphamapResolution; float[,,] am = td.GetAlphamaps(0, 0, ar, ar); // Альфамапа тайла.
+                Assert.AreEqual(layers.Length, am.GetLength(2), "Число каналов альфамапы = числу слоёв"); // Каналы.
+                for (int j = 0; j < ar; j += 2) for (int i = 0; i < ar; i += 2) // Каждый второй тексель.
+                {
+                    float sum = 0f; for (int l = 0; l < layers.Length; l++) { float w = am[j, i, l]; sum += w; if (w > layerMax[l]) layerMax[l] = w; if (w > 0.25f) layerCover[l]++; } // Сумма и веса.
+                    Assert.AreEqual(1f, sum, 0.03f, "Веса слоёв альфамапы должны суммироваться в 1"); // Нормировка.
+                }
+            }
+            for (int l = 0; l < layers.Length; l++) { Assert.Greater(layerCover[l], 20, "Слой " + layers[l].name + " должен реально использоваться в покраске Terrain"); Assert.Greater(layerMax[l], 0.35f, "Максимальный вес слоя " + layers[l].name + " слишком мал"); } // Все слои задействованы.
+            Debug.Log($"[LunarVanTest] v0.27 layers ok: lum base={avgLum[0]:0.00} high={avgLum[1]:0.00} low={avgLum[2]:0.00} scarp={avgLum[3]:0.00} rim={avgLum[4]:0.00} track={avgLum[5]:0.00}; cover={string.Join("/", layerCover)}"); // Лог.
+
+            // --- 3. Выразительный рельеф: перепад высот, крутые склоны и уступы, открытые плато (не плоская равнина) ---
+            const int nx = 120, nz = 48; float[] hsGrid = new float[nx * nz]; float hMin = float.MaxValue, hMax = float.MinValue; double mean = 0; // Сетка выборки по всей карте.
+            for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) // По сетке.
+            {
+                float x = Mathf.Lerp(PlanetTerrain.TerrainXMin + 30f, PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 30f, i / (float)(nx - 1)); // X.
+                float z = Mathf.Lerp(PlanetTerrain.TerrainZMin + 30f, PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 30f, j / (float)(nz - 1)); // Z.
+                float h = planet.SurfaceHeight(x, z); hsGrid[j * nx + i] = h; hMin = Mathf.Min(hMin, h); hMax = Mathf.Max(hMax, h); mean += h; // Высота.
+            }
+            mean /= nx * nz; double var = 0; int steep = 0, flat = 0, total = 0; float maxStep = 0f; // Статистика.
+            for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) // По сетке.
+            {
+                float h = hsGrid[j * nx + i]; var += (h - mean) * (h - mean); // Дисперсия.
+                if (i + 1 < nx) { float dx = Mathf.Abs(hsGrid[j * nx + i + 1] - h) / ((PlanetTerrain.TerrainSizeX - 60f) / (nx - 1)); maxStep = Mathf.Max(maxStep, dx); total++; if (dx > 0.55f) steep++; if (dx < 0.05f) flat++; } // Продольный уклон.
+            }
+            float std = Mathf.Sqrt((float)(var / (nx * nz))); float steepFrac = steep / (float)total, flatFrac = flat / (float)total; // Доли.
+            Assert.Greater(hMax - hMin, 70f, "Перепад высот карты Terrain должен быть выразительным (>70 м), а не плоская равнина"); // Перепад.
+            Assert.Greater(std, 9f, "Среднеквадратичное отклонение высот >9 м — рельеф сложный"); // Std.
+            Assert.Greater(maxStep, 0.8f, "Должны быть крутые скалистые уступы/стены (уклон > 0.8)"); // Склоны.
+            Assert.Greater(steepFrac, 0.015f, "Заметная доля крутых склонов/уступов"); // Крутые склоны.
+            Assert.Greater(flatFrac, 0.08f, "Есть ровные проходимые плато/полки"); Assert.Less(flatFrac, 0.80f, "Большая часть карты не должна быть плоской"); // Баланс.
+            Debug.Log($"[LunarVanTest] v0.27 relief ok: h={hMin:0.0}..{hMax:0.0} (Δ{hMax - hMin:0.0} м), std={std:0.0} м, maxSlope={maxStep:0.00}, steep={steepFrac * 100f:0.0}%, flat={flatFrac * 100f:0.0}%"); // Лог.
+
+            // --- 4. Кратеры: вдавленная чаша + выраженный вал по краям (проверяем по списку кратеров и по высотам Terrain) ---
+            System.Collections.IList craters = (System.Collections.IList)Field<object>(planet, "_craters"); // Список кратеров.
+            Assert.GreaterOrEqual(craters.Count, 100, "На карте должно быть много ударных кратеров разного размера (у трассы и по всей карте)"); // Кратеров много.
+            int cratersChecked = 0, cratersWithBowlAndRim = 0; float bestBowl = 0f, bestRim = 0f; Vector2 craterShotCenter = Vector2.zero; float craterShotRadius = 0f; // Счётчики/лучшие значения и кратер для скриншота.
+            for (int ci = 0; ci < craters.Count && cratersChecked < 24; ci++) // По кратерам.
+            {
+                object cr = craters[ci]; System.Type ct = cr.GetType(); // Boxed struct.
+                Vector2 center = (Vector2)ct.GetField("Center").GetValue(cr); float radius = (float)ct.GetField("Radius").GetValue(cr), depth = (float)ct.GetField("Depth").GetValue(cr); // Поля.
+                if (radius < 26f) continue; // Берём крупные.
+                Vector3 c3 = new Vector3(center.x, 0f, center.y); if (planet.DistanceToRoute(c3) < radius + 35f) continue; // Вне трассы.
+                if (radius >= 40f && radius > craterShotRadius) { craterShotRadius = radius; craterShotCenter = center; } // Самый крупный кратер для скриншота.
+                float hCenter = planet.BaseHeight(center.x, center.y); float rimSum = 0f, outSum = 0f; // Высоты.
+                for (int k = 0; k < 8; k++) // По 8 направлениям.
+                {
+                    float a = k * Mathf.PI * 0.25f; float cx = Mathf.Cos(a), cz = Mathf.Sin(a); // Направление.
+                    rimSum += planet.BaseHeight(center.x + cx * radius * 0.97f, center.y + cz * radius * 0.97f); // Гребень вала.
+                    outSum += planet.BaseHeight(center.x + cx * radius * 1.45f, center.y + cz * radius * 1.45f); // Внешний склон/выбросы.
+                }
+                float hRim = rimSum / 8f, hOut = outSum / 8f; cratersChecked++; // Средние.
+                float bowl = hRim - hCenter, rimAbove = hRim - hOut; // Глубина чаши и превышение вала.
+                if (bowl > Mathf.Min(2.5f, depth * 0.45f) && rimAbove > 0.15f) cratersWithBowlAndRim++; // Кратер с чашей и валом.
+                if (bowl > bestBowl) { bestBowl = bowl; bestRim = rimAbove; } // Лучший.
+            }
+            Assert.GreaterOrEqual(cratersChecked, 6, "Должно быть достаточно крупных кратеров вне трассы для проверки профиля"); // Проверено.
+            Assert.GreaterOrEqual(cratersWithBowlAndRim, Mathf.CeilToInt(cratersChecked * 0.6f), "У большинства проверенных кратеров есть вдавленная чаша и вал по краям"); // Чаша+вал.
+            // Герой-кратер у старта (s=120, lat=-52, R=34, depth=8): проверяем по фактической высоте Terrain.
+            Vector3 heroC = planet.RoutePoints[planet.RouteIndex(120f)] + planet.RouteRightAt(120f) * (-52f); float heroCenter = planet.SurfaceHeight(heroC.x, heroC.z), heroRim = 0f; for (int k = 0; k < 8; k++) { float a = k * Mathf.PI * 0.25f; heroRim += planet.SurfaceHeight(heroC.x + Mathf.Cos(a) * 34f * 0.97f, heroC.z + Mathf.Sin(a) * 34f * 0.97f); } heroRim /= 8f; // Центр и вал.
+            Assert.Greater(heroRim - heroCenter, 3.5f, "Кратер у старта (s=120, −52 м) — вдавленная чаша с валом по краям"); // Глубина.
+            Assert.Greater(planet.CraterRimWeight(heroC.x + 34f * 0.97f, heroC.z), 0.6f, "Вал кратера попадает в маску светлого слоя CraterRim"); // Маска слоя.
+            Assert.Greater(planet.CraterRimWeight(heroC.x + 34f * 0.75f, heroC.z), 0.2f, "Внутренний склон вала тоже подсвечивается слоем CraterRim"); // Внутренний склон.
+            Assert.Less(planet.CraterRimWeight(heroC.x, heroC.z), 0.05f, "Дно чаши кратера не заливается слоем вала"); // Дно чаши.
+            Debug.Log($"[LunarVanTest] v0.27 craters ok: total={craters.Count}, checked={cratersChecked}, bowlAndRim={cratersWithBowlAndRim}, bestBowl={bestBowl:0.0} m, bestRim={bestRim:0.0} m, heroBowl={heroRim - heroCenter:0.0} m"); // Лог.
+
+            // --- 5. Открытые проходимые плато: ровная вершина, приподнятая над окружением, крутой уступ по краю ---
+            System.Collections.IList plateaus = (System.Collections.IList)Field<object>(planet, "_plateaus"); // Список плато.
+            System.Collections.IList canyons = (System.Collections.IList)Field<object>(planet, "_canyons"); // Каньоны.
+            System.Collections.IList ridges = (System.Collections.IList)Field<object>(planet, "_ridges"); // Гребни.
+            Assert.GreaterOrEqual(plateaus.Count, 20, "На карте должно быть >=20 плато (вдоль трассы и открытые плато по всей карте)"); // Плато.
+            Assert.GreaterOrEqual(canyons.Count, 8, "На карте несколько глубоких каньонов и разломов"); Assert.GreaterOrEqual(ridges.Count, 8, "На карте несколько скалистых гребней"); // Каньоны/гребни.
+            int plateausChecked = 0, plateausGood = 0; float bestPlateauStd = 999f; Vector3 bestPlateauCenter = Vector3.zero; float bestPlateauRadius = 100f; // Для скриншота/лога.
+            for (int pi = 0; pi < plateaus.Count && plateausChecked < 10; pi++) // По плато.
+            {
+                object pl = plateaus[pi]; System.Type pt = pl.GetType(); // Boxed struct.
+                Vector2 center = (Vector2)pt.GetField("Center").GetValue(pl); float radius = (float)pt.GetField("Radius").GetValue(pl), top = (float)pt.GetField("Top").GetValue(pl); // Поля.
+                if (planet.DistanceToRoute(new Vector3(center.x, 0f, center.y)) < radius + 50f) continue; // Только плато вне трассы (чтобы не мешала полка дороги).
+                float inSum = 0f, inSq = 0f; int inN = 0; float outSum = 0f; int outN = 0; // Внутри/снаружи.
+                for (int gz = -2; gz <= 2; gz++) for (int gx = -2; gx <= 2; gx++) // Сетка 5×5 внутри 0,45R.
+                {
+                    float x = center.x + gx * radius * 0.11f, z = center.y + gz * radius * 0.11f; float h = planet.SurfaceHeight(x, z); inSum += h; inSq += h * h; inN++; // Внутри.
+                }
+                for (int k = 0; k < 12; k++) // Кольцо снаружи у подножия (1,25R).
+                {
+                    float a = k * Mathf.PI / 6f; outSum += planet.SurfaceHeight(center.x + Mathf.Cos(a) * radius * 1.25f, center.y + Mathf.Sin(a) * radius * 1.25f); outN++; // Снаружи.
+                }
+                float inMean = inSum / inN, inStd = Mathf.Sqrt(Mathf.Max(0f, inSq / inN - inMean * inMean)), outMean = outSum / outN; // Метрики.
+                plateausChecked++; // Проверено.
+                if (inStd < 0.35f && inMean > outMean + 3f) { plateausGood++; if (inStd < bestPlateauStd) { bestPlateauStd = inStd; bestPlateauCenter = new Vector3(center.x, inMean, center.y); bestPlateauRadius = radius; } } // Ровная приподнятая вершина.
+                else if (inStd < 0.25f && bestPlateauCenter == Vector3.zero) { bestPlateauCenter = new Vector3(center.x, inMean, center.y); bestPlateauRadius = radius; } // Кандидат для скриншота.
+            }
+            Assert.GreaterOrEqual(plateausChecked, 4, "Должны найтись открытые плато вне трассы"); // Проверено.
+            Assert.GreaterOrEqual(plateausGood, Mathf.CeilToInt(plateausChecked * 0.5f), "Плато должны быть ровными (проходимыми) и приподнятыми над окружением, с крутым уступом"); // Качество.
+            Debug.Log($"[LunarVanTest] v0.27 plateaus ok: total={plateaus.Count}, checked={plateausChecked}, good={plateausGood}, bestStd={bestPlateauStd:0.00} m, bestRadius={bestPlateauRadius:0} m"); // Лог.
+
+            // --- 6. Глубокие каньоны и разломы под мостами ---
+            Vector3 gorge = planet.RoutePointAt(560f, 27f); Assert.Less(gorge.y, planet.RouteRadiusAt(560f) - 15f, "Справа от первого серпантина — глубокий каньон (>15 м)"); // Каньон.
+            Vector3 crossCanyon = planet.RoutePointAt(890f, 48f); Assert.Less(crossCanyon.y, planet.RouteRadiusAt(890f) - 12f, "Поперечный каньон на s≈890 м прорезан глубоко"); // Поперечный каньон.
+            for (int b = 0; b < 4; b++) { float bc = new[] { 2320f, 2720f, 6320f, 6720f }[b]; Vector3 deck = planet.RouteWorldAt(bc, 0.19f); float under = planet.SurfaceHeight(deck.x, deck.z); Assert.Greater(deck.y - under, 25f, $"Под мостом {b + 1} — глубокий разлом (>25 м)"); } // Разломы.
+            Vector3 ridgeSample = planet.RoutePointAt(560f, -34f); Assert.Greater(ridgeSample.y, planet.RouteRadiusAt(560f) + 5f, "Слева от серпантина поднимается скалистый гребень"); // Гребень.
+            Debug.Log($"[LunarVanTest] v0.27 canyons ok: gorge={gorge.y:0.0} m (road {planet.RouteRadiusAt(560f):0.0}), crossY={crossCanyon.y:0.0} m, ridgeY={ridgeSample.y:0.0} m, canyons={canyons.Count}, ridges={ridges.Count}"); // Лог.
+
+            // --- 7. SurfaceHeight совпадает с Terrain.SampleHeight и TerrainCollider (физика/игрок/фургон на том же рельефе) ---
+            uint rs = 1234567u; float maxSampleDiff = 0f; int rayHits = 0; // Проверки соответствия.
+            for (int k = 0; k < 40; k++) // 40 случайных точек по карте.
+            {
+                float x = Mathf.Lerp(PlanetTerrain.TerrainXMin + 20f, PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 20f, LunarMath.Next01(ref rs)); // X.
+                float z = Mathf.Lerp(PlanetTerrain.TerrainZMin + 20f, PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 20f, LunarMath.Next01(ref rs)); // Z.
+                int cx = Mathf.Clamp(Mathf.FloorToInt((x - PlanetTerrain.TerrainXMin) / PlanetTerrain.TerrainTileSize), 0, PlanetTerrain.TerrainTilesX - 1), cz = Mathf.Clamp(Mathf.FloorToInt((z - PlanetTerrain.TerrainZMin) / PlanetTerrain.TerrainTileSize), 0, PlanetTerrain.TerrainTilesZ - 1); // Тайл.
+                Terrain tile = terrains[cz * PlanetTerrain.TerrainTilesX + cx]; // Нужный тайл.
+                float th = tile.transform.position.y + tile.SampleHeight(new Vector3(x, 0f, z)); // Высота Terrain.
+                maxSampleDiff = Mathf.Max(maxSampleDiff, Mathf.Abs(th - planet.SurfaceHeight(x, z))); // Расхождение.
+            }
+            Assert.Less(maxSampleDiff, 0.35f, "SurfaceHeight должен совпадать с высотой Terrain (та же сетка высот)"); // Соответствие.
+            for (int k = 0; k < 12; k++) // Лучевые проверки TerrainCollider вне трассы/декора.
+            {
+                float x = Mathf.Lerp(-700f, 700f, LunarMath.Next01(ref rs)); float z = Mathf.Lerp(-300f, 7300f, LunarMath.Next01(ref rs)); // Точка.
+                Vector3 p3 = new Vector3(x, 0f, z); if (planet.DistanceToRoute(p3) < 30f) continue; // Вне дороги и обочин.
+                float h = planet.SurfaceHeight(x, z); RaycastHit hit; // Ожидаемая высота.
+                if (Physics.Raycast(new Vector3(x, h + 80f, z), Vector3.down, out hit, 160f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore) && hit.collider is TerrainCollider) { rayHits++; Assert.Less(Mathf.Abs(hit.point.y - h), 0.6f, "TerrainCollider должен лежать на высоте SurfaceHeight"); } // Луч попал в TerrainCollider.
+            }
+            Assert.GreaterOrEqual(rayHits, 6, "TerrainCollider должен ловить лучи на рельефе"); // Лучи.
+            Debug.Log($"[LunarVanTest] v0.27 collider ok: maxSampleDiff={maxSampleDiff:0.000} m, terrainRayHits={rayHits}"); // Лог.
+
+            // --- 8. Скриншоты шага 1 (обзор, кратер, каньон, плато) для визуальной проверки и документации ---
+            Vector3 start = planet.RoutePointAt(0f, 0f);
+            CaptureTerrainShot(start + new Vector3(16f, 48f, -62f), start + new Vector3(45f, 26f, 190f), 58f, "Logs/terrain_v027_start_overview.png"); // Обзор от старта.
+            if (craterShotRadius > 0f) { Vector3 cc = planet.PointOnSurface(craterShotCenter.x, craterShotCenter.y); float cr = craterShotRadius; CaptureTerrainShot(cc + new Vector3(cr * 0.45f, cr * 1.85f, -cr * 1.85f), cc + new Vector3(0f, 2f, 0f), 52f, "Logs/terrain_v027_crater.png"); } // Крупный кратер с валом и чашей.
+            Vector3 canyonLook = planet.RoutePointAt(560f, 27f); Vector3 fw = planet.RouteForwardAt(560f); Vector3 rt = planet.RouteRightAt(560f);
+            CaptureTerrainShot(canyonLook - rt * 42f + Vector3.up * 38f - fw * 34f, canyonLook + fw * 22f - Vector3.up * 6f, 60f, "Logs/terrain_v027_canyon.png"); // Глубокий каньон.
+            if (bestPlateauCenter != Vector3.zero) CaptureTerrainShot(bestPlateauCenter + new Vector3(bestPlateauRadius * 1.15f, 46f, -bestPlateauRadius * 1.15f), bestPlateauCenter + new Vector3(0f, -4f, 0f), 56f, "Logs/terrain_v027_plateau.png"); // Открытое плато.
+            Vector3 midRoute = planet.RoutePointAt(2000f, 0f);
+            CaptureTerrainShot(midRoute + new Vector3(90f, 160f, -210f), midRoute + new Vector3(0f, 0f, 420f), 62f, "Logs/terrain_v027_wide.png"); // Широкий обзор рельефа.
+            Debug.Log("[LunarVanTest] v0.27 terrain screenshots saved: Logs/terrain_v027_*.png"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки Terrain шага 1 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureCamera(Camera cam, string relativePath)

@@ -396,7 +396,7 @@ namespace LunarVan // Пространство имён игры.
             _terrainMat = RuntimeKit.Lit($"Terrain_{seed}", Color.white, 0f, 0.10f); // Материал рельефа (цвет — в процедурной текстуре).
             PlanetTerrain.ApplyRegolithTexture(_terrainMat, seed, tint); // Фантазийный реголит: индиговые моря, сиреневые возвышенности, бирюзовые и золотые крупинки.
             _roadMat = RuntimeKit.Lit("RoadMaterial", new Color(0.13f, 0.12f, 0.20f), 0f, 0.30f); // Тёмный фиолетово-базальтовый грунт дороги.
-            Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat, routeLength); // Большая плоская Луна: маршрут 8000 м, плато, каньоны, гребни, кратеры.
+            Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat, routeLength, tint); // v0.27: масштабный Unity Terrain 2000×8000 м (16 тайлов, TerrainCollider, слои реголита) + маршрут, плато, каньоны, кратеры.
             _pickups.Clear(); // Чистим список предметов.
             _veins.Clear(); _drills.Clear(); // v0.23: чистим жилы и буровые установки (старый мир будет уничтожен).
             _mailboxes.Clear(); // Чистим почтоматы.

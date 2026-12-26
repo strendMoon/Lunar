@@ -26,32 +26,45 @@ namespace LunarVan // Пространство имён игры.
         public float[] RouteArc; // Пройденное расстояние вдоль маршрута.
         public float RouteActualLength; // Фактическая длина маршрута.
 
-        // --- Настройки чанков (плоская сетка 64×64 м вокруг игрока) ---
-        const float ChunkSize = 64f; // Сторона квадратного чанка в метрах.
-        const int Lod0Res = 32; // LOD0: 32×32 квада (шаг 2 м), с коллайдером.
-        const int Lod1Res = 16; // LOD1: 16×16 квадов (шаг 4 м).
-        const int Lod2Res = 8; // LOD2: 8×8 квадов (шаг 8 м).
-        const float Lod0Radius = 128f; // Ближняя зона подробного рельефа с коллайдером (не зависит от качества — физика идентична на всех пресетах).
-        float _lod1Radius = 320f; // Средняя зона LOD1 (зависит от пресета графики: 200 / 270 / 320 / 420).
-        float _activeRadius = 640f; // Дальняя зона отрисовки рельефа (380 / 520 / 640 / 820).
-        int _lod1Res = 16; // Разрешение сетки LOD1 (12 / 14 / 16 / 20).
-        int _lod2Res = 8; // Разрешение сетки LOD2 (6 / 6 / 8 / 10).
-        bool _lod1Shadows; // Тени от LOD1 (только Ультра).
+        // --- Настройки Unity Terrain (v0.27, шаг 1 пересборки карты): единый масштабный рельеф 2000×8000 м ---
+        public const float TerrainXMin = -1000f; // Левый край карты (X).
+        public const float TerrainZMin = -500f; // Задний край карты (Z).
+        public const float TerrainSizeX = 2000f; // Ширина карты (X).
+        public const float TerrainSizeZ = 8000f; // Длина карты (Z) — под маршрут ~8000 м и экспедицию ~1,5 часа.
+        public const float TerrainTileSize = 1000f; // Сторона одного тайла Terrain (м).
+        public const int TerrainTilesX = 2; // Тайлов по X.
+        public const int TerrainTilesZ = 8; // Тайлов по Z (всего 16 тайлов 1000×1000 м).
+        public const int TerrainHeightmapRes = 513; // Разрешение карты высот тайла (шаг ~1,95 м).
+        public const int TerrainAlphamapRes = 256; // Разрешение альфамапы слоёв тайла (шаг ~3,9 м).
+        public const float TerrainBaseY = -110f; // Нижняя граница высот Terrain.
+        public const float TerrainHeightRange = 260f; // Диапазон высот Terrain (−110..+150 м).
+        public int TerrainTileCount => _terrains != null ? _terrains.Length : 0; // Число тайлов Terrain (для тестов/отладки).
+        public Terrain[] Terrains => _terrains; // Тайлы Unity Terrain.
+        public TerrainData[] TerrainDatas => _terrainDatas; // Данные тайлов Terrain.
+        public TerrainLayer[] TerrainLayers => _layerSet != null ? _layerSet.Layers : null; // Слои реголита.
+        public Transform TerrainRoot => _terrainRoot != null ? _terrainRoot.transform : null; // Контейнер тайлов Terrain.
+        // Совместимость с прежним API качества окружения (визуальные радиусы; сам Terrain виден целиком на всех пресетах).
+        float _lod1Radius = 320f; // Средняя зона (для совместимости).
+        float _activeRadius = 640f; // Дальняя зона (для совместимости).
+        int _lod1Res = 16; // Разрешение LOD1 (совместимость).
+        int _lod2Res = 8; // Разрешение LOD2 (совместимость).
+        bool _lod1Shadows; // Тени LOD1 (совместимость).
         public float ActiveRadiusNow => _activeRadius; // Текущая дальность рельефа (для тестов/отладки).
         public float Lod1RadiusNow => _lod1Radius; // Текущий радиус LOD1.
         public int Lod1ResNow => _lod1Res; // Текущее разрешение LOD1.
         public int Lod2ResNow => _lod2Res; // Текущее разрешение LOD2.
         const float StepMeters = 4f; // Шаг точек маршрута.
         const float RoadHalfWidth = 4.5f; // Половина ширины выровненной полосы дороги (полотно 4,9 м + обочины).
-        const float RoadShoulder = 6f; // Ширина плавного перехода от дороги к дикому рельефу (зона влияния 10,5 м).
-        const float TextureTile = 32f; // Через сколько метров повторяется текстура реголита.
+        const float RoadShoulder = 10f; // Ширина плавного перехода от дороги к дикому рельефу (зона влияния 14,5 м).
+        const float TextureTile = 32f; // (совместимость) через сколько метров повторялась старая текстура реголита.
+        const int RouteLayoutSeed = 1969; // Фиксированный сид планировки трассы/рельефа: запечённый Terrain (16 тайлов) всегда совпадает с маршрутом любой экспедиции.
+        public const string TerrainResourcePath = "Prototype/Terrain"; // Папка Resources с запечёнными TerrainData/слоями (Assets/Resources/Prototype/Terrain).
 
         // --- Внутреннее состояние ---
         struct Crater { public Vector2 Center; public float Radius; public float Depth; } // Кратер в плане (X,Z).
         struct Plateau { public Vector2 Center; public float Radius; public float Top; } // Открытое плато: круг с абсолютной высотой вершины.
         struct Canyon { public Vector2[] Pts; public float HalfWidth; public float Depth; } // Каньон вдоль ломаной линии.
         struct Ridge { public Vector2[] Pts; public float HalfWidth; public float Height; } // Узкий скалистый гребень вдоль ломаной.
-        class Chunk { public GameObject Go; public Mesh Mesh; public Texture2D Tex; public int Lod; public int Cx; public int Cz; } // Данные одного чанка.
 
         // --- Биомы маршрута (плавные переходы каждые ~1000 м, 8 секций по 4 типам) ---
         public enum BiomeType { CrystalForest = 0, IndustrialCanyon = 1, RiftBridges = 2, GeyserPlateau = 3 } // Типы биомов.
@@ -81,54 +94,138 @@ namespace LunarVan // Пространство имён игры.
         const float BridgeHalf = 26f; // Полудлина пролёта (52 м).
         public int BridgeCount => _bridges.Count; // Число мостов.
 
-        // --- Текстура-альфамапа чанка (аналог TerrainData.SetAlphamaps для сеточного рельефа) ---
-        const int Lod0TexRes = 96; // Текселей на чанк LOD0 (1,5 текселя/м).
-        const int Lod1TexRes = 48; // LOD1.
-        const int Lod2TexRes = 24; // LOD2.
+        // --- Слои/альфамапа Terrain (аналог прежней альфамапы чанков, теперь настоящий Unity Terrain) ---
         public const float RoadDustCore = 2.6f; // Полуширина уплотнённой колеи (мягкое смешивание).
         public const float RoadDustFade = 8.5f; // Внешняя граница затухания пыльной колеи.
-        readonly List<Crater> _craters = new List<Crater>(); // Кратеры.
-        readonly List<Plateau> _plateaus = new List<Plateau>(); // Плато.
+        readonly List<Crater> _craters = new List<Crater>(); // Кратеры (все: герои у трассы, случайные и по всей карте).
+        readonly List<Plateau> _plateaus = new List<Plateau>(); // Плато (открытые проходимые столовые возвышенности).
         readonly List<Canyon> _canyons = new List<Canyon>(); // Каньоны.
         readonly List<Ridge> _ridges = new List<Ridge>(); // Гребни.
-        readonly Dictionary<int, Chunk> _chunks = new Dictionary<int, Chunk>(); // Ключ чанка → данные.
-        readonly Dictionary<int, int> _desired = new Dictionary<int, int>(); // Какие чанки и в каком LOD нужны сейчас.
-        readonly Queue<int> _queue = new Queue<int>(); // Очередь асинхронной сборки (LOD1/2).
-        readonly HashSet<int> _queued = new HashSet<int>(); // Защита от дублей в очереди.
-        Vector3 _lastFocus = new Vector3(999999f, 0f, 999999f); // Где строили чанки в прошлый раз.
+        Terrain[] _terrains; // Тайлы Unity Terrain.
+        TerrainData[] _terrainDatas; // Данные тайлов.
+        float[][,] _tileHeights; // Мировые высоты тайлов [tile][z,x] для быстрой выборки и альфамап.
+        LunarTerrainBuilder.LayerSet _layerSet; // Слои и текстуры реголита.
+        GameObject _terrainRoot; // Контейнер тайлов Terrain.
+        bool _terrainReady; // true — SurfaceHeight читает сетку Terrain (совпадает с TerrainCollider).
+        Color _layerTint = Color.white; // Оттенок планеты для слоёв реголита.
         Vector2 _routeMin, _routeMax; // Границы маршрута в плане.
+        // Сетка-ускоритель кратеров (ячейки 128×128 м) для быстрой выборки высоты.
+        const float CraterCell = 128f; // Размер ячейки.
+        int _craterMinX, _craterMinZ, _craterW, _craterH; // Границы сетки в ячейках.
+        List<int>[] _craterGrid; // В ячейке — индексы кратеров, чьи области влияния её задевают.
         // Сетка-ускоритель поиска ближайшей точки маршрута (ячейки 24×24 м).
-        const float BucketCell = 24f; // Размер ячейки (больше зоны влияния дороги 10,5 м).
+        const float BucketCell = 24f; // Размер ячейки (больше зоны влияния дороги 14,5 м).
         int _bucketMinX, _bucketMinZ, _bucketW, _bucketH; // Границы сетки в ячейках.
         List<int>[] _buckets; // В каждой ячейке — индексы точек маршрута.
-        // Ленивый кэш цвета биома по клеткам 16×16 м (для текстур чанков вдали от дороги).
+        // Ленивый кэш цвета биома по клеткам 16×16 м.
         const float BiomeCell = 16f; // Размер клетки кэша.
         int _biomeOriginX, _biomeOriginZ, _biomeW, _biomeH; // Границы кэша (в клетках).
         Color[] _biomeTintCache, _biomeAccentCache; // Цвета биомов по клеткам.
         bool[] _biomeReady; // Готова ли клетка.
+        float _craterRimCacheX = 1e9f, _craterRimCacheZ = 1e9f, _craterRimCacheValue; // Кэш последнего запроса маски вала (высоты/альфамапа).
 
         // Профиль высот дороги по расстоянию s: плавные подъёмы, спуски в каньоны и выходы на плато (уклоны до ~11%).
         static readonly float[] ProfileS = { 0f, 150f, 300f, 430f, 600f, 700f, 850f, 1020f, 1140f, 1280f, 1400f, 1550f, 1680f, 1800f, 2200f, 2600f, 3000f, 3400f, 3800f, 4200f, 4600f, 5000f, 5400f, 5800f, 6200f, 6600f, 7000f, 7400f, 7700f, 8000f };
         static readonly float[] ProfileY = { 12f, 11f, 3f, -8f, -10f, 1f, 15f, 17f, 4f, -6f, 1f, 11f, 12f, 12f, 8f, 16f, 10f, 2f, -6f, 2f, 12f, 14f, 6f, -4f, 4f, 12f, 16f, 8f, 12f, 12f };
 
-        // Конструктор: строит маршрут, рельефные объекты, кратеры, высоты и контейнер чанков.
-        public PlanetTerrain(Transform parent, int seed, float radius, Material terrainMaterial, Material roadMaterial, float routeLengthOverride = 0f)
+        static string _bakeOutputDir; // (Editor) если задан — Terrain сохраняется как ассеты, а не строится в сцене.
+        bool _ownsTerrainAssets = true; // true — TerrainData/слои созданы в рантайме и уничтожаются в Destroy; false — загружены из Resources.
+
+        // Конструктор: строит маршрут, рельефные объекты, кратеры, высоты, Unity Terrain (тайлы + TerrainCollider) и мосты.
+        public PlanetTerrain(Transform parent, int seed, float radius, Material terrainMaterial, Material roadMaterial, float routeLengthOverride = 0f, Color? layerTint = null)
         {
             Seed = seed; // Сид.
             Radius = radius; // Справочный радиус (не используется).
             if (routeLengthOverride > 0f) RouteLength = routeLengthOverride; // Длина маршрута из WorldBootstrap (по умолчанию 8000 м).
-            TerrainMaterial = terrainMaterial; // Материал рельефа.
-            RoadMaterial = roadMaterial; // Материал дороги.
-            ChunksRoot = RuntimeKit.Empty("PlanetChunks", parent).transform; // Контейнер чанков.
+            TerrainMaterial = terrainMaterial; // Материал рельефа (совместимость; Terrain использует свои слои).
+            RoadMaterial = roadMaterial; // Материал дороги (совместимость; меша дороги нет).
+            _layerTint = layerTint ?? Color.white; // Оттенок слоёв реголита.
+            _terrainRoot = RuntimeKit.Empty("PlanetTerrain", parent).gameObject; // Контейнер тайлов Unity Terrain.
+            ChunksRoot = _terrainRoot.transform; // Совместимость со старым именем.
+            System.Diagnostics.Stopwatch __sw = System.Diagnostics.Stopwatch.StartNew(); // Замер времени сборки рельефа (для отладки/тестов).
             BuildRoutePath(); // 1) Трасса дороги в плане (X,Z).
             BuildRouteBuckets(); // 2) Сетка-ускоритель поиска дороги.
-            InitBiomeCache(); // 2б) Ленивый кэш биомных оттенков для альфамап-текстур чанков.
-            GenerateTerrainFeatures(); // 3) Плато, каньоны, разломы и гребни вдоль трассы.
-            GenerateCraters(); // 4) Кратеры разного размера.
+            InitBiomeCache(); // 2б) Ленивый кэш биомных оттенков.
+            GenerateTerrainFeatures(); // 3) Плато, каньоны, разломы и гребни вдоль трассы + открытые плато по всей карте.
+            GenerateCraters(); // 4) Кратера разного размера (у трассы и по всей карте) + сетка-ускоритель.
             GenerateSidePois(); // 5) Боковые лут-зоны (выровненные площадки в 55–135 м от колеи).
             ComputeRouteHeights(); // 6) Высоты дороги по профилю.
-            BuildBridges(parent); // 7) Мосты через глубокие разломы (примитивные коллайдеры, Static).
+#if UNITY_EDITOR
+            bool bake = !string.IsNullOrEmpty(_bakeOutputDir); // Режим запекания ассетов Terrain в редакторе.
+#else
+            bool bake = false; // В сборке только загрузка/рантайм.
+#endif
+            if (bake) { _ownsTerrainAssets = true; BuildUnityTerrain(); } // Editor: сохраняем TerrainData/слои/текстуры как ассеты.
+            else if (TryBuildTerrainFromAssets()) { _ownsTerrainAssets = false; } // Мгновенная загрузка запечённого Terrain из Resources.
+            else { _ownsTerrainAssets = true; BuildUnityTerrain(); } // Фолбэк: генерация Terrain в рантайме (если ассетов нет).
+            if (!bake) BuildBridges(parent); // 8) Мосты через глубокие разломы (примитивные коллайдеры, Static).
+            Debug.Log($"[LunarVan] PlanetTerrain built in {__sw.ElapsedMilliseconds} ms ({(bake ? "bake" : (_ownsTerrainAssets ? "runtime" : "assets"))}): tiles={TerrainTilesX * TerrainTilesZ}, res={TerrainHeightmapRes}, layers={LunarTerrainBuilder.LayerCount}, craters={_craters.Count}, plateaus={_plateaus.Count}"); // Лог времени.
         }
+
+        // Загружает запечённый Terrain из Resources (Assets/Resources/Prototype/Terrain/Tiles): TerrainData с высотами, альфамапами и слоями.
+        // Возвращает false, если ассетов нет (тогда используется рантайм-генерация).
+        bool TryBuildTerrainFromAssets()
+        {
+            int count = TerrainTilesX * TerrainTilesZ; // Всего тайлов.
+            TerrainData[] datas = new TerrainData[count]; // Данные тайлов.
+            for (int cz = 0; cz < TerrainTilesZ; cz++) for (int cx = 0; cx < TerrainTilesX; cx++) // По сетке.
+            {
+                TerrainData td = Resources.Load<TerrainData>($"{TerrainResourcePath}/Tiles/TerrainTile_{cx}_{cz}"); // Ассет тайла.
+                if (td == null) return false; // Нет запечённого тайла — рантайм-фолбэк.
+                datas[cz * TerrainTilesX + cx] = td; // Запоминаем.
+            }
+            _terrainDatas = datas; _terrains = new Terrain[count]; _tileHeights = new float[count][,]; // Массивы.
+            const int res = TerrainHeightmapRes; // Ожидаемое разрешение.
+            for (int cz = 0; cz < TerrainTilesZ; cz++) for (int cx = 0; cx < TerrainTilesX; cx++) // По сетке.
+            {
+                int idx = cz * TerrainTilesX + cx; // Индекс.
+                TerrainData td = datas[idx]; // Данные.
+                float baseX = TerrainXMin + cx * TerrainTileSize, baseZ = TerrainZMin + cz * TerrainTileSize; // Угол тайла.
+                GameObject go = new GameObject($"TerrainTile_{cx}_{cz}"); // Объект тайла.
+                go.transform.SetParent(_terrainRoot.transform, false); // В контейнер.
+                go.transform.position = new Vector3(baseX, TerrainBaseY, baseZ); // Мировая позиция.
+                go.layer = Layers.Terrain; go.isStatic = true; // Слой земли, Static.
+                Terrain t = go.AddComponent<Terrain>(); // Компонент Terrain.
+                t.terrainData = td; // Данные (высоты, альфамапы, слои).
+                t.materialTemplate = LunarTerrainBuilder.TerrainTemplate(); // URP TerrainLit материал (иначе розовый).
+                t.heightmapPixelError = 5f; t.basemapDistance = 1600f; t.drawTreesAndFoliage = false; // Параметры отрисовки.
+                t.shadowCastingMode = ShadowCastingMode.On; t.allowAutoConnect = true; // Тени и автосшивание.
+                TerrainCollider tc = go.GetComponent<TerrainCollider>(); if (tc == null) tc = go.AddComponent<TerrainCollider>(); // Стандартный TerrainCollider.
+                tc.terrainData = td; tc.enabled = true; // Привязка.
+                _terrains[idx] = t; // Запоминаем.
+                int hres = td.heightmapResolution; // Разрешение тайла.
+                float[,] hnorm = td.GetHeights(0, 0, hres, hres); // Нормированные высоты 0..1.
+                float[,] world = new float[hres, hres]; // Мировые высоты [z,x].
+                float hscale = td.size.y; // Диапазон высот.
+                for (int j = 0; j < hres; j++) for (int i = 0; i < hres; i++) world[j, i] = TerrainBaseY + hnorm[j, i] * hscale; // В мировые метры.
+                _tileHeights[idx] = world; // Кэш высот (быстрая выборка SurfaceHeight).
+            }
+            for (int cz = 0; cz < TerrainTilesZ; cz++) for (int cx = 0; cx < TerrainTilesX; cx++) // Сшиваем соседей.
+            {
+                int idx = cz * TerrainTilesX + cx; // Индекс.
+                Terrain left = cx > 0 ? _terrains[idx - 1] : null, right = cx < TerrainTilesX - 1 ? _terrains[idx + 1] : null; // Соседи по X.
+                Terrain bottom = cz > 0 ? _terrains[idx - TerrainTilesX] : null, top = cz < TerrainTilesZ - 1 ? _terrains[idx + TerrainTilesX] : null; // Соседи по Z.
+                _terrains[idx].SetNeighbors(left, top, right, bottom); // SetNeighbors.
+            }
+            _layerSet = new LunarTerrainBuilder.LayerSet { Layers = datas[0].terrainLayers, Textures = null }; // Слои из ассета (не владеем).
+            _lowH = -30f; _highH = 30f; // Диапазон масок (для отладки).
+            _terrainReady = true; // SurfaceHeight читает сетку Terrain (совпадает с TerrainCollider).
+            return true; // Загружено.
+        }
+
+#if UNITY_EDITOR
+        // Editor: запекает Terrain (16 тайлов 2000×8000 м) + слои/текстуры в Assets/Resources/Prototype/Terrain.
+        public static void BakeTerrainToAssets(string terrainDir, int seed, Color tint)
+        {
+            string prev = _bakeOutputDir; _bakeOutputDir = terrainDir; // Включаем режим запекания.
+            if (!UnityEditor.AssetDatabase.IsValidFolder(terrainDir)) UnityEditor.AssetDatabase.CreateFolder(System.IO.Path.GetDirectoryName(terrainDir).Replace('\\', '/'), System.IO.Path.GetFileName(terrainDir)); // Папка Terrain.
+            if (!UnityEditor.AssetDatabase.IsValidFolder(terrainDir + "/Tiles")) UnityEditor.AssetDatabase.CreateFolder(terrainDir, "Tiles"); // Папка тайлов.
+            GameObject temp = new GameObject("TerrainBakeTemp"); // Временный корень для расчётов.
+            try { new PlanetTerrain(temp.transform, seed, 2400f, null, null, 8000f, tint); } // Строим и сохраняем ассеты.
+            finally { _bakeOutputDir = prev; Object.DestroyImmediate(temp); } // Выключаем режим и убираем временный корень.
+            UnityEditor.AssetDatabase.SaveAssets(); UnityEditor.AssetDatabase.Refresh(); // На диск.
+        }
+#endif
 
         // Строит протяжённую извилистую трассу в плане: 8000 м (8 биом-секций по 1000 м) с серпантинами, подъёмами и спусками; старт в (0,0), общее направление +Z.
         void BuildRoutePath()
@@ -156,7 +253,7 @@ namespace LunarVan // Пространство имён игры.
                 else if (s >= 6050f && s <= 6900f) serp = 1.65f; // Разломы и мосты (2).
                 else if (s >= 7150f && s <= 7900f) serp = 1.3f; // Гейзерное плато (2).
                 // Плавные S-повороты + усиление в зонах серпантинов.
-                float yaw = (Mathf.Sin(s * 0.009f + Seed * 0.013f) * 0.020f + Mathf.Sin(s * 0.023f + 1.7f) * 0.010f + Mathf.Sin(s * 0.047f + 0.4f) * 0.0045f) * serp;
+                float yaw = (Mathf.Sin(s * 0.009f + RouteLayoutSeed * 0.013f) * 0.020f + Mathf.Sin(s * 0.023f + 1.7f) * 0.010f + Mathf.Sin(s * 0.047f + 0.4f) * 0.0045f) * serp; // Планировка трассы фиксирована (совпадает с запечённым Terrain).
                 heading = Mathf.Clamp(heading + yaw, -1.2f, 1.2f); // Ограничиваем курс ±69°, чтобы дорога всегда шла вперёд.
                 heading *= 0.986f; // Мягкое возвращение к генеральному направлению +Z.
                 x += Mathf.Sin(heading) * StepMeters; // Шаг вперёд по X.
@@ -288,7 +385,7 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 p = RoutePointXZ(890f + lat * 0.18f, lat); // Лёгкая диагональ.
                 crossing[i] = new Vector2(p.x, p.z); // В плане.
             }
-            _canyons.Add(new Canyon { Pts = crossing, HalfWidth = 11.5f, Depth = 19f }); // Поперечный каньон.
+            _canyons.Add(new Canyon { Pts = crossing, HalfWidth = 12.5f, Depth = 27f }); // Поперечный каньон (углублён).
             // --- Глубокие разломы под мостами (4 шт.): темные трещины с крутыми стенами; полка дороги внутри пролёта не выравнивается ---
             for (int b = 0; b < BridgeCenters.Length; b++) // По мостам.
             {
@@ -300,7 +397,7 @@ namespace LunarVan // Пространство имён игры.
                     Vector3 p = RoutePointXZ(c + lat * 0.10f + Mathf.Sin(lat * 0.07f + b) * 4f, lat); // Слегка извилистая трещина.
                     rift[i] = new Vector2(p.x, p.z); // В плане.
                 }
-                _canyons.Add(new Canyon { Pts = rift, HalfWidth = 15f, Depth = 40f + (b % 2) * 7f }); // Глубокий разлом (40–47 м).
+                _canyons.Add(new Canyon { Pts = rift, HalfWidth = 16f, Depth = 48f + (b % 2) * 9f }); // Глубокий разлом (48–57 м): под мостом зияет пропасть.
             }
             // --- Узкие скалистые гребни (эффект «полки» между гребнем и обрывом) ---
             AddRidgeAlong(65f, 285f, -35f, 12f, 19f, 210f, 4f, 0.010f); // Гребень слева от старта.
@@ -314,6 +411,23 @@ namespace LunarVan // Пространство имён игры.
             AddRidgeAlong(5100f, 5520f, -36f, 14f, 18f, 140f, 4f, 0.012f); // Гребень у индустриальных руин (2).
             AddRidgeAlong(6060f, 6240f, -34f, 14f, 18f, 120f, 4f, 0.012f); // Гребень перед вторым разломом.
             AddRidgeAlong(6920f, 7200f, 36f, 14f, 18f, 140f, 4f, 0.011f); // Гребень перед гейзерным плато (2).
+            // --- Открытые проходимые плато по всей карте (вне трассы): столовые возвышенности с ровной вершиной и крутыми уступами ---
+            uint ps = (uint)(Seed * 2246822519u + 91u); if (ps == 0) ps = 1; // Детерминированный генератор.
+            int extraPlateaus = 0, tries = 0; // Счётчики.
+            while (extraPlateaus < 12 && tries < 240) // До 12 дополнительных плато.
+            {
+                tries++; // Попытка.
+                float px = Mathf.Lerp(TerrainXMin + 170f, TerrainXMin + TerrainSizeX - 170f, LunarMath.Next01(ref ps)); // X в пределах карты.
+                float pz = Mathf.Lerp(TerrainZMin + 170f, TerrainZMin + TerrainSizeZ - 170f, LunarMath.Next01(ref ps)); // Z в пределах карты.
+                float rad = Mathf.Lerp(95f, 165f, LunarMath.Next01(ref ps)); // Радиус плато.
+                if (NearestRouteDistance(px, pz) < rad + 85f) continue; // Не наезжаем на трассу и её полку.
+                bool overlap = false; // Проверка пересечения с другими плато.
+                for (int i = 0; i < _plateaus.Count; i++) if (Vector2.Distance(_plateaus[i].Center, new Vector2(px, pz)) < (_plateaus[i].Radius + rad) * 0.85f) { overlap = true; break; }
+                if (overlap) continue; // Слишком близко.
+                float top = Mathf.Clamp(RawRelief(px, pz) + Mathf.Lerp(10f, 19f, LunarMath.Next01(ref ps)), -5f, 82f); // Вершина выше окружающего рельефа.
+                _plateaus.Add(new Plateau { Center = new Vector2(px, pz), Radius = rad, Top = top }); // Добавляем.
+                extraPlateaus++; // Готово.
+            }
         }
 
         // Находится ли расстояние s внутри пролёта моста (полка рельефа там не выравнивается — едем по металлическому мосту).
@@ -375,7 +489,7 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 p = RoutePointXZ(s, lat); // Плановая точка.
                 pts[i] = new Vector2(p.x, p.z); // Запоминаем.
             }
-            _canyons.Add(new Canyon { Pts = pts, HalfWidth = halfWidth, Depth = depth }); // В список.
+            _canyons.Add(new Canyon { Pts = pts, HalfWidth = halfWidth, Depth = depth * 1.35f }); // В список (глубокие каньоны: +35% к глубине).
         }
 
         // Добавляет извилистый узкий гребень вдоль трассы на отрезке s0..s1.
@@ -393,9 +507,10 @@ namespace LunarVan // Пространство имён игры.
             _ridges.Add(new Ridge { Pts = pts, HalfWidth = halfWidth, Height = height }); // В список.
         }
 
-        // Генерирует кратеры разных размеров: 12 крупных «героев» вдоль трассы + 34 случайных вокруг, не перекрывающих дорогу и площадки.
+        // Генерирует кратеры разных размеров: 28 крупных «героев» вдоль трассы + 58 случайных вокруг + ~95 по всей карте (итого ~180).
         void GenerateCraters()
         {
+            _craters.Clear(); // Чистим (при повторной генерации).
             // Крупные кратеры по сторонам маршрута: (s вдоль дороги, боковое смещение, радиус, глубина).
             (float s, float lat, float radius, float depth)[] heroes =
             {
@@ -432,9 +547,47 @@ namespace LunarVan // Пространство имён игры.
                     if (Vector2.Distance(_craters[i].Center, new Vector2(c.x, c.z)) < (_craters[i].Radius + r) * 0.72f) { overlap = true; break; } // Пересекается.
                 }
                 if (overlap) continue; // Пропускаем.
-                float depth = r * Mathf.Lerp(0.14f, 0.26f, LunarMath.Next01(ref state)); // Глубина.
+                float depth = r * Mathf.Lerp(0.18f, 0.30f, LunarMath.Next01(ref state)); // Глубина.
                 _craters.Add(new Crater { Center = new Vector2(c.x, c.z), Radius = r, Depth = depth }); // Добавляем.
                 made++; // Ещё один готов.
+            }
+            // --- Кратеры по всей карте (вдали от трассы): выразительные ударные воронки разных размеров ---
+            int farMade = 0, farTries = 0; // Счётчики дальних кратеров.
+            while (farMade < 95 && farTries < 6000) // До 95 кратеров по всей карте.
+            {
+                farTries++; // Попытка.
+                float px = Mathf.Lerp(TerrainXMin + 80f, TerrainXMin + TerrainSizeX - 80f, LunarMath.Next01(ref state)); // X.
+                float pz = Mathf.Lerp(TerrainZMin + 80f, TerrainZMin + TerrainSizeZ - 80f, LunarMath.Next01(ref state)); // Z.
+                float r = Mathf.Lerp(10f, 64f, Mathf.Pow(LunarMath.Next01(ref state), 1.55f)); // Радиус 10–64 м (много мелких, мало гигантов).
+                if (NearestRouteDistance(px, pz) < r * 0.60f + 18f) continue; // Не наезжаем на трассу.
+                bool overlap = false; // Проверка пересечений с валами соседей.
+                for (int i = 0; i < _craters.Count; i++) if (Vector2.Distance(_craters[i].Center, new Vector2(px, pz)) < (_craters[i].Radius + r) * 0.64f) { overlap = true; break; }
+                if (overlap) continue; // Пересекается — пропускаем.
+                float depth = r * Mathf.Lerp(0.20f, 0.34f, LunarMath.Next01(ref state)); // Глубина 20–34% радиуса.
+                _craters.Add(new Crater { Center = new Vector2(px, pz), Radius = r, Depth = depth }); // Добавляем.
+                farMade++; // Готово.
+            }
+            BuildCraterGrid(); // Сетка-ускоритель выборки кратеров.
+        }
+
+        // Строит сетку ячеек 128×128 м: в каждой — индексы кратеров, чья зона влияния (до 1,6 R) её задевает.
+        void BuildCraterGrid()
+        {
+            _craterMinX = Mathf.FloorToInt((TerrainXMin - 160f) / CraterCell); // Левая граница.
+            _craterMinZ = Mathf.FloorToInt((TerrainZMin - 160f) / CraterCell); // Нижняя граница.
+            _craterW = Mathf.CeilToInt((TerrainSizeX + 320f) / CraterCell) + 1; // Ширина сетки.
+            _craterH = Mathf.CeilToInt((TerrainSizeZ + 320f) / CraterCell) + 1; // Высота сетки.
+            _craterGrid = new List<int>[_craterW * _craterH]; // Массив списков.
+            for (int i = 0; i < _craterGrid.Length; i++) _craterGrid[i] = new List<int>(); // Инициализация.
+            for (int c = 0; c < _craters.Count; c++) // По кратерам.
+            {
+                Crater cr = _craters[c]; // Кратер.
+                float ext = cr.Radius * 1.62f; // Зона влияния (чаша + вал + выбросы).
+                int gx0 = Mathf.Clamp(Mathf.FloorToInt((cr.Center.x - ext) / CraterCell) - _craterMinX, 0, _craterW - 1); // Ячейки по X.
+                int gx1 = Mathf.Clamp(Mathf.FloorToInt((cr.Center.x + ext) / CraterCell) - _craterMinX, 0, _craterW - 1);
+                int gz0 = Mathf.Clamp(Mathf.FloorToInt((cr.Center.y - ext) / CraterCell) - _craterMinZ, 0, _craterH - 1); // По Z.
+                int gz1 = Mathf.Clamp(Mathf.FloorToInt((cr.Center.y + ext) / CraterCell) - _craterMinZ, 0, _craterH - 1);
+                for (int gz = gz0; gz <= gz1; gz++) for (int gx = gx0; gx <= gx1; gx++) _craterGrid[gz * _craterW + gx].Add(c); // Регистрируем во всех задетых ячейках.
             }
         }
 
@@ -578,29 +731,72 @@ namespace LunarVan // Пространство имён игры.
             return best; // Результат.
         }
 
-        // Дикое основание рельефа без дороги и площадок: холмы + плато + каньоны + гребни + кратеры.
+        // Базовый многооктавный Perlin-рельеф без кратеров/каньонов/плато: доменное искажение + макро (6 октав) +
+        // средние холмы (5 октав) + ridged-гряды (4 октавы) + мелкая фактура (3 октавы). Убрана унылая плоская равнина.
+        float RawRelief(float x, float z)
+        {
+            float wx = (PerlinNoise.Fbm(x * 0.00085f + 11.3f, z * 0.00085f + 4.1f, 3, 2.03f, 0.5f, Seed + 17) - 0.5f) * 210f; // Доменное искажение X (извилистые массивы).
+            float wz = (PerlinNoise.Fbm(x * 0.00085f + 31.7f, z * 0.00085f + 9.4f, 3, 2.03f, 0.5f, Seed + 29) - 0.5f) * 210f; // Доменное искажение Z.
+            float px = x + wx, pz = z + wz; // Искажённые координаты.
+            float macro = PerlinNoise.Fbm(px * 0.00112f + 3.7f, pz * 0.00112f + 8.2f, 6, 2.04f, 0.52f, Seed + 101); // Крупные массивы и низины (6 октав Перлина).
+            float mid = PerlinNoise.Fbm(x * 0.0039f + 7.3f, z * 0.0039f + 1.9f, 5, 2.05f, 0.5f, Seed + 211); // Средние холмы и долины (5 октав).
+            float ridged = PerlinNoise.RidgedFbm(x * 0.0066f + 2.1f, z * 0.0066f + 5.5f, 4, 2.1f, 0.5f, Seed + 307); // Скалистые гряды (4 октавы).
+            float detail = PerlinNoise.Fbm(x * 0.031f + 1.7f, z * 0.031f + 3.3f, 3, 2.1f, 0.5f, Seed + 401); // Мелкая фактура (3 октавы).
+            return (macro - 0.5f) * 36f + (mid - 0.5f) * 13f + (ridged - 0.52f) * 16f + (detail - 0.5f) * 2.4f; // Выраженный рельеф (±25 м).
+        }
+
+        // Дикое основание рельефа без дороги и площадок: Perlin-массивы + скалистые уступы + кратеры (чаша, вал, выбросы) +
+        // открытые плато + глубокие каньоны + гребни + горный бортик по краям карты.
         public float BaseHeight(float x, float z)
         {
-            Vector3 p = new Vector3(x * 0.0042f + 13.1f, z * 0.0042f + 7.7f, 3.3f); // Крупный шум.
-            float macro = LunarMath.Fbm(p, Seed, 5, 1f, 2.03f, 0.5f); // «Моря» и поднятия.
-            float ridgeN = 1f - Mathf.Abs(LunarMath.Fbm(new Vector3(x * 0.011f, z * 0.011f, 5f), Seed + 911, 3, 1f, 2.1f, 0.5f) * 2f - 1f); // Гряды.
-            float detail = LunarMath.Fbm(new Vector3(x * 0.045f, z * 0.045f, 0.7f), Seed + 333, 3, 1f, 2f, 0.5f); // Мелкая рябь.
-            float h = (macro - 0.5f) * 12f + (ridgeN - 0.5f) * 5f + (detail - 0.5f) * 1.1f; // Базовые холмы (±8 м).
+            float h = RawRelief(x, z); // Многооктавный Перлин.
+            // --- Скалистые уступы/террасы: ступенчатое квантование высоты в каменистых зонах (полки + крутые подступенки) ---
+            float terraceMask = LunarMath.Smooth(0.46f, 0.72f, PerlinNoise.Fbm(x * 0.0022f + 19.1f, z * 0.0022f + 7.6f, 3, 2f, 0.5f, Seed + 503)); // Где есть уступы.
+            if (terraceMask > 0.01f) // В каменистых массивах.
+            {
+                const float step = 6f, phase = 1.7f; // Высота уступа 6 м.
+                float q = (h - phase) / step, qi = Mathf.Floor(q), f = q - qi; // Номер полки и доля подступенка.
+                float stepped = (qi + LunarMath.Smooth(0.28f, 0.72f, f)) * step + phase; // Ровная полка → крутой подступенок → следующая полка.
+                h = Mathf.Lerp(h, stepped, terraceMask * 0.78f); // Смешиваем с природным рельефом.
+            }
+            // --- Кратеры (сетка-ускоритель): вдавленная чаша, выраженный вал по краям, выбросы и центральная горка ---
+            int gx = Mathf.FloorToInt(x / CraterCell) - _craterMinX, gz = Mathf.FloorToInt(z / CraterCell) - _craterMinZ; // Ячейка сетки кратеров.
+            if (_craterGrid != null && gx >= 0 && gz >= 0 && gx < _craterW && gz < _craterH) // В пределах сетки.
+            {
+                List<int> cell = _craterGrid[gz * _craterW + gx]; // Кандидаты.
+                for (int k = 0; k < cell.Count; k++) // По кратерам ячейки.
+                {
+                    Crater c = _craters[cell[k]]; // Кратер.
+                    float dx = x - c.Center.x, dz = z - c.Center.y; // Смещение.
+                    float dist = Mathf.Sqrt(dx * dx + dz * dz); // Расстояние до центра.
+                    if (dist > c.Radius * 1.62f) continue; // Вне зоны влияния.
+                    float t = dist / c.Radius; // Нормированное расстояние (1 — кромка).
+                    float bowl = 1f - LunarMath.Smooth(0.10f, 1f, t); // Плоское дно и вогнутые стены чаши.
+                    h -= c.Depth * bowl; // Вдавливаем чашу.
+                    float rimT = (t - 0.97f) / 0.17f; // Гауссов вал на кромке.
+                    h += c.Depth * 0.46f * Mathf.Exp(-rimT * rimT); // Выраженный вал по краям кратера.
+                    if (t > 1.0f) h += c.Depth * 0.18f * (1f - LunarMath.Smooth(1.0f, 1.62f, t)); // Выбросы (эжекта) за валом.
+                    if (c.Radius > 30f && t < 0.36f) h += c.Depth * 0.48f * (1f - LunarMath.Smooth(0f, 0.36f, t)); // Центральная горка крупных кратеров.
+                }
+            }
             Vector2 pt = new Vector2(x, z); // Точка в плане.
-            for (int i = 0; i < _plateaus.Count; i++) // Открытые плато.
+            for (int i = 0; i < _plateaus.Count; i++) // Открытые проходимые плато (ровная столовая вершина + крутой уступ).
             {
                 Plateau pl = _plateaus[i]; // Плато.
                 float d = Vector2.Distance(pt, pl.Center); // Расстояние до центра.
                 if (d >= pl.Radius) continue; // Вне плато.
-                float w = 1f - LunarMath.Smooth(pl.Radius * 0.62f, pl.Radius, d); // Ровная вершина и крутой уступ.
-                h = Mathf.Lerp(h, pl.Top, w); // Поднимаем/выравниваем к высоте плато.
+                float w = 1f - LunarMath.Smooth(pl.Radius * 0.60f, pl.Radius, d); // Ровная вершина (60% радиуса) и крутой уступ.
+                h = Mathf.Lerp(h, pl.Top + (h - RawRelief(x, z)) * 0.06f, w); // Выравниваем к высоте плато с лёгкой фактурой.
             }
-            for (int i = 0; i < _canyons.Count; i++) // Глубокие каньоны.
+            for (int i = 0; i < _canyons.Count; i++) // Глубокие каньоны и разломы.
             {
                 Canyon c = _canyons[i]; // Каньон.
+                float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue; // Быстрый отсев по габаритам.
+                for (int k = 0; k < c.Pts.Length; k++) { Vector2 p = c.Pts[k]; if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minZ) minZ = p.y; if (p.y > maxZ) maxZ = p.y; }
+                if (x < minX - c.HalfWidth || x > maxX + c.HalfWidth || z < minZ - c.HalfWidth || z > maxZ + c.HalfWidth) continue; // Вне габаритов каньона.
                 float d = DistanceToPolyline(c.Pts, x, z); // Расстояние до оси каньона.
                 if (d >= c.HalfWidth) continue; // Вне каньона.
-                float w = 1f - LunarMath.Smooth(c.HalfWidth * 0.55f, c.HalfWidth, d); // Крутые стены и плоское дно.
+                float w = 1f - LunarMath.Smooth(c.HalfWidth * 0.48f, c.HalfWidth, d); // Крутые стены и широкое плоское дно.
                 h -= c.Depth * w; // Прорезаем каньон.
             }
             for (int i = 0; i < _ridges.Count; i++) // Узкие скалистые гребни.
@@ -608,35 +804,53 @@ namespace LunarVan // Пространство имён игры.
                 Ridge r = _ridges[i]; // Гребень.
                 float d = DistanceToPolyline(r.Pts, x, z); // Расстояние до оси.
                 if (d >= r.HalfWidth) continue; // Вне гребня.
-                float w = 1f - LunarMath.Smooth(r.HalfWidth * 0.22f, r.HalfWidth, d); // Острый гребень.
+                float w = 1f - LunarMath.Smooth(r.HalfWidth * 0.20f, r.HalfWidth, d); // Острый гребень.
                 h += r.Height * w; // Поднимаем.
             }
-            for (int i = 0; i < _craters.Count; i++) // Кратеры.
+            // --- Горный бортик по краям карты (естественная граница мира, чтобы не видеть обрыв Terrain) ---
+            float edge = Mathf.Min(Mathf.Min(x - TerrainXMin, TerrainXMin + TerrainSizeX - x), Mathf.Min(z - TerrainZMin, TerrainZMin + TerrainSizeZ - z)); // Расстояние до края карты.
+            if (edge < 160f) // У самого края.
             {
-                Crater c = _craters[i]; // Кратер.
-                float dx = x - c.Center.x, dz = z - c.Center.y; // Смещение.
-                float dist = Mathf.Sqrt(dx * dx + dz * dz); // Расстояние.
-                if (dist > c.Radius * 1.4f) continue; // Далеко.
-                float t = dist / c.Radius; // Нормированное расстояние.
-                float bowl = 1f - LunarMath.Smooth(0.08f, 1f, t); // Чаша.
-                h -= c.Depth * bowl; // Углубляем.
-                float rim = Mathf.Exp(-Mathf.Pow((t - 0.96f) / 0.13f, 2f)); // Вал.
-                h += c.Depth * 0.24f * rim; // Приподнимаем вал.
-                if (c.Radius > 32f && t < 0.3f) h += c.Depth * 0.35f * (1f - LunarMath.Smooth(0f, 0.3f, t)); // Центральная горка у больших кратеров.
+                float w = 1f - LunarMath.Smooth(0f, 160f, Mathf.Max(0f, edge)); // Плавный подъём.
+                float n = PerlinNoise.Fbm(x * 0.011f + 5f, z * 0.011f + 9f, 3, 2.05f, 0.5f, Seed + 811); // Скалистая неровность бортика.
+                h += w * w * (48f + 34f * n); // Поднимаем до +48..+82 м.
             }
-            return h; // Итоговая высота.
+            return h; // Итоговая высота дикого рельефа.
         }
 
-        // Итоговая высота поверхности: дикий рельеф + ровные старт/финиш + полка дороги.
-        public float SurfaceHeight(float x, float z)
+        // Маска вала/выбросов кратера в точке (0..1) — для покраски слоя CraterRim (светлый лунный камень).
+        public float CraterRimWeight(float x, float z)
+        {
+            if (_craterGrid == null) return 0f; // Нет кратеров.
+            int gx = Mathf.FloorToInt(x / CraterCell) - _craterMinX, gz = Mathf.FloorToInt(z / CraterCell) - _craterMinZ; // Ячейка.
+            if (gx < 0 || gz < 0 || gx >= _craterW || gz >= _craterH) return 0f; // Вне сетки.
+            List<int> cell = _craterGrid[gz * _craterW + gx]; // Кандидаты.
+            float best = 0f; // Максимум по кратерам.
+            for (int k = 0; k < cell.Count; k++) // По кратерам ячейки.
+            {
+                Crater c = _craters[cell[k]]; // Кратер.
+                float dx = x - c.Center.x, dz = z - c.Center.y; // Смещение.
+                float t = Mathf.Sqrt(dx * dx + dz * dz) / c.Radius; // Нормированное расстояние.
+                if (t > 1.55f) continue; // Вне влияния.
+                float rimT = (t - 0.97f) / 0.20f; // Вал.
+                float rim = Mathf.Exp(-rimT * rimT); // Гауссов профиль вала.
+                float ejecta = t > 0.98f ? (1f - LunarMath.Smooth(0.98f, 1.55f, t)) * 0.62f : 0f; // Выбросы за валом.
+                float w = Mathf.Max(rim, ejecta); // Итог кратера.
+                if (w > best) best = w; // Максимум.
+            }
+            return best; // 0..1.
+        }
+
+        // Аналитическая высота поверхности: дикий Perlin-рельеф + ровные старт/финиш + полка дороги + площадки лут-зон.
+        public float AnalyticSurfaceHeight(float x, float z)
         {
             float h = BaseHeight(x, z); // Дикий рельеф.
             int last = RoutePoints.Length - 1; // Последняя точка.
             float dStart = Vector2.Distance(new Vector2(x, z), new Vector2(RoutePoints[0].x, RoutePoints[0].z)); // До старта.
-            float wStart = 1f - LunarMath.Smooth(10f, 26f, dStart); // Стартовая площадка.
+            float wStart = 1f - LunarMath.Smooth(16f, 42f, dStart); // Стартовая площадка (широкое ровное плато у старта: фургон, трап и подход к нему).
             if (wStart > 0f) h = Mathf.Lerp(h, RouteRadii[0], wStart); // Приплюснуть старт.
             float dEnd = Vector2.Distance(new Vector2(x, z), new Vector2(RoutePoints[last].x, RoutePoints[last].z)); // До финиша.
-            float wEnd = 1f - LunarMath.Smooth(15f, 35f, dEnd); // Финальная площадка.
+            float wEnd = 1f - LunarMath.Smooth(20f, 52f, dEnd); // Финальная площадка (широкое ровное плато под взлёт).
             if (wEnd > 0f) h = Mathf.Lerp(h, RouteRadii[last], wEnd); // Приплюснуть финиш.
             int best; float dist; // Ближайшая точка трассы.
             if (NearestRouteFast(x, z, RoadHalfWidth + RoadShoulder, out best, out dist)) // Если точка в зоне влияния дороги.
@@ -658,6 +872,197 @@ namespace LunarVan // Пространство имён игры.
                 h = Mathf.Lerp(h, poi.Pos.y, w); // Выравниваем к высоте площадки.
             }
             return h; // Готово.
+        }
+
+        // Итоговая высота поверхности: после сборки Terrain читается из сетки высот (совпадает с TerrainCollider),
+        // до сборки — аналитическая формула.
+        public float SurfaceHeight(float x, float z)
+        {
+            if (_terrainReady && _tileHeights != null) return SampleTerrainHeight(x, z); // Из Terrain (билинейно по сетке высот).
+            return AnalyticSurfaceHeight(x, z); // Аналитика на этапе генерации.
+        }
+
+        // Билинейная выборка мировой высоты из сетки высот Terrain (та же интерполяция, что у TerrainCollider).
+        public float SampleTerrainHeight(float x, float z)
+        {
+            if (_tileHeights == null) return AnalyticSurfaceHeight(x, z); // Сетка ещё не готова.
+            int cx = Mathf.Clamp(Mathf.FloorToInt((x - TerrainXMin) / TerrainTileSize), 0, TerrainTilesX - 1); // Тайл X.
+            int cz = Mathf.Clamp(Mathf.FloorToInt((z - TerrainZMin) / TerrainTileSize), 0, TerrainTilesZ - 1); // Тайл Z.
+            return SampleTileHeight(cz * TerrainTilesX + cx, x, z); // Выборка из тайла.
+        }
+
+        // Билинейная выборка высоты из конкретного тайла (координаты клампятся к границам тайла).
+        float SampleTileHeight(int tile, float x, float z)
+        {
+            float[,] hs = _tileHeights[tile]; // Высоты тайла [z,x].
+            int res = hs.GetLength(0); // Разрешение.
+            int cx = tile % TerrainTilesX, cz = tile / TerrainTilesX; // Координаты тайла.
+            float lx = Mathf.Clamp01((x - (TerrainXMin + cx * TerrainTileSize)) / TerrainTileSize) * (res - 1); // Локальный X в индексах.
+            float lz = Mathf.Clamp01((z - (TerrainZMin + cz * TerrainTileSize)) / TerrainTileSize) * (res - 1); // Локальный Z в индексах.
+            int x0 = Mathf.Min(res - 2, Mathf.FloorToInt(lx)), z0 = Mathf.Min(res - 2, Mathf.FloorToInt(lz)); // Левый нижний узел.
+            float tx = lx - x0, tz = lz - z0; // Веса.
+            float h00 = hs[z0, x0], h10 = hs[z0, x0 + 1], h01 = hs[z0 + 1, x0], h11 = hs[z0 + 1, x0 + 1]; // Четыре узла.
+            return Mathf.Lerp(Mathf.Lerp(h00, h10, tx), Mathf.Lerp(h01, h11, tx), tz); // Билинейная интерполяция.
+        }
+
+        // Строит Unity Terrain: 16 тайлов 1000×1000 м (сетка 2×8, 2000×8000 м) с картой высот 513×513 и TerrainCollider.
+        // Высоты — многооктавный Перлин + каньоны + кратеры с валами + уступы + плато; слои реголита — процедурные TerrainLayer.
+        void BuildUnityTerrain()
+        {
+            _terrainReady = false; // На время генерации используем аналитические высоты.
+            System.Diagnostics.Stopwatch __t = System.Diagnostics.Stopwatch.StartNew(); // Тайминг этапов.
+#if UNITY_EDITOR
+            bool bake = !string.IsNullOrEmpty(_bakeOutputDir); // Режим запекания ассетов.
+            if (bake) _layerSet = LunarTerrainBuilder.CreateLayersAssets(_bakeOutputDir, Seed, _layerTint); else // Слои-ассеты.
+#endif
+            _layerSet = LunarTerrainBuilder.CreateLayers(Seed, _layerTint); // 6 слоёв реголита с бесшовными текстурами (рантайм).
+            long __tLayers = __t.ElapsedMilliseconds;
+            int count = TerrainTilesX * TerrainTilesZ; // Всего тайлов.
+            const int res = TerrainHeightmapRes; // Разрешение карты высот.
+            _terrains = new Terrain[count]; _terrainDatas = new TerrainData[count]; _tileHeights = new float[count][,]; // Массивы.
+            // --- Проход 1: мировые высоты всех тайлов (по аналитической формуле) ---
+            for (int cz = 0; cz < TerrainTilesZ; cz++) // По Z.
+            {
+                for (int cx = 0; cx < TerrainTilesX; cx++) // По X.
+                {
+                    int idx = cz * TerrainTilesX + cx; // Индекс тайла.
+                    float baseX = TerrainXMin + cx * TerrainTileSize, baseZ = TerrainZMin + cz * TerrainTileSize; // Угол тайла.
+                    float[,] world = new float[res, res]; // Мировые высоты.
+                    for (int j = 0; j < res; j++) // Строки по Z.
+                    {
+                        float z = baseZ + j / (float)(res - 1) * TerrainTileSize; // Мировая Z.
+                        for (int i = 0; i < res; i++) // Столбцы по X.
+                        {
+                            float x = baseX + i / (float)(res - 1) * TerrainTileSize; // Мировая X.
+                            world[j, i] = Mathf.Clamp(AnalyticSurfaceHeight(x, z), TerrainBaseY + 1.5f, TerrainBaseY + TerrainHeightRange - 1.5f); // Высота с запасом.
+                        }
+                    }
+                    _tileHeights[idx] = world; // Запоминаем для выборки/альфамап.
+                }
+            }
+            long __tHeights = __t.ElapsedMilliseconds; // Конец прохода высот.
+            EstimateHeightRange(); // Пороги низин/возвышенностей по фактическому распределению высот.
+            // --- Проход 2: нормированные высоты, альфамапы слоёв и создание тайлов Terrain ---
+            for (int cz = 0; cz < TerrainTilesZ; cz++) // По Z.
+            {
+                for (int cx = 0; cx < TerrainTilesX; cx++) // По X.
+                {
+                    int idx = cz * TerrainTilesX + cx; // Индекс тайла.
+                    float baseX = TerrainXMin + cx * TerrainTileSize, baseZ = TerrainZMin + cz * TerrainTileSize; // Угол тайла.
+                    float[,] world = _tileHeights[idx]; // Мировые высоты.
+                    float[,] norm = new float[res, res]; // Нормированные высоты.
+                    for (int j = 0; j < res; j++) for (int i = 0; i < res; i++) norm[j, i] = (world[j, i] - TerrainBaseY) / TerrainHeightRange; // В 0..1.
+                    float[,,] alpha = BuildTileAlphamaps(idx, baseX, baseZ); // Веса 6 слоёв реголита.
+#if UNITY_EDITOR
+                    if (bake) { LunarTerrainBuilder.CreateTileAsset($"{_bakeOutputDir}/Tiles/TerrainTile_{cx}_{cz}.asset", TerrainTileSize, TerrainHeightRange, res, TerrainAlphamapRes, norm, alpha, _layerSet); continue; } // Editor: сохраняем TerrainData как ассет.
+#endif
+                    TerrainData td; // Данные тайла.
+                    Terrain t = LunarTerrainBuilder.CreateTile($"TerrainTile_{cx}_{cz}", _terrainRoot.transform, new Vector3(baseX, TerrainBaseY, baseZ), TerrainTileSize, TerrainHeightRange, res, TerrainAlphamapRes, norm, alpha, _layerSet, out td); // Тайл + TerrainCollider.
+                    _terrains[idx] = t; _terrainDatas[idx] = td; // Запоминаем.
+                }
+            }
+            long __tTiles = __t.ElapsedMilliseconds; // Конец прохода альфамап/тайлов.
+#if UNITY_EDITOR
+            if (bake) { UnityEditor.AssetDatabase.SaveAssets(); UnityEditor.AssetDatabase.Refresh(); Debug.Log($"[LunarVan] Terrain baked to {_bakeOutputDir}: layers={__tLayers} ms, heights={__tHeights - __tLayers} ms, alpha+tiles={__tTiles - __tHeights} ms"); return; } // Editor: ассеты сохранены.
+#endif
+            // --- Сшиваем соседей (SetNeighbors): без щелей на стыках тайлов ---
+            for (int cz = 0; cz < TerrainTilesZ; cz++) // По Z.
+            {
+                for (int cx = 0; cx < TerrainTilesX; cx++) // По X.
+                {
+                    int idx = cz * TerrainTilesX + cx; // Индекс.
+                    Terrain left = cx > 0 ? _terrains[idx - 1] : null; // Слева (−X).
+                    Terrain right = cx < TerrainTilesX - 1 ? _terrains[idx + 1] : null; // Справа (+X).
+                    Terrain bottom = cz > 0 ? _terrains[idx - TerrainTilesX] : null; // Сзади (−Z).
+                    Terrain top = cz < TerrainTilesZ - 1 ? _terrains[idx + TerrainTilesX] : null; // Спереди (+Z).
+                    _terrains[idx].SetNeighbors(left, top, right, bottom); // Соседи.
+                }
+            }
+            _terrainReady = true; // Теперь SurfaceHeight читает сетку Terrain (совпадает с TerrainCollider).
+            Debug.Log($"[LunarVan] Terrain phases: layers={__tLayers} ms, heights={__tHeights - __tLayers} ms, alpha+tiles={__tTiles - __tHeights} ms");
+        }
+
+        // Оценивает пороги высот для покраски (низины/возвышенности) по выборке из всех тайлов.
+        float _lowH = -30f, _highH = 30f; // Границы масок (15-й и 80-й перцентили высот).
+        void EstimateHeightRange()
+        {
+            const int step = 8; // Каждый 8-й узел (≈15 м).
+            int res = TerrainHeightmapRes; // Разрешение.
+            int per = (res + step - 1) / step; // Отсчётов на сторону тайла.
+            int tiles = TerrainTilesX * TerrainTilesZ; // Число тайлов.
+            float[] samples = new float[per * per * tiles]; // Выборка высот.
+            int n = 0; // Счётчик.
+            for (int t = 0; t < tiles; t++) // По тайлам.
+            {
+                float[,] hs = _tileHeights[t]; // Высоты.
+                for (int j = 0; j < res; j += step) for (int i = 0; i < res; i += step) { samples[n++] = hs[j, i]; } // Копим.
+            }
+            System.Array.Sort(samples, 0, n); // Сортируем.
+            _lowH = samples[Mathf.Clamp(Mathf.RoundToInt((n - 1) * 0.14f), 0, n - 1)]; // Нижние 14% — низины.
+            _highH = samples[Mathf.Clamp(Mathf.RoundToInt((n - 1) * 0.80f), 0, n - 1)]; // Верхние 20% — возвышенности.
+            if (_highH - _lowH < 8f) _highH = _lowH + 8f; // Защита от вырождения.
+        }
+
+        // Строит альфамапу тайла: контрастные слои — тёмные низины/каньоны, светлые плато, тёмные скалистые склоны,
+        // светлые валы кратеров и уплотнённая грунтовая колея (впечена в Terrain, без плоских мешей дороги).
+        float[,,] BuildTileAlphamaps(int tile, float baseX, float baseZ)
+        {
+            const int ares = TerrainAlphamapRes; // Разрешение альфамапы.
+            const int L = LunarTerrainBuilder.LayerCount; // Число слоёв.
+            float[,,] map = new float[ares, ares, L]; // Результат [z,x,слой].
+            float step = TerrainTileSize / ares; // Шаг текселя (~3,9 м).
+            float eps = TerrainTileSize / (TerrainHeightmapRes - 1) * 1.5f; // База для градиента склона (~2,9 м).
+            float invRange = 1f / Mathf.Max(1f, _highH - _lowH); // Нормировка высоты.
+            for (int j = 0; j < ares; j++) // По Z.
+            {
+                float z = baseZ + (j + 0.5f) * step; // Мировая Z.
+                for (int i = 0; i < ares; i++) // По X.
+                {
+                    float x = baseX + (i + 0.5f) * step; // Мировая X.
+                    float h = SampleTerrainHeight(x, z); // Высота (по сетке Terrain).
+                    float hL = SampleTerrainHeight(x - eps, z), hR = SampleTerrainHeight(x + eps, z), hD = SampleTerrainHeight(x, z - eps), hU = SampleTerrainHeight(x, z + eps); // Соседи для склона.
+                    float slope = Mathf.Sqrt((hR - hL) * (hR - hL) + (hU - hD) * (hU - hD)) / (2f * eps); // Крутизна (м/м).
+                    float e01 = Mathf.Clamp01((h - _lowH) * invRange); // 0 — низины, 1 — возвышенности.
+                    float low = 1f - LunarMath.Smooth(0.06f, 0.40f, e01); // Тёмные низины/днища каньонов и кратеров.
+                    float high = LunarMath.Smooth(0.58f, 0.92f, e01); // Светлые плато и вершины.
+                    // Плато: вершина всегда светлый слой (даже если глобальная высота невелика).
+                    for (int p = 0; p < _plateaus.Count; p++) // По плато.
+                    {
+                        Plateau pl = _plateaus[p]; // Плато.
+                        float dx = x - pl.Center.x, dz = z - pl.Center.y; // Смещение.
+                        if (dx > pl.Radius || dx < -pl.Radius || dz > pl.Radius || dz < -pl.Radius) continue; // Быстрый отсев.
+                        float d = Mathf.Sqrt(dx * dx + dz * dz); // Расстояние.
+                        if (d < pl.Radius) { float pw = 1f - LunarMath.Smooth(pl.Radius * 0.55f, pl.Radius * 0.95f, d); high = Mathf.Max(high, pw * 0.92f); low *= 1f - pw * 0.8f; } // Плато — светлая ровная вершина.
+                    }
+                    float steep = LunarMath.Smooth(0.50f, 1.05f, slope); // Крутые скалистые склоны и уступы.
+                    float rim = CraterRimWeight(x, z) * (0.78f + 0.22f * PerlinNoise.Fbm(x * 0.02f + 3.3f, z * 0.02f + 8.1f, 2, 2f, 0.5f, Seed + 607)); // Валы и выбросы кратеров.
+                    // Уплотнённая грунтовая колея вдоль трассы (впечена в альфамапу; на пролётах мостов не рисуется).
+                    float track = 0f; int best; float dist; // Вес колеи.
+                    if (NearestRouteFast(x, z, RoadDustFade + 2f, out best, out dist)) // Рядом с трассой.
+                    {
+                        if (!IsBridgeAt(best * StepMeters)) // Не на мосту.
+                        {
+                            float w = 1f - LunarMath.Smooth(3.2f, RoadDustFade, dist); // Мягкое затухание к обочине.
+                            float patch = PerlinNoise.Fbm(x * 0.032f + 5.7f, z * 0.032f + 2.3f, 2, 2f, 0.5f, Seed + 701); // Пыль местами заносит колею.
+                            track = w * Mathf.Clamp01(0.45f + patch * 0.80f) * 0.85f; // Полузанесённая старая колея.
+                        }
+                    }
+                    // Последовательное смешивание с приоритетами (сумма весов = 1).
+                    float rem = 1f; // Остаток веса.
+                    float wTrack = Mathf.Clamp01(track); rem -= wTrack; // Колея.
+                    float wRim = Mathf.Clamp01(rim) * 0.88f * rem; rem -= wRim; // Вал кратера.
+                    float wScarp = Mathf.Clamp01(steep) * 0.94f * rem; rem -= wScarp; // Крутые склоны/уступы.
+                    float wLow = Mathf.Clamp01(low) * 0.90f * rem; rem -= wLow; // Низины.
+                    float wHigh = Mathf.Clamp01(high) * 0.90f * rem; rem -= wHigh; // Плато/возвышенности.
+                    map[j, i, LunarTerrainBuilder.LayerTrack] = wTrack; // Слой 5 — колея.
+                    map[j, i, LunarTerrainBuilder.LayerCraterRim] = wRim; // Слой 4 — вал кратера.
+                    map[j, i, LunarTerrainBuilder.LayerScarp] = wScarp; // Слой 3 — скалистые склоны.
+                    map[j, i, LunarTerrainBuilder.LayerLowland] = wLow; // Слой 2 — низины.
+                    map[j, i, LunarTerrainBuilder.LayerHighland] = wHigh; // Слой 1 — плато.
+                    map[j, i, LunarTerrainBuilder.LayerBase] = Mathf.Max(0f, rem); // Слой 0 — базовый реголит.
+                }
+            }
+            return map; // Готово.
         }
 
         // Высота поверхности по мировой точке (используются X и Z).
@@ -748,196 +1153,47 @@ namespace LunarVan // Пространство имён игры.
             return dist; // Расстояние.
         }
 
-        // Ключ чанка по координатам сетки (cx, cz).
-        static int ChunkKey(int cx, int cz) => ((cx + 32768) & 0xFFFF) | (((cz + 32768) & 0xFFFF) << 16); // Упаковка.
-
-        // Выбор LOD по расстоянию от фокуса; −1 — чанк не нужен. Радиусы LOD1/дальней зоны зависят от пресета качества.
-        int LodForDistance(float dist)
-        {
-            if (dist <= Lod0Radius) return 0; // Подробный LOD с коллайдером (всегда 128 м — коллизия не зависит от качества).
-            if (dist <= _lod1Radius) return 1; // Средний.
-            if (dist <= _activeRadius) return 2; // Дальний.
-            return -1; // Не строим.
-        }
-
-        // Применяет пресет качества окружения: меняет только визуальные LOD1/2 и дальность отрисовки рельефа.
-        // LOD0 (128 м, разрешение 32, MeshCollider) остаётся неизменным на всех пресетах — физика и коллизия идентичны.
+        // Применяет пресет качества окружения. Terrain всегда отрисован целиком (16 тайлов 1000×1000 м, TerrainCollider на всех
+        // пресетах — физика идентична); радиусы сохраняются для совместимости с HUD/тестами качества.
         public void SetQuality(EnvQualityProfile q)
         {
-            float newLod1 = q.TerrainLod1Radius, newActive = q.TerrainActiveRadius; int newR1 = q.TerrainLod1Res, newR2 = q.TerrainLod2Res; bool newSh = q.Tier >= 3; // Новые параметры.
-            if (Mathf.Approximately(newLod1, _lod1Radius) && Mathf.Approximately(newActive, _activeRadius) && newR1 == _lod1Res && newR2 == _lod2Res && newSh == _lod1Shadows) return; // Ничего не изменилось.
-            _lod1Radius = newLod1; _activeRadius = newActive; _lod1Res = newR1; _lod2Res = newR2; _lod1Shadows = newSh; // Запоминаем.
-            // Удаляем только дальние/средние чанки (LOD1/2): LOD0 с коллайдерами не трогаем.
-            List<int> remove = new List<int>(); // Ключи на удаление.
-            foreach (KeyValuePair<int, Chunk> kv in _chunks) if (kv.Value.Lod >= 1) remove.Add(kv.Key); // Только LOD1/2.
-            foreach (int key in remove) { if (_chunks.TryGetValue(key, out Chunk ch)) { _chunks.Remove(key); DestroyChunk(ch); } } // Удаляем (LOD0 с коллайдерами не трогаем).
-            _queue.Clear(); _queued.Clear(); _desired.Clear(); // Очередь и желаемый набор пересоберутся.
-            if (_lastFocus.x < 900000f) Refresh(_lastFocus); // Пересчитываем чанки вокруг последнего фокуса.
+            _lod1Radius = q.TerrainLod1Radius; _activeRadius = q.TerrainActiveRadius; _lod1Res = q.TerrainLod1Res; _lod2Res = q.TerrainLod2Res; _lod1Shadows = q.Tier >= 3; // Запоминаем профиль.
         }
 
-        // Полное обновление набора чанков вокруг точки focus.
-        public void Refresh(Vector3 focus)
-        {
-            _lastFocus = focus; // Запоминаем фокус.
-            _desired.Clear(); // Сбрасываем желаемый набор.
-            int minCx = Mathf.FloorToInt((focus.x - _activeRadius) / ChunkSize); // Индексы по X.
-            int maxCx = Mathf.FloorToInt((focus.x + _activeRadius) / ChunkSize);
-            int minCz = Mathf.FloorToInt((focus.z - _activeRadius) / ChunkSize); // Индексы по Z.
-            int maxCz = Mathf.FloorToInt((focus.z + _activeRadius) / ChunkSize);
-            for (int cz = minCz; cz <= maxCz; cz++) // По Z.
-            {
-                for (int cx = minCx; cx <= maxCx; cx++) // По X.
-                {
-                    float wx = (cx + 0.5f) * ChunkSize, wz = (cz + 0.5f) * ChunkSize; // Центр чанка.
-                    float dx = wx - focus.x, dz = wz - focus.z; // Смещение.
-                    float dist = Mathf.Sqrt(dx * dx + dz * dz); // Расстояние.
-                    int lod = LodForDistance(dist); // LOD.
-                    if (lod >= 0) _desired[ChunkKey(cx, cz)] = lod; // Запоминаем.
-                }
-            }
-            List<int> remove = new List<int>(); // На удаление.
-            foreach (KeyValuePair<int, Chunk> kv in _chunks) // По построенным.
-            {
-                if (!_desired.TryGetValue(kv.Key, out int lod) || lod != kv.Value.Lod) remove.Add(kv.Key); // Помечаем.
-            }
-            foreach (int key in remove) // Удаляем.
-            {
-                if (_chunks.TryGetValue(key, out Chunk ch)) // Если есть.
-                {
-                    _chunks.Remove(key); // Из словаря.
-                    DestroyChunk(ch); // Объект, меш и текстура-альфамапа.
-                }
-            }
-            List<KeyValuePair<int, int>> missing = new List<KeyValuePair<int, int>>(); // Недостающие.
-            foreach (KeyValuePair<int, int> kv in _desired) if (!_chunks.ContainsKey(kv.Key)) missing.Add(kv); // Собираем.
-            missing.Sort((a, b) => ChunkDistance(a.Key, focus).CompareTo(ChunkDistance(b.Key, focus))); // По близости.
-            foreach (KeyValuePair<int, int> kv in missing) // В порядке близости.
-            {
-                if (kv.Value == 0) BuildChunk(kv.Key, kv.Value); // LOD0 — синхронно.
-                else if (_queued.Add(kv.Key)) _queue.Enqueue(kv.Key); // Остальные — в очередь.
-            }
-        }
+        // Совместимость: потоковая генерация чанков больше не нужна — весь Terrain построен сразу.
+        public void Refresh(Vector3 focus) { /* Terrain статичен */ }
 
-        // Каждый кадр: пересборка при сдвиге > 6 м и очередь по 4 чанка.
-        public void UpdateStreaming(Vector3 focus)
-        {
-            float dx = focus.x - _lastFocus.x, dz = focus.z - _lastFocus.z; // Смещение в плане.
-            if (dx * dx + dz * dz > 36f) Refresh(focus); // 6² = 36.
-            ProcessQueue(4); // Фоновая очередь.
-        }
+        // Совместимость: каждый кадр ничего не перестраиваем (Terrain уже готов).
+        public void UpdateStreaming(Vector3 focus) { /* Terrain статичен */ }
 
-        // Расстояние от центра чанка до фокуса в плане.
-        float ChunkDistance(int key, Vector3 focus)
-        {
-            int cx = (key & 0xFFFF) - 32768; // Восстанавливаем cx.
-            int cz = ((key >> 16) & 0xFFFF) - 32768; // Восстанавливаем cz.
-            float dx = (cx + 0.5f) * ChunkSize - focus.x, dz = (cz + 0.5f) * ChunkSize - focus.z; // Смещение.
-            return Mathf.Sqrt(dx * dx + dz * dz); // Расстояние.
-        }
+        // Совместимость: очереди чанков больше нет.
+        public void ProcessQueue(int maxPerFrame = 4) { /* Terrain статичен */ }
 
-        // Асинхронная часть: строит до maxPerFrame чанков из очереди.
-        public void ProcessQueue(int maxPerFrame = 4)
-        {
-            int built = 0; // Построено.
-            while (_queue.Count > 0 && built < maxPerFrame) // Пока есть очередь.
-            {
-                int key = _queue.Dequeue(); // Ключ.
-                _queued.Remove(key); // Снимаем пометку.
-                if (_chunks.ContainsKey(key)) continue; // Уже построен.
-                if (!_desired.TryGetValue(key, out int lod)) continue; // Уже не нужен.
-                BuildChunk(key, lod); // Строим.
-                built++; // Счётчик.
-            }
-        }
-
-        // Строит один чанк: сетка высот (X,Z) → меш с плавными нормалями; LOD0 получает MeshCollider.
-        void BuildChunk(int key, int lod)
-        {
-            if (_chunks.TryGetValue(key, out Chunk old)) // Старый чанк на этом месте.
-            {
-                _chunks.Remove(key); // Убираем запись.
-                DestroyChunk(old); // Уничтожаем объект, меш и текстуру.
-            }
-            int cx = (key & 0xFFFF) - 32768; // Координата X.
-            int cz = ((key >> 16) & 0xFFFF) - 32768; // Координата Z.
-            float baseX = cx * ChunkSize, baseZ = cz * ChunkSize; // Мировой угол чанка.
-            float pivotY = SurfaceHeight(baseX + ChunkSize * 0.5f, baseZ + ChunkSize * 0.5f); // Пивот по высоте центра.
-            int res = lod == 0 ? Lod0Res : (lod == 1 ? _lod1Res : _lod2Res); // Разрешение (LOD0 константный — коллизия идентична на всех пресетах).
-            int side = res + 1; // Вершин вдоль стороны.
-            Vector3[] verts = new Vector3[side * side]; // Вершины.
-            Vector2[] uvs = new Vector2[side * side]; // UV.
-            for (int j = 0; j < side; j++) // Строки по Z.
-            {
-                float z = baseZ + ChunkSize * j / res; // Мировая Z.
-                for (int i = 0; i < side; i++) // Столбцы по X.
-                {
-                    float x = baseX + ChunkSize * i / res; // Мировая X.
-                    int vi = j * side + i; // Индекс вершины.
-                    verts[vi] = new Vector3(x - baseX, SurfaceHeight(x, z) - pivotY, z - baseZ); // Локальные координаты.
-                    uvs[vi] = new Vector2(x / TextureTile, z / TextureTile); // UV в метрах / тайл.
-                }
-            }
-            int[] tris = new int[res * res * 6]; // Треугольники.
-            int ti = 0; // Курсор.
-            for (int j = 0; j < res; j++) // Квады по Z.
-            {
-                for (int i = 0; i < res; i++) // Квады по X.
-                {
-                    int a = j * side + i, b = a + 1, c = a + side, d = c + 1; // Углы квада.
-                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = b; // Нормаль вверх.
-                    tris[ti++] = b; tris[ti++] = c; tris[ti++] = d; // Второй треугольник.
-                }
-            }
-            Mesh mesh = new Mesh { name = $"Chunk_{cx}_{cz}_L{lod}" }; // Меш.
-            mesh.indexFormat = IndexFormat.UInt16; // Вершин < 65535.
-            mesh.vertices = verts; // Вершины.
-            mesh.uv = uvs; // UV.
-            mesh.triangles = tris; // Треугольники.
-            mesh.RecalculateNormals(); // Плавные нормали.
-            mesh.RecalculateBounds(); // Границы.
-            GameObject go = new GameObject($"Chunk_{cx}_{cz}_L{lod}"); // Объект чанка.
-            go.transform.SetParent(ChunksRoot, false); // В контейнер.
-            go.transform.position = new Vector3(baseX, pivotY, baseZ); // Пивот — угол чанка на высоте центра.
-            go.layer = Layers.Terrain; // Слой земли.
-            go.isStatic = true; // Неподвижный рельеф — Static (батчировка/куллинг).
-            go.AddComponent<MeshFilter>().sharedMesh = mesh; // Меш.
-            MeshRenderer mr = go.AddComponent<MeshRenderer>(); // Рендерер.
-            mr.sharedMaterial = TerrainMaterial; // Общий материал реголита (fallback).
-            int texRes = lod == 0 ? Lod0TexRes : (lod == 1 ? Lod1TexRes : Lod2TexRes); // Разрешение альфамап-текстуры чанка.
-            Texture2D tex = BuildChunkAlbedo(baseX, baseZ, texRes); // Мягкое смешивание грунта/пыльной колеи/биома/колеи (аналог SetAlphamaps).
-            MaterialPropertyBlock mpb = new MaterialPropertyBlock(); // Свойства рендерера без копии материала (GPU Instancing сохраняется).
-            mpb.SetTexture("_BaseMap", tex); mpb.SetTexture("_MainTex", tex); mr.SetPropertyBlock(mpb); // Своя текстура-альфамапа у чанка.
-            mr.shadowCastingMode = lod == 0 ? ShadowCastingMode.On : ((lod == 1 && _lod1Shadows) ? ShadowCastingMode.On : ShadowCastingMode.Off); // Тени: LOD0 всегда, LOD1 только на Ультра, LOD2 — нет.
-            if (lod == 0) // Коллайдер только у LOD0.
-            {
-                MeshCollider mc = go.AddComponent<MeshCollider>(); // Коллайдер.
-                mc.sharedMesh = mesh; // По тому же мешу.
-            }
-            _chunks[key] = new Chunk { Go = go, Mesh = mesh, Tex = tex, Lod = lod, Cx = cx, Cz = cz }; // Запоминаем.
-        }
-
-        // Уничтожает объект чанка и его динамические ресурсы (меш, текстуру-альфамапу).
-        static void DestroyChunk(Chunk ch)
-        {
-            if (ch == null) return; // Нет чанка.
-            if (ch.Go != null) Object.Destroy(ch.Go); // Объект и коллайдер.
-            if (ch.Mesh != null) Object.Destroy(ch.Mesh); // Меш.
-            if (ch.Tex != null) Object.Destroy(ch.Tex); // Текстура-альфамапа.
-        }
-
-        // Уничтожает все чанки (при перелёте на новую планету).
+        // Уничтожает Terrain-мир (при перелёте на новую планету): тайлы, TerrainData, TerrainLayer и текстуры слоёв.
         public void Destroy()
         {
-            foreach (KeyValuePair<int, Chunk> kv in _chunks) { if (kv.Value != null) { if (kv.Value.Mesh != null) Object.Destroy(kv.Value.Mesh); if (kv.Value.Tex != null) Object.Destroy(kv.Value.Tex); } } // Освобождаем меши и текстуры.
-            if (ChunksRoot != null) Object.Destroy(ChunksRoot.gameObject); // Контейнер с детьми.
-            _chunks.Clear(); // Чистим словарь.
-            _queue.Clear(); // Очередь.
-            _queued.Clear(); // Множество.
-            _desired.Clear(); // Желаемый набор.
+            _terrainReady = false; // Высоты больше не читаем.
+            if (_ownsTerrainAssets) // Ассеты созданы в рантайме — их нужно освободить (запечённые Resources-ассеты общие, их не трогаем).
+            {
+                if (_terrainDatas != null) { for (int i = 0; i < _terrainDatas.Length; i++) if (_terrainDatas[i] != null) DestroySafe(_terrainDatas[i]); } // Данные тайлов.
+                LunarTerrainBuilder.DestroyLayers(_layerSet); // Слои и текстуры.
+            }
+            _terrainDatas = null; // Сброс.
+            if (_terrainRoot != null) DestroySafe(_terrainRoot); // Тайлы и TerrainCollider.
+            _terrainRoot = null; ChunksRoot = null; // Сброс ссылок.
+            _layerSet = null; // Сброс.
+            _terrains = null; _tileHeights = null; // Массивы.
+            _craterGrid = null; _buckets = null; // Сетки-ускорители.
         }
 
-        // ——— Альфамапа чанка (аналог TerrainData.SetAlphamaps для сеточного рельефа) ———
-        // Смешивает слои альфамапы: базовый реголит (вес 1-roadW-accentW), пыльная старая колея, акцент биома и колеи-рутсы.
+        // Безопасное уничтожение объекта: Destroy в игре, DestroyImmediate в редакторе (самотест).
+        static void DestroySafe(Object o)
+        {
+            if (o == null) return; // Уже нет.
+            if (Application.isPlaying) Object.Destroy(o); else Object.DestroyImmediate(o); // По режиму.
+        }
+
+        // Смешивает слои старой альфамапы (совместимость/тесты): базовый реголит, пыльная колея, акцент и рутсы.
         public static Color BlendAlphamap(Color regolith, Color roadDust, Color accent, Color alpha)
         {
             float wBase = Mathf.Clamp01(alpha.r), wRoad = Mathf.Clamp01(alpha.g), wAccent = Mathf.Clamp01(alpha.b), wRut = Mathf.Clamp01(alpha.a); // Веса слоёв.
@@ -948,7 +1204,7 @@ namespace LunarVan // Пространство имён игры.
             return c; // Итоговый цвет текселя.
         }
 
-        // Цвет реголита в точке (X,Z) с учётом оттенка биома: тёмные «моря», сиреневый реголит, светлые возвышенности и редкие крупинки.
+        // Цвет реголита в точке (X,Z) с учётом оттенка биома (используется для мини-превью/совместимости).
         Color RegolithColor(float x, float z, Color tint)
         {
             float sp1 = LunarMath.Fbm(new Vector3(x * 0.022f + 3.1f, z * 0.022f + 7.7f, Seed * 0.017f), Seed + 5, 3, 1f, 2.03f, 0.5f); // Крупные пятна.
@@ -966,68 +1222,12 @@ namespace LunarVan // Пространство имён игры.
             return c; // Готово.
         }
 
-        // Боковое смещение точки от оси дороги (знак: + вправо) для ближайшей точки маршрута best.
+        // Боковое смещение точки от оси дороги (знак: + вправо) для ближайшей точки маршрута best (совместимость).
         float SignedLateral(float x, float z, int best)
         {
             Vector3 f = RouteForwardAt(best * StepMeters); // Направление вдоль дороги.
             float rx = f.z, rz = -f.x; // Вектор «вправо» (Up × Forward) = (f.z, -f.x) в плане.
             return (x - RoutePoints[best].x) * rx + (z - RoutePoints[best].z) * rz; // Проекция на «вправо».
-        }
-
-        // Строит текстуру-альфамапу чанка: мягкое смешивание реголита, полузанесённой пыльной колеи, биома и колеи-рутсов.
-        // Никаких ярких искусственных полос: колея — лишь слегка уплотнённая/затемнённая пыль с двумя мягкими рутсами.
-        Texture2D BuildChunkAlbedo(float baseX, float baseZ, int res)
-        {
-            Color[] px = new Color[res * res]; // Пиксели текстуры.
-            for (int j = 0; j < res; j++) // По Z.
-            {
-                float z = baseZ + (j + 0.5f) / res * ChunkSize; // Мировая Z текселя.
-                for (int i = 0; i < res; i++) // По X.
-                {
-                    float x = baseX + (i + 0.5f) / res * ChunkSize; // Мировая X текселя.
-                    int best; float dist; // Ближайшая точка маршрута.
-                    bool nearRoad = NearestRouteFast(x, z, 28f, out best, out dist); // Быстрый поиск в 3×3 ячейках (влияние дороги до 8,5 м).
-                    Color tint, accent; // Цвета биома.
-                    if (nearRoad) { float sNear = best * StepMeters; tint = BiomeTintAt(sNear); accent = BiomeAccentAt(sNear); } // Точный биом у дороги.
-                    else GetBiomeColors(x, z, out tint, out accent); // Ленивый кэш биома вдали от дороги.
-                    Color reg = RegolithColor(x, z, tint); // Базовый реголит.
-                    Color alpha = new Color(1f, 0f, 0f, 0f); // Альфамапа: R — реголит, G — пыльная колея, B — акцент биома, A — рутсы.
-                    if (nearRoad) // В зоне влияния дороги.
-                    {
-                        float sNear = best * StepMeters; // Расстояние вдоль трассы.
-                        if (!IsBridgeAt(sNear)) // На пролётах мостов дорожная колея не рисуется (там металл).
-                        {
-                            float smoothW = 1f - LunarMath.Smooth(RoadDustCore, RoadDustFade, dist); // Мягкое затухание к обочине (без резких границ).
-                            float patch = LunarMath.Fbm(new Vector3(x * 0.032f, z * 0.032f, 5.7f), Seed + 701, 2, 1f, 2f, 0.5f); // Пыль местами заносит колею.
-                            float roadW = smoothW * Mathf.Clamp01(0.50f + patch * 0.65f) * 0.78f; // Полузанесённая старая колея (не яркая).
-                            float rutW = 0f; // Рутсы от колёс (две мягкие параллельные полосы).
-                            if (dist < 4.2f) // Только в пределах полотна.
-                            {
-                                float lat = Mathf.Abs(SignedLateral(x, z, best)); // |боковое смещение|.
-                                float rut1 = Mathf.Exp(-Mathf.Pow((lat - 1.22f) / 0.26f, 2f)); // Левая/правая колея (пара).
-                                float rutGap = Mathf.Clamp01(0.70f + 0.30f * Mathf.Sin(sNear * 0.11f + patch * 4f)); // Прерывистость следов.
-                                rutW = rut1 * rutGap * Mathf.Clamp01(1f - dist / 4.6f) * 0.55f; // Затухает к обочине.
-                            }
-                            float accentW = 0f; // Минеральные прожилки биома (только вне колеи).
-                            float accN = LunarMath.Fbm(new Vector3(x * 0.085f, z * 0.085f, 11.3f), Seed + 913, 3, 1f, 2.1f, 0.5f); // Пятна акцента.
-                            accentW = Mathf.Clamp01((accN - 0.58f) * 3.0f) * 0.20f * (1f - Mathf.Clamp01(roadW + rutW)); // Редкие пятна.
-                            alpha = new Color(Mathf.Clamp01(1f - roadW - accentW), Mathf.Clamp01(roadW), Mathf.Clamp01(accentW), 0f); // Веса слоёв (база/колея/акцент).
-                            Color roadDust = new Color(reg.r * 0.84f + 0.05f * tint.r, reg.g * 0.82f + 0.045f * tint.g, reg.b * 0.82f + 0.055f * tint.b, 1f); // Уплотнённая пыль (чуть темнее и теплее грунта).
-                            Color c = BlendAlphamap(reg, roadDust, accent, new Color(alpha.r, alpha.g, alpha.b, 0f)); // Смешиваем базу/колею/акцент.
-                            c *= 1f - rutW * 0.14f; // Вдавленные рутсы — мягкое затемнение.
-                            c.a = 1f; px[j * res + i] = c; // Пишем тексель.
-                            continue; // Готово.
-                        }
-                    }
-                    // Вне дороги: реголит + редкие акцентные прожилки биома.
-                    float acc = LunarMath.Fbm(new Vector3(x * 0.085f, z * 0.085f, 11.3f), Seed + 913, 3, 1f, 2.1f, 0.5f); // Акцентные пятна.
-                    float aw = Mathf.Clamp01((acc - 0.58f) * 3.0f) * 0.22f; // Вес акцента.
-                    px[j * res + i] = BlendAlphamap(reg, reg, accent, new Color(1f, 0f, aw, 0f)); // Мягкое смешивание с акцентом биома.
-                }
-            }
-            Texture2D tex = new Texture2D(res, res, TextureFormat.RGB24, true) { name = $"ChunkAlphamap_{baseX:0}_{baseZ:0}", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 2 }; // Текстура.
-            tex.SetPixels(px); tex.Apply(true); // Применяем (с мип-уровнями).
-            return tex; // Готово.
         }
 
         // Создаёт процедурную бесшовную текстуру фантазийного реголита (лавандово-индиговые моря, светлые возвышенности, крапинки) и назначает её материалу.

@@ -241,6 +241,17 @@ namespace LunarVan // Пространство имён игры.
         // --- Режим «пешком» ---
         void UpdateOnFoot(float dt)
         {
+            // Бесшовный вход в фургон: если игрок уже в проёме открытой двери (на площадке/в шаге от порога), входим ДО прилипания к рельефу —
+            // снаружи рельеф Terrain может быть неровным (склон/уступ), и притягивание к земле не должно мешать шагу в салон.
+            if (Van != null && Van.DoorOpenForEntry) // Дверь и ступени готовы.
+            {
+                Vector3 vlpDoor = Van.transform.InverseTransformPoint(transform.position); // Локальная позиция относительно фургона.
+                if (vlpDoor.z > 0.34f && vlpDoor.z < 1.66f && vlpDoor.x > 0.45f && vlpDoor.x < 1.60f && vlpDoor.y > 0.68f && vlpDoor.y < 1.55f) // В проёме.
+                {
+                    EnterVan(); // Переходим в режим салона.
+                    return; // Кадр закончен.
+                }
+            }
             Vector3 up = Up; // Нормаль планеты.
             float sens = GameSettings.MouseSensitivity; // Чувствительность из настроек.
             bool invert = GameSettings.InvertMouse; // Инверсия оси Y из настроек.
