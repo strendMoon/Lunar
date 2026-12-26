@@ -1807,3 +1807,22 @@
 ### Тесты
 - Новый `PlayerV041_InventoryClicks_Raycast_EventSystem_DragDrop_TutorialEnter`; хелпер `SetTutorialNext`, сброс `SimTutorialNextPressed` в `TearDown`. Итого **37/37** PlayMode.
 - Скриншот: `docs/screenshots/v041_tutorial_enter_button.png`.
+
+---
+
+## 55. Ретро-универсал: новая геометрия LunarRover_Exterior.fbx · v0.42-dev
+
+### `Tools/Blender/generate_lunar_rover.py`
+- `MB.torus(..., arc_start, arc_end)` — поддержка дуг (полутороиды арок) с закрытыми торцами; `MB.box` с Bevel 0.04–0.085 для крупных чистых панелей.
+- Кузов: длинный капот (`hull.box((0,1.90,4.08),(2.34,0.14,1.52),rot=(7,0,0))`), кремово-оливковая крыша (`rot=(-2.6,0,0)`), скошенное лобовое стекло `WS_ROT=-29.9°` (центр `(0, 2.66, 3.00)`), наклонная багажная дверь `rot=(10,0,0)`, D-стойки, тёмный низ, янтарная полоса + светлый кант вдоль бортов.
+- Перед: носовая панель, широкая решётка (хром-рамка 1.28×0.46, тёмная вставка, 5 ламелей), 4 круглые фары (`head.cyl` + `steel.torus`), янтарные повторители, хром-бампер.
+- Колёса: `wr.torus(0.57, 0.22)` + плечевые `wr.torus(±0.175, 0.60, 0.10)` + `wr.cyl(0.68, 0.36)`; 28 ламелей протектора `wd.box(lp radius 0.752, (0.095,0.036,0.150), bevel 0.018)`; диск `wm.cyl(0.405,0.32)`, ступица `wy.cyl(0.155,0.46)`, янтарное кольцо `wc.torus(0.345,0.020)`.
+- Арки: `hull.torus(cx=±2.14, y=0.74, major 0.88, minor 0.06, scaleX 7.5, arc -100..100)` + тёмная ниша `chassis.torus(0.815,0.070,scaleX 2.1)` + тонкий кант `trim.torus(±2.585, major 0.88, minor 0.018, arc -40..40)`. Болтов и weld-капель нет.
+- Крыша: багажник-корзина `RACK_Y=3.62..3.84`, дуги/стойки/ламели, 2 плоских ящика `hull_l.box` с тёмными ремнями и янтарными замками, антенна до y≈4.19.
+- Материалы (Blender `MAT` + `LunarRoverAssetSetup.EnsureMaterials`): `RoverArmor (0.30,0.43,0.41) matte`, `RoverArmorDark (0.055,0.08,0.08)`, `RoverArmorLight (0.62,0.64,0.56)`, `RoverSteel`, `RoverBolt`, `RoverChassisDark`, `RoverRubber`, `RoverGlass`, `RoverHeadlight` (warm emission 1.9/1.22/0.62), `RoverAccent (0.90,0.40,0.09)`, `RoverHazard`, `RoverTail`.
+- `SideDoor` в новых материалах/фасках (янтарная полоса, хром-ручка); `Shutter_0..5` — 4 группы (Armor/Light/Hazard/Trim), без болтов; лестница и подвеска без изменений контракта.
+
+### `VanRig.cs` / `LunarRoverExteriorBinder.cs`
+- `BuildArmorWindow`: окна 0/3 под скошенную A-стойку — `(-1, z=2.20, width=1.28)` и `(1, z=2.38, width=0.84)`; удалены декоративные `HousingBolt/FrameBolt/FrameWeldTop`. В `BuildFrontArmorShutter` удалены `WeldTop/WeldBottom`.
+- Binder после привязки наклоняет `van.FrontShutter.transform`: `localPosition=(0, 2.66, 3.00)`, `localRotation=Euler(-29.9, 0, 0)`; логика/коллайдер/анимация не меняются.
+- Тест `VanV037_...` проходит: bounds `(5.20, 4.43, 9.46)`, 73 активных меша, 12 материалов, missing=0; PlayMode 37/37; Windows-сборка v0.42-dev (x64, 184 769 168 байт, zip 65 027 428 байт).

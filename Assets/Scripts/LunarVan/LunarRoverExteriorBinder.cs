@@ -100,6 +100,14 @@ namespace LunarVan // Пространство имён игры.
                     b.StepModels[i] = node; // Запоминаем.
                 }
             }
+            // v0.42: наклоняем существующие лобовые бронешторки по скошенному лобовому стеклу новой модели (~30° от вертикали).
+            // Логика/коллайдер/анимация FrontArmorShutter остаются прежними: корень поворачивается на месте, створки едут вдоль плоскости стекла.
+            if (van.FrontShutter != null) // Компонент есть.
+            {
+                Transform fsT = van.FrontShutter.transform; // Корень лобовых шторок (не скрывается, слой Window).
+                fsT.localPosition = new Vector3(0f, 2.66f, 3.00f); // Центр скошенной плоскости лобового стекла.
+                fsT.localRotation = Quaternion.Euler(-29.9f, 0f, 0f); // Наклон ~30° от вертикали (верх к крыше).
+            }
             // Статические копии подвески из FBX отключаем: в игре работают родные динамические рычаги/амортизаторы (_suspensionRoot).
             for (int i = 0; i < SuspensionNodeNames.Length; i++) { Transform s = FindDeep(inst.transform, SuspensionNodeNames[i]); if (s != null) s.gameObject.SetActive(false); }
             // --- Скрываем старые внешние примитивы кузова под Visual (интерьер, окна, зеркальные экраны, подвеска и интерактив не трогаем) ---

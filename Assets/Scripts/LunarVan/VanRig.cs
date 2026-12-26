@@ -578,10 +578,10 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Sphere, "AntennaTip", visual, new Vector3(-1.17f, 4.15f, 2.55f), new Vector3(0.07f, 0.07f, 0.07f), tailMat, Layers.Van, false); // Красный огонёк антенны.
 
             // --- Интерактивные бронеокна вдоль боковых стоек: 3 слева + 3 справа, у каждого своя шторка, коллайдер и скрипт ArmorWindow ---
-            BuildArmorWindow(visual, -1f, 2.50f, 1.88f, 0, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Левое переднее.
+            BuildArmorWindow(visual, -1f, 2.20f, 1.28f, 0, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Левое переднее (v0.42: компактнее под скошенную стойку A).
             BuildArmorWindow(visual, -1f, 0.125f, 2.63f, 1, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Левое среднее.
             BuildArmorWindow(visual, -1f, -2.60f, 2.58f, 2, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Левое заднее.
-            BuildArmorWindow(visual, 1f, 2.685f, 1.51f, 3, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Правое переднее.
+            BuildArmorWindow(visual, 1f, 2.38f, 0.84f, 3, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Правое переднее (v0.42: компактнее под скошенную стойку A).
             BuildArmorWindow(visual, 1f, -0.56f, 1.26f, 4, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Правое за дверью.
             BuildArmorWindow(visual, 1f, -2.60f, 2.58f, 5, armor, plate, hull, yellow, glass, bolt, weld, lampClosed, lampOpen); // Правое заднее.
 
@@ -711,8 +711,7 @@ namespace LunarVan // Пространство имён игры.
                     float by = k < 2 ? 0.38f : -0.38f; // Y болта.
                     AddBolt(leaf, "Bolt" + k, new Vector3(bx, by, -0.052f), new Vector3(90f, 0f, 0f), 0.072f, bolt); // Болт (ось Z).
                 }
-                WeldLine(leaf, "WeldTop", new Vector3(0f, 0.38f, -0.046f), new Vector3(1.10f, 0.03f, 0.022f), Vector3.zero, weld); // Сварной шов сверху.
-                WeldLine(leaf, "WeldBottom", new Vector3(0f, -0.38f, -0.046f), new Vector3(1.10f, 0.03f, 0.022f), Vector3.zero, weld); // Сварной шов снизу.
+                // v0.42: без декоративных болтов и «капель сварки» на створках — чистые панели.
             }
             // Тяжёлый бронекожух/козырёк над лобовым стеклом: в него поднимаются и складываются створки.
             RuntimeKit.Primitive(PrimitiveType.Cube, "ShutterHood", visual, new Vector3(0f, 3.355f, 3.44f), new Vector3(3.16f, 0.45f, 0.34f), armor, Layers.Van, false, 0.3f); // Короб-укрытие над стеклом.
@@ -749,15 +748,7 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Housing", rootGo.transform, new Vector3(side * 0.035f, 0.66f, 0f), new Vector3(0.19f, 0.64f, width + 0.22f), armor, Layers.Van, false, 0.32f); // Короб-укрытие шторки.
             RuntimeKit.Primitive(PrimitiveType.Cube, "HousingCap", rootGo.transform, new Vector3(side * 0.045f, 1.0f, 0f), new Vector3(0.23f, 0.055f, width + 0.26f), plate, Layers.Van, false, 0.34f); // Верхняя бронекрышка короба.
             RuntimeKit.Primitive(PrimitiveType.Cube, "HousingStripe", rootGo.transform, new Vector3(side * 0.134f, 0.46f, 0f), new Vector3(0.014f, 0.06f, width * 0.86f), yellow, Layers.Van, false); // Жёлтая полоса на коробе.
-            int bolts = Mathf.Max(2, Mathf.RoundToInt(width / 0.55f)); // Количество болтов вдоль короба.
-            for (int k = 0; k < bolts; k++) // Болты на коробе и раме.
-            {
-                float bz = Mathf.Lerp(-width * 0.42f, width * 0.42f, bolts == 1 ? 0.5f : k / (float)(bolts - 1)); // Позиция по Z.
-                AddBolt(rootGo.transform, "HousingBolt" + k, new Vector3(side * 0.145f, 0.80f, bz), new Vector3(0f, 0f, 90f), 0.075f, bolt); // Болт короба.
-                AddBolt(rootGo.transform, "FrameBoltT" + k, new Vector3(side * 0.045f, 0.405f, bz), new Vector3(0f, 0f, 90f), 0.06f, bolt); // Болт верхней перемычки.
-                AddBolt(rootGo.transform, "FrameBoltB" + k, new Vector3(side * 0.045f, -0.405f, bz), new Vector3(0f, 0f, 90f), 0.06f, bolt); // Болт нижней перемычки.
-            }
-            WeldLine(rootGo.transform, "FrameWeldTop", new Vector3(side * 0.042f, 0.452f, 0f), new Vector3(0.028f, 0.03f, width * 0.94f), Vector3.zero, weld); // Сварной шов над рамой.
+            // v0.42: убраны декоративные болты-точки и «капли сварки» с короба/рамы окон — чистые крупные панели без точек на крыше и бортах.
             // Подвижная бронешторка (отдельный объект со своим коллайдером и позициями closed/open).
             Vector3 closedLocal = new Vector3(side * 0.062f, 0f, 0f); // Закрытое положение (поверх стекла).
             Vector3 openLocal = new Vector3(side * 0.062f, 0.74f, 0f); // Открытое положение (поднята в короб).

@@ -75,18 +75,19 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
         {
             Dictionary<string, Material> d = new Dictionary<string, Material>(); // Результат.
             Shader lit = Shader.Find("Universal Render Pipeline/Lit"); if (lit == null) lit = Shader.Find("Standard"); // Шейдер.
-            d["RoverArmor"] = MakeMat("RoverArmor", lit, new Color(0.42f, 0.48f, 0.52f), 0.28f, 0.34f, null); // Матовая броня.
-            d["RoverArmorDark"] = MakeMat("RoverArmorDark", lit, new Color(0.12f, 0.15f, 0.18f), 0.38f, 0.42f, null); // Тёмная броня.
-            d["RoverArmorLight"] = MakeMat("RoverArmorLight", lit, new Color(0.62f, 0.67f, 0.70f), 0.30f, 0.48f, null); // Светлые панели.
-            d["RoverSteel"] = MakeMat("RoverSteel", lit, new Color(0.52f, 0.56f, 0.60f), 0.85f, 0.68f, null); // Сталь/алюминий.
-            d["RoverBolt"] = MakeMat("RoverBolt", lit, new Color(0.68f, 0.71f, 0.74f), 0.88f, 0.72f, null); // Болты.
-            d["RoverChassisDark"] = MakeMat("RoverChassisDark", lit, new Color(0.06f, 0.07f, 0.085f), 0.55f, 0.45f, null); // Тёмное шасси.
-            d["RoverRubber"] = MakeMat("RoverRubber", lit, new Color(0.030f, 0.034f, 0.040f), 0.0f, 0.06f, null); // Резина шин.
-            d["RoverGlass"] = MakeGlass("RoverGlass", new Color(0.30f, 0.52f, 0.70f, 0.28f)); // Стекло окон.
-            d["RoverHeadlight"] = MakeMat("RoverHeadlight", lit, new Color(1.0f, 0.92f, 0.78f), 0.0f, 0.3f, new Color(1.8f, 1.3f, 0.8f)); // Светящиеся фары.
-            d["RoverAccent"] = MakeMat("RoverAccent", lit, new Color(0.08f, 0.58f, 0.74f), 0.2f, 0.4f, new Color(0.06f, 0.35f, 0.5f)); // Синий акцент.
-            d["RoverHazard"] = MakeMat("RoverHazard", lit, new Color(0.96f, 0.72f, 0.16f), 0.1f, 0.36f, new Color(0.28f, 0.18f, 0.03f)); // Жёлтый.
-            d["RoverTail"] = MakeMat("RoverTail", lit, new Color(0.85f, 0.10f, 0.08f), 0.0f, 0.3f, new Color(0.9f, 0.05f, 0.03f)); // Задние фонари.
+            // v0.42: палитра ретро-универсала — выцветший матовый бирюзово-серый кузов, кремово-оливковая крыша, тёплый янтарь.
+            d["RoverArmor"] = MakeMat("RoverArmor", lit, new Color(0.30f, 0.43f, 0.41f), 0.16f, 0.28f, null); // Матовый бирюзово-серый кузов.
+            d["RoverArmorDark"] = MakeMat("RoverArmorDark", lit, new Color(0.055f, 0.080f, 0.080f), 0.24f, 0.34f, null); // Тёмный графитово-зелёный низ/решётка.
+            d["RoverArmorLight"] = MakeMat("RoverArmorLight", lit, new Color(0.62f, 0.64f, 0.56f), 0.12f, 0.38f, null); // Тёплый кремово-оливковый верх/крыша/ящики.
+            d["RoverSteel"] = MakeMat("RoverSteel", lit, new Color(0.55f, 0.57f, 0.56f), 0.82f, 0.58f, null); // Матовый хром/сталь.
+            d["RoverBolt"] = MakeMat("RoverBolt", lit, new Color(0.64f, 0.66f, 0.64f), 0.80f, 0.58f, null); // Светлая сталь молдингов (не болты-точки).
+            d["RoverChassisDark"] = MakeMat("RoverChassisDark", lit, new Color(0.025f, 0.032f, 0.036f), 0.22f, 0.22f, null); // Шасси/протектор/колёсные ниши.
+            d["RoverRubber"] = MakeMat("RoverRubber", lit, new Color(0.022f, 0.025f, 0.028f), 0.0f, 0.06f, null); // Мягкая матовая резина шин.
+            d["RoverGlass"] = MakeGlass("RoverGlass", new Color(0.24f, 0.38f, 0.43f, 0.30f)); // Тёплое ретро-стекло.
+            d["RoverHeadlight"] = MakeMat("RoverHeadlight", lit, new Color(1.0f, 0.86f, 0.62f), 0.0f, 0.25f, new Color(1.9f, 1.22f, 0.62f)); // 4 тёплые круглые фары.
+            d["RoverAccent"] = MakeMat("RoverAccent", lit, new Color(0.90f, 0.40f, 0.09f), 0.12f, 0.45f, new Color(0.05f, 0.018f, 0.0f)); // Янтарно-оранжевая полоса вдоль борта.
+            d["RoverHazard"] = MakeMat("RoverHazard", lit, new Color(0.97f, 0.66f, 0.16f), 0.08f, 0.45f, new Color(0.32f, 0.18f, 0.02f)); // Тёплые янтарные маркеры.
+            d["RoverTail"] = MakeMat("RoverTail", lit, new Color(0.82f, 0.09f, 0.07f), 0.0f, 0.3f, new Color(0.85f, 0.05f, 0.03f)); // Задние фонари.
             return d; // Готово.
         }
 
