@@ -304,7 +304,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 Light l = all[i]; if (l == null || l == _sunLight || l == _fillLight) continue; // Свои светила пропускаем.
                 if (l.type != LightType.Directional) continue; // Только направленные.
-                l.enabled = false; Object.Destroy(l); removed++; DuplicateDirectionalLightsRemoved++; // Лишний Directional Light удаляется.
+                l.enabled = false; if (l.gameObject != null && l.gameObject != gameObject) Object.Destroy(l.gameObject); else Object.Destroy(l); removed++; DuplicateDirectionalLightsRemoved++; // Лишний Directional Light удаляется вместе с объектом-дублём (URP UniversalAdditionalLightData зависит от Light).
             }
             Debug.Log($"[LunarVan] Directional lights: main=SunLight (shadows Soft, fixed rotation), fill={( _fillLight != null ? "Earthshine (no shadows)" : "none")}, duplicatesRemoved={removed}"); // Лог.
         }

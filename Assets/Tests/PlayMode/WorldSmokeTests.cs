@@ -940,7 +940,7 @@ namespace LunarVan.Tests
             Assert.IsTrue(wb.IsOpen, "E по наведению на окно 3 должно открыть его"); // Окно 3 открыто.
             Assert.IsTrue(wa.IsOpen, "Окно 4 должно остаться открытым"); // Независимость окон.
             Assert.AreEqual(2, van.OpenWindowCount); // Открыто два окна.
-            Assert.AreEqual(2f / 7f, van.WindowRadiationFraction, 0.01f, "Доля радиации должна быть 2/7 при двух открытых боковых окнах (6 боковых + лобовые шторки, v0.24)"); // Доля.
+            Assert.AreEqual(2f / 8f, van.WindowRadiationFraction, 0.01f, "Доля радиации должна быть 2/8 при двух открытых боковых окнах (6 боковых + дверная + лобовые шторки, v0.49)"); // Доля.
             // Закрываем окно 4 повторным E — окно 3 остаётся открытым.
             AimLook(world, wa.AimPoint); // Снова на окно 4.
             yield return null; yield return null; // Кадры.
@@ -948,7 +948,7 @@ namespace LunarVan.Tests
             Assert.IsFalse(wa.IsOpen, "Повторное E по окну 4 должно закрыть его"); // Окно 4 закрыто.
             Assert.IsTrue(wb.IsOpen, "Окно 3 не должно закрываться вместе с окном 4"); // Окно 3 осталось открытым.
             Assert.AreEqual(1, van.OpenWindowCount); // Открыто одно окно.
-            Assert.AreEqual(1f / 7f, van.WindowRadiationFraction, 0.01f); // Доля 1/7 (с учётом лобовых шторок v0.24).
+            Assert.AreEqual(1f / 8f, van.WindowRadiationFraction, 0.01f); // Доля 1/8 (с учётом дверной и лобовых шторок v0.49).
             yield return new WaitForSecondsRealtime(0.55f); // Шторка окна 4 опускается.
             Assert.Less(wa.OpenAmount, 0.15f, "Шторка окна 4 не вернулась в закрытое положение"); // Проверка анимации закрытия.
             // Закрываем окно 3.
@@ -1005,7 +1005,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); // Ждём полное завершение анимации шлема.
             Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "При закрытых двери и шторках шлем снимать можно"); // Разрешено.
             SetField(pl, "_helmetOn", true); // Возвращаем шлем.
-            Debug.Log($"[LunarVanTest] storm/windows radiation ok: closedHP={hpClosed:0.00}, openHP={hpOpen:0.00} (2/7 shutters incl. front), afterCloseHP={hpAfterClose:0.00}, fractionClosed=0, fraction2={2f / 7f:0.000}"); // Лог.
+            Debug.Log($"[LunarVanTest] storm/windows radiation ok: closedHP={hpClosed:0.00}, openHP={hpOpen:0.00} (2/8 shutters incl. door+front), afterCloseHP={hpAfterClose:0.00}, fractionClosed=0, fraction2={2f / 8f:0.000}"); // Лог.
             yield return new WaitForSecondsRealtime(0.3f); // Кадр.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время сценария бронеокон/бури были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
@@ -3902,7 +3902,7 @@ namespace LunarVan.Tests
             Vector3 wheelLocal = van.transform.InverseTransformPoint(van.SteeringTiltTransform.position); // Руль.
             Assert.AreEqual(2.08f, wheelLocal.y, 0.01f, "Руль Y=2.08 сохранён"); Assert.AreEqual(2.60f, wheelLocal.z, 0.01f, "Руль Z=2.60 сохранён"); // Руль.
             Assert.AreEqual(6, van.ArmorWindows.Count, "Шесть индивидуальных боковых бронеокон сохранены"); // Боковые окна.
-            Assert.AreEqual(7, van.WindowCount, "Всего 7 шторок: 6 боковых + лобовая система"); // Всего.
+            Assert.AreEqual(8, van.WindowCount, "Всего 8 шторок: 6 боковых + дверная + лобовая система (v0.49)"); // Всего.
 
             // --- 2. Лобовые бронешторки: геометрия, закрытое состояние по умолчанию, коллайдер, звук механизма ---
             FrontArmorShutter fs = van.FrontShutter; Assert.IsNotNull(fs, "Лобовые бронешторки не созданы"); // Компонент.
@@ -3938,7 +3938,7 @@ namespace LunarVan.Tests
             Assert.AreEqual(SfxId.FrontShutter, Sfx.LastSpatialId, "Звук тяжёлого механического механизма идёт через SFX"); Assert.Greater(Sfx.SpatialPlayCount, spBefore); // SFX.
             yield return new WaitForSecondsRealtime(0.75f); // Плавный подъём створок.
             Assert.Greater(fs.OpenAmount, 0.9f, "Створки плавно поднялись"); Assert.Greater(leaves.localPosition.y, fs.ClosedLocal.y + 0.7f, "Створки уехали вверх под козырёк крыши"); Assert.Less(leaves.localScale.y, 0.2f, "Створки сложились в кожух крыши"); // Анимация.
-            Assert.IsTrue(van.FrontShutterOpen, "Свойство FrontShutterOpen отражает состояние"); Assert.AreEqual(1, van.OpenWindowCount, "Открытая лобовая система учитывается в OpenWindowCount"); Assert.AreEqual(1f / 7f, van.WindowRadiationFraction, 0.01f, "Доля радиации 1/7 при открытых лобовых шторках"); Assert.IsFalse(van.CabinHermetic, "С открытыми лобовыми шторками кабина не герметична"); // Герметичность.
+            Assert.IsTrue(van.FrontShutterOpen, "Свойство FrontShutterOpen отражает состояние"); Assert.AreEqual(1, van.OpenWindowCount, "Открытая лобовая система учитывается в OpenWindowCount"); Assert.AreEqual(1f / 8f, van.WindowRadiationFraction, 0.01f, "Доля радиации 1/8 при открытых лобовых шторках (6 боковых + дверная + лобовая, v0.49)"); Assert.IsFalse(van.CabinHermetic, "С открытыми лобовыми шторками кабина не герметична"); // Герметичность.
             CaptureCamera(pl.PlayerCamera, "Logs/van_v024_front_shutter_open.png"); // Скриншот открытых лобовых шторок из салона.
 
             // --- 4. Буря: открытые лобовые шторки → радиация внутрь, красный мигающий гермозамок, шлем снять нельзя ---
@@ -5295,7 +5295,7 @@ namespace LunarVan.Tests
                 BoxCollider sc = steps[i].GetComponent<BoxCollider>(); Assert.IsNotNull(sc, "BoxCollider ступени сохранён"); Assert.IsFalse(sc.isTrigger, "Коллайдер ступени твёрдый (по нему ходят)"); Assert.Greater(sc.size.z, 1.1f, "Размер коллайдера ступени сохранён"); // Коллайдер.
                 Assert.IsTrue(steps[i].Find("Plate") != null && !steps[i].Find("Plate").gameObject.activeSelf, "Старая пластина ступени скрыта"); // Старьё.
             }
-            Assert.AreEqual(6, van.ArmorWindows.Count, "Все 6 индивидуальных боковых бронеокон сохранены"); Assert.AreEqual(7, van.WindowCount, "6 боковых + 1 лобовая система шторок сохранены"); // Окна.
+            Assert.AreEqual(6, van.ArmorWindows.Count, "Все 6 индивидуальных боковых бронеокон сохранены"); Assert.AreEqual(8, van.WindowCount, "6 боковых + дверная + 1 лобовая система шторок сохранены (v0.49)"); // Окна.
             for (int i = 0; i < 6; i++)
             {
                 ArmorWindow aw = van.ArmorWindows[i]; Assert.IsNotNull(aw); Assert.IsNotNull(aw.Shutter); Assert.IsNotNull(bind.ShutterModels[i], "FBX-шторка Shutter_" + i + " привязана"); Assert.AreEqual(aw.Shutter, bind.ShutterModels[i].parent, "FBX-шторка встроена в существующий ArmorWindow.Shutter #" + i); Assert.Less(bind.ShutterModels[i].localPosition.magnitude, 0.001f); // Шторка.
@@ -6747,6 +6747,149 @@ namespace LunarVan.Tests
             craft.Close(); yield return null; // Закрываем верстак.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки вкладки «Разбор» v0.48 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator StormCabinV049_SoftStormParticles_CabinShield_RearViewMonitor_FullFrontShutter_AndDoorShutter() // v0.49: мягкие круглые частицы бури (URP Particles + Soft Particles) и защита салона (Trigger Inside=Kill + Bounds); ретро-монитор камеры заднего вида на питании; полное перекрытие лобового стекла бронешторками; бронешторка окна входной двери (E, герметизация, сеть).
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Мир и фургон готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            VanRig van = world.Van; PlayerRig pl = world.Player; WorldQualityManager q = world.Quality; Transform visual = Field<Transform>(van, "_visual"); // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(q); Assert.IsNotNull(visual); // Проверка.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; van.Power.chargePercent = 100f; } // Детерминированность/полный заряд.
+
+            // --- 1. Частицы бури: круглая радиальная текстура, прозрачные URP-материалы с Soft Particles (без квадратных спрайтов) ---
+            Texture2D tex = q.StormParticleTexture; Assert.IsNotNull(tex, "Процедурная текстура частиц бури создана"); Assert.GreaterOrEqual(tex.width, 32, "Текстура частиц достаточного размера"); // Текстура.
+            Color c00 = tex.GetPixel(0, 0), cEdge = tex.GetPixel(tex.width / 2, 1), cMid = tex.GetPixel(tex.width / 2, tex.height / 2 + tex.height / 4), cCenter = tex.GetPixel(tex.width / 2, tex.height / 2); // Пиксели.
+            Assert.Less(c00.a, 0.02f, "Углы текстуры полностью прозрачны (нет квадрата)"); Assert.Less(cEdge.a, 0.06f, "Край текстуры плавно затухает до нуля (Radial Gradient)"); Assert.Greater(cCenter.a, 0.92f, "Центр частицы плотный (мягкая круглая пылинка)"); Assert.That(cMid.a, Is.InRange(0.15f, 0.75f), "Альфа плавно спадает от центра к краю (объёмная дымка/пыль)"); // Радиальный градиент.
+            ParticleSystem dust = null, clouds = null, streaks = null, headlight = null, sparks = null; foreach (ParticleSystem ps in world.GetComponentsInChildren<ParticleSystem>(true)) { if (ps.name == "StormDust") dust = ps; else if (ps.name == "StormClouds") clouds = ps; else if (ps.name == "StormStreaks") streaks = ps; else if (ps.name == "StormHeadlightDust") headlight = ps; else if (ps.name == "StormHullSparks") sparks = ps; } // Все слои бури.
+            Assert.IsNotNull(dust); Assert.IsNotNull(clouds); Assert.IsNotNull(streaks); Assert.IsNotNull(headlight); Assert.IsNotNull(sparks); // Найдены.
+            ParticleSystem[] stormLayers = { dust, clouds, streaks, headlight, sparks }; // Все 5 слоёв.
+            for (int i = 0; i < stormLayers.Length; i++) // По слоям.
+            {
+                ParticleSystemRenderer pr = stormLayers[i].GetComponent<ParticleSystemRenderer>(); Material m = pr.sharedMaterial; Assert.IsNotNull(m, "У слоя бури есть материал: " + stormLayers[i].name); // Материал.
+                Assert.IsTrue(m.shader.name.Contains("Particles/"), "Слой бури использует шейдер URP Particles: " + stormLayers[i].name + " (" + m.shader.name + ")"); // Шейдер.
+                Texture boundTex = m.HasProperty("_BaseMap") ? m.GetTexture("_BaseMap") : m.GetTexture("_MainTex"); Assert.AreEqual(tex, boundTex, "К материалу привязана круглая мягкая текстура: " + stormLayers[i].name); // Текстура.
+                Assert.IsTrue(m.enableInstancing, "GPU Instancing у материала частиц: " + m.name); // Инстансинг.
+                Assert.IsTrue(m.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"), "Включён прозрачный проход _SURFACE_TYPE_TRANSPARENT: " + m.name); // Прозрачность (исправление квадратов).
+                Assert.IsTrue(m.IsKeywordEnabled("_SOFTPARTICLES_ON"), "Включены Soft Particles (_SOFTPARTICLES_ON): " + m.name); // Soft Particles.
+                float srcBlend = m.GetFloat("_SrcBlend"), dstBlend = m.GetFloat("_DstBlend"); bool additive = m.name.Contains("Streak") || m.name.Contains("Headlight") || m.name.Contains("Spark"); // Смешивание.
+                Assert.AreEqual(additive ? 1f : 5f, srcBlend, 0.01f, "Корректный SrcBlend: " + m.name); Assert.AreEqual(additive ? 1f : 10f, dstBlend, 0.01f, "Корректный DstBlend: " + m.name); // Alpha/Additive.
+                Assert.GreaterOrEqual(m.renderQueue, 3000, "Материал частиц в прозрачной очереди рендера"); // Очередь.
+                Assert.IsTrue(m.GetFloat("_ZWrite") < 0.01f, "Без записи глубины (мягкие полупрозрачные клубы)"); // ZWrite.
+            }
+            Debug.Log($"[LunarVanTest] v0.49 storm particles ok: texture={tex.width}x{tex.height} radial alpha center={cCenter.a:0.00} mid={cMid.a:0.00} edge={cEdge.a:0.00}; 5 layers transparent+soft"); // Лог.
+
+            // --- 2. Защита салона: коллайдер-триггер салона, Particle Trigger Inside=Kill на всех слоях, Bounds-фильтр ---
+            BoxCollider cabinTrigger = van.StormCabinTrigger; Assert.IsNotNull(cabinTrigger, "Внутренний коллайдер-триггер салона создан"); Assert.IsTrue(cabinTrigger.isTrigger, "Коллайдер салона — триггер (не мешает физике)"); Assert.AreEqual(VanRig.StormCabinLocalSize, cabinTrigger.size, "Габариты триггера салона соответствуют кабине"); // Коллайдер.
+            StormCabinShield shield = q.StormShield; Assert.IsNotNull(shield, "Компонент защиты салона StormCabinShield создан"); Assert.IsTrue(shield.TriggerModuleConfigured, "Модуль Triggers настроен на слоях бури"); // Щит.
+            for (int i = 0; i < stormLayers.Length; i++) // По слоям.
+            {
+                ParticleSystem.TriggerModule trig = stormLayers[i].trigger; Assert.IsTrue(trig.enabled, "Модуль Triggers включён: " + stormLayers[i].name); Assert.AreEqual(ParticleSystemOverlapAction.Kill, trig.inside, "Внутри салона частицы уничтожаются (Inside = Kill): " + stormLayers[i].name); Assert.GreaterOrEqual(trig.colliderCount, 1, "Назначен коллайдер салона: " + stormLayers[i].name); Assert.AreEqual(cabinTrigger, trig.GetCollider(0) as BoxCollider, "Указан внутренний коллайдер-триггер салона броневика"); // Триггер.
+            }
+            // Входим в салон, закрываем дверь и запускаем бурю: частицы вокруг камеры внутри салона должны мгновенно гаситься.
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К трапу.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // Трап раскрывается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап готов для входа"); pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // В проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок в салоне"); van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.45f); // Дверь закрыта.
+            SetField(pl, "_vanLocal", new Vector3(-0.10f, 0.95f, 1.15f)); yield return null; yield return null; // Камера в салоне.
+            world.StormManager.ForceStorm(40f); world.StormIntensity = 1f; yield return new WaitForSecondsRealtime(1.3f); // Буря и эмиссия.
+            Assert.IsTrue(shield.IsInsideCabin(pl.PlayerCamera.transform.position), "Камера/глаза игрока находятся внутри объёма салона"); Assert.IsFalse(shield.IsInsideCabin(van.transform.position + Vector3.up * 2f + van.transform.forward * 20f), "Точка в 20 м впереди — вне салона"); // Объём.
+            MethodInfo lateUpdate = typeof(StormCabinShield).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic); Assert.IsNotNull(lateUpdate); lateUpdate.Invoke(shield, null); // Гасим частицы внутри салона (страховочный Bounds-фильтр) перед подсчётом.
+            int insideInCabin = 0, outsideCabin = 0; // Частицы внутри/снаружи.
+            ParticleSystem.Particle[] buf = new ParticleSystem.Particle[4096]; // Буфер.
+            for (int li = 0; li < 4; li++) // Слои пыли/облаков/струй/взвеси фар (слой искр корпуса — отдельно ниже).
+            {
+                ParticleSystem ps = stormLayers[li]; int n = ps.GetParticles(buf); // Частицы слоя.
+                for (int k = 0; k < n; k++) { if (buf[k].remainingLifetime <= 0f) continue; if (shield.IsInsideCabin(buf[k].position)) insideInCabin++; else outsideCabin++; } // Классификация.
+            }
+            Assert.AreEqual(0, insideInCabin, "Внутри салона нет частиц бури (пыль/снег не залетают внутрь кабины)"); Assert.Greater(outsideCabin, 0, "Снаружи салона частицы бури продолжают летать (видны за стёклами)"); // Итог: Trigger Inside=Kill гасит частицы внутри салона (при необходимости — и Bounds-фильтр shield.KilledCount).
+            Debug.Log($"[LunarVanTest] v0.49 cabin shield ok: trigger collider={cabinTrigger.size}, insideParticles=0, outsideParticles={outsideCabin}, killedByBounds={shield.KilledCount}"); // Лог.
+
+            // --- 3. Полное перекрытие лобового стекла увеличенными бронешторками (без щелей по краям, снизу и в центре) ---
+            FrontArmorShutter fs = van.FrontShutter; Assert.IsNotNull(fs); Transform leaves = fs.Moving; Assert.IsNotNull(leaves); // Лобовые створки.
+            Assert.Less(Quaternion.Angle(fs.transform.localRotation, Quaternion.Euler(-29.9f, 0f, 0f)), 0.2f, "Лобовые шторки лежат в плоскости скошенного лобового стекла (-29.9°)"); Assert.Less(Vector3.Distance(fs.transform.localPosition, new Vector3(0f, 2.66f, 3.00f)), 0.02f, "Центр лобовых шторок совпадает с центром стекла (0, 2.66, 3.00)"); // Плоскость.
+            Transform leafL = leaves.Find("LeafL"), leafR = leaves.Find("LeafR"); Assert.IsNotNull(leafL); Assert.IsNotNull(leafR); Transform plateL = leafL.Find("ArmorPlate"), plateR = leafR.Find("ArmorPlate"); Assert.IsNotNull(plateL); Assert.IsNotNull(plateR); // Створки и плиты.
+            Assert.IsFalse(fs.IsOpen); Assert.Less(fs.OpenAmount, 0.02f, "В закрытом состоянии створки опущены на стекло"); Assert.Less(Vector3.Distance(leaves.localPosition, fs.ClosedLocal), 0.01f); Assert.Less(Vector3.Distance(leaves.localScale, Vector3.one), 0.01f); // Закрыто.
+            float lMinX = leafL.localPosition.x - plateL.localScale.x * 0.5f, lMaxX = leafL.localPosition.x + plateL.localScale.x * 0.5f; float rMinX = leafR.localPosition.x - plateR.localScale.x * 0.5f, rMaxX = leafR.localPosition.x + plateR.localScale.x * 0.5f; float cMinY = -plateL.localScale.y * 0.5f, cMaxY = plateL.localScale.y * 0.5f; // Габариты створок в плоскости стекла.
+            const float glassHalfW = 1.40f, glassHalfH = 0.66f; // Половина площади лобового стекла FBX (2.80×1.32 м, стёкла ±0.70 по X по 1.40×1.32).
+            Assert.LessOrEqual(lMinX, -glassHalfW - 0.05f, "Левая створка перекрывает стекло до самого края с запасом"); Assert.GreaterOrEqual(rMaxX, glassHalfW + 0.05f, "Правая створка перекрывает стекло до самого края с запасом"); // Боковые края.
+            Assert.LessOrEqual(cMinY, -glassHalfH - 0.04f, "Шторки доходят до низа стекла без щели"); Assert.GreaterOrEqual(cMaxY, glassHalfH + 0.04f, "Шторки перекрывают верх стекла без щели"); // Верх/низ.
+            Assert.GreaterOrEqual(lMaxX, rMinX, "Центральная перекрышка створок без щели"); Assert.Greater(lMaxX - lMinX + rMaxX - rMinX, 2.80f + 0.10f, "Суммарная ширина створок больше ширины стекла"); // Центр/ширина.
+            BoxCollider fcol = fs.GetComponent<BoxCollider>(); Assert.IsNotNull(fcol); Assert.IsTrue(fcol.isTrigger); Assert.GreaterOrEqual(fcol.size.x, 2.86f, "Триггер лобовых шторок охватывает всю ширину стекла"); Assert.GreaterOrEqual(fcol.size.y, 1.36f, "Триггер лобовых шторок охватывает всю высоту стекла"); // Коллайдер.
+            fs.SetOpen(true, false); yield return new WaitForSecondsRealtime(0.75f); Assert.IsTrue(fs.IsOpen && fs.OpenAmount > 0.9f, "Лобовые шторки по-прежнему открываются"); Assert.Greater(leaves.localPosition.y, fs.ClosedLocal.y + 0.7f); Assert.Less(leaves.localScale.y, 0.2f); // Открытие.
+            fs.SetOpen(false, false); yield return new WaitForSecondsRealtime(0.75f); Assert.IsFalse(fs.IsOpen); Assert.Less(fs.OpenAmount, 0.1f, "Шторки снова полностью закрыты"); Assert.Less(Vector3.Distance(leaves.localScale, Vector3.one), 0.02f); // Закрытие.
+            Debug.Log($"[LunarVanTest] v0.49 front shutter coverage ok: L=[{lMinX:0.00}..{lMaxX:0.00}] R=[{rMinX:0.00}..{rMaxX:0.00}] Y=[{cMinY:0.00}..{cMaxY:0.00}] vs glass ±{glassHalfW:0.00}×±{glassHalfH:0.00}; overlap center={lMaxX - rMinX:0.000} m"); // Лог.
+
+            // --- 4. Бронешторка окна входной двери: геометрия, движение с дверью, E, герметизация/радиация, сеть ---
+            ArmorWindow dw = van.DoorWindow; Assert.IsNotNull(dw, "Шторка окна входной двери создана"); Transform sideDoor = Field<Transform>(van, "_sideDoor"); Assert.IsNotNull(sideDoor); Assert.AreEqual(sideDoor, dw.transform.parent, "Окно-шторка DoorArmorWindow — дочерний SideDoor (движется вместе с дверью)"); Assert.AreEqual(6, dw.Index, "Окно двери имеет индекс 6 (6 боковых + дверное)"); // Иерархия.
+            Assert.IsFalse(dw.IsOpen); Assert.Less(dw.OpenAmount, 0.02f, "Дверная шторка закрыта по умолчанию"); Assert.AreEqual(8, van.WindowCount, "Всего 8 шторок: 6 боковых + дверная + лобовая система"); Assert.AreEqual(0, van.OpenWindowCount); Assert.IsTrue(van.CabinHermetic, "С закрытой дверной шторкой кабина герметична"); // Состояние.
+            Assert.AreEqual(Layers.Window, dw.gameObject.layer, "Окно двери на слое Window для Raycast/E"); Assert.AreEqual(Layers.Window, dw.Shutter.gameObject.layer, "Шторка окна двери на слое Window"); BoxCollider dwc = dw.GetComponent<BoxCollider>(); BoxCollider dsc = dw.Shutter.GetComponent<BoxCollider>(); Assert.IsTrue(dwc != null && dwc.isTrigger && dsc != null && dsc.isTrigger, "Триггеры окна и шторки двери включены"); Assert.IsNotNull(dw.Lamp, "Индикатор состояния дверной шторки есть"); Assert.Less(dw.ShutterOpenScale.y, 0.3f, "При открытии дверная шторка складывается в короб над окном"); // Коллайдеры/индикатор.
+            Vector3 shClosed = dw.ShutterClosedLocal; Assert.Greater(plateL.localScale.x, 1.5f); // (ссылка на плиту лобовых створок не используется).
+            // Движение вместе с дверью: открываем дверь и проверяем, что шторка сохраняет локальную позицию относительно SideDoor.
+            Vector3 relBefore = sideDoor.InverseTransformPoint(dw.Shutter.position); Vector3 doorBefore = sideDoor.localPosition; van.TrySetSideDoor(false); yield return new WaitForSecondsRealtime(1.1f); // Дверь уезжает.
+            Assert.Less(sideDoor.localPosition.z, doorBefore.z - 1.0f, "Боковая дверь сдвинулась (открыта)"); Vector3 relOpen = sideDoor.InverseTransformPoint(dw.Shutter.position); Assert.Less(Vector3.Distance(relBefore, relOpen), 0.002f, "Шторка окна движется вместе с дверью (локальная позиция относительно двери неизменна)"); // Вместе с дверью.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.95f); Assert.IsTrue(van.SideDoorClosed, "Дверь снова закрыта"); // Закрыли дверь.
+            // E из салона при наведении на окно двери: индивидуальное открытие (остальные шторки не трогаются).
+            SetField(pl, "_vanLocal", new Vector3(0.20f, 0.95f, 1.05f)); yield return null; yield return null; // Встаём напротив окна двери внутри салона.
+            AimLook(world, dw.AimPoint); yield return null; yield return null; // Наводим камеру на окно двери.
+            Ray doorRay = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); Assert.IsTrue(Physics.Raycast(doorRay, out RaycastHit doorHit, 6.5f, 1 << Layers.Window, QueryTriggerInteraction.Collide), "Raycast-E из салона попадает в окно двери"); Assert.AreEqual(dw, doorHit.collider.GetComponentInParent<ArmorWindow>(), "Raycast возвращает именно окно входной двери"); // Raycast.
+            string promptDoor = Field<Text>(world.UI, "_prompt").text; Assert.IsTrue(promptDoor.Contains("бронешторк") || promptDoor.Contains("окна"), "Подсказка E для окна двери: " + promptDoor); // Подсказка.
+            SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; // E.
+            Assert.IsTrue(dw.IsOpen, "E по окну двери открывает именно его бронешторку"); Assert.AreEqual(1, van.OpenWindowCount, "Открыта одна дверная шторка"); for (int i = 0; i < van.ArmorWindows.Count; i++) Assert.IsFalse(van.ArmorWindows[i].IsOpen, "Боковые окна остались закрыты"); // Индивидуально.
+            Assert.AreEqual(1f / 8f, van.WindowRadiationFraction, 0.001f, "Дверная шторка входит в общую проверку герметичности (доля 1/8)"); Assert.IsFalse(van.CabinHermetic, "С открытой дверной шторкой кабина не герметична"); // Герметичность.
+            yield return new WaitForSecondsRealtime(0.7f); Assert.Greater(dw.OpenAmount, 0.85f, "Дверная шторка плавно поднялась"); Assert.Greater(dw.Shutter.localPosition.y, shClosed.y + 0.5f, "Шторка двери поднялась к коробу"); Assert.Less(dw.Shutter.localScale.y, 0.25f, "Шторка двери сложилась в короб"); CaptureCamera(pl.PlayerCamera, "Logs/v049_door_shutter_open.png"); // Анимация/скриншот.
+            // Буря: открытая дверная шторка пропускает радиацию в салон, гермозамок красный, шлем снять нельзя.
+            world.StormManager.ForceStorm(40f); world.StormIntensity = 1f; SetField(pl, "_hp", 100f); SetField(pl, "_helmetOn", true); yield return new WaitForSecondsRealtime(0.8f); // Буря/радиация.
+            Assert.IsTrue(pl.Health.StormLeak, "Открытая дверная шторка в бурю — разгерметизация кабины (HealthSystem)"); Assert.Greater(pl.Health.RadiationRaw, 0.03f, "Радиация проникает в салон через окно двери"); Assert.IsFalse(pl.Health.InSafeZone, "С открытой дверной шторкой салон не безопасная зона"); Assert.IsFalse(pl.CanRemoveGearNow(), "Нельзя снимать снаряжение при открытой дверной шторке"); // Радиация.
+            Assert.AreEqual("DashHermeticOff", van.HermeticLed.sharedMaterial.name, "Гермозамок красный при открытой дверной шторке"); // LED.
+            // Повторное E закрывает дверную шторку — герметичность и защита возвращаются.
+            AimLook(world, dw.AimPoint); yield return null; yield return null; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; Assert.IsFalse(dw.IsOpen, "Повторное E закрывает дверную шторку"); yield return new WaitForSecondsRealtime(0.75f); // Закрытие.
+            Assert.IsTrue(van.CabinHermetic && van.OpenWindowCount == 0, "С закрытой дверной шторкой кабина снова герметична"); Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name, "Гермозамок снова зелёный"); Assert.AreEqual(0f, van.WindowRadiationFraction, 0.001f); // Герметично.
+            // Аварийная герметизация (красная кнопка) закрывает и дверную шторку вместе с боковыми и лобовыми.
+            dw.SetOpen(true); van.ArmorWindows[0].SetOpen(true); fs.SetOpen(true, false); yield return null; // Открываем дверную + боковую + лобовые.
+            Assert.AreEqual(3, van.OpenWindowCount, "Открыты 3 шторки перед аварийной герметизацией"); int closedBySeal = van.EmergencySealAllWindows(); // Красная кнопка.
+            Assert.AreEqual(3, closedBySeal, "Аварийная герметизация закрыла все 3 открытые шторки, включая дверную"); Assert.IsFalse(dw.IsOpen, "Дверная шторка автоматически закрыта аварийной герметизацией"); Assert.IsFalse(fs.IsOpen); Assert.IsFalse(van.ArmorWindows[0].IsOpen); Assert.AreEqual(0, van.OpenWindowCount); Assert.IsTrue(van.CabinHermetic, "После аварийной герметизации кабина герметична"); yield return new WaitForSecondsRealtime(0.8f); Assert.Less(dw.OpenAmount, 0.1f, "Дверная шторка опустилась в закрытое положение"); // Герметизация.
+            // Сеть (VehicleNetworkState → Radmin VPN): состояние дверной шторки сохраняется и применяется у клиента.
+            dw.SetOpen(true); yield return null; VanRig.VehicleNetworkState snapOpen = van.CaptureVehicleNetworkState(); // Снимок с открытой дверной шторкой.
+            Assert.IsTrue(snapOpen.v049Synced, "Снимок v0.49 помечен v049Synced"); Assert.IsTrue(snapOpen.doorWindowOpen, "В снимок попадает открытое состояние дверной шторки"); Assert.AreEqual(6, snapOpen.windowsOpen.Length, "Массив windowsOpen по-прежнему содержит 6 боковых окон"); // Снимок.
+            dw.SetOpen(false); yield return new WaitForSecondsRealtime(0.15f); Assert.IsFalse(dw.IsOpen, "Локально шторка закрыта (имитация другого клиента)"); // Искажение.
+            van.ApplyVehicleNetworkState(snapOpen); yield return new WaitForSecondsRealtime(0.3f); Assert.IsTrue(dw.IsOpen, "Сетевое состояние хоста открывает дверную шторку у клиента"); Assert.AreEqual(1f / 8f, van.WindowRadiationFraction, 0.001f, "Сетевое состояние дверной шторки учитывается в герметичности"); // Применение.
+            dw.SetOpen(false); yield return null; VanRig.VehicleNetworkState snapClosed = van.CaptureVehicleNetworkState(); dw.SetOpen(true); yield return new WaitForSecondsRealtime(0.15f); van.ApplyVehicleNetworkState(snapClosed); yield return new WaitForSecondsRealtime(0.2f); Assert.IsFalse(dw.IsOpen, "Сетевое состояние хоста закрывает дверную шторку у клиента"); // Обратная синхронизация.
+            Assert.IsTrue(van.CabinHermetic && van.OpenWindowCount == 0, "Кабина герметична после синхронизации"); // Итог.
+            Debug.Log($"[LunarVanTest] v0.49 door shutter ok: 8 shutters total, door window follows SideDoor, E open/close, hermetic/radiation 1/8, emergency seal closes door, network sync v049Synced ok"); // Лог.
+
+            // --- 5. Ретро-монитор камеры заднего вида в правом верхнем углу кабины (вместо салонного зеркала), питание VehiclePowerSystem ---
+            RearViewMonitor rv = van.RearView; Assert.IsNotNull(rv, "Монитор камеры заднего вида создан"); Assert.IsNotNull(rv.MonitorRoot); Assert.IsNotNull(rv.Camera); Assert.IsNotNull(rv.RenderTexture); Assert.IsNotNull(rv.ScreenRenderer); // Компоненты.
+            Assert.IsNull(visual.Find("InteriorMirrorHousing"), "Старое бесполезное салонное зеркало InteriorMirrorHousing удалено"); // Замена зеркала.
+            Vector3 monLocal = visual.InverseTransformPoint(rv.MonitorRoot.position); Assert.That(monLocal.x, Is.InRange(0.0f, 0.5f), "Монитор в правой половине кабины над торпедой"); Assert.That(monLocal.y, Is.InRange(2.90f, 3.15f), "Монитор в верхнем углу кабины под козырьком крыши"); Assert.That(monLocal.z, Is.InRange(2.55f, 2.95f), "Монитор над торпедой у лобового стекла"); // Позиция.
+            Assert.IsNotNull(rv.Camera.transform.parent); Assert.AreEqual(van.transform, rv.Camera.transform.parent, "Камера заднего вида закреплена на корпусе броневика"); Vector3 rcamPos = rv.Camera.transform.localPosition; Assert.That(rcamPos.z, Is.LessThan(-4.1f), "Камера закреплена на корме (задняя часть броневика)"); Assert.That(rcamPos.y, Is.InRange(2.0f, 3.0f)); // Камера.
+            Vector3 rcamFwd = rv.Camera.transform.forward; Assert.Less(rcamFwd.z, -0.5f, "Камера заднего вида смотрит назад"); Assert.Less(rcamFwd.y, -0.5f, "Камера наклонена вниз, чтобы видеть дорогу, сцепку и напарников сзади"); Assert.That(rv.Camera.fieldOfView, Is.InRange(80f, 100f), "Широкий угол обзора камеры заднего вида"); Assert.AreEqual(256, rv.RenderTexture.width); Assert.AreEqual(144, rv.RenderTexture.height); Assert.AreEqual(FilterMode.Point, rv.RenderTexture.filterMode); // Направление/RT.
+            Assert.AreEqual(rv.ScreenMaterial, rv.ScreenRenderer.sharedMaterial, "Экран монитора использует материал с RenderTexture"); Assert.AreEqual(rv.RenderTexture, rv.ScreenMaterial.GetTexture("_BaseMap"), "RenderTexture камеры выведена на экран монитора");
+            Mesh screenMesh = Field<Mesh[]>(van, "_mirrorScreenMeshes")[0]; Assert.IsNotNull(screenMesh); Assert.Greater(screenMesh.uv[0].x, screenMesh.uv[1].x, "UV экрана развёрнуты по X (зеркальный задний вид, как в зеркале)"); // Экран.
+            Assert.IsTrue(rv.IsOn && rv.Powered, "При полном заряде монитор заднего вида включён"); int rcBefore = rv.RenderCount; yield return new WaitForSecondsRealtime(0.35f); Assert.Greater(rv.RenderCount, rcBefore, "Камера заднего вида рендерит изображение в реальном времени"); Assert.GreaterOrEqual(rv.RenderCount, 3); // Рендер.
+            // Питание: при нулевом заряде монитор гаснет и перестаёт рендерить; после восстановления заряда снова работает.
+            float chargeSaved = van.Power.chargePercent; van.Power.chargePercent = 0f; yield return null; yield return new WaitForSecondsRealtime(0.15f); // Батарея разряжена.
+            Assert.IsFalse(rv.Powered, "При нулевом заряде монитор заднего вида не получает питание (VehiclePowerSystem)"); Assert.IsFalse(rv.IsOn, "При нулевом заряде монитор заднего вида выключен"); int rcOff = rv.RenderCount; yield return new WaitForSecondsRealtime(0.25f); Assert.AreEqual(rcOff, rv.RenderCount, "При нулевом заряде камера заднего вида не рендерит (экран погашен)"); Color dim = rv.ScreenMaterial.GetColor("_BaseColor"); Assert.Less(dim.g, 0.15f, "Погашенный экран тёмный"); Assert.IsTrue(rv.StatusLabel.text.Contains("ВЫКЛ"), "Подпись монитора: ВЫКЛ"); // Выключен.
+            van.Power.chargePercent = chargeSaved; yield return null; yield return new WaitForSecondsRealtime(0.2f); // Питание вернулось.
+            Assert.IsTrue(rv.Powered && rv.IsOn, "С зарядом батареи монитор заднего вида снова включается"); Assert.Greater(rv.RenderCount, rcOff, "Камера заднего вида возобновляет рендер"); Color lit = rv.ScreenMaterial.GetColor("_BaseColor"); Assert.Greater(lit.r, 0.5f, "Включённый экран светлый"); // Включён.
+            rv.RenderFrame(); yield return null; // Свежий кадр перед проверкой/скриншотом.
+            // Проверяем, что камера заднего вида реально рисует сцену в RenderTexture (а не однотонный фон).
+            RenderTexture prevRt = RenderTexture.active; RenderTexture.active = rv.RenderTexture; Texture2D snapTex = new Texture2D(rv.RenderTexture.width, rv.RenderTexture.height, TextureFormat.RGB24, false); snapTex.ReadPixels(new Rect(0f, 0f, rv.RenderTexture.width, rv.RenderTexture.height), 0, 0); snapTex.Apply(); RenderTexture.active = prevRt; // Читаем RT.
+            Color[] rtPx = snapTex.GetPixels(); float lumMin = 9f, lumMax = -1f; for (int k = 0; k < rtPx.Length; k += 7) { float lum = rtPx[k].r * 0.3f + rtPx[k].g * 0.59f + rtPx[k].b * 0.11f; lumMin = Mathf.Min(lumMin, lum); lumMax = Mathf.Max(lumMax, lum); } UnityEngine.Object.Destroy(snapTex); // Диапазон яркости.
+            Assert.Greater(lumMax - lumMin, 0.01f, $"Камера заднего вида рендерит реальную сцену в RenderTexture (диапазон яркости {lumMin:0.000}…{lumMax:0.000})"); // Не однотонный фон.
+            Vector3 drvEye = van.transform.TransformPoint(new Vector3(-0.68f, 2.72f, 2.12f)); CaptureTerrainShot(drvEye, rv.MonitorRoot.position + Vector3.up * 0.02f, 68f, "Logs/v049_rear_monitor.png"); // Вид с водительского места на монитор.
+            Vector3 rvCamOut = van.transform.TransformPoint(new Vector3(-2.2f, 2.9f, 6.4f)); Vector3 rvLookOut = van.transform.TransformPoint(new Vector3(0f, 2.66f, 3.0f)); CaptureTerrainShot(rvCamOut, rvLookOut, 50f, "Logs/v049_front_shutter_closed.png"); // Лобовые шторки закрыты снаружи.
+            Debug.Log($"[LunarVanTest] v0.49 rear view monitor ok: local={monLocal}, camera local={rcamPos} fwd={rcamFwd}, RT={rv.RenderTexture.width}x{rv.RenderTexture.height} {rv.RenderTexture.filterMode}, renders={rv.RenderCount}, power gating ok"); // Лог.
+
+            // --- 6. Скриншоты (монитор, шторки) сохранены ---
+            foreach (string shot in new[] { "Logs/v049_rear_monitor.png", "Logs/v049_front_shutter_closed.png", "Logs/v049_door_shutter_open.png" }) Assert.Greater(new FileInfo(Path.GetFullPath(shot)).Length, 15000, "Скриншот v0.49 сохранён: " + shot); // Файлы.
+            Debug.Log("[LunarVanTest] v0.49 screenshots saved: Logs/v049_rear_monitor.png, v049_front_shutter_closed.png, v049_door_shutter_open.png"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки багов бури/кабины v0.49 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static int FindSalvageCard(CraftingPanel panel, string id)

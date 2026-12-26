@@ -1,8 +1,15 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.48-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.48.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.48.0/LunarVan_Windows_x64_v0.48-dev.zip)
+Текущая версия: **v0.49-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.49.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.49.0/LunarVan_Windows_x64_v0.49-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.48-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.49-dev)
+
+### Исправления бури и кабины броневика · v0.49-dev
+
+| | |
+|---|---|
+| ![Ретро-монитор камеры заднего вида в правом верхнем углу кабины над торпедой (вместо салонного зеркала)](docs/screenshots/v049_rear_monitor.png) | ![Лобовые бронешторки в закрытом состоянии на 100% перекрывают лобовое стекло без щелей по краям, снизу и в центре](docs/screenshots/v049_front_shutter_closed.png) |
+| ![Шторка окна входной боковой двери: металлическая бронеплита-шторка с коробом-укрытием, открывается по E и едет вместе с дверью](docs/screenshots/v049_door_shutter_open.png) | ![Почтомат PostTerminal на чекпоинте (v0.45)](docs/screenshots/v045_post_terminal.png) |
 
 ### Вкладка «Разбор» в верстаке: утилизация предметов и техно-хлама · v0.48-dev
 
@@ -140,6 +147,22 @@
 ---
 
 ## История версий
+
+### Исправления бури и кабины броневика: мягкие частицы + защита салона, монитор заднего вида, полные лобовые шторки, шторка окна двери · v0.49-dev
+
+**Сделано:**
+- **Частицы лунной бури без «квадратов» (`EnvironmentQuality.CreateStormParticleMaterial`):** для всех 5 слоёв (`StormDust`, `StormClouds`, `StormStreaks`, `StormHeadlightDust`, `StormHullSparks`) материал теперь полностью настроен как прозрачный URP `Particles/Lit`/`Particles/Unlit`: `_Surface = Transparent`, `_Blend` 0/2, `_SrcBlend`/`_DstBlend` (SrcAlpha/OneMinusSrcAlpha или One/One), `_SrcBlendAlpha`/`_DstBlendAlpha`, `_ZWrite = 0`, `_Cull = 0`, ключи `_SURFACE_TYPE_TRANSPARENT`, `_SOFTPARTICLES_ON` (Near 0.15 / Far 1.8 м, `_SoftParticleFadeParams`), прозрачная очередь рендера `RenderQueue.Transparent + 10/20`. Круглая радиальная текстура 48×48 (`EnsureStormParticleTexture`, альфа плавно затухает к краям) привязана к `_BaseMap`/`_MainTex`. Ранее ключи прозрачности/смешивания не включались — спрайты рисовались квадратными.
+- **Запрет частиц внутри салона (`StormCabinShield.cs`, `VanRig.BuildStormCabinTrigger`, `EnvironmentQuality`):** создан коллайдер-триггер салона `CabinStormTrigger` (слой Default, центр `(0, 2.05, −0.35)`, размер `3.02×2.16×7.20`, `VanRig.StormCabinTrigger`). `StormCabinShield` на всех 5 слоях бури включает `ParticleSystem.TriggerModule` (`enabled = true`, `inside = Kill`, `outside/enter/exit = Ignore`, `SetCollider(0, cabinTrigger)`, маска `collision.collidesWith`) и в `LateUpdate` дополнительно гасит частицы внутри локального объёма салона через `GetParticles/SetParticles` (счётчик `KilledCount`). Игрок в салоне: `insideParticles = 0`, снаружи частицы продолжают летать.
+- **Монитор камеры заднего вида (`RearViewMonitor.cs`, `VanRig.BuildRearViewMonitor`)**: старое бесполезное салонное зеркало (`InteriorMirrorHousing` + bracket) удалено; в правом верхнем углу кабины над торпедой у козырька крыши (`CabinRearMonitor`, local `(0.08, 3.02, 2.74)`, экран развёрнут к водителю) установлен компактный ретро-монитор (корпус, безель, козырёк, кронштейны к крыше/стойке, экран 16:9 с развёрнутыми по X UV, подпись «ЗАДНИЙ ВИД»). На корме — `RearViewCamera` (local `(0, 2.35, −4.28)`, Euler `(48, 180, 0)` — назад с наклоном вниз 48°, FOV 92°, дальность 120 м, `cullingMask` всё кроме Preview): видны дорога, сцепка и напарники сзади. `RenderTexture 256×144 Point`, ручной рендер 20 FPS (`Camera.Render`), материал URP Unlit. Привязка к питанию `VehiclePowerSystem`: при `HasPower` монитор включён и рендерит, при нулевом заряде гаснет (тёмный экран, «ВЫКЛ») и не рендерит, после зарядки возобновляет работу. Слот 0 массивов `_mirrorCameras/_mirrorTextures/_mirrorScreenMeshes/_mirrorScreenMats` отдан монитору (боковые зеркала 1,2 не тронуты, `SetDrivingView` включает только их). На корме добавлен визуальный кожух `BackupCameraPod`/`BackupCameraLens`.
+- **Полное перекрытие лобового стекла (`VanRig.BuildFrontArmorShutter`)**: створки увеличены: каждая плита `1.56×1.46 м` (было `1.48×1.02`), центры `±0.74 м` (было `±0.85`), перекрытие в центре `0.08 м`, запас по бокам `0.12 м`, сверху/снизу `0.07 м` относительно стёкол `2.80×1.32 м`; рёбра/ламели/полосы/болты пересчитаны под новый габарит; триггер лобовых шторок `3.12×1.56×0.22 м`. Анимация подъёма в кожух (`openLocal (0, 0.88, 0.03)`, `OpenScale (1, 0.07, 1)`) и наклон плоскости `-29.9°` сохранены.
+- **Бронешторка окна входной двери (`VanRig.BuildDoorArmorWindow`, `ArmorWindow.ShutterOpenScale`, `LunarRoverExteriorBinder`)**: `DoorArmorWindow` — дочерний `SideDoor` (едет вместе с дверью), слой Window, `ArmorWindow` индекс 6, плита `0.05×1.02×1.50 м` (полное перекрытие стекла двери `0.88×1.42` с запасом), рёбра/полосы/замок/скоба, короб-укрытие `DoorShutterHousing` с крышкой и полосой, индикатор `DoorStateLamp`, триггеры окна/шторки. Закрытые позиции `(0.020, 0, 0)`, открытые `(0.020, 0.63, 0)` + `ShutterOpenScale (1, 0.16, 1)` (шторка складывается в короб). E по наведению (`FindAimedWindow`/`ArmorWindow.Toggle`) открывает/закрывает только её; `WindowCount = 8` (6 боковых + дверная + лобовая), `OpenWindowCount`/`WindowRadiationFraction`/`CabinHermetic`/`HealthSystem` учитывают дверную шторку; `EmergencySealAllWindows()` закрывает и её; `VehicleNetworkState` дополнен `v049Synced`/`doorWindowOpen` (Capture/Apply, сохранение и сеть Radmin VPN), массив `windowsOpen` по-прежнему 6 боковых. `LunarRoverExteriorBinder` при скрытии старых примитивов двери сохраняет `DoorArmorWindow`.
+- **Совместимость:** `HealthSystem` порог радиационной опасности теперь `≥ 25%` (`radEffective > CriticalRadianceThreshold − 0.0005`), чтобы 2 открытые шторки из 8 (ровно 0.25) по-прежнему считались опасными; `EnsureSingleMainDirectionalLight` удаляет лишний Directional Light вместе с его GameObject (URP `UniversalAdditionalLightData` зависит от Light).
+
+**Проверка:**
+- PlayMode: **44/44** — новый `StormCabinV049_SoftStormParticles_CabinShield_RearViewMonitor_FullFrontShutter_AndDoorShutter` (текстура-градиент 48×48: центр 1.0 / середина 0.47 / край 0.01; 5 материалов — URP Particles, `_SURFACE_TYPE_TRANSPARENT`, `_SOFTPARTICLES_ON`, корректные blend-факторы, очередь ≥3000; Trigger Inside=Kill + коллайдер салона на всех 5 слоях; в салоне 0 частиц, снаружи 263; перекрытие лобовых створок L[-1.52..0.04] R[-0.04..1.52] Y[-0.73..0.73] против стекла ±1.40×±0.66, перекрытие центра 0.08 м; дверная шторка: 8 шторок, едет с дверью, E из салона, радиация 1/8 в бурю, гермозамок красный/зелёный, шлем не снять, аварийная герметизация закрывает дверную, сеть v049Synced в обе стороны; монитор: позиция (0.08, 3.02, 2.74), камера (0, 2.35, −4.28) fwd (−0.08, −0.74, −0.66), RT 256×144 Point, реальная сцена в RT, вкл/выкл по заряду; скриншоты `docs/screenshots/v049_rear_monitor.png`, `v049_front_shutter_closed.png`, `v049_door_shutter_open.png`); обновлены ожидания тестов v0.14/v0.24/v0.37 (8 шторок, доли 1/8 и 2/8); все прежние тесты (v0.14–v0.48) проходят.
+- Windows-сборка v0.49-dev (x64, Mono2x): 187 908 384 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.49-dev.zip` (65 842 304 байта).
+
+---
 
 ### Вкладка «Разбор» в верстаке: утилизация скрафченных предметов, расходников и техно-хлама · v0.48-dev
 

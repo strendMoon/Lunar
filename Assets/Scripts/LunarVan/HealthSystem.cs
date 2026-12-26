@@ -211,8 +211,8 @@ namespace LunarVan // Пространство имён игры.
             }
             else _suffTickTimer = 0f; // Нет удушья — таймер сброшен.
 
-            // --- 5. Периодический урон от сильной радиации (выше критического порога 25%) ---
-            bool radHazard = radEffective > CriticalRadiationThreshold; // Превышен критический порог.
+            // --- 5. Периодический урон от сильной радиации (критический порог 25% и выше) ---
+            bool radHazard = radEffective > CriticalRadiationThreshold - 0.0005f; // 25% и выше (напр. 2 открытые шторки из 8 дают ровно 0.25) — радиация опасна.
             RadiationHazard = radHazard; // Для HUD/тестов.
             if (radHazard) // Радиация опасна.
             {

@@ -91,8 +91,17 @@ namespace LunarVan // Пространство имён игры.
         // --- Бронированные окна и открытая подвеска ---
         readonly List<ArmorWindow> _armorWindows = new List<ArmorWindow>(); // Все интерактивные боковые окна (по 3 на борт).
         FrontArmorShutter _frontShutter; // v0.24: подвижные бронешторки лобового стекла.
+        ArmorWindow _doorWindow; // v0.49: бронешторка окна входной боковой двери (движется вместе с дверью, включена в герметичность и сеть).
+        RearViewMonitor _rearViewMonitor; // v0.49: компактный ретро-монитор камеры заднего вида в правом верхнем углу кабины.
         CockpitRadarScreen _radarScreen; // v0.24: ретро-экран «Радар / Ночное видение» на приборке.
         public IReadOnlyList<ArmorWindow> ArmorWindows => _armorWindows; // Публичный доступ к боковым окнам (тесты/радиация).
+        public ArmorWindow DoorWindow => _doorWindow; // v0.49: окно-шторка входной двери.
+        public bool DoorWindowOpen => _doorWindow != null && _doorWindow.IsOpen; // Открыта ли шторка окна двери.
+        public RearViewMonitor RearView => _rearViewMonitor; // v0.49: монитор камеры заднего вида.
+        public bool RearViewMonitorOn => _rearViewMonitor != null && _rearViewMonitor.IsOn; // Работает ли монитор (есть питание).
+        public Camera RearViewCamera => _rearViewMonitor != null ? _rearViewMonitor.Camera : null; // Камера на корме.
+        public RenderTexture RearViewRenderTexture => _rearViewMonitor != null ? _rearViewMonitor.RenderTexture : null; // RT монитора.
+        public Transform RearViewMonitorRoot => _rearViewMonitor != null ? _rearViewMonitor.MonitorRoot : null; // Корень монитора в кабине.
         public FrontArmorShutter FrontShutter => _frontShutter; // Лобовые бронешторки (v0.24).
         public bool FrontShutterOpen => _frontShutter != null && _frontShutter.IsOpen; // Открыты ли лобовые шторки.
         public float FrontShutterOpenAmount => _frontShutter != null ? _frontShutter.OpenAmount : 0f; // Степень подъёма 0..1.
@@ -102,10 +111,14 @@ namespace LunarVan // Пространство имён игры.
         public Camera RadarCamera => _radarScreen != null ? _radarScreen.RadarCamera : null; // Камера радара на бампере.
         public RenderTexture RadarRenderTexture => _radarScreen != null ? _radarScreen.RenderTexture : null; // RT 200×150 Point.
         public Transform RadarMonitorRoot => _radarScreen != null ? _radarScreen.MonitorRoot : null; // Корень монитора на приборке.
-        public int WindowCount => _armorWindows.Count + (_frontShutter != null ? 1 : 0); // Всего шторок: 6 боковых + 1 лобовая система (v0.24).
-        public int OpenWindowCount { get { int n = 0; for (int i = 0; i < _armorWindows.Count; i++) if (_armorWindows[i] != null && _armorWindows[i].IsOpen) n++; if (_frontShutter != null && _frontShutter.IsOpen) n++; return n; } } // Сколько шторок открыто (боковые + лобовые).
+        public int WindowCount => _armorWindows.Count + (_frontShutter != null ? 1 : 0) + (_doorWindow != null ? 1 : 0); // Всего шторок: 6 боковых + дверная + лобовая система (v0.49).
+        public int OpenWindowCount { get { int n = 0; for (int i = 0; i < _armorWindows.Count; i++) if (_armorWindows[i] != null && _armorWindows[i].IsOpen) n++; if (_frontShutter != null && _frontShutter.IsOpen) n++; if (_doorWindow != null && _doorWindow.IsOpen) n++; return n; } } // Сколько шторок открыто (боковые + дверная + лобовые).
         public int ClosedWindowCount => WindowCount - OpenWindowCount; // Сколько закрыто.
-        public float WindowRadiationFraction => WindowCount > 0 ? (float)OpenWindowCount / WindowCount : 0f; // Доля радиации через открытые шторки (0..1), включая лобовые (v0.24).
+        public float WindowRadiationFraction => WindowCount > 0 ? (float)OpenWindowCount / WindowCount : 0f; // Доля радиации через открытые шторки (0..1), включая дверную и лобовые (v0.49).
+        // v0.49: внутренний коллайдер-триггер салона для Particle Triggers бури (Inside = Kill) и Bounds-фильтра пыли.
+        public BoxCollider StormCabinTrigger { get; private set; } // Триггер объёма салона (слой Default, не влияет на физику/шаги).
+        public static readonly Vector3 StormCabinLocalCenter = new Vector3(0f, 2.05f, -0.35f); // Центр салона в локальных осях броневика.
+        public static readonly Vector3 StormCabinLocalSize = new Vector3(3.02f, 2.16f, 7.20f); // Габариты салона (x ±1.51, y 0.97…3.13, z −3.95…3.25).
         Transform _visual; // Корень визуала броневика (сюда подключается детализированная модель FBX, v0.37).
         public LunarRoverExteriorBinder Exterior { get; private set; } // v0.37: привязка детализированной модели кузова/колёс/двери/ступеней/шторок (FBX Blender).
         Transform _suspensionRoot; // Контейнер видимой открытой подвески.
@@ -273,10 +286,12 @@ namespace LunarVan // Пространство имён игры.
             van.BuildVehicleSystems(); // Энергосистема, тумблеры, индикаторы и подписки на сбои.
             van.BuildPhysics(); // Rigidbody + коллайдер.
             van.BuildStairs(); // Ступени (отдельный объект, слой Step).
-            van.BuildMirrors(); // Зеркала.
+            van.BuildMirrors(); // Боковые зеркала (задний вид выводится на ретро-монитор в кабине).
+            van.BuildRearViewMonitor(); // v0.49: ретро-монитор камеры заднего вида в правом верхнем углу кабины (питание VehiclePowerSystem).
             van.BuildRadio(); // Радио (группа Music).
             van.BuildVehicleAudio(); // Двигатель, подвеска и сервопривод трапа (группа SFX).
             van.BuildInteriorTrigger(); // Триггер «внутри кабины» для определения поверхности шагов (Raycast вниз).
+            van.BuildStormCabinTrigger(); // v0.49: внутренний коллайдер-триггер салона для защиты от частиц бури.
             van.SyncStairs(); // Ступени на место.
             van.BindExteriorModel(); // v0.37: подключаем детализированную модель из FBX к существующим пивотам/коллайдерам/скриптам (ступени уже синхронизированы).
             van.BindCockpitModel(); // v0.43: стилизованная ретро-торпеда/руль/ЭЛТ-корпус из FBX поверх старых примитивов (интерактив сохранён).
@@ -548,10 +563,9 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHandle", door, new Vector3(0.075f, -0.22f, -0.58f), new Vector3(0.05f, 0.07f, 0.26f), yellow, Layers.Van, false); // Жёлтая ручка двери.
             RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHazard", door, new Vector3(0.06f, -0.56f, 0.64f), new Vector3(0.03f, 0.10f, 0.18f), yellow, Layers.Van, false); // Жёлтый маркер у кромки.
             _sideDoor = door; // Запоминаем дверь.
+            BuildDoorArmorWindow(door, armor, plate, hull, yellow, bolt, lampClosed, lampOpen); // v0.49: подвижная бронешторка на окне входной двери (движется вместе с дверью).
 
-            // --- Крупные зеркала заднего вида: салонное на балке, боковые на мощных кронштейнах к передним стойкам ---
-            MirrorHousing(visual, "InteriorMirrorHousing", new Vector3(0f, 3.00f, 3.40f), new Vector3(0.64f, 0.18f, 0.06f)); // Салонное зеркало (увеличено).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "InteriorMirrorBracket", visual, new Vector3(0f, 3.09f, 3.42f), new Vector3(0.07f, 0.18f, 0.07f), armor, Layers.Van, false); // Ножка к балке.
+            // --- Крупные боковые зеркала заднего вида на мощных кронштейнах к передним стойкам (v0.49: салонное зеркало заменено ретро-монитором камеры заднего вида) ---
             MirrorHousing(visual, "MirrorLeftHousing", new Vector3(-2.07f, 2.62f, 3.44f), new Vector3(0.50f, 0.32f, 0.07f)); // Крупное левое зеркало.
             MirrorHousing(visual, "MirrorRightHousing", new Vector3(2.07f, 2.62f, 3.44f), new Vector3(0.50f, 0.32f, 0.07f)); // Крупное правое зеркало.
             RuntimeKit.Primitive(PrimitiveType.Cube, "MirrorArmL", visual, new Vector3(-1.81f, 2.62f, 3.44f), new Vector3(0.52f, 0.08f, 0.08f), armor, Layers.Van, false); // Верхний кронштейн левого.
@@ -652,6 +666,7 @@ namespace LunarVan // Пространство имён игры.
                 if (_armorWindows[i].Shutter != null) _armorWindows[i].Shutter.gameObject.layer = Layers.Window; // Подвижная шторка (свой коллайдер).
             }
             if (_frontShutter != null) _frontShutter.gameObject.layer = Layers.Window; // v0.24: лобовые бронешторки — слой Window для Raycast/E.
+            if (_doorWindow != null) { _doorWindow.gameObject.layer = Layers.Window; if (_doorWindow.Shutter != null) _doorWindow.Shutter.gameObject.layer = Layers.Window; } // v0.49: дверная бронешторка — слой Window для Raycast/E.
             if (_workbenchRoot != null) _workbenchRoot.gameObject.layer = Layers.Workbench; // Возвращаем верстаку его интерактивный слой (SetLayer выше перекрасил всё в Van).
             for (int i = 0; i < _interactables.Count; i++) if (_interactables[i] != null) _interactables[i].gameObject.layer = Layers.Interactable; // Интерактивные точки салона: кресла, генератор, щиток, тумблеры.
             for (int i = 0; i < _cockpitButtons.Count; i++) if (_cockpitButtons[i] != null && _cockpitButtons[i].LinkedInteractable == null) _cockpitButtons[i].gameObject.layer = Layers.Cockpit; // Механические кнопки центральной консоли — слой Cockpit (ЛКМ-Raycast); существующие тумблеры остаются на Interactable (E + ЛКМ).
@@ -702,23 +717,26 @@ namespace LunarVan // Пространство имён игры.
             rootGo.transform.localPosition = new Vector3(0f, 2.62f, 3.455f); // Центр лобового стекла, чуть ближе к салону, чем стекло (z=3.52).
             FrontArmorShutter fs = rootGo.AddComponent<FrontArmorShutter>(); // Компонент анимации/состояния.
             Transform moving = RuntimeKit.Child("ShutterLeaves", rootGo.transform, Vector3.zero); // Подвижный контейнер двух створок.
+            // v0.49: створки увеличены так, чтобы в закрытом состоянии на 100% перекрывать всё лобовое стекло (2.80×1.32 м в плоскости)
+            // без щелей по краям, снизу и в центре: каждая плита 1.56×1.46 м, центры ±0.74 м (перекрытие в центре ±0.04 м),
+            // запас по бокам 0.12 м, сверху/снизу по 0.07 м относительно стёкол.
             for (int side = -1; side <= 1; side += 2) // Левая и правая створки.
             {
-                Transform leaf = RuntimeKit.Child(side < 0 ? "LeafL" : "LeafR", moving, new Vector3(side * 0.85f, 0f, 0f)); // Створка.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "ArmorPlate", leaf, Vector3.zero, new Vector3(1.48f, 1.02f, 0.06f), armor, Layers.Van, false, 0.3f); // Основная бронеплита 1.48×1.02 м.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "RibTop", leaf, new Vector3(0f, 0.42f, -0.042f), new Vector3(1.34f, 0.075f, 0.03f), plate, Layers.Van, false, 0.34f); // Верхнее ребро жёсткости (со стороны салона, −Z).
-                RuntimeKit.Primitive(PrimitiveType.Cube, "RibBottom", leaf, new Vector3(0f, -0.42f, -0.042f), new Vector3(1.34f, 0.075f, 0.03f), plate, Layers.Van, false, 0.34f); // Нижнее ребро.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "RibMid", leaf, new Vector3(0f, 0.12f, -0.042f), new Vector3(1.34f, 0.05f, 0.028f), plate, Layers.Van, false, 0.34f); // Среднее ребро.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "RibVOuter", leaf, new Vector3(side * 0.54f, 0f, -0.043f), new Vector3(0.06f, 0.96f, 0.03f), plate, Layers.Van, false, 0.34f); // Вертикальное ребро снаружи.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "RibVInner", leaf, new Vector3(-side * 0.54f, 0f, -0.043f), new Vector3(0.06f, 0.96f, 0.03f), plate, Layers.Van, false, 0.34f); // Вертикальное ребро у центральной стойки.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "HazardStripe", leaf, new Vector3(-side * 0.64f, 0f, -0.046f), new Vector3(0.055f, 0.86f, 0.016f), yellow, Layers.Van, false); // Жёлтая полоса-маркер у края.
+                Transform leaf = RuntimeKit.Child(side < 0 ? "LeafL" : "LeafR", moving, new Vector3(side * 0.74f, 0f, 0f)); // Створка.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "ArmorPlate", leaf, Vector3.zero, new Vector3(1.56f, 1.46f, 0.06f), armor, Layers.Van, false, 0.3f); // Основная бронеплита 1.56×1.46 м (полное перекрытие стекла).
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RibTop", leaf, new Vector3(0f, 0.60f, -0.042f), new Vector3(1.40f, 0.075f, 0.03f), plate, Layers.Van, false, 0.34f); // Верхнее ребро жёсткости (со стороны салона, −Z).
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RibBottom", leaf, new Vector3(0f, -0.60f, -0.042f), new Vector3(1.40f, 0.075f, 0.03f), plate, Layers.Van, false, 0.34f); // Нижнее ребро.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RibMid", leaf, new Vector3(0f, 0.15f, -0.042f), new Vector3(1.40f, 0.05f, 0.028f), plate, Layers.Van, false, 0.34f); // Среднее ребро.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RibVOuter", leaf, new Vector3(side * 0.57f, 0f, -0.043f), new Vector3(0.06f, 1.36f, 0.03f), plate, Layers.Van, false, 0.34f); // Вертикальное ребро снаружи.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "RibVInner", leaf, new Vector3(-side * 0.57f, 0f, -0.043f), new Vector3(0.06f, 1.36f, 0.03f), plate, Layers.Van, false, 0.34f); // Вертикальное ребро у центральной стойки.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "HazardStripe", leaf, new Vector3(-side * 0.68f, 0f, -0.046f), new Vector3(0.055f, 1.26f, 0.016f), yellow, Layers.Van, false); // Жёлтая полоса-маркер у края.
                 for (int k = 0; k < 3; k++) // Горизонтальные ламели-жалюзи в нижней половине створки.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Louver" + k, leaf, new Vector3(0f, -0.27f + k * 0.105f, -0.06f), new Vector3(0.98f, 0.028f, 0.032f), RuntimeKit.Lit("ArMetal", new Color(0.52f, 0.56f, 0.60f), 0.70f, 0.42f), Layers.Van, false, 0.35f, new Vector3(24f, 0f, 0f)); // Наклонная ламель.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "GrabHandle", leaf, new Vector3(0f, -0.33f, -0.082f), new Vector3(0.34f, 0.045f, 0.035f), bolt, Layers.Van, false, 0.4f); // Скоба для руки.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "Louver" + k, leaf, new Vector3(0f, -0.38f + k * 0.105f, -0.06f), new Vector3(1.02f, 0.028f, 0.032f), RuntimeKit.Lit("ArMetal", new Color(0.52f, 0.56f, 0.60f), 0.70f, 0.42f), Layers.Van, false, 0.35f, new Vector3(24f, 0f, 0f)); // Наклонная ламель.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "GrabHandle", leaf, new Vector3(0f, -0.48f, -0.082f), new Vector3(0.34f, 0.045f, 0.035f), bolt, Layers.Van, false, 0.4f); // Скоба для руки.
                 for (int k = 0; k < 4; k++) // Угловые болты крепления бронеплиты.
                 {
-                    float bx = k % 2 == 0 ? -0.62f : 0.62f; // X болта.
-                    float by = k < 2 ? 0.38f : -0.38f; // Y болта.
+                    float bx = k % 2 == 0 ? -0.67f : 0.67f; // X болта.
+                    float by = k < 2 ? 0.58f : -0.58f; // Y болта.
                     AddBolt(leaf, "Bolt" + k, new Vector3(bx, by, -0.052f), new Vector3(90f, 0f, 0f), 0.072f, bolt); // Болт (ось Z).
                 }
                 // v0.42: без декоративных болтов и «капель сварки» на створках — чистые панели.
@@ -731,7 +749,7 @@ namespace LunarVan // Пространство имён игры.
             // Коллайдер всей зоны лобового стекла (триггер, слой Window): наводиться и нажимать E можно и по открытому стеклу.
             rootGo.layer = Layers.Window; // Слой интерактивных шторок/окон.
             BoxCollider rc = rootGo.AddComponent<BoxCollider>(); // Триггер для Raycast-E.
-            rc.isTrigger = true; rc.center = Vector3.zero; rc.size = new Vector3(3.06f, 1.08f, 0.22f); // Габарит обоих лобовых стёкол + створок.
+            rc.isTrigger = true; rc.center = Vector3.zero; rc.size = new Vector3(3.12f, 1.56f, 0.22f); // Габарит всей площади лобового стекла + увеличенных створок.
             Vector3 closedLocal = Vector3.zero; // Закрыто: створки на месте (центр 2.62).
             Vector3 openLocal = new Vector3(0f, 0.88f, 0.03f); // Открыто: створки подняты под козырёк и подтянуты в кожух.
             fs.OpenScale = new Vector3(1f, 0.07f, 1f); // При подъёме створки складываются в кожух (не торчат над крышей).
@@ -790,6 +808,59 @@ namespace LunarVan // Пространство имён игры.
             aw.Init(this, index, shutter, closedLocal, openLocal); // Состояние: закрыто, шторка на месте.
             aw.Lamp = lampR; aw.LampClosed = lampClosed; aw.LampOpen = lampOpen; aw.RefreshLamp(); // Индикатор.
             _armorWindows.Add(aw); // В общий список окон.
+        }
+
+        // v0.49: подвижная металлическая бронешторка на окне входной боковой двери (по аналогии с боковыми окнами).
+        // Корень DoorArmorWindow — дочерний SideDoor (едет вместе с дверью), слой Window (Raycast + E), отдельные коллайдеры-триггеры,
+        // индикатор состояния и ArmorWindow (индекс 6). Учитывается в WindowCount/OpenWindowCount/WindowRadiationFraction,
+        // закрывается кнопкой «Аварийная герметизация» и синхронизируется по сети (VehicleNetworkState.doorWindowOpen).
+        void BuildDoorArmorWindow(Transform door, Material armor, Material plate, Material hull, Material yellow, Material bolt, Material lampClosed, Material lampOpen)
+        {
+            GameObject rootGo = new GameObject("DoorArmorWindow"); // Корень окна двери (с коллайдером и скриптом ArmorWindow).
+            rootGo.transform.SetParent(door, false); // Дочерний SideDoor: движется вместе с открытием/закрытием двери.
+            rootGo.transform.localPosition = new Vector3(0.058f, 0.13f, 0f); // Центр окна двери (стекло FBX: local x≈0.026, y 0.13, z 0, 0.88×1.42 м).
+            ArmorWindow aw = rootGo.AddComponent<ArmorWindow>(); // Независимый скрипт окна (открытие/закрытие по E, анимация, индикатор).
+            // Бронекороб-укрытие над окном двери (в него поднимается и складывается шторка при открытии).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorShutterHousing", rootGo.transform, new Vector3(0.017f, 0.63f, 0f), new Vector3(0.10f, 0.22f, 1.54f), armor, Layers.Van, false, 0.3f); // Короб-укрытие.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorShutterHousingCap", rootGo.transform, new Vector3(0.024f, 0.745f, 0f), new Vector3(0.12f, 0.03f, 1.58f), plate, Layers.Van, false, 0.3f); // Бронекрышка короба.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorShutterHousingStripe", rootGo.transform, new Vector3(0.069f, 0.60f, 0f), new Vector3(0.012f, 0.035f, 1.38f), yellow, Layers.Van, false); // Жёлтая полоса на коробе.
+            // Подвижная бронешторка (отдельный объект со своим коллайдером и позициями closed/open).
+            Vector3 closedLocal = new Vector3(0.020f, 0f, 0f); // Закрыто: плита 1.02×1.50 м поверх стекла (полное перекрытие с запасом по краям).
+            Vector3 openLocal = new Vector3(0.020f, 0.63f, 0f); // Открыто: шторка поднята в короб над окном и подтянута по высоте (ShutterOpenScale).
+            Transform shutter = RuntimeKit.Child("Shutter", rootGo.transform, closedLocal); // Контейнер шторки.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ArmorPlate", shutter, Vector3.zero, new Vector3(0.05f, 1.02f, 1.50f), armor, Layers.Van, false, 0.3f); // Основная бронеплита.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RibTop", shutter, new Vector3(0.032f, 0.36f, 0f), new Vector3(0.024f, 0.06f, 1.36f), plate, Layers.Van, false, 0.34f); // Верхнее ребро жёсткости.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RibBottom", shutter, new Vector3(0.032f, -0.36f, 0f), new Vector3(0.024f, 0.06f, 1.36f), plate, Layers.Van, false, 0.34f); // Нижнее ребро.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "RibCenter", shutter, new Vector3(0.034f, 0f, 0f), new Vector3(0.028f, 0.94f, 0.07f), plate, Layers.Van, false, 0.34f); // Центральная стойка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "HazardL", shutter, new Vector3(0.034f, 0f, -0.62f), new Vector3(0.02f, 0.86f, 0.06f), yellow, Layers.Van, false); // Жёлтая полоса слева.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "HazardR", shutter, new Vector3(0.034f, 0f, 0.62f), new Vector3(0.02f, 0.86f, 0.06f), yellow, Layers.Van, false); // Жёлтая полоса справа.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "LockBracket", shutter, new Vector3(0.045f, -0.37f, 0.56f), new Vector3(0.045f, 0.14f, 0.12f), yellow, Layers.Van, false); // Замок-защёлка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "GrabHandle", shutter, new Vector3(0.05f, -0.45f, -0.16f), new Vector3(0.04f, 0.05f, 0.34f), bolt, Layers.Van, false, 0.4f); // Скоба для руки.
+            BoxCollider sc = shutter.gameObject.AddComponent<BoxCollider>(); // Отдельный коллайдер шторки.
+            sc.center = Vector3.zero; sc.size = new Vector3(0.14f, 1.02f, 1.50f); sc.isTrigger = true; // Триггер (не влияет на физику).
+            // Индикатор состояния на коробе.
+            GameObject lampGo = RuntimeKit.Primitive(PrimitiveType.Sphere, "DoorStateLamp", rootGo.transform, new Vector3(0.072f, 0.63f, 0.60f), new Vector3(0.065f, 0.065f, 0.065f), lampClosed, Layers.Van, false, 0.4f); // Лампа.
+            Renderer lampR = lampGo.GetComponent<Renderer>(); // Рендерер лампы.
+            // Коллайдер всего окна двери (триггер, слой Window): наводиться и нажимать E можно и по стеклу, и по шторке.
+            BoxCollider rc = rootGo.AddComponent<BoxCollider>(); // Коллайдер окна.
+            rc.center = Vector3.zero; rc.size = new Vector3(0.20f, 1.14f, 1.58f); rc.isTrigger = true; // Триггер только для взаимодействия.
+            aw.Init(this, 6, shutter, closedLocal, openLocal); // Состояние: закрыто, шторка на месте.
+            aw.ShutterOpenScale = new Vector3(1f, 0.16f, 1f); // При открытии шторка складывается в короб над окном.
+            aw.Lamp = lampR; aw.LampClosed = lampClosed; aw.LampOpen = lampOpen; aw.RefreshLamp(); // Индикатор.
+            _doorWindow = aw; // Запоминаем окно двери (в общий список ArmorWindows не входит — там 6 боковых окон).
+        }
+
+        // v0.49: внутренний коллайдер-триггер салона (слой Default) для модуля Triggers частиц бури и Bounds-фильтра пыли.
+        // Не участвует в физике/шагах/рейкастах взаимодействий (слой 0, isTrigger).
+        void BuildStormCabinTrigger()
+        {
+            GameObject go = new GameObject("CabinStormTrigger"); // Объект-триггер.
+            go.transform.SetParent(transform, false); // Дочерний корпусу (движется с броневиком).
+            go.transform.localPosition = StormCabinLocalCenter; // Центр салона.
+            go.layer = 0; // Нейтральный слой: не попадает в маски шагов/взаимодействий (Layers.Van/Window/...).
+            BoxCollider bc = go.AddComponent<BoxCollider>(); // Коллайдер-коробка.
+            bc.isTrigger = true; bc.center = Vector3.zero; bc.size = StormCabinLocalSize; // Объём салона.
+            StormCabinTrigger = bc; // Публичный доступ для Particle Trigger / StormCabinShield / тестов.
         }
 
         // Выступающая колёсная арка из сегментов тяжёлой брони с болтами и жёлтой накладкой сверху.
@@ -1652,6 +1723,7 @@ namespace LunarVan // Пространство имён игры.
             }
             if (_frontShutter != null && _frontShutter.IsOpen) { _frontShutter.SetOpen(false, true); closed++; } // v0.24: лобовые бронешторки тоже опускаются.
             else if (_frontShutter != null && closed > 0) _frontShutter.RefreshLamp(); // Лобовые уже закрыты — гермозамок всё равно обновится ниже.
+            if (_doorWindow != null && _doorWindow.IsOpen) { _doorWindow.SetOpen(false); closed++; } // v0.49: шторка окна входной двери тоже закрывается.
             if (World != null && World.UI != null) World.UI.Toast(closed > 0 ? $"АВАРИЙНАЯ ГЕРМЕТИЗАЦИЯ: закрыто шторок — {closed}" : "Аварийная герметизация: все бронешторки уже закрыты", 2.5f); // Сообщение.
             UpdateVehicleSystems(0f); // Сразу обновляем гермозамок/индикаторы.
             UpdateCockpitButtonVisuals(); // LED кнопок (в т.ч. герметизации).
@@ -1765,6 +1837,8 @@ namespace LunarVan // Пространство имён игры.
             public bool v024Synced; // Заполнены ли поля v0.24 (для совместимости со старыми снимками).
             public bool frontShutterOpen; // Открыты ли лобовые бронешторки (v0.24).
             public bool radarScreenOn; // Включён ли ретро-экран «Радар / Ночное видение» (v0.24).
+            public bool v049Synced; // v0.49: заполнены ли поля дверной бронешторки (совместимость со старыми снимками).
+            public bool doorWindowOpen; // v0.49: открыта ли шторка окна входной боковой двери.
         }
 
         // Снимок состояния бортовых систем для хоста/сети/сохранения.
@@ -1777,7 +1851,8 @@ namespace LunarVan // Пространство имён игры.
                 power = Power != null ? Power.CaptureState() : default, windowsOpen = w, // Энергия и шторки (как в v0.17).
                 cockpitSynced = true, sideDoorClosed = SideDoorClosed, buttonPressCounters = presses, // Дверь и кнопки (v0.21).
                 boostTimeLeft = _boostTimeLeft, boostCooldownLeft = _boostCooldownLeft, boostCount = BoostCount, hornCounter = _hornCounter, // Форсаж и гудок (v0.21).
-                v024Synced = true, frontShutterOpen = FrontShutterOpen, radarScreenOn = RadarScreenOn // Лобовые шторки и экран радара (v0.24).
+                v024Synced = true, frontShutterOpen = FrontShutterOpen, radarScreenOn = RadarScreenOn, // Лобовые шторки и экран радара (v0.24).
+                v049Synced = true, doorWindowOpen = DoorWindowOpen // v0.49: шторка окна входной двери.
             }; // Снимок.
         }
 
@@ -1806,6 +1881,10 @@ namespace LunarVan // Пространство имён игры.
             {
                 if (_frontShutter != null && _frontShutter.IsOpen != state.frontShutterOpen) _frontShutter.SetOpen(state.frontShutterOpen, false); // Плавно догонит цель, без звука у клиента.
                 if (_radarScreen != null) _radarScreen.SetOn(state.radarScreenOn, false, true, false); // Включает/выключает экран и камеру радара.
+            }
+            if (state.v049Synced) // v0.49: шторка окна входной двери синхронизируется с хостом (Radmin VPN).
+            {
+                if (_doorWindow != null && _doorWindow.IsOpen != state.doorWindowOpen) _doorWindow.SetOpen(state.doorWindowOpen); // Плавно догонит цель; звук шторки в SFX.
             }
             UpdateVehicleSystems(0f); // Обновляем визуал/индикаторы.
             UpdateCockpitButtonVisuals(); // Светодиоды кнопок.
@@ -2250,7 +2329,9 @@ namespace LunarVan // Пространство имён игры.
             // Экраны стоят ровно на передних (обращённых к водителю) плоскостях корпусов зеркал.
             Vector3[] screenPos = { new Vector3(0f, 3.00f, 3.364f), new Vector3(-1.82f, 2.62f, 3.399f), new Vector3(1.82f, 2.62f, 3.399f) }; // Экраны крупных зеркал перед передними гранями корпусов.
             Vector2[] screenSize = { new Vector2(0.56f, 0.14f), new Vector2(0.42f, 0.24f), new Vector2(0.42f, 0.24f) }; // Ширина и высота экранов.
-            for (int i = 0; i < 3; i++) // Три зеркала.
+            // v0.49: салонное зеркало заменено ретро-монитором камеры заднего вида (BuildRearViewMonitor заполняет слот 0:
+            // _mirrorCameras[0]/_mirrorTextures[0]/_mirrorScreenMeshes[0]/_mirrorScreenMats[0]). Здесь создаются только 2 боковых зеркала (1 и 2).
+            for (int i = 1; i < 3; i++) // Два боковых зеркала.
             {
                 RenderTexture rt = new RenderTexture(256, 144, 16, RenderTextureFormat.Default); // Текстура.
                 rt.name = $"MirrorRT{i}"; rt.wrapMode = TextureWrapMode.Clamp; rt.Create(); // Параметры.
@@ -2281,6 +2362,64 @@ namespace LunarVan // Пространство имён игры.
                 Renderer sr = screen.GetComponent<Renderer>(); // Рендерер.
                 if (sr != null) { sr.shadowCastingMode = ShadowCastingMode.Off; sr.receiveShadows = false; } // Экран не отбрасывает и не принимает тени.
             }
+        }
+
+        // v0.49: компактный ретро-монитор камеры заднего вида в правом верхнем углу кабины над торпедой (рядом с козырьком крыши).
+        // Заменяет бесполезное салонное зеркало (глухой задний отсек без окна). Вспомогательная камера закреплена на корме
+        // (взгляд назад с наклоном вниз ~48°, широкий угол): видны дорога, сцепка и напарники позади; изображение через RenderTexture
+        // 256×144 (Point, 20 FPS) выводится на экранчик. Работает только при заряде VehiclePowerSystem (как монитор радара).
+        void BuildRearViewMonitor()
+        {
+            Vector3 monitorPos = new Vector3(0.08f, 3.02f, 2.74f); // Правый верхний угол кабины над торпедой, под козырьком крыши.
+            Vector3 driverEye = new Vector3(-0.68f, 2.72f, 2.12f); // Глаза водителя (позиция CockpitCamera).
+            Quaternion monitorRot = Quaternion.LookRotation((monitorPos - driverEye).normalized, Vector3.up); // Экран (нормаль -Z) развёрнут к водителю.
+            Transform monitor = RuntimeKit.Child("CabinRearMonitor", _visual, monitorPos, monitorRot); // Корень монитора в кабине (имя не совпадает с LegacyPrefixes).
+            Material caseMat = RuntimeKit.Lit("RearMonCase", new Color(0.11f, 0.13f, 0.16f), 0.45f, 0.30f); // Металлический корпус.
+            Material bezel = RuntimeKit.Lit("RearMonBezel", new Color(0.045f, 0.055f, 0.075f), 0.35f, 0.28f); // Тёмный безель.
+            Material accent = RuntimeKit.Lit("RearMonAccent", new Color(0.90f, 0.42f, 0.10f), 0.15f, 0.40f); // Янтарно-оранжевая ретро-полоса.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Case", monitor, new Vector3(0f, 0f, 0.028f), new Vector3(0.30f, 0.20f, 0.075f), caseMat, Layers.Van, false, 0.30f); // Компактный корпус.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Bezel", monitor, new Vector3(0f, 0.008f, -0.020f), new Vector3(0.29f, 0.185f, 0.022f), bezel, Layers.Van, false, 0.28f); // Лицевой безель.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ScreenRecess", monitor, new Vector3(0f, 0.008f, -0.031f), new Vector3(0.252f, 0.148f, 0.010f), bezel, Layers.Van, false, 0.2f); // Углубление под экран.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "Hood", monitor, new Vector3(0f, 0.104f, -0.040f), new Vector3(0.26f, 0.018f, 0.08f), bezel, Layers.Van, false, 0.28f); // Козырёк от бликов.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BracketTop", monitor, new Vector3(0f, 0.145f, 0.020f), new Vector3(0.05f, 0.12f, 0.05f), caseMat, Layers.Van, false, 0.3f); // Кронштейн к козырьку крыши.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BracketSide", monitor, new Vector3(0.158f, 0.03f, 0.020f), new Vector3(0.03f, 0.07f, 0.06f), caseMat, Layers.Van, false, 0.3f); // Боковой кронштейн к стойке.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "AccentStripe", monitor, new Vector3(0f, -0.080f, -0.034f), new Vector3(0.20f, 0.012f, 0.010f), accent, Layers.Van, false); // Ретро-полоса на подбородке.
+            // Экран-плоскость 16:9 с развёрнутыми по X UV (картинка зеркальная, как в зеркале заднего вида) — нормаль -Z к водителю.
+            Mesh screenMesh = BuildMirrorQuadMesh(0.24f, 0.135f); // Меш экрана.
+            GameObject quad = RuntimeKit.MeshObject("Screen", monitor, screenMesh, caseMat, Layers.Van, false); // Плоскость экрана.
+            quad.transform.localPosition = new Vector3(0f, 0.008f, -0.0375f); // Перед углублением, лицом к водителю.
+            Renderer quadR = quad.GetComponent<Renderer>(); if (quadR != null) { quadR.shadowCastingMode = ShadowCastingMode.Off; quadR.receiveShadows = false; } // Без теней.
+            TextMesh statusLabel = AddCockpitLabel(monitor, "RearViewStatus", "ЗАДНИЙ ВИД", new Vector3(0f, 0.087f, -0.040f), 0.0032f, new Color(0.52f, 0.92f, 1f, 1f)); // Подпись состояния.
+            // --- RenderTexture 256×144 (Point — пиксельный ретро-монитор) и материал экрана ---
+            RenderTexture rt = new RenderTexture(RearViewMonitor.TextureWidth, RearViewMonitor.TextureHeight, 16, RenderTextureFormat.ARGB32); // Текстура камеры.
+            rt.name = "RearViewRT"; rt.filterMode = FilterMode.Point; rt.wrapMode = TextureWrapMode.Clamp; rt.useMipMap = false; rt.autoGenerateMips = false; rt.antiAliasing = 1; rt.Create(); // Параметры.
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit"); if (unlit == null) unlit = Shader.Find("Sprites/Default"); // Unlit для экрана.
+            Material mat = new Material(unlit) { name = "RearViewScreenMat" }; // Материал экрана.
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", rt); // URP Unlit.
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", rt); // Запасное.
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white); // Белый.
+            if (quadR != null) quadR.sharedMaterial = mat; // Назначаем экрану.
+            // --- Вспомогательная камера на корме: назад с наклоном вниз ~48°, широкий угол (дорога, сцепка и напарники сзади) ---
+            GameObject camGo = new GameObject("RearViewCamera"); // Объект камеры.
+            camGo.transform.SetParent(transform, false); // Дочерняя корпусу (едет вместе с броневиком), вне визуала/кузова.
+            camGo.transform.localPosition = new Vector3(0f, 2.35f, -4.28f); // На корме: чуть позади задней двери над буфером.
+            camGo.transform.localRotation = Quaternion.Euler(48f, 180f, 0f); // Взгляд назад (−Z) с наклоном вниз 48°.
+            camGo.layer = 0; // Служебный слой.
+            Camera cam = camGo.AddComponent<Camera>(); // Камера.
+            cam.enabled = false; // Рендерим вручную с частотой 20 FPS (Camera.Render) — без автопоказа каждый кадр.
+            cam.targetTexture = rt; // В текстуру монитора.
+            cam.fieldOfView = 92f; cam.nearClipPlane = 0.08f; cam.farClipPlane = 120f; // Широкий угол: видны дорога, сцепка и бегущие сзади напарники.
+            cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.025f, 0.032f, 0.05f, 1f); // Тёмный фон.
+            cam.depth = -5; cam.allowHDR = false; cam.allowMSAA = false; cam.useOcclusionCulling = false; // Дешёвый рендер.
+            cam.cullingMask = ~(1 << Layers.Preview); // Всё, кроме служебной сцены предпросмотра (видны рельеф, декор, напарники, сцепка).
+            // --- Компонент монитора: питание VehiclePowerSystem, RT, 20 FPS ---
+            RearViewMonitor rv = monitor.gameObject.AddComponent<RearViewMonitor>(); // Компонент.
+            rv.Setup(this, monitor, quad.transform, quadR, rt, cam, mat, statusLabel); // Инициализация.
+            _rearViewMonitor = rv; // Запоминаем.
+            _mirrorCameras[0] = cam; _mirrorTextures[0] = rt; _mirrorScreenMeshes[0] = screenMesh; _mirrorScreenMats[0] = mat; // Совместимость со старыми тестами зеркал (слот 0 — задний обзор).
+            // Небольшой защитный корпус камеры на корме (визуал, не начинается с LegacyPrefixes).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "BackupCameraPod", _visual, new Vector3(0f, 2.35f, -4.20f), new Vector3(0.16f, 0.12f, 0.10f), caseMat, Layers.Van, false, 0.3f); // Кожух камеры.
+            RuntimeKit.Primitive(PrimitiveType.Sphere, "BackupCameraLens", _visual, new Vector3(0f, 2.35f, -4.255f), new Vector3(0.07f, 0.07f, 0.05f), bezel, Layers.Van, false); // Объектив.
         }
 
         // Радио: источник звука (группа Music) и два реальных CC0-трека из AudioLibrary.
@@ -2368,7 +2507,7 @@ namespace LunarVan // Пространство имён игры.
         {
             _drivingViewActive = active; // Флаг.
             if (_cockpitCamera != null) _cockpitCamera.enabled = active; // Камера водителя.
-            for (int i = 0; i < _mirrorCameras.Length; i++) if (_mirrorCameras[i] != null) _mirrorCameras[i].enabled = active; // Зеркала.
+            for (int i = 1; i < _mirrorCameras.Length; i++) if (_mirrorCameras[i] != null) _mirrorCameras[i].enabled = active; // Боковые зеркала (v0.49: индекс 0 — камера заднего вида, рендерится вручную RearViewMonitor).
             if (_driveArmsRoot != null) _driveArmsRoot.gameObject.SetActive(active); // Руки на руле видны только за рулём.
             if (active) { _manualDoorOpen = false; SideDoorClosed = true; _doorHold = 0f; ResetDriveArms(); } // За рулём дверь и ступени убираются, руки в исходном хвате.
         }

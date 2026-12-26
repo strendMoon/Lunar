@@ -68,7 +68,8 @@ namespace LunarVan // Пространство имён игры.
                 Transform door = FindDeep(inst.transform, "SideDoor"); // Узел двери из FBX.
                 if (door != null)
                 {
-                    b.HideExistingChildren(sideDoor); // Скрываем старые примитивы двери (DoorLower, DoorArmor, DoorGlass...), сам _sideDoor и его позицию не трогаем.
+                    // Скрываем старые примитивы двери (DoorLower, DoorArmor, DoorGlass...), но сохраняем v0.49 шторку окна двери DoorArmorWindow.
+                    for (int ci = sideDoor.childCount - 1; ci >= 0; ci--) { Transform c = sideDoor.GetChild(ci); if (c == null || c == door || c.name == "DoorArmorWindow") continue; if (c.gameObject.activeSelf) { c.gameObject.SetActive(false); b.HiddenLegacyVisuals++; } } // Скрытие старых детей двери.
                     door.SetParent(sideDoor, false); door.localPosition = Vector3.zero; door.localRotation = Quaternion.identity; door.localScale = Vector3.one; door.gameObject.SetActive(true); // В локальных осях двери.
                     RuntimeKit.SetLayer(door.gameObject, Layers.Van); // Слой броневика.
                     b.DoorModel = door; // Запоминаем.

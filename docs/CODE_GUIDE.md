@@ -1979,3 +1979,38 @@
 ### Тесты и сборка
 - Новый `SalvageV048_WorkbenchSalvageTab_Ui_Yields_50to70_ScrapCycle_Blocking_Sound_AndDefaultTab`: вкладки/«Крафт» по умолчанию/повторное открытие; 16 записей списка (10 скрафченных + лом + электроника + 4 заблокированных); UI карточки ремкомплекта (×5/×1/×1/×1) и тултипы предмета/материала; разбор кнопкой (−1 ремкомплект, +5 металлолома, +1 кристалл, +1 лёд, +1 полимеры = 61.5%, звук front_shutter через SFX); все 10 скрафченных предметов — доля возврата 50–70%, удаление и звук; цикл металлолома alloy → wiring → crystal_dust → alloy, электроника → wiring; запрет laser_cutter/helmet/scanner/multitool (кнопка неактивна, статус красный, предмет остаётся); скриншоты `docs/screenshots/v048_salvage_tab.png`, `v048_salvage_blocked.png`. PlayMode **43/43**.
 - Windows v0.48-dev (x64, Mono2x): 187 895 240 байт, zip 65 835 305 байт (`LunarVan_Windows_x64_v0.48-dev.zip`).
+
+---
+
+## 62. Исправления бури и кабины: мягкие частицы + защита салона, монитор заднего вида, полные лобовые шторки, шторка окна двери · v0.49-dev
+
+### Частицы бури (`EnvironmentQuality.cs`)
+- `EnsureStormParticleTexture()` — круглая радиальная текстура 48×48 (альфа `d*d*(3-2d)`, `d = 1 - r`): центр 1.0, середина ~0.47, край 0.01, углы 0.
+- `CreateStormParticleMaterial(name, lit, tint, additive)`: URP `Particles/Lit`/`Particles/Unlit`, `_BaseMap`/`_MainTex` = текстура, `_Surface=1`, `_Blend` 0/2, `_SrcBlend`/`_DstBlend` SrcAlpha/OneMinusSrcAlpha или One/One, `_SrcBlendAlpha=One`, `_DstBlendAlpha`, `_ZWrite=0`, `_Cull=0`, `_AlphaClip=0`, `_ReceiveFog=1`, `EnableKeyword("_SURFACE_TYPE_TRANSPARENT")`, отключены `_ALPHATEST_ON/_ALPHAPREMULTIPLY_ON/_ALPHAMODULATE_ON`, тег Transparent, `renderQueue = Transparent + 10/20`; Soft Particles: `_SoftParticlesEnabled=1`, Near 0.15 / Far 1.8, `_SoftParticleFadeParams=(near, 1/(far-near),0,0)`, `EnableKeyword("_SOFTPARTICLES_ON")`. Публичные `StormParticleTexture`, `StormDustMaterial`, `StormCloudMaterial`, `StormStreakMaterial`, `StormHeadlightMaterial`, `StormSparkMaterial`, `StormShield`.
+
+### Защита салона (`StormCabinShield.cs`, `VanRig.cs`, `EnvironmentQuality.cs`)
+- `VanRig.BuildStormCabinTrigger()` (в `Create` после `BuildInteriorTrigger`): `CabinStormTrigger` (слой 0, `isTrigger`), локальный центр `StormCabinLocalCenter (0, 2.05, −0.35)`, размер `StormCabinLocalSize (3.02, 2.16, 7.20)`, свойство `StormCabinTrigger`. Не входит в маски шагов/рейкастов (слой 0).
+- `StormCabinShield.Configure(getter, systems)` + `SyncTrigger()`: на всех 5 слоях бури `trigger.enabled=true`, `inside=Kill`, `outside/enter/exit=Ignore`, `radiusScale=1`, `SetCollider(0, cabinTrigger)`, `collision.collidesWith |= слой`, `collision.enabled=false`. `TriggerModuleConfigured`, `CabinCollider`, `KilledCount`.
+- `LateUpdate`: для каждого слоя `GetParticles` → частицы внутри локального объёма салона гасятся (`remainingLifetime=0`, `velocity=0`, `KilledCount++`) → `SetParticles`. `IsInsideCabin(worldPoint)` — для тестов.
+- `WorldQualityManager.EnsureStormFx()` создаёт `_stormCabinShield = gameObject.AddComponent<StormCabinShield>()`, `Configure(() => _world?.Van?.StormCabinTrigger, новые 5 систем)`; `UpdateStormFx` каждый кадр вызывает `SyncTrigger()`.
+
+### Ретро-монитор камеры заднего вида (`RearViewMonitor.cs`, `VanRig.cs`)
+- `VanRig.BuildVisuals`: удалены `InteriorMirrorHousing` и `InteriorMirrorBracket`.
+- `VanRig.BuildMirrors()`: создаёт только 2 боковых зеркала (слоты 1 и 2 массивов `_mirrorCameras/_mirrorTextures/_mirrorScreenMeshes/_mirrorScreenMats`); `SetDrivingView` включает только `i=1..2`.
+- `VanRig.BuildRearViewMonitor()` (вызывается в `Create` после `BuildMirrors`): `CabinRearMonitor` под `_visual` в local `(0.08, 3.02, 2.74)` (правый верхний угол над торпедой у козырька), поворот `LookRotation(monitorPos − driverEye)` (экран нормалью −Z к водителю); корпус `Case`, `Bezel`, `ScreenRecess`, `Hood`, `BracketTop`, `BracketSide`, `AccentStripe`; экран `Screen` — меш `BuildMirrorQuadMesh(0.24, 0.135)` (UV по X развёрнуты), материал URP Unlit с RT `256×144 Point`; подпись `RearViewStatus`. Камера `RearViewCamera` — дочерняя корню `VanRig`: local `(0, 2.35, −4.28)`, Euler `(48, 180, 0)`, FOV 92°, near 0.08, far 120, `enabled=false` (ручной `Render`), `cullingMask = ~(1 << Preview)`. Слот 0 зеркальных массивов заполняется монитором (совместимость с тестом v0.14). Визуал на корме: `BackupCameraPod`, `BackupCameraLens`.
+- `RearViewMonitor`: `TextureWidth=256`, `TextureHeight=144`, `TargetFps=20`, `IsOn`, `Powered`, `RenderCount`, `RenderFrame()`, `UpdatePower()` — `Powered = Van.Power == null || Van.Power.HasPower`, при потере питания экран гаснет (`_BaseColor` тёмный, подпись «ЗАДНИЙ ВИД · ВЫКЛ») и рендер останавливается, при восстановлении заряда возобновляется. Свойства `VanRig.RearView`, `RearViewMonitorOn`, `RearViewCamera`, `RearViewRenderTexture`, `RearViewMonitorRoot`.
+
+### Лобовые бронешторки (`VanRig.BuildFrontArmorShutter`)
+- Створки `LeafL`/`LeafR` центры `±0.74`, плита `ArmorPlate 1.56×1.46×0.06` (перекрытие центра 0.08, боковой запас 0.12, верх/низ 0.07 относительно стёкол 2.80×1.32); рёбра `RibTop/Bottom (±0.60)`, `RibMid (0.15)`, `RibVOuter/Inner (±0.57, 1.36)`, `HazardStripe (−side·0.68, 1.26)`, ламели/скоба/болты (`±0.67/±0.58`) пересчитаны; триггер `3.12×1.56×0.22`. `ClosedLocal=0`, `OpenLocal=(0,0.88,0.03)`, `OpenScale=(1,0.07,1)`, наклон корня `−29.9°` (из binder) сохранены.
+
+### Шторка окна входной двери (`VanRig.BuildDoorArmorWindow`, `ArmorWindow.cs`, `VanRig.cs`, `LunarRoverExteriorBinder.cs`)
+- `DoorArmorWindow` — дочерний `_sideDoor` (local `(0.058, 0.13, 0)`), слой Window, `ArmorWindow` индекс 6, `Shutter` с плитой `0.05×1.02×1.50`, рёбрами, полосами, замком, скобой; короб `DoorShutterHousing` c крышкой/полосой; лампа `DoorStateLamp`; триггеры окна `0.20×1.14×1.58` и шторки `0.14×1.02×1.50`; `closedLocal=(0.020,0,0)`, `openLocal=(0.020,0.63,0)`, `ShutterOpenScale=(1,0.16,1)`.
+- `ArmorWindow.ShutterOpenScale` (по умолчанию `Vector3.one`), в `Init` масштаб шторки = 1, в `Update` `localScale = Lerp(one, ShutterOpenScale, k)`.
+- `VanRig`: `_doorWindow`, свойства `DoorWindow`, `DoorWindowOpen`; `WindowCount = 6 боковых + дверная + лобовая = 8`; `OpenWindowCount`/`WindowRadiationFraction`/`CabinHermetic` включают дверную; `EmergencySealAllWindows()` закрывает и её. E по окну двери работает через общий `PlayerRig.FindAimedWindow()` (слой Window).
+- `VehicleNetworkState`: поля `v049Synced`, `doorWindowOpen`; `CaptureVehicleNetworkState` заполняет, `ApplyVehicleNetworkState` применяет (`_doorWindow.SetOpen(state.doorWindowOpen)`) — сеть Radmin VPN и сохранение.
+- `LunarRoverExteriorBinder`: при скрытии старых детей `SideDoor` сохраняет `DoorArmorWindow`.
+- `HealthSystem`: `radHazard = radEffective > CriticalRadiationThreshold − 0.0005f` (25% и выше — 2 открытые шторки из 8 по-прежнему опасны).
+
+### Тесты и сборка
+- Новый `StormCabinV049_SoftStormParticles_CabinShield_RearViewMonitor_FullFrontShutter_AndDoorShutter`; обновлены ожидания `ArmoredWindows...` (доли 2/8, 1/8), `CockpitV024` (8 шторок, 1/8), `VanV037` (8 шторок). PlayMode **44/44**; скриншоты `docs/screenshots/v049_rear_monitor.png`, `v049_front_shutter_closed.png`, `v049_door_shutter_open.png`.
+- Windows v0.49-dev (x64, Mono2x): 187 908 384 байт, zip 65 842 304 байта (`LunarVan_Windows_x64_v0.49-dev.zip`).

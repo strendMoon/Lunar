@@ -16,6 +16,7 @@ namespace LunarVan // Пространство имён игры.
         public Transform Shutter; // Подвижная бронешторка (двигается вверх при открытии).
         public Vector3 ShutterClosedLocal; // Локальная позиция шторки в закрытом состоянии.
         public Vector3 ShutterOpenLocal; // Локальная позиция шторки в открытом состоянии.
+        public Vector3 ShutterOpenScale = Vector3.one; // v0.49: масштаб шторки в открытом состоянии (для дверной шторки — складывается в короб).
         public Vector3 AimPoint => transform.position; // Точка прицеливания/центр окна в мировых координатах.
         public Renderer Lamp; // Индикатор состояния на корпусе (красный — закрыто, зелёный — открыто).
         public Material LampClosed; // Материал индикатора «закрыто».
@@ -27,7 +28,7 @@ namespace LunarVan // Пространство имён игры.
         {
             Van = van; Index = index; Shutter = shutter; ShutterClosedLocal = closedLocal; ShutterOpenLocal = openLocal; // Ссылки и координаты.
             IsOpen = false; _anim = 0f; // По умолчанию все шторки закрыты бронёй.
-            if (Shutter != null) Shutter.localPosition = ShutterClosedLocal; // Ставим шторку в закрытое положение.
+            if (Shutter != null) { Shutter.localPosition = ShutterClosedLocal; Shutter.localScale = Vector3.one; } // Ставим шторку в закрытое положение.
             RefreshLamp(); // Красный индикатор.
         }
 
@@ -67,6 +68,7 @@ namespace LunarVan // Пространство имён игры.
                 _anim = Mathf.MoveTowards(_anim, target, Time.deltaTime * 2.4f); // Скорость хода шторки.
                 float k = _anim * _anim * (3f - 2f * _anim); // Плавное ускорение/замедление.
                 Shutter.localPosition = Vector3.Lerp(ShutterClosedLocal, ShutterOpenLocal, k); // Сдвигаем только эту шторку.
+                Shutter.localScale = Vector3.Lerp(Vector3.one, ShutterOpenScale, k); // v0.49: дверная шторка при подъёме складывается в короб (для боковых — Vector3.one).
             }
         }
     }

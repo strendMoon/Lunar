@@ -179,6 +179,15 @@ namespace LunarVan // Пространство имён игры.
         ParticleSystemRenderer _sparksRenderer; // Рендерер слоя 5.
         Texture2D _particleTex; // Процедурная круглая мягкая текстура частицы.
         Material _particleMat, _cloudMat, _streakMat, _headlightMat, _sparkMat; // Материалы слоёв (холодные сине-серые, не чёрные).
+        StormCabinShield _stormCabinShield; // v0.49: защита салона — частицы бури не залетают внутрь кабины (Trigger Inside=Kill + Bounds-фильтр).
+        // v0.49: публичный доступ для тестов/отладки.
+        public StormCabinShield StormShield => _stormCabinShield; // Компонент защиты салона.
+        public Texture2D StormParticleTexture => _particleTex; // Круглая радиальная текстура частиц.
+        public Material StormDustMaterial => _particleMat; // Материал слоя 1 (мягкая взвесь).
+        public Material StormCloudMaterial => _cloudMat; // Материал слоя 2 (клубы).
+        public Material StormStreakMaterial => _streakMat; // Материал слоя 3 (струи).
+        public Material StormHeadlightMaterial => _headlightMat; // Материал слоя 4 (взвесь в фарах).
+        public Material StormSparkMaterial => _sparkMat; // Материал слоя 5 (искры).
         float _stormRateNow, _cloudRateNow, _streakRateNow, _headlightRateNow, _sparkRateNow; // Текущие эмиссии слоёв (для тестов).
         Vector3 _windDir = Vector3.right; // Направление ветра для потоков частиц.
         // Молнии (только High/Ultra).
@@ -448,8 +457,9 @@ namespace LunarVan // Пространство имён игры.
             return _particleTex; // Результат.
         }
 
-        // Создаёт материал частиц бури: холодный сине-серый оттенок с мягкой прозрачностью, не чёрный.
-        // lit = true — URP Particles/Lit (воспринимает ambient, фары и маячки); lit = false — Unlit (аддитивные искры/струи/молнии).
+        // Создаёт материал частиц бури (v0.49): полупрозрачный URP Particles/Lit или Particles/Unlit с мягкой круглой текстурой,
+        // альфа-смешиванием/аддитивом и Soft Particles (плавное растворение у геометрии) — без квадратных спрайтов.
+        // lit = true — URP Particles/Lit (воспринимает ambient, фары и маячки); lit = false — Unlit (струи/взвесь фар/искры).
         Material CreateStormParticleMaterial(string name, bool lit, Color tint, bool additive)
         {
             Shader sh = lit ? Shader.Find("Universal Render Pipeline/Particles/Lit") : Shader.Find("Universal Render Pipeline/Particles/Unlit"); // Шейдер частиц URP.
@@ -457,16 +467,33 @@ namespace LunarVan // Пространство имён игры.
             if (sh == null) sh = Shader.Find("Sprites/Default"); // Самый стойкий запасной вариант.
             Material m = new Material(sh) { name = name }; // Материал.
             m.enableInstancing = true; // GPU Instancing для частиц.
-            Texture2D tex = EnsureStormParticleTexture(); // Общая текстура.
+            Texture2D tex = EnsureStormParticleTexture(); // Общая круглая радиальная текстура (мягкий градиент альфы к краям).
             if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex); // URP текстура.
             if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", tex); // Запасное свойство.
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", tint); // URP цвет.
             if (m.HasProperty("_Color")) m.SetColor("_Color", tint); // Запасной цвет.
-            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f); // Прозрачный.
+            // v0.49: полная настройка прозрачности URP-частиц (раньше не включался ключ _SURFACE_TYPE_TRANSPARENT и blending — спрайты рисовались квадратными).
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f); // Прозрачный (Transparent).
             if (m.HasProperty("_Blend")) m.SetFloat("_Blend", additive ? 2f : 0f); // 2 — аддитивное, 0 — альфа-смешивание.
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", additive ? (float)BlendMode.One : (float)BlendMode.SrcAlpha); // Источник: One / SrcAlpha.
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", additive ? (float)BlendMode.One : (float)BlendMode.OneMinusSrcAlpha); // Приёмник: One / OneMinusSrcAlpha.
+            if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One); // Альфа-канал.
+            if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", additive ? (float)BlendMode.One : (float)BlendMode.OneMinusSrcAlpha); // Альфа-канал.
             if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f); // Без записи глубины.
             if (m.HasProperty("_Cull")) m.SetFloat("_Cull", 0f); // Двусторонний.
+            if (m.HasProperty("_AlphaClip")) m.SetFloat("_AlphaClip", 0f); // Без отсечения по альфе.
+            if (m.HasProperty("_ReceiveFog")) m.SetFloat("_ReceiveFog", 1f); // Частицы растворяются в тумане бури.
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0f); // Матовые частицы.
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); m.DisableKeyword("_ALPHATEST_ON"); m.DisableKeyword("_ALPHAPREMULTIPLY_ON"); m.DisableKeyword("_ALPHAMODULATE_ON"); // Ключи прозрачности.
+            m.SetOverrideTag("RenderType", "Transparent"); // Тег прозрачного рендера.
+            m.renderQueue = (int)RenderQueue.Transparent + (additive ? 20 : 10); // После непрозрачных; клубы/взвесь рисуются в прозрачной очереди.
+            // Soft Particles: плавное растворение частицы у поверхности геометрии (камера/URP-ассет с depth texture уже включены).
+            if (m.HasProperty("_SoftParticlesEnabled")) m.SetFloat("_SoftParticlesEnabled", 1f); // Включено.
+            const float softNear = 0.15f, softFar = 1.8f; // Дистанции мягкого затухания у геометрии, м.
+            if (m.HasProperty("_SoftParticlesNearFadeDistance")) m.SetFloat("_SoftParticlesNearFadeDistance", softNear); // Ближняя граница.
+            if (m.HasProperty("_SoftParticlesFarFadeDistance")) m.SetFloat("_SoftParticlesFarFadeDistance", softFar); // Дальняя граница.
+            if (m.HasProperty("_SoftParticleFadeParams")) m.SetVector("_SoftParticleFadeParams", new Vector4(softNear, 1f / Mathf.Max(0.01f, softFar - softNear), 0f, 0f)); // Параметры для шейдера.
+            m.EnableKeyword("_SOFTPARTICLES_ON"); // Ключ мягких частиц.
             if (lit) // Лёгкое холодное самосвечение, чтобы взвесь не проваливалась в чёрный даже в тени.
             {
                 if (m.HasProperty("_EmissionColor")) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", new Color(tint.r, tint.g, tint.b, 1f) * 0.22f); } // Мягкий холодный подсвет.
@@ -577,6 +604,10 @@ namespace LunarVan // Пространство имён игры.
             }
             EnsureLightningFx(); // Молнии.
             ApplyStormLayerLimits(); // Лимиты по текущему пресету.
+            // v0.49: триггер-модуль Inside=Kill на всех слоях бури + Bounds-фильтр частиц внутри салона (коллайдер StormCabinTrigger броневика).
+            _stormCabinShield = gameObject.AddComponent<StormCabinShield>(); // Компонент защиты салона.
+            _stormCabinShield.Configure(() => _world != null && _world.Van != null ? _world.Van.StormCabinTrigger : null, new[] { _storm, _stormClouds, _stormStreaks, _stormHeadlight, _stormSparks }); // Слои бури.
+            _stormCabinShield.SyncTrigger(); // Сразу привязываем коллайдер салона (если фургон уже создан).
         }
 
         // Лимиты частиц и шум всех слоёв по текущему пресету качества.
@@ -675,6 +706,7 @@ namespace LunarVan // Пространство имён игры.
         void UpdateStormFx(float dt)
         {
             if (_storm == null || _world == null) return; // Не готово.
+            if (_stormCabinShield != null) _stormCabinShield.SyncTrigger(); // v0.49: держим актуальным коллайдер салона в Particle Trigger.
             LunarStormManager sm = _world.StormManager; // Менеджер фаз/ветра/молний.
             float visual = sm != null ? Mathf.Clamp01(sm.StormVisual) : Mathf.Clamp01(_world.StormIntensity); // Визуальная интенсивность (подход → пик → стихание).
             float gust = sm != null ? sm.Gust01 : 0.5f; // Порыв.
