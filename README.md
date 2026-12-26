@@ -2,7 +2,14 @@
 
 Текущая версия: **v0.26.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.26.0](https://github.com/strendMoon/Lunar/releases/download/v0.26.0/LunarVan_Windows_x64_v0.26.0.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.34-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.35-dev)
+
+### Родные руки и анимация доставания из-за спины · v0.35-dev: один RightHandSocket, слой RightArmEquip с Avatar Mask, отмена при спаме и сеть
+
+| | |
+|---|---|
+| ![Вид от первого лица: родная правая рука/перчатка скафандра с лазерным резаком в правой нижней части кадра](docs/screenshots/v035_fp_cutter.png) | ![Вид от первого лица: кристалл в родной правой руке (та же модель в RightHandSocket, без «фейковой» руки на камере)](docs/screenshots/v035_fp_crystal.png) |
+| ![Вид со стороны: напарник/персонаж держит кристалл в родной правой руке (та же анимация и модель)](docs/screenshots/v035_thirdperson_crystal.png) | ![Кооп (Radmin VPN): удалённый игрок-прокси получил по сети предмет и анимацию доставания, кристалл в его правой кисти](docs/screenshots/v035_coop_remote_crystal.png) |
 
 ### Lunar Board · v0.34-dev: новое имя, чистые окна верстака и рюкзака, динамический баннер заданий и визор-HUD
 
@@ -66,6 +73,36 @@
 ---
 
 ## История версий
+
+### Родные руки и анимация доставания из-за спины · v0.35-dev — единый RightHandSocket, слой анимации правой руки, плавное доставание/убирание, защита от спама и сетевая синхронизация
+**Сделано (родные руки от 1-го и 3-го лица, без «фейковой» руки на камере):**
+- Удалён отдельный `FirstPersonHandSocket` с камеры и дублирующая модель `FirstPersonItem`. Все 3D-предметы (лазерный резак, усиленный резак, кристалл, фильтр, мини-буровая, кирка, кассета и др.) строятся **в одной точке крепления** — `ThirdPersonHandSocket` (алиас `HandSocket`) на родной кости правой кисти `PlayerBody.RightHandSocket`, — и видны одновременно локальному игроку через камеру первого лица и друзьям со стороны. Одна модель — один сокет; дублей нет.
+- У локального игрока в первом лице скрыта **только голова/шлем** (`PlayerBody.SetFirstPerson(true)`), тело, куртка, руки и перчатки скафандра остаются включёнными; родная правая рука поднимает предмет в правую нижнюю часть кадра (проверено по viewport: рука с предметом ≈ (0.85, 0.24) в тестовом кадре 4:3, в 16:9 — правее/ниже центра, не перекрывает прицел). На камере первого лица нет ни одного рендерера.
+- Добавлена 3D-модель кассеты (`cassette`/`tape`) в `HandItemModels`; масштаб моделей в руке подобран под обзор от 1-го лица (резак/кристалл/фильтр 0.82, мини-бур 0.78, кирка 0.68, усиленный резак 0.86, кассета 1.10).
+
+**Сделано (Animator: отдельный слой с Avatar Mask на правую руку и плечо):**
+- `AnimatorAssetSetup.EnsureAnimatorAssets()` создаёт `Assets/Resources/Prototype/Anim/RightArmEquip.mask` (Avatar Mask: `ArmR`, `ArmR/ArmRElbow`, `ArmR/ArmRElbow/HandSocket`) и слой **`RightArmEquip`** (индекс 1, Override, вес 1) поверх базового слоя Locomotion (ходьба, бег Shift, прыжок/приземление не меняются).
+- Клипы слоя: `RightArmReachFromRest` (0.22 с, пустая рука → за спину), `RightArmPutToBack` (0.22 с, рабочая стойка с предметом → за спину), `RightArmBringForward` (0.25 с, из-за спины → рабочая стойка), `RightArmHold` (удержание предмета в правой нижней части обзора), `RightArmReturn` (0.20 с, из-за спины → пустая стойка). Позы плеча/локтя/кисти рассчитаны двухзвенной IK в локальных осях персонажа; предмет направлен вперёд/чуть вверх и чётко виден от 1-го лица и со стороны.
+- Состояния `EquipReachBack`, `EquipPutToBack`, `EquipBringForward`, `EquipHold`, `EquipReturn`, `EquipIdle` (без motion, `writeDefaultValues=false`); при пустых руках вес слоя = 0, поэтому правая рука снова свободно качается в Locomotion/Idle. Добавлены параметры-триггеры `EquipDraw`, `EquipPutAway`.
+- `PlayerBody`: `EquipLayerIndex=1`, `PlayEquipState(hash, t)`, `SetEquipLayerWeight(w)`, `EquipLayerWeight`, `FirstPerson`, `HeadHidden`, `ArmsVisible`, `RightArm`, `RightElbow`, `EquipLayerReady`.
+
+**Сделано (`HandItemVisualizer`: фазы доставания из рюкзака и убирания обратно):**
+- Смена быстрого слота клавишами 1–5 (`PlayerRig.HandleQuickSlots`) или кликом в слоте (`GameUI.OnQuickSlotClicked` → `HandItemVisualizer.RefreshNow()`) запускает последовательность: **Фаза 1** (0.22 с) — правая рука тянется вверх/назад за правое плечо к рюкзаку (`EquipPutToBack`, если в руке был предмет, иначе `EquipReachBack`); **Фаза 2** — в момент, когда кисть за спиной, старая модель уничтожается и в `RightHandSocket` создаётся модель выбранного предмета (или ничего, если руки пустеют); **Фаза 3** (0.25 с) — рука выносит предмет вперёд в рабочую стойку (`EquipBringForward` → `EquipHold`).
+- Повторное нажатие той же цифры (`ToggleStow`) или клик по активному слоту (снятие в рюкзак) запускает обратный порядок: `EquipPutToBack` (0.22 с) → за спиной модель скрывается/удаляется → `EquipReturn` (0.20 с) → `EquipIdle`/вес слоя 0 (рука в обычной стойке Idle). Повторное нажатие снова достаёт тот же предмет из-за спины (`EquipReachBack` → `EquipBringForward` → `EquipHold`); слот остаётся активным, предмет «лежит за спиной» (`Stowed`).
+- Расход предмета (заправка баллона кристаллом, установка мини-буровой) вызывает `RefreshNow(true)` и мгновенно скрывает модель без анимации. Покачивание/инерция/анимация использования (`BobOffset`, `SwayEuler`, `Use01`, `PlayUseAnimation`) применяются к модели в кисти поверх родной анимации руки; рука/тело не подменяются.
+
+**Сделано (жёсткая отмена и защита от наложений при спаме 1 → 2 → 3):**
+- `BeginEquip` при уже идущей анимации вызывает `StopCoroutine`, `ResetTrigger("EquipDraw")`, `ResetTrigger("EquipPutAway")`, мгновенно уничтожает/скрывает старую модель в кисти и запускает `Animator.Play(stateHash, layerIndex=1, normalizedTime=0f)` с нулевого кадра. Корутина старой анимации остановлена и не может затереть новое состояние; в каждый момент в теле не более одной активной модели предмета. Спам с отменой в фазе выноса (когда новая модель уже создана за спиной) также уничтожает её без дублей.
+
+**Сделано (сетевая синхронизация Radmin VPN / Unity Netcode for GameObjects):**
+- В `PlayerSyncState` (`CoopNetwork.cs`, `INetworkSerializable`) добавлен `handEquipCounter` (сериализуется в `NetworkSerialize`); `CoopPlayerNetwork.CaptureLocalState` шлёт `handItemId` (целевой/актуальный предмет) и `handEquipCounter`; `ApplyRemoteState` при новом счётчике вызывает `HandItemVisualizer.ApplyNetworkEquip(targetId, equipCounter, useCounter)`. У всех в комнате напарник выполняет ту же анимацию руки к рюкзаку, в фазе 2 у него за спиной меняется модель в `RightHandSocket`, затем рука выносит предмет в рабочую стойку; убирание/доставание тем же слотом и расход синхронизируются так же. Первое состояние при входе/позднем подключении применяется сразу без анимации. `PlayerRig.CaptureNetworkState/ApplyNetworkState` и `PlayerNetworkState.handEquipCounter` также обновлены.
+
+**Проверка:**
+- PlayMode: **31/31** — добавлен `PlayerV035_NativeHands_BackDrawAnimation_SpamCancel_And_CoopSync` (слой `RightArmEquip` + Avatar Mask ArmR/ArmRElbow/HandSocket + клипы/триггеры; отсутствие рендереров на камере и «фейковой» руки; родные руки/перчатки в 1-м лице; все 6 предметов в одном `RightHandSocket`; фазы 0.22 с → смена модели → 0.25 с → `EquipHold`; overlays поверх бега/прыжка; `ToggleStow` → скрытие за спиной → `EquipReturn` → вес слоя 0 → свободный мах руки в Locomotion; спам 1→2→3 с отменой и без дублей; синхронизация `handItemId`/`handEquipCounter` через `PlayerNetworkState`, `ApplyNetworkEquip` и реальный `CoopPlayerNetwork.CaptureLocalState/ApplyRemoteState` с прокси). Обновлены `PlayerV022_...` (единый сокет, фазы доставания, убирание, возврат руки в Idle) и тайминги в `PlayerV023_...` (ожидание анимации доставания). Все прежние тесты (включая `UiV034`, `CoopV032`, `Survival`) проходят.
+- `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.35-dev: `BUILD_WINDOWS_RESULT=Succeeded` (172 315 764 байт); `README_WINDOWS.txt` обновлён.
+- Скриншоты: `docs/screenshots/v035_fp_cutter.png`, `v035_fp_crystal.png`, `v035_thirdperson_crystal.png`, `v035_coop_remote_crystal.png`.
+
+---
 
 ### Lunar Board · v0.34-dev — переименование проекта, чистка окон Верстака и Инвентаря, динамический баннер заданий и визор-HUD
 **Сделано (название Lunar Board и Главное меню):**

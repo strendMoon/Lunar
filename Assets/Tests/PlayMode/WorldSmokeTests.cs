@@ -3323,19 +3323,23 @@ namespace LunarVan.Tests
             Assert.Greater(body.JumpAnimCount, 0, "PlayerBody получил триггер Jump"); Assert.Greater(body.LandAnimCount, 0, "PlayerBody получил триггер Land"); // Триггеры.
             Debug.Log($"[LunarVanTest] v0.22 movement ok: walkVz={walkVz:0.00}, sprintVz={sprintVz:0.00}, steps walk={stepsWalk}/sprint={stepsSprint}, landing={pl.LastLandingSurface}, pitch={pl.Footsteps.LastStepPitch:0.00}"); // Лог.
 
-            // --- 3. HandItemVisualizer локального игрока: FirstPersonHandSocket на камере, ThirdPersonHandSocket отключён ---
+            // --- 3. v0.35: единая родная правая рука (RightHandSocket), без руки на камере; анимация доставания из-за спины ---
             HandItemVisualizer hands = pl.HandItems; Assert.IsNotNull(hands, "У игрока должен быть HandItemVisualizer"); // Компонент.
             Assert.IsTrue(hands.IsLocalPlayer); // Локальный.
-            Assert.IsNotNull(hands.FirstPersonSocket, "FirstPersonHandSocket должен быть создан"); Assert.AreEqual(pl.PlayerCamera.transform, hands.FirstPersonSocket.parent, "FirstPersonHandSocket привязан к основной камере игрока"); // Сокет 1-го лица.
-            Assert.Greater(hands.FirstPersonSocket.localPosition.x, 0.1f, "Предмет справа (не перекрывает центр прицела)"); Assert.Less(hands.FirstPersonSocket.localPosition.y, -0.1f, "Предмет в нижней части экрана"); Assert.Greater(hands.FirstPersonSocket.localPosition.z, 0.2f, "Перед камерой"); // Позиция.
-            Assert.IsNotNull(hands.ThirdPersonSocket, "ThirdPersonHandSocket должен существовать на кости правой кисти"); Assert.AreEqual(body.RightHandSocket, hands.ThirdPersonSocket.parent, "ThirdPersonHandSocket привязан к правой кисти"); Assert.IsFalse(hands.ThirdPersonSocket.gameObject.activeSelf, "ThirdPersonHandSocket отключён у локального игрока"); // Сокет 3-го лица.
-            yield return null; // Кадр обновления.
-            Assert.AreEqual("scanner", hands.CurrentItemId, "В активном слоте по умолчанию сканер (резак) — модель в руке"); // Предмет.
-            Assert.AreEqual("laser_cutter", hands.VisualKey, "Сканер отображается как ручной лазерный резак"); // Ключ.
-            Assert.IsTrue(hands.FirstPersonVisible, "Модель предмета видна локальному игроку от 1-го лица"); // Видна.
-            Assert.IsFalse(hands.ThirdPersonVisible, "Модель от 3-го лица у локального игрока не показывается"); // Скрыта.
-            Assert.IsNotNull(hands.FirstPersonModel); Assert.IsNull(hands.ThirdPersonModel); // Модели.
-            // Покачивание при ходьбе/беге.
+            Assert.IsNull(hands.FirstPersonSocket, "v0.35: отдельного «фейкового» сокета на камере больше нет"); Assert.IsNull(hands.FirstPersonModel, "Нет отдельной модели от 1-го лица"); // Без дубля на камере.
+            Assert.IsNotNull(hands.ThirdPersonSocket, "Единый сокет предмета в правой кисти существует"); Assert.AreEqual(body.RightHandSocket, hands.ThirdPersonSocket.parent, "Сокет привязан к родной кисти RightHandSocket"); Assert.IsTrue(hands.ThirdPersonSocket.gameObject.activeSelf, "Сокет активен и у локального игрока"); // Один сокет.
+            Assert.AreEqual(0, pl.PlayerCamera.GetComponentsInChildren<Renderer>(true).Length, "На камере первого лица нет «фейковой» руки/модели предмета"); // Камера чистая.
+            Assert.IsTrue(body.FirstPerson && body.HeadHidden, "В первом лице скрыта только голова/шлем"); Assert.IsTrue(body.ArmsVisible, "Родные руки/перчатки персонажа включены в первом лице"); Assert.IsTrue(body.JacketVisualActive, "Тело/куртка персонажа включены в первом лице"); // Родное тело.
+            yield return null; yield return null; // Кадр Animator (рабочая стойка).
+            Assert.AreEqual("scanner", hands.CurrentItemId, "В активном слоте по умолчанию сканер (резак) — цель в руке"); // Предмет.
+            Assert.AreEqual("scanner", hands.SocketItemId, "Модель сканера создана в правой кисти"); Assert.AreEqual("laser_cutter", hands.VisualKey, "Сканер отображается как ручной лазерный резак"); // Ключ.
+            Assert.IsTrue(hands.HeldVisible && hands.ThirdPersonVisible && hands.FirstPersonVisible, "Одна и та же модель видна и локальному игроку (через камеру 1-го лица), и со стороны"); // Одна модель.
+            Assert.IsNotNull(hands.HeldModel); Assert.IsTrue(hands.HeldModel.transform.IsChildOf(body.RightHandSocket), "3D-модель предмета закреплена в RightHandSocket"); Assert.AreEqual(hands.ThirdPersonSocket, hands.HeldModel.transform.parent); // Крепление.
+            Assert.IsTrue(body.AnimatorComponent.GetLayerWeight(PlayerBody.EquipLayerIndex) > 0.9f, "Слой RightArmEquip активен при предмете в руке"); Assert.AreNotEqual(Animator.StringToHash("EquipIdle"), body.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).shortNameHash); // Слой руки.
+            Assert.Greater(Quaternion.Angle(Quaternion.Euler(0f, 0f, 6f), body.RightArm.localRotation), 20f, "Родная правая рука поднята в рабочую стойку (Animator слой RightArmEquip)"); // Рука поднята.
+            Vector3 fpVp = pl.PlayerCamera.WorldToViewportPoint(hands.HandSocket.position); Assert.Greater(fpVp.z, 0f, "Кисть с предметом перед камерой первого лица"); Assert.IsTrue(fpVp.x > 0.55f && fpVp.x < 1.05f && fpVp.y > 0.02f && fpVp.y < 0.62f, $"Кисть с предметом видна в правой нижней части кадра 1-го лица (viewport {fpVp.x:0.00},{fpVp.y:0.00})"); // Видимость от 1-го лица.
+            CaptureCanvas(world.UI.GetComponentInChildren<Canvas>(true), "Logs/v035_fp_hands_hud.png"); CaptureCamera(pl.PlayerCamera, "Logs/v035_fp_hands_cutter.png"); // Скриншот вида от 1-го лица (только камера).
+            // Покачивание при ходьбе/беге (лёгкий боб модели в кисти поверх родной анимации).
             SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.45f); // Бег.
             Assert.Greater(hands.MoveBlend, 0.25f, "При движении появляется покачивание предмета (Item Bobbing)"); // MoveBlend.
             Assert.Greater(hands.BobOffset.magnitude, 0.0015f, "BobOffset ненулевой при ходьбе/беге"); // Bobbing.
@@ -3345,23 +3349,41 @@ namespace LunarVan.Tests
             SetField(pl, "_lookForward", Quaternion.AngleAxis(22f, Vector3.up) * oldLook); yield return null; yield return null; // Резко поворачиваем камеру.
             Assert.Greater(hands.SwayEuler.magnitude, 0.05f, "При повороте камеры появляется инерция предмета (Item Sway)"); // Sway.
             SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Останавливаемся.
-            // Анимация использования (резак/сканер).
+            // Анимация использования (резак/сканер) — смещается модель в кисти, рука остаётся родной.
             int useBefore = hands.UseCounter; hands.PlayUseAnimation(); yield return null; // Запуск удара/работы.
             Assert.AreEqual(useBefore + 1, hands.UseCounter, "Счётчик использования увеличился"); // Счётчик.
             Assert.Greater(hands.Use01, 0.0f, "Анимация удара/работы резака запущена"); // Use01.
-            Vector3 useBase = hands.FirstPersonBasePosition; Assert.Greater(Vector3.Distance(hands.FirstPersonSocket.localPosition, useBase), 0.0005f, "Сокет предмета двигается при использовании"); // Смещение.
+            Assert.Greater(Vector3.Distance(hands.HeldModel.transform.localPosition, hands.FirstPersonBasePosition), 0.0005f, "Модель предмета двигается при использовании"); // Смещение.
             yield return new WaitForSecondsRealtime(0.45f); Assert.Less(hands.Use01, 0.05f, "Анимация использования плавно завершается"); // Завершение.
-            // Смена активного слота: multitool → мини-буровая, пустой слот → пустые руки.
-            inv.SelectedQuick = 1; yield return null; // Второй быстрый слот — мультитул.
-            Assert.AreEqual("multitool", hands.CurrentItemId); Assert.AreEqual("minidrill", hands.VisualKey, "Мультитул отображается как переносная мини-буровая"); Assert.IsTrue(hands.FirstPersonVisible); // Модель.
-            inv.SelectedQuick = 4; yield return null; // Пустой быстрый слот.
-            Assert.AreEqual("", hands.CurrentItemId, "Пустой слот — пустые руки"); Assert.IsNull(hands.FirstPersonModel, "Модель исчезает при пустых руках"); Assert.IsFalse(hands.FirstPersonVisible); // Скрыта.
+            // Смена активного слота 1 → 2: фаза 1 (за спину), смена модели за спиной, фаза 3 (вынос в рабочую стойку).
+            body.SetFirstPerson(false); Camera viewerCam = new GameObject("V035ViewerCam").AddComponent<Camera>(); viewerCam.transform.position = pl.transform.position + Vector3.right * 2.6f + Vector3.up * 1.25f - pl.transform.forward * 2.4f; viewerCam.transform.LookAt(body.transform.position + Vector3.up * 1.35f); // Камера со стороны (как у друзей).
+            CaptureCamera(viewerCam, "Logs/v035_thirdperson_hold.png"); // Скриншот со стороны: предмет в родной руке.
+            body.SetFirstPerson(true); UnityEngine.Object.Destroy(viewerCam.gameObject); yield return null; // Возвращаем первый вид.
+            int equipBefore = hands.EquipCounter; inv.SelectedQuick = 1; yield return null; // Второй быстрый слот — мультитул.
+            Assert.AreEqual(equipBefore + 1, hands.EquipCounter, "Переключение слота увеличило EquipCounter (синхронизация по сети)"); Assert.IsTrue(hands.IsEquipAnimating, "Запущена анимация доставания из-за спины"); Assert.AreEqual(EquipPhase.ReachingBack, hands.Phase, "Фаза 1 — замах за спину"); Assert.AreEqual("scanner", hands.SocketItemId, "Во время фазы 1 в руке ещё старый предмет (убирается за спину)"); Assert.AreEqual("multitool", hands.CurrentItemId, "Целевой предмет уже новый"); // Фаза 1.
+            yield return null; yield return null; // Кадр Animator: состояние слоя руки обновилось.
+            Assert.IsTrue(body.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipPutToBack"), "Слой руки проигрывает состояние EquipPutToBack: " + body.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).shortNameHash); // Animator.
+            yield return new WaitForSecondsRealtime(0.30f); // Прошли фазу 1 (0.22 с) — смена модели за спиной.
+            Assert.AreEqual("multitool", hands.SocketItemId, "Фаза 2: за спиной в кисти появился новый предмет"); Assert.IsTrue(hands.HeldVisible && hands.HeldModel.transform.IsChildOf(body.RightHandSocket)); Assert.AreEqual("minidrill", hands.VisualKey, "Мультитул отображается как переносная мини-буровая"); // Фаза 2.
+            yield return new WaitForSecondsRealtime(0.35f); // Фаза 3 завершена (0.25 с).
+            Assert.IsFalse(hands.IsEquipAnimating, "Анимация доставания завершена"); Assert.AreEqual(EquipPhase.Idle, hands.Phase); Assert.AreEqual(Animator.StringToHash("EquipHold"), body.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).shortNameHash, "Рука зафиксирована в рабочей стойке EquipHold"); // Готово.
+            // Повторное нажатие того же слота (ToggleStow): рука уводит предмет за спину, скрывает его и возвращается в Idle.
+            Assert.IsTrue(hands.ToggleStow(), "Повторный выбор того же слота убирает предмет в рюкзак"); yield return null; // Запуск убирания.
+            Assert.IsTrue(hands.Stowed && hands.IsEquipAnimating, "Идёт анимация убирания предмета за спину"); yield return null; yield return null; Assert.IsTrue(body.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipPutToBack"), "Слой руки проигрывает EquipPutToBack при убирании"); // Состояние.
+            yield return new WaitForSecondsRealtime(0.30f); // Фаза 2 убирания: за спиной модель скрыта.
+            Assert.AreEqual("", hands.SocketItemId, "За спиной предмет скрыт из кисти"); Assert.IsFalse(hands.HeldVisible, "Модель предмета больше не видна"); // Скрыт.
+            yield return new WaitForSecondsRealtime(0.30f); // Возврат руки в Idle.
+            Assert.IsFalse(hands.IsEquipAnimating, "Анимация убирания завершена"); Assert.AreEqual(0f, body.AnimatorComponent.GetLayerWeight(PlayerBody.EquipLayerIndex), 0.001f, "Слой руки выключен — рука в обычной стойке Idle/Locomotion"); Assert.AreEqual("multitool", inv.SelectedQuickItem()?.Id, "Слот остаётся выбранным, предмет лежит «за спиной»"); // Idle.
+            Assert.IsTrue(hands.ToggleStow(), "Повторное нажатие снова достаёт предмет из-за спины"); yield return new WaitForSecondsRealtime(0.60f); Assert.AreEqual("multitool", hands.SocketItemId); Assert.IsTrue(hands.HeldVisible && !hands.Stowed); // Достали обратно.
+            inv.SelectedQuick = 4; yield return null; // Пустой быстрый слот → рука убирает текущий предмет.
+            Assert.AreEqual("", hands.CurrentItemId, "Пустой слот — цель пустые руки"); Assert.IsTrue(hands.IsEquipAnimating); yield return new WaitForSecondsRealtime(0.65f); // Полное убирание.
+            Assert.AreEqual("", hands.SocketItemId, "Модель исчезает при пустых руках"); Assert.IsNull(hands.HeldModel, "Моделей в руке нет"); Assert.IsFalse(hands.HeldVisible); // Скрыта.
             // Кристалл в активном слоте → показ; заправка баллона расходует кристалл → модель мгновенно исчезает.
             SetField(pl, "_oxygen", 40f); inv.Add("crystal", "Кристалл", 1, 60, true); int cslot = inv.FindSlot("crystal"); Assert.GreaterOrEqual(cslot, 0); inv.EquipToQuick(cslot, 2); inv.SelectedQuick = 2; yield return null; // Кристалл в руке.
-            Assert.AreEqual("crystal", hands.CurrentItemId); Assert.IsTrue(hands.FirstPersonVisible, "Кристалл виден в руке"); // Кристалл.
+            Assert.AreEqual("crystal", hands.CurrentItemId); yield return new WaitForSecondsRealtime(0.55f); Assert.AreEqual("crystal", hands.SocketItemId); Assert.IsTrue(hands.HeldVisible, "Кристалл виден в родной руке"); // Кристалл.
             Assert.IsTrue(pl.TryRefuelFromCrystal(), "Кристалл заправлен в баллон"); yield return null; // Расход.
-            Assert.AreEqual("", hands.CurrentItemId, "Израсходованный кристалл исчезает из рук"); Assert.IsNull(hands.FirstPersonModel); Assert.IsFalse(hands.FirstPersonVisible); // Мгновенно исчез.
-            Debug.Log($"[LunarVanTest] v0.22 hands local ok: scanner→laser_cutter, multitool→minidrill, crystal→consumed hidden, bob={hands.BobOffset}, sway={hands.SwayEuler}"); // Лог.
+            Assert.AreEqual("", hands.CurrentItemId, "Израсходованный кристалл исчезает из рук"); Assert.IsNull(hands.HeldModel); Assert.IsFalse(hands.HeldVisible); Assert.IsFalse(hands.IsEquipAnimating, "Расход скрывает предмет мгновенно, без анимации"); // Мгновенно исчез.
+            Debug.Log($"[LunarVanTest] v0.22 hands local ok: single RightHandSocket, scanner→laser_cutter, multitool→minidrill with back-draw animation, stow/unstow, crystal→consumed hidden, fpViewport=({fpVp.x:0.00},{fpVp.y:0.00}), bob={hands.BobOffset}, sway={hands.SwayEuler}"); // Лог.
 
             // --- 4. Удалённый игрок (кооп): ThirdPersonHandSocket на правой кисти, все ключевые предметы и сетевой ID ---
             GameObject remoteRoot = new GameObject("RemotePlayerV022"); remoteRoot.transform.SetParent(world.transform, false); // Корень удалённого игрока.
@@ -3705,7 +3727,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(1.05f); // Ждём завершения сборки (0.9 с).
             Assert.AreEqual(1, inv.Count("laser_cutter"), "Ручной лазерный резак скрафчен"); Assert.AreEqual(metalBefore - 2, inv.Count("metal_scrap"), "Списано 2 металлолома"); // Результат.
             int lcSlot = inv.FindSlot("laser_cutter"); Assert.GreaterOrEqual(lcSlot, 0); // Слот.
-            Assert.IsTrue(inv.EquipToQuick(lcSlot, 2), "Резак экипируется в быстрый слот"); inv.SelectedQuick = 2; yield return null; // В руки.
+            Assert.IsTrue(inv.EquipToQuick(lcSlot, 2), "Резак экипируется в быстрый слот"); inv.SelectedQuick = 2; yield return null; yield return new WaitForSecondsRealtime(0.55f); // В руки (анимация доставания из-за спины v0.35).
             Assert.AreEqual("laser_cutter", pl.HandItems.CurrentItemId); Assert.AreEqual("laser_cutter", pl.HandItems.VisualKey); Assert.IsTrue(pl.HandItems.FirstPersonVisible, "Резак виден в руке от первого лица"); // Модель.
 
             // --- 4. Добыча резаком: ЛКМ-Raycast по жиле, луч/искры/тряска/Raycast/уменьшение масштаба и Emission, откол 25% ---
@@ -3755,7 +3777,7 @@ namespace LunarVan.Tests
             Assert.AreEqual(20, hitsBasic, "Обычный резак: 20 тиков по 5 урона"); Assert.AreEqual(4, veinB.DroppedShardCount); // База.
             CrystalVein veinC = world.CrystalVeins[2]; int hitsReinf = 0; for (int i = 0; i < 60 && !veinC.Depleted; i++) { veinC.ApplyHit(MiningTools.Damage("reinforced_cutter"), veinC.AimPoint, Vector3.down, MiningTools.BonusYield("reinforced_cutter"), "reinforced_cutter"); hitsReinf++; } // Усиленным.
             Assert.AreEqual(10, hitsReinf, "Усиленный резак режет в 2 раза быстрее (10 тиков)"); Assert.AreEqual(8, veinC.DroppedShardCount, "Усиленный резак выбивает в 2 раза больше осколков (8)"); // Буст.
-            Assert.IsTrue(inv.Add("reinforced_cutter", "Усиленный лазерный резак", 1, 1, false) == 0, "Усиленный резак кладётся в инвентарь"); int rcSlot = inv.FindSlot("reinforced_cutter"); Assert.IsTrue(inv.EquipToQuick(rcSlot, 3)); inv.SelectedQuick = 3; yield return null; // В руки.
+            Assert.IsTrue(inv.Add("reinforced_cutter", "Усиленный лазерный резак", 1, 1, false) == 0, "Усиленный резак кладётся в инвентарь"); int rcSlot = inv.FindSlot("reinforced_cutter"); Assert.IsTrue(inv.EquipToQuick(rcSlot, 3)); inv.SelectedQuick = 3; yield return null; yield return new WaitForSecondsRealtime(0.55f); // В руки (v0.35).
             Assert.AreEqual("reinforced_cutter", pl.HandItems.CurrentItemId); Assert.AreEqual("reinforced_cutter", pl.HandItems.VisualKey); Assert.IsTrue(pl.HandItems.FirstPersonVisible, "Модель усиленного резака в руке"); // Модель.
             CrystalVein veinPick = world.CrystalVeins[7]; float pickDur = veinPick.Durability; // Кирка.
             Vector3 pdir = pl.transform.position - veinPick.transform.position; pdir.y = 0f; if (pdir.sqrMagnitude < 0.01f) pdir = Vector3.forward; pdir.Normalize(); // Направление.
@@ -3767,7 +3789,7 @@ namespace LunarVan.Tests
             // --- 7. Переносная мини-буровая установка: крафт, установка по E перед жилой, автономное бурение/заряд/частицы/звук ---
             inv.Add("alloy", "Очищенный сплав", 2, 20, true); inv.Add("energy_cell", "Энергоячейка", 2, 20, true); inv.Add("crystal", "Кристалл", 1, 60, true); // Ресурсы для крафта.
             Assert.IsTrue(craft.StartCraft(drillRecipe), "Мини-буровая установка должна крафтиться на верстаке"); yield return new WaitForSecondsRealtime(1.05f); // Сборка.
-            Assert.AreEqual(1, inv.Count("minidrill"), "Мини-буровая установка скрафчена"); int mdSlot = inv.FindSlot("minidrill"); Assert.GreaterOrEqual(mdSlot, 0); Assert.IsTrue(inv.EquipToQuick(mdSlot, 4)); inv.SelectedQuick = 4; yield return null; // В руки.
+            Assert.AreEqual(1, inv.Count("minidrill"), "Мини-буровая установка скрафчена"); int mdSlot = inv.FindSlot("minidrill"); Assert.GreaterOrEqual(mdSlot, 0); Assert.IsTrue(inv.EquipToQuick(mdSlot, 4)); inv.SelectedQuick = 4; yield return null; yield return new WaitForSecondsRealtime(0.55f); // В руки (v0.35).
             Assert.AreEqual("minidrill", pl.HandItems.CurrentItemId); Assert.AreEqual("minidrill", pl.HandItems.VisualKey); Assert.IsTrue(pl.HandItems.FirstPersonVisible, "Мини-буровая видна в руке"); // Модель.
             CrystalVein veinD = world.CrystalVeins[3]; // Свежая жила.
             Vector3 ddir = pl.transform.position - veinD.transform.position; ddir.y = 0f; if (ddir.sqrMagnitude < 0.01f) ddir = Vector3.forward; ddir.Normalize(); // Сторона игрока.
@@ -3789,7 +3811,7 @@ namespace LunarVan.Tests
             // Проверка остановки по заряду: ставим второй бур на свежую жилу с малым зарядом.
             CrystalVein veinE = world.CrystalVeins[4]; Vector3 edir = pl.transform.position - veinE.transform.position; edir.y = 0f; if (edir.sqrMagnitude < 0.01f) edir = Vector3.forward; edir.Normalize(); // Сторона.
             Vector3 estand = veinE.transform.position + edir * 3.0f; estand.y = world.Planet.SurfaceHeight(estand.x, estand.z) + 0.05f; pl.transform.position = estand; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Встаём.
-            inv.Add("minidrill", "Переносная мини-буровая установка", 1, 1, false); int md2 = inv.FindSlot("minidrill"); Assert.GreaterOrEqual(md2, 0); Assert.IsTrue(inv.EquipToQuick(md2, 4)); inv.SelectedQuick = 4; yield return null; yield return null; // Вторая установка в руках.
+            inv.Add("minidrill", "Переносная мини-буровая установка", 1, 1, false); int md2 = inv.FindSlot("minidrill"); Assert.GreaterOrEqual(md2, 0); Assert.IsTrue(inv.EquipToQuick(md2, 4)); inv.SelectedQuick = 4; yield return null; yield return new WaitForSecondsRealtime(0.55f); // Вторая установка в руках (v0.35).
             Assert.IsTrue(world.FootInteract(estand, pl), "Вторая мини-буровая устанавливается по E"); yield return null; // Установка.
             CrystalDrill drill2 = world.CrystalDrills[world.CrystalDrills.Count - 1]; Assert.AreEqual(veinE, drill2.Target); // Цель.
             drill2.SetCharge(10f); drill2.AdvanceSimulation(3.0f); yield return null; // Заряда на 1.25 с.
@@ -5093,6 +5115,163 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки UI v0.34 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static int CountActiveHandModels(PlayerBody body)
+        {
+            if (body == null) return 0; // Нет тела.
+            int n = 0; Transform[] all = body.GetComponentsInChildren<Transform>(true); for (int i = 0; i < all.Length; i++) if (all[i] != null && all[i].gameObject.activeInHierarchy && all[i].name.StartsWith("HandItem_")) n++; // Активные модели предметов в руке.
+            return n; // Количество.
+        }
+
+        [UnityTest]
+        public IEnumerator PlayerV035_NativeHands_BackDrawAnimation_SpamCancel_And_CoopSync() // v0.35: родные руки от 1-го и 3-го лица без «фейковой» руки на камере, единый RightHandSocket для всех предметов, слой Animator RightArmEquip с Avatar Mask на правую руку поверх ходьбы/бега/прыжка, фазы доставания из-за спины (0.22 с → смена модели → 0.25 с), убирание тем же слотом, жёсткая отмена при спаме (StopCoroutine + ResetTrigger + Play с нулевого кадра, без дублей), сетевая синхронизация переключения/анимации/ID предмета (NGO-снимок + CoopPlayerNetwork).
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир и игрок.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; Inventory inv = world.Inventory; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(inv); Assert.IsNotNull(ui); if (world.Van != null && world.Van.Power != null) { world.Van.Power.quirkChanceOnStorm = 0f; world.Van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            PlayerBody body = Field<PlayerBody>(pl, "_body"); HandItemVisualizer hands = pl.HandItems; Animator anim = body.AnimatorComponent; // Тело/руки/аниматор.
+
+            // --- 1. Animator: отдельный слой RightArmEquip + Avatar Mask (правая рука и плечо) + триггеры/клипы ---
+            Assert.IsTrue(body.AnimatorReady); Assert.GreaterOrEqual(anim.layerCount, 2, "В контроллере два слоя: Locomotion + RightArmEquip"); Assert.AreEqual("RightArmEquip", anim.GetLayerName(PlayerBody.EquipLayerIndex), "Имя слоя анимации правой руки"); // Слой.
+            var pars = new Dictionary<string, AnimatorControllerParameter>(); foreach (AnimatorControllerParameter p in anim.parameters) pars[p.name] = p; // Параметры.
+            Assert.IsTrue(pars.ContainsKey("EquipDraw") && pars["EquipDraw"].type == AnimatorControllerParameterType.Trigger, "Триггер EquipDraw добавлен"); Assert.IsTrue(pars.ContainsKey("EquipPutAway") && pars["EquipPutAway"].type == AnimatorControllerParameterType.Trigger, "Триггер EquipPutAway добавлен"); // Триггеры.
+            AvatarMask eqMask = Resources.Load<AvatarMask>("Prototype/Anim/RightArmEquip"); Assert.IsNotNull(eqMask, "Avatar Mask RightArmEquip создан в Resources/Prototype/Anim"); Assert.GreaterOrEqual(eqMask.transformCount, 2, "Маска содержит кости правой руки"); // Маска.
+            bool maskShoulder = false, maskElbow = false, maskHand = false; for (int i = 0; i < eqMask.transformCount; i++) { string tp = eqMask.GetTransformPath(i); if (tp == "ArmR" && eqMask.GetTransformActive(i)) maskShoulder = true; if (tp == "ArmR/ArmRElbow" && eqMask.GetTransformActive(i)) maskElbow = true; if (tp == "ArmR/ArmRElbow/HandSocket" && eqMask.GetTransformActive(i)) maskHand = true; } // Пути маски.
+            Assert.IsTrue(maskShoulder && maskElbow && maskHand, "Avatar Mask включает правое плечо (ArmR), локоть (ArmRElbow) и кисть (HandSocket)"); // Состав маски.
+            var clipNames = new HashSet<string>(); foreach (AnimationClip c in anim.runtimeAnimatorController.animationClips) if (c != null) clipNames.Add(c.name); // Клипы.
+            foreach (string cn in new[] { "RightArmReachFromRest", "RightArmPutToBack", "RightArmBringForward", "RightArmHold", "RightArmReturn" }) Assert.IsTrue(clipNames.Contains(cn), "В контроллере нет клипа слоя руки " + cn); // Клипы слоя.
+            Assert.Greater(anim.GetLayerWeight(PlayerBody.EquipLayerIndex), 0.9f, "Сканер в стартовом слоте удерживается в рабочей стойке (слой руки активен)"); yield return null; yield return null; Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold"), "Стартовое состояние слоя руки — EquipHold"); // Вес/состояние.
+            Debug.Log("[LunarVanTest] v0.35 animator ok: layer=RightArmEquip(1), AvatarMask ArmR/ArmRElbow/HandSocket, 5 clips + 2 triggers"); // Лог.
+
+            // --- 2. Родные руки в 1-м лице, один RightHandSocket, без «фейковой» руки на камере; все предметы крепятся к нему ---
+            Assert.AreEqual(0, pl.PlayerCamera.GetComponentsInChildren<Renderer>(true).Length, "На камере первого лица нет отдельной руки/модели предмета"); // Камера чистая.
+            Assert.IsTrue(body.FirstPerson && body.HeadHidden, "В первом лице скрыта только голова/шлем"); Assert.IsTrue(body.ArmsVisible, "Родные руки/перчатки включены в первом лице"); Assert.IsTrue(body.JacketVisualActive, "Куртка/тело включены в первом лице"); // Родное тело.
+            Assert.IsNull(hands.FirstPersonSocket, "Сокет на камере удалён"); Assert.IsNull(hands.FirstPersonModel); Assert.IsNotNull(hands.HandSocket, "Единый сокет HandSocket в правой кисти"); Assert.AreEqual(body.RightHandSocket, hands.HandSocket.parent, "HandSocket привязан к PlayerBody.RightHandSocket"); Assert.AreEqual(hands.HandSocket, hands.ThirdPersonSocket); // Один сокет.
+            yield return null; yield return null; // Кадр Animator (рабочая стойка).
+            Assert.AreEqual("scanner", hands.CurrentItemId); Assert.AreEqual("scanner", hands.SocketItemId); Assert.IsTrue(hands.HeldVisible, "Сканер виден в родной руке у локального игрока"); Assert.IsTrue(hands.HeldModel.transform.IsChildOf(body.RightHandSocket), "Модель закреплена в RightHandSocket"); // Модель.
+            Assert.AreEqual(1, CountActiveHandModels(body), "В теле ровно одна модель предмета в руке"); // Один предмет.
+            Vector3 fpVp = pl.PlayerCamera.WorldToViewportPoint(hands.HandSocket.position); Assert.Greater(fpVp.z, 0f); Assert.IsTrue(fpVp.x > 0.55f && fpVp.x < 0.99f && fpVp.y > 0.03f && fpVp.y < 0.60f, $"Рука с предметом видна в правой нижней части кадра 1-го лица (viewport {fpVp.x:0.00},{fpVp.y:0.00})"); // Видимость от 1-го лица.
+            CaptureCamera(pl.PlayerCamera, "Logs/v035_fp_cutter.png"); // Скриншот вида от 1-го лица (родная рука с резаком).
+            // Все 3D-модели предметов (резак, усиленный резак, кристалл, фильтр, мини-бур, кассета) — строго в одном RightHandSocket удалённой/любой модели.
+            GameObject remoteRoot = new GameObject("RemotePlayerV035"); remoteRoot.transform.SetParent(world.transform, false); remoteRoot.transform.position = pl.transform.position + Vector3.right * 2.0f + Vector3.up * 0.05f; // Временный напарник.
+            PlayerBody remoteBody = PlayerBody.Create(remoteRoot.transform, "RemoteBody", false); remoteBody.SetFirstPerson(false); remoteBody.SetEquipment(true, true, true, true, true); // Полная модель.
+            HandItemVisualizer remoteHands = HandItemVisualizer.CreateRemote(remoteBody, ""); // Визуализатор 3-го лица.
+            yield return null; Assert.AreEqual(remoteBody.RightHandSocket, remoteHands.HandSocket.parent, "Сокет напарника — на его родной правой кисти"); // Сокет.
+            string[] itemIds = { "laser_cutter", "reinforced_cutter", "crystal", "rad_filter", "minidrill", "cassette" }; // Все ключевые предметы.
+            foreach (string id in itemIds) // По предметам.
+            {
+                remoteHands.ApplyNetworkItem(id, 0); yield return null; // Мгновенная синхронизация ID.
+                Assert.AreEqual(id, remoteHands.CurrentItemId); Assert.IsTrue(remoteHands.HeldVisible && remoteHands.ThirdPersonVisible, "Модель видна у напарника: " + id); // Видимость.
+                Assert.IsNotNull(remoteHands.HeldModel); Assert.IsTrue(remoteHands.HeldModel.transform.IsChildOf(remoteBody.RightHandSocket), "Модель " + id + " закреплена в RightHandSocket"); Assert.AreEqual(remoteHands.HandSocket, remoteHands.HeldModel.transform.parent); // Крепление.
+                Assert.IsTrue(remoteHands.HeldModel.name.Contains("_" + HandItemModels.ResolveKey(id)), "Имя модели соответствует предмету " + id + ": " + remoteHands.HeldModel.name); // Соответствие.
+                Assert.AreEqual(1, CountActiveHandModels(remoteBody), "У напарника ровно одна активная модель предмета в руке (" + id + ")"); // Без дублей.
+            }
+            Debug.Log("[LunarVanTest] v0.35 native hands ok: no camera fake hand, FP viewport=(" + fpVp.x.ToString("0.00") + "," + fpVp.y.ToString("0.00") + "), all 6 item prefabs attached to single RightHandSocket"); // Лог.
+
+            // --- 3. Фазы доставания из-за спины: замах (0.22 с) → смена объекта в кисти за спиной → вынос в рабочую стойку (0.25 с) ---
+            inv.Add("crystal", "Кристалл", 1, 60, true); int cslot = inv.FindSlot("crystal"); Assert.GreaterOrEqual(cslot, 0); Assert.IsTrue(inv.EquipToQuick(cslot, 2), "Кристалл в быстром слоте 3"); // Слот 2 (клавиша 3).
+            inv.Add("rad_filter", "Фильтр от радиации", 1, 1, false); int fslot = inv.FindSlot("rad_filter"); Assert.GreaterOrEqual(fslot, 0); Assert.IsTrue(inv.EquipToQuick(fslot, 3), "Фильтр в быстром слоте 4"); // Слот 3 (клавиша 4).
+            int eq0 = hands.EquipCounter; inv.SelectedQuick = 2; yield return null; // Переключение на кристалл (как клавиша 3).
+            Assert.AreEqual(eq0 + 1, hands.EquipCounter, "EquipCounter увеличился на 1"); Assert.IsTrue(hands.IsEquipAnimating && hands.Phase == EquipPhase.ReachingBack, "Фаза 1: замах за спину к рюкзаку"); Assert.AreEqual("scanner", hands.SocketItemId, "В фазе 1 в руке ещё старый предмет (уходит за спину)"); Assert.AreEqual("crystal", hands.CurrentItemId, "Целевой предмет — кристалл"); // Фаза 1.
+            yield return null; yield return null; Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipPutToBack"), "Слой руки: EquipPutToBack (старый предмет уводится за спину)"); // Animator.
+            yield return new WaitForSecondsRealtime(0.30f); // Прошли 0.22 с — фаза 2/3.
+            Assert.AreEqual("crystal", hands.SocketItemId, "Фаза 2: за спиной в кисти появился кристалл"); Assert.IsTrue(hands.HeldVisible && hands.HeldModel.transform.IsChildOf(body.RightHandSocket)); Assert.AreEqual(1, CountActiveHandModels(body), "Дублей модели нет — активна ровно одна"); Assert.AreEqual(EquipPhase.BringingForward, hands.Phase, "Фаза 3: вынос предмета вперёд"); // Фаза 2/3.
+            yield return null; yield return null; Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipBringForward"), "Слой руки: EquipBringForward (вынос в рабочую стойку)"); // Animator.
+            yield return new WaitForSecondsRealtime(0.33f); // 0.25 с выноса завершены.
+            Assert.IsFalse(hands.IsEquipAnimating, "Доставание завершено"); Assert.AreEqual(EquipPhase.Idle, hands.Phase); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold"), "Рука в рабочей стойке EquipHold"); Assert.Greater(anim.GetLayerWeight(PlayerBody.EquipLayerIndex), 0.9f, "Слой руки активен (вес 1)"); // Готово.
+            Vector3 fpVp2 = pl.PlayerCamera.WorldToViewportPoint(hands.HandSocket.position); Assert.IsTrue(fpVp2.z > 0f && fpVp2.x > 0.55f && fpVp2.x < 0.99f && fpVp2.y > 0.03f && fpVp2.y < 0.60f, $"Кристалл в родной руке виден в правой нижней части кадра 1-го лица (viewport {fpVp2.x:0.00},{fpVp2.y:0.00})"); // Видимость.
+            CaptureCamera(pl.PlayerCamera, "Logs/v035_fp_crystal.png"); // FP-скриншот с кристаллом.
+            // Вид со стороны (как видят друзья в кооп): та же родная рука с кристаллом.
+            body.SetFirstPerson(false); Camera viewer = new GameObject("V035Viewer").AddComponent<Camera>(); viewer.transform.position = body.transform.position - body.transform.right * 2.2f + Vector3.up * 1.15f + body.transform.forward * 1.5f; viewer.transform.LookAt(body.transform.position + Vector3.up * 1.35f); // Камера слева-спереди (напарник не перекрывает кадр).
+            yield return null; CaptureCamera(viewer, "Logs/v035_thirdperson_crystal.png"); // Скриншот со стороны.
+            UnityEngine.Object.Destroy(viewer.gameObject); body.SetFirstPerson(true); yield return null; // Возвращаем первый вид.
+
+            // --- 3б. Слой правой руки работает поверх ходьбы, бега (Shift) и прыжка ---
+            SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.35f); // Бег с кристаллом.
+            Assert.IsTrue(body.AnimatorComponent.GetBool("Sprint") && body.LastVelocityZ > 1.2f, "Базовый слой движения активен во время бега"); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold"), "Слой руки остаётся в EquipHold поверх бега"); // Overlay.
+            Quaternion armA = body.RightArm.localRotation; Quaternion legA = body.transform.Find("LegL").localRotation; yield return new WaitForSecondsRealtime(0.18f); float legDelta = Quaternion.Angle(legA, body.transform.Find("LegL").localRotation); float armDelta = Quaternion.Angle(armA, body.RightArm.localRotation); // Движение ног/рук.
+            Assert.Greater(legDelta, 1.5f, "Ноги продолжают анимироваться в беге (базовый Blend Tree)"); Assert.Less(armDelta, 10f, $"Правая рука удерживает рабочую стойку поверх бега (Δ {armDelta:0.0}°)"); // Рука поверх.
+            SetHeld(); yield return new WaitForSecondsRealtime(0.2f); SetPressed(GameAction.Jump); yield return null; SetPressed(); // Прыжок.
+            float jw = 0f; while (!pl.IsGrounded && jw < 1.6f) { jw += Time.unscaledDeltaTime; yield return null; } // Ждём приземления.
+            yield return new WaitForSecondsRealtime(0.25f); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold") && hands.SocketItemId == "crystal", "После прыжка/приземления предмет остаётся в рабочей стойке"); // После прыжка.
+            Debug.Log("[LunarVanTest] v0.35 back-draw phases ok: 0.22s reach → swap behind back → 0.25s bring forward → EquipHold; overlay over sprint/jump keeps right arm pose"); // Лог.
+
+            // --- 4. Повторное нажатие того же слота: рука заводит предмет за спину, скрывает его и возвращается в Idle ---
+            Assert.IsTrue(hands.ToggleStow(), "Повторный выбор слота убирает предмет в рюкзак"); yield return null; // Запуск.
+            Assert.IsTrue(hands.Stowed && hands.IsEquipAnimating && hands.Phase == EquipPhase.ReachingBack, "Убирание: фаза 1 — рука с предметом идёт за спину"); // Фаза 1.
+            yield return null; yield return null; Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipPutToBack"), "Слой руки: EquipPutToBack"); // Animator.
+            yield return new WaitForSecondsRealtime(0.30f); // Фаза 2: предмет скрыт за спиной.
+            Assert.AreEqual("", hands.SocketItemId, "За спиной предмет скрыт"); Assert.IsFalse(hands.HeldVisible); Assert.IsNull(hands.HeldModel); Assert.AreEqual(0, CountActiveHandModels(body)); Assert.AreEqual(EquipPhase.Returning, hands.Phase, "Фаза возврата пустой руки в Idle"); // Скрыт.
+            yield return null; yield return null; Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipReturn"), "Слой руки: EquipReturn (возврат в обычную стойку)"); // Animator.
+            yield return new WaitForSecondsRealtime(0.26f); // Возврат завершён.
+            Assert.IsFalse(hands.IsEquipAnimating); Assert.AreEqual(0f, anim.GetLayerWeight(PlayerBody.EquipLayerIndex), 0.001f, "Слой руки выключен — Idle/Locomotion"); Assert.AreEqual("crystal", inv.SelectedQuickItem()?.Id, "Слот остаётся активным, предмет лежит в рюкзаке за спиной"); // Idle.
+            // Без предмета в руке правая рука снова свободно двигается в базовом Locomotion (слой не блокирует мах руки).
+            SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.3f); Quaternion armIdle0 = body.RightArm.localRotation; yield return new WaitForSecondsRealtime(0.14f); float freeArmDelta = Quaternion.Angle(armIdle0, body.RightArm.localRotation); SetHeld(); yield return new WaitForSecondsRealtime(0.2f); // Мах.
+            Assert.Greater(freeArmDelta, 1.2f, $"После возврата в Idle правая рука снова качается при беге (Δ {freeArmDelta:0.0}°)"); // Свободная рука.
+            Assert.IsTrue(hands.ToggleStow(), "Повторное нажатие снова достаёт предмет из-за спины"); yield return null; Assert.IsTrue(hands.IsEquipAnimating && hands.Phase == EquipPhase.ReachingBack); yield return null; yield return null; Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipReachBack"), "Пустая рука тянется за спину: EquipReachBack"); // Достаём тот же.
+            yield return new WaitForSecondsRealtime(0.62f); Assert.AreEqual("crystal", hands.SocketItemId); Assert.IsTrue(hands.HeldVisible && !hands.Stowed && !hands.IsEquipAnimating); // Снова в руке.
+            Debug.Log("[LunarVanTest] v0.35 stow/unstow ok: EquipPutToBack → hide behind back → EquipReturn → layer weight 0 → base arm swing restored → EquipReachBack"); // Лог.
+
+            // --- 5. Спам 1 → 2 → 3: жёсткая отмена корутины, ResetTrigger, Play с нулевого кадра, без дублей и наложений ---
+            int eqSpam0 = hands.EquipCounter; // До спама.
+            inv.SelectedQuick = 3; yield return null; // Быстро: фильтр (слот 4).
+            Assert.IsTrue(hands.IsEquipAnimating, "Первое переключение запустило анимацию"); Assert.AreEqual("rad_filter", hands.CurrentItemId); // Шаг 1.
+            yield return null; // Даём фазе 1 начаться (в руке ещё кристалл).
+            int modelsAfterFirst = CountActiveHandModels(body); // Должна быть 1 модель (кристалл ещё убирается).
+            inv.SelectedQuick = 0; yield return null; // Быстро: сканер (слот 1) — отмена на лету.
+            Assert.AreEqual(eqSpam0 + 2, hands.EquipCounter, "Второй быстрый выбор увеличил EquipCounter"); Assert.IsTrue(hands.IsEquipAnimating && hands.Phase == EquipPhase.ReachingBack, "Анимация перезапущена с фазы замаха"); Assert.AreEqual("", hands.SocketItemId, "Старый объект в руке мгновенно удалён/скрыт при спаме"); Assert.AreEqual(0, CountActiveHandModels(body), "Во время перезапуска в руке нет старых/дублирующих моделей"); Assert.AreEqual("scanner", hands.CurrentItemId); // Шаг 2.
+            yield return null; // Ещё кадр.
+            inv.SelectedQuick = 1; yield return null; // Быстро: мультитул (слот 2) — снова отмена.
+            Assert.AreEqual(eqSpam0 + 3, hands.EquipCounter, "Третий выбор увеличил EquipCounter"); Assert.IsTrue(hands.IsEquipAnimating && hands.Phase == EquipPhase.ReachingBack, "Финальный выбор снова стартует с фазы замаха"); Assert.AreEqual("", hands.SocketItemId); Assert.AreEqual(0, CountActiveHandModels(body), "Дублей моделей нет и после третьего переключения"); Assert.AreEqual("multitool", hands.CurrentItemId); // Шаг 3.
+            yield return null; yield return null; AnimatorStateInfo spamState = anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex); Assert.IsTrue(spamState.IsName("EquipReachBack"), "Слой руки перезапущен в EquipReachBack (с нулевого кадра)"); Assert.Less(spamState.normalizedTime % 1f, 0.6f, "Состояние анимации стартовало с начала, а не продолжило старую"); // С нулевого кадра.
+            yield return new WaitForSecondsRealtime(0.30f); // За спиной создан финальный предмет.
+            Assert.AreEqual("multitool", hands.SocketItemId); Assert.AreEqual(1, CountActiveHandModels(body), "После спама активна ровно одна модель — мультитул"); Assert.IsTrue(hands.HeldModel.transform.IsChildOf(body.RightHandSocket)); // Один предмет.
+            yield return new WaitForSecondsRealtime(0.34f); Assert.IsFalse(hands.IsEquipAnimating); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold")); // Готово.
+            // Спам с отменой уже после создания новой модели (в фазе выноса): старая модель уничтожается, дублей нет.
+            inv.SelectedQuick = 3; yield return null; yield return new WaitForSecondsRealtime(0.25f); // Успели создать rad_filter за спиной.
+            Assert.AreEqual("rad_filter", hands.SocketItemId); Assert.AreEqual(1, CountActiveHandModels(body)); // Модель уже новая.
+            inv.SelectedQuick = 0; yield return null; // Резко переключаемся на сканер в фазе выноса.
+            Assert.AreEqual("", hands.SocketItemId, "Модель rad_filter мгновенно удалена при отмене в фазе выноса"); Assert.AreEqual(0, CountActiveHandModels(body), "Дублей моделей нет после отмены в фазе выноса"); // Без дублей.
+            yield return new WaitForSecondsRealtime(0.62f); Assert.AreEqual("scanner", hands.SocketItemId); Assert.AreEqual(1, CountActiveHandModels(body), "Итоговая модель — сканер, ровно одна"); Assert.IsTrue(hands.HeldVisible && !hands.IsEquipAnimating); // Финал.
+            Debug.Log($"[LunarVanTest] v0.35 spam ok: 3 rapid switches → EquipCounter +3, RestartFromZero(EquipReachBack), old model destroyed immediately, models={modelsAfterFirst}→0→1, final={hands.SocketItemId}"); // Лог.
+
+            // --- 6. Сетевая синхронизация (Radmin VPN / Unity Netcode): счётчик переключения, анимация доставания и ID предмета в RightHandSocket ---
+            inv.SelectedQuick = 2; yield return new WaitForSecondsRealtime(0.62f); // Локально снова кристалл (слот 3).
+            Assert.AreEqual("crystal", hands.SocketItemId); PlayerNetworkState net = pl.CaptureNetworkState(); // Снимок v0.22-стиля.
+            Assert.AreEqual("crystal", net.handItemId, "В сетевой снимок попадает ID актуального предмета в кисти"); Assert.AreEqual(hands.EquipCounter, net.handEquipCounter, "В снимок попадает счётчик переключения/доставания"); Assert.Greater(net.handEquipCounter, 0); // Поля.
+            remoteHands.ApplyNetworkEquip(net.handItemId, net.handEquipCounter, net.handUseCounter); yield return null; // Первое состояние у напарника (вход) — сразу без анимации.
+            Assert.AreEqual("crystal", remoteHands.SocketItemId); Assert.IsTrue(remoteHands.HeldVisible && !remoteHands.IsEquipAnimating, "При входе/первом снимке предмет применяется сразу"); Assert.GreaterOrEqual(remoteHands.EquipCounter, net.handEquipCounter); // Синхронизация.
+            int eqNetBefore = hands.EquipCounter; inv.SelectedQuick = 3; yield return null; // Локально: фильтр (слот 4).
+            PlayerNetworkState net2 = pl.CaptureNetworkState(); Assert.AreEqual("rad_filter", net2.handItemId); Assert.AreEqual(eqNetBefore + 1, net2.handEquipCounter, "Переключение слота увеличило сетевой счётчик"); // Новый снимок.
+            remoteHands.ApplyNetworkEquip(net2.handItemId, net2.handEquipCounter, net2.handUseCounter); yield return null; yield return null; // Напарник получает снимок.
+            Assert.IsTrue(remoteHands.IsEquipAnimating && remoteHands.Phase == EquipPhase.ReachingBack, "Напарник видит ту же анимацию замаха за спину"); Assert.IsTrue(remoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipPutToBack"), "У напарника слой руки проигрывает ту же анимацию"); Assert.AreEqual("crystal", remoteHands.SocketItemId, "У напарника старый предмет убирается за спину в фазе 1"); // Синхронная анимация.
+            yield return new WaitForSecondsRealtime(0.30f); Assert.AreEqual("rad_filter", remoteHands.SocketItemId, "Напарник видит смену предмета за спиной (фаза 2)"); Assert.IsTrue(remoteHands.HeldVisible && remoteHands.HeldModel.transform.IsChildOf(remoteBody.RightHandSocket)); Assert.AreEqual(1, CountActiveHandModels(remoteBody), "У напарника ровно одна модель в руке"); // Модель.
+            yield return new WaitForSecondsRealtime(0.34f); Assert.IsFalse(remoteHands.IsEquipAnimating); Assert.IsTrue(remoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold")); Assert.Greater(remoteBody.AnimatorComponent.GetLayerWeight(PlayerBody.EquipLayerIndex), 0.9f); // Рабочая стойка.
+            Assert.AreEqual(remoteHands.SocketItemId, hands.SocketItemId, "У напарника в руке тот же предмет, что и локально"); // Совпадение.
+            // Убирание тем же слотом синхронизируется: у напарника рука уводит предмет за спину, скрывает и возвращается в Idle.
+            hands.ToggleStow(); yield return null; PlayerNetworkState net3 = pl.CaptureNetworkState(); Assert.AreEqual("", net3.handItemId); Assert.AreEqual(eqNetBefore + 2, net3.handEquipCounter, "Убирание предмета увеличило сетевой счётчик"); // Снимок убирания.
+            remoteHands.ApplyNetworkEquip(net3.handItemId, net3.handEquipCounter, net3.handUseCounter); yield return null; yield return null; Assert.IsTrue(remoteHands.IsEquipAnimating && remoteHands.Phase == EquipPhase.ReachingBack, "Напарник видит анимацию убирания предмета"); // Анимация.
+            yield return new WaitForSecondsRealtime(0.30f); Assert.AreEqual("", remoteHands.SocketItemId); Assert.IsFalse(remoteHands.HeldVisible); Assert.AreEqual(0, CountActiveHandModels(remoteBody)); // Скрыт за спиной.
+            yield return new WaitForSecondsRealtime(0.28f); Assert.IsFalse(remoteHands.IsEquipAnimating); Assert.AreEqual(0f, remoteBody.AnimatorComponent.GetLayerWeight(PlayerBody.EquipLayerIndex), 0.001f, "У напарника рука вернулась в Idle/Locomotion"); // Idle.
+            // Реальный сетевой путь CoopPlayerNetwork: CaptureLocalState → PlayerSyncState.handEquipCounter/handItemId → ApplyRemoteState → та же анимация/модель у прокси.
+            GameObject proxyGo = new GameObject("RemoteProxyV035"); CoopPlayerNetwork proxy = proxyGo.AddComponent<CoopPlayerNetwork>(); SetField(proxy, "_world", world); proxy.TryBuildRemote(); Assert.IsTrue(proxy.IsRemoteVisualBuilt && proxy.RemoteHands != null && proxy.RemoteBody != null, "Удалённая модель/визуализатор кооп-игрока построены"); // Прокси.
+            PlayerSyncState captured = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.AreEqual(hands.CurrentItemId, captured.handItemId.ToString(), "CoopPlayerNetwork отправляет ID актуального предмета"); Assert.AreEqual(hands.EquipCounter, captured.handEquipCounter, "CoopPlayerNetwork отправляет счётчик переключения/анимации доставания"); // Захват.
+            Vector3 proxyStand = pl.transform.position + pl.transform.forward * 2.2f + pl.transform.right * 1.6f; proxyStand.y = world.Planet.SurfaceHeight(proxyStand.x, proxyStand.z) + 0.05f; // Точка на грунте рядом с игроком.
+            PlayerSyncState st1 = new PlayerSyncState { flags = 2, worldPos = proxyStand, worldRot = Quaternion.identity, velocityX = 0f, velocityZ = 0f, speed = 0f, equipmentMask = 31, handItemId = new FixedString64Bytes("rad_filter"), handEquipCounter = 101, handUseCounter = 0 }; // Первый снимок прокси.
+            proxy.ApplyRemoteState(st1); yield return null; Assert.AreEqual("rad_filter", proxy.RemoteHands.CurrentItemId, "Прокси получил ID предмета из PlayerSyncState"); Assert.AreEqual("rad_filter", proxy.RemoteHands.SocketItemId); Assert.IsTrue(proxy.RemoteHands.HeldVisible && proxy.RemoteHands.HeldModel.transform.IsChildOf(proxy.RemoteBody.RightHandSocket), "У прокси предмет в родной правой кисти"); // Первый снимок.
+            PlayerSyncState st2 = st1; st2.handEquipCounter = 102; st2.handItemId = new FixedString64Bytes("crystal"); proxy.ApplyRemoteState(st2); yield return null; yield return null; // Переключение у напарника.
+            Assert.IsTrue(proxy.RemoteHands.IsEquipAnimating && proxy.RemoteHands.Phase == EquipPhase.ReachingBack, "Прокси воспроизводит анимацию доставания из-за спины по новому счётчику"); Assert.IsTrue(proxy.RemoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipPutToBack")); // Анимация.
+            yield return new WaitForSecondsRealtime(0.30f); Assert.AreEqual("crystal", proxy.RemoteHands.SocketItemId, "Прокси сменил предмет в кисти за спиной"); Assert.AreEqual(1, CountActiveHandModels(proxy.RemoteBody)); // Смена.
+            yield return new WaitForSecondsRealtime(0.34f); Assert.IsFalse(proxy.RemoteHands.IsEquipAnimating); Assert.IsTrue(proxy.RemoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold")); // Стойка.
+            Camera pview = new GameObject("V035ProxyViewer").AddComponent<Camera>(); Transform pb = proxy.RemoteBody.transform; pview.transform.position = pb.position - Vector3.right * 2.1f + Vector3.up * 1.15f + Vector3.forward * 1.5f; pview.transform.LookAt(pb.position + Vector3.up * 1.3f); yield return null; CaptureCamera(pview, "Logs/v035_coop_remote_crystal.png"); UnityEngine.Object.Destroy(pview.gameObject); // Скриншот напарника.
+            UnityEngine.Object.Destroy(proxyGo); UnityEngine.Object.Destroy(remoteRoot); yield return null; // Уборка.
+            Assert.IsNotNull(world.Tutorial); Assert.IsNotNull(world.ContextHints); Assert.IsNotNull(ItemTooltipSystem.Instance); // Прежние системы на месте.
+            Debug.Log($"[LunarVanTest] v0.35 coop sync ok: PlayerSyncState handItemId/handEquipCounter sent+applied, remote anim PutToBack→swap→Hold, stow synced, proxy EquipCounter=102"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки рук/анимации v0.35 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)

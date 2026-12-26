@@ -570,6 +570,7 @@ namespace LunarVan // Пространство имён игры.
                 _inventory.SelectedQuick = i; // Активный слот.
                 Toast($"Активный быстрый слот {i + 1}: {_inventory.Quick[i].DisplayName}"); // Сообщение.
             }
+            if (Player != null && Player.HandItems != null) Player.HandItems.RefreshNow(); // v0.35: клик в слоте — та же анимация доставания/убирания из-за спины.
             RefreshInventoryUI(); // Обновляем окно рюкзака.
             RefreshHotbar(); // Обновляем HUD.
         }

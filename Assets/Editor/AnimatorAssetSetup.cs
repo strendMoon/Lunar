@@ -15,6 +15,12 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
     {
         const string Dir = "Assets/Resources/Prototype/Anim"; // Папка анимаций в Resources.
         const string ControllerPath = Dir + "/PlayerLocomotion.controller"; // Контроллер движения.
+        const string EquipMaskPath = Dir + "/RightArmEquip.mask"; // v0.35: Avatar Mask только правой руки и плеча для слоя доставания предмета.
+        public const string EquipLayerName = "RightArmEquip"; // Имя слоя (индекс 1).
+        // v0.35: длительности фаз анимации доставания из-за спины (совпадают с HandItemVisualizer).
+        public const float ReachSeconds = 0.22f; // Фаза 1: замах за спину к рюкзаку.
+        public const float BringSeconds = 0.25f; // Фаза 3: вынос в рабочую стойку.
+        public const float ReturnSeconds = 0.20f; // Возврат пустой руки в стойку Idle.
 
         [MenuItem("Lunar Board/Анимации — пересоздать контроллер персонажа")]
         public static void EnsureAnimatorAssetsMenu()
@@ -41,6 +47,21 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             AnimationClip jump = CreateJumpClip(); // Отрыв/полёт.
             AnimationClip land = CreateLandClip(); // Мягкое приземление.
 
+            // --- v0.35: клипы слоя правой руки (доставание из-за спины / убирание в рюкзак / рабочая стойка) ---
+            AnimationClip reachClip = CreateEquipClip("RightArmReachFromRest", ReachSeconds, false, RestArmPose(), BackArmPose()); // Пустая рука: стойка → за спину.
+            AnimationClip putClip = CreateEquipClip("RightArmPutToBack", ReachSeconds, false, HoldArmPose(), BackArmPose()); // С предметом: рабочая стойка → за спину.
+            AnimationClip bringClip = CreateEquipClip("RightArmBringForward", BringSeconds, false, BackArmPose(), HoldArmPose()); // Из-за спины → рабочая стойка.
+            AnimationClip returnClip = CreateEquipClip("RightArmReturn", ReturnSeconds, false, BackArmPose(), RestArmPose()); // Из-за спины → пустая стойка.
+            AnimationClip holdClip = CreateHoldEquipClip("RightArmHold", HoldArmPose()); // Рабочая стойка с предметом.
+
+            // --- Avatar Mask: только правая рука и плечо (работает поверх ходьбы, бега и прыжка) ---
+            if (File.Exists(EquipMaskPath)) AssetDatabase.DeleteAsset(EquipMaskPath); // Пересоздаём маску.
+            AvatarMask mask = new AvatarMask { name = EquipLayerName }; // Маска слоя.
+            mask.transformCount = 3; // Три кости: плечо, локоть, кисть.
+            string[] maskPaths = { "ArmR", "ArmR/ArmRElbow", "ArmR/ArmRElbow/HandSocket" }; // Пути костей относительно CharacterBody.
+            for (int i = 0; i < maskPaths.Length; i++) { mask.SetTransformPath(i, maskPaths[i]); mask.SetTransformActive(i, true); } // Включаем правую руку.
+            AssetDatabase.CreateAsset(mask, EquipMaskPath); // Сохраняем маску.
+
             // --- Контроллер ---
             if (File.Exists(ControllerPath)) AssetDatabase.DeleteAsset(ControllerPath); // Пересоздаём контроллер с чистого листа.
             AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath); // Новый контроллер.
@@ -50,6 +71,8 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             controller.AddParameter("IsGrounded", AnimatorControllerParameterType.Bool); // На земле / в полёте.
             controller.AddParameter("Jump", AnimatorControllerParameterType.Trigger); // Триггер прыжка.
             controller.AddParameter("Land", AnimatorControllerParameterType.Trigger); // Триггер приземления.
+            controller.AddParameter("EquipDraw", AnimatorControllerParameterType.Trigger); // v0.35: триггер доставания (сбрасывается ResetTrigger при жёсткой отмене).
+            controller.AddParameter("EquipPutAway", AnimatorControllerParameterType.Trigger); // v0.35: триггер убирания в рюкзак.
 
             AnimatorStateMachine sm = controller.layers[0].stateMachine; // Базовый слой.
             AnimatorState locomotion = sm.AddState("Locomotion", new Vector3(300f, 0f, 0f)); // Состояние движения с Blend Tree.
@@ -75,9 +98,102 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             AnimatorStateTransition landToLoco = landState.AddTransition(locomotion); landToLoco.hasExitTime = true; landToLoco.exitTime = 0.72f; landToLoco.duration = 0.12f; // Мягкий возврат к движению.
             AnimatorStateTransition landToJump = landState.AddTransition(jumpState); landToJump.hasExitTime = false; landToJump.duration = 0.06f; landToJump.AddCondition(AnimatorConditionMode.If, 0f, "Jump"); // Прыжок сразу после приземления.
 
-            EditorUtility.SetDirty(controller); // Сохраняем контроллер.
+            // --- v0.35: отдельный слой RightArmEquip (Avatar Mask на правую руку и плечо) ---
+            AnimatorControllerLayer baseLayer = controller.layers[0]; // Базовый слой движения.
+            AnimatorControllerLayer equipLayer = new AnimatorControllerLayer { name = EquipLayerName, defaultWeight = 1f, blendingMode = AnimatorLayerBlendingMode.Override, avatarMask = mask }; // Слой руки (Override поверх движения).
+            equipLayer.stateMachine = new AnimatorStateMachine { name = EquipLayerName, hideFlags = HideFlags.HideInHierarchy }; // Машина состояний слоя.
+            AssetDatabase.AddObjectToAsset(equipLayer.stateMachine, controller); // Саб-ассет контроллера.
+            controller.layers = new[] { baseLayer, equipLayer }; // Два слоя: 0 — Locomotion, 1 — RightArmEquip.
+            AnimatorStateMachine equipSm = controller.layers[1].stateMachine; // Машина слоя руки.
+            AnimatorState equipIdle = equipSm.AddState("EquipIdle", new Vector3(300f, 0f, 0f)); equipIdle.motion = null; equipIdle.writeDefaultValues = false; // Покой: слой прозрачен, рукой управляет базовый Locomotion.
+            AnimatorState equipReach = equipSm.AddState("EquipReachBack", new Vector3(0f, 120f, 0f)); equipReach.motion = reachClip; equipReach.writeDefaultValues = false; // Пустая рука тянется за спину.
+            AnimatorState equipPut = equipSm.AddState("EquipPutToBack", new Vector3(0f, 240f, 0f)); equipPut.motion = putClip; equipPut.writeDefaultValues = false; // Рука с предметом уходит за спину.
+            AnimatorState equipBring = equipSm.AddState("EquipBringForward", new Vector3(300f, 320f, 0f)); equipBring.motion = bringClip; equipBring.writeDefaultValues = false; // Вынос предмета в рабочую стойку.
+            AnimatorState equipHold = equipSm.AddState("EquipHold", new Vector3(600f, 120f, 0f)); equipHold.motion = holdClip; equipHold.writeDefaultValues = false; // Удержание предмета в правой нижней части обзора.
+            AnimatorState equipReturn = equipSm.AddState("EquipReturn", new Vector3(300f, 460f, 0f)); equipReturn.motion = returnClip; equipReturn.writeDefaultValues = false; // Возврат пустой руки в Idle.
+            equipSm.defaultState = equipIdle; // По умолчанию слой не вмешивается в базовую анимацию.
+            EditorUtility.SetDirty(mask); EditorUtility.SetDirty(controller); // Сохраняем контроллер.
             AssetDatabase.SaveAssets(); AssetDatabase.Refresh();
-            Debug.Log("[LunarVan] Animator assets ready: " + ControllerPath + " (BlendTree VelocityX/VelocityZ: Idle, Walk/Run Fwd/Back/Left/Right, Jump, Land; 6 params)"); // Лог.
+            Debug.Log("[LunarVan] Animator assets ready: " + ControllerPath + " (BlendTree VelocityX/VelocityZ: Idle, Walk/Run Fwd/Back/Left/Right, Jump, Land; layer 1 RightArmEquip with AvatarMask ArmR+Elbow+HandSocket, clips RightArmReachFromRest/PutToBack/BringForward/Hold/Return; 8 params)"); // Лог.
+        }
+
+        // ================= v0.35: позы правой руки для доставания предмета из-за спины =================
+        const float ShoulderX = 0.35f, ShoulderY = 1.45f; // Плечевой пивот ArmR в локальных координатах CharacterBody.
+        const float UpperArmLength = 0.34f; // Длина плеча (ArmR → ArmRElbow).
+        static readonly Vector3 ForearmLocal = new Vector3(0f, -0.38f, 0.07f); // Кисть HandSocket в локальных осях локтя (как в PlayerBody).
+        static readonly Vector3 HoldHandTarget = new Vector3(0.22f, 1.50f, 0.69f); // Рабочая стойка: рука впереди справа (видна от 1-го лица в правой нижней части кадра и со стороны).
+        static readonly Vector3 HoldItemDirection = new Vector3(-0.08f, 0.28f, 0.96f); // Предмет направлен вперёд/чуть вверх.
+        static readonly Vector3 BackHandTarget = new Vector3(0.30f, 1.60f, -0.28f); // Кисть за правым плечом у рюкзака (фаза смены предмета).
+        static readonly Vector3 BackItemDirection = new Vector3(0.20f, 0.30f, -0.93f); // Предмет убран за спину.
+
+        static Dictionary<string, Quaternion> MakeArmPose(Quaternion armR, Quaternion elbow, Quaternion socket)
+        {
+            Dictionary<string, Quaternion> p = new Dictionary<string, Quaternion>(); // Поза слоя руки.
+            p["ArmR"] = armR.normalized; p["ArmR/ArmRElbow"] = elbow.normalized; p["ArmR/ArmRElbow/HandSocket"] = socket.normalized; // Три кости маски (полные пути от CharacterBody).
+            return p; // Готово.
+        }
+
+        // Поза покоя (совпадает с базовой стойкой PlayerBody / Idle).
+        static Dictionary<string, Quaternion> RestArmPose() => MakeArmPose(Quaternion.Euler(0f, 0f, 6f), Quaternion.identity, Quaternion.Euler(-12f, -8f, 0f));
+
+        // Двухзвенная IK: подбирает повороты плеча/локтя/кисти так, чтобы HandSocket попал в target (в осях CharacterBody).
+        static Dictionary<string, Quaternion> SolveArmPose(Vector3 target, Vector3 bendHint, Vector3 itemDir)
+        {
+            Vector3 shoulder = new Vector3(ShoulderX, ShoulderY, 0f); // Плечо.
+            float lower = ForearmLocal.magnitude; // Длина предплечья до кисти.
+            Vector3 toTarget = target - shoulder; float len = Mathf.Clamp(toTarget.magnitude, 0.04f, UpperArmLength + lower - 0.004f); // Длина до цели.
+            Vector3 axis = toTarget.sqrMagnitude > 0.000001f ? toTarget.normalized : Vector3.forward; // Направление на цель.
+            float along = (UpperArmLength * UpperArmLength - lower * lower + len * len) / (2f * len); // Проекция локтя на ось.
+            float radius = Mathf.Sqrt(Mathf.Max(0f, UpperArmLength * UpperArmLength - along * along)); // Радиус окружности локтей.
+            Vector3 hint = Vector3.ProjectOnPlane(bendHint, axis); if (hint.sqrMagnitude < 0.0001f) hint = Vector3.ProjectOnPlane(Vector3.right, axis); hint.Normalize(); // Куда выгнут локоть.
+            Vector3 elbowPos = shoulder + axis * along + hint * radius; // Позиция локтя.
+            Quaternion armRot = Quaternion.FromToRotation(Vector3.down, (elbowPos - shoulder).normalized); // Плечо: вниз → на локоть.
+            Vector3 foreDirWorld = (target - elbowPos).normalized; // Направление предплечья на кисть.
+            Vector3 foreDirLocal = Quaternion.Inverse(armRot) * foreDirWorld; // В осях плеча.
+            Quaternion elbowRot = Quaternion.FromToRotation(ForearmLocal.normalized, foreDirLocal); // Локоть: кисть в цель.
+            Vector3 itemDirLocal = Quaternion.Inverse(armRot * elbowRot) * itemDir.normalized; // Направление предмета в осях локтя.
+            Quaternion socketRot = Quaternion.FromToRotation(Vector3.forward, itemDirLocal); // Кисть: +Z предмета → itemDir.
+            return MakeArmPose(armRot, elbowRot, socketRot); // Поза.
+        }
+
+        static Dictionary<string, Quaternion> HoldArmPose() => SolveArmPose(HoldHandTarget, new Vector3(0.7f, -1f, 0.1f), HoldItemDirection); // Рабочая стойка с предметом.
+
+        static Dictionary<string, Quaternion> BackArmPose() => SolveArmPose(BackHandTarget, new Vector3(1f, 0.5f, -0.2f), BackItemDirection); // Кисть за спиной у рюкзака.
+
+        // Создаёт клип перехода между двумя позами руки (0 → 1) с плавными промежуточными ключами.
+        static AnimationClip CreateEquipClip(string name, float length, bool loop, Dictionary<string, Quaternion> from, Dictionary<string, Quaternion> to)
+        {
+            string path = Dir + "/" + name + ".anim"; // Путь клипа.
+            AnimationClip clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path); if (clip == null) { clip = new AnimationClip(); AssetDatabase.CreateAsset(clip, path); } else clip.ClearCurves(); // Создаём/очищаем.
+            clip.name = name; clip.frameRate = 60f; clip.wrapMode = WrapMode.ClampForever; // Не зацикливаем.
+            AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(clip); settings.loopTime = false; AnimationUtility.SetAnimationClipSettings(clip, settings); // Настройки.
+            float[] times = { 0f, length * 0.32f, length * 0.68f, length }; // Ключи: старт, две промежуточные фазы, финиш.
+            float[] blends = { 0f, 0.30f, 0.72f, 1f }; // Доли перехода.
+            string[] bones = { "ArmR", "ArmR/ArmRElbow", "ArmR/ArmRElbow/HandSocket" }; // Кости маски (полные пути).
+            for (int b = 0; b < bones.Length; b++) // По костям.
+            {
+                Quaternion[] vals = new Quaternion[times.Length]; // Значения.
+                for (int k = 0; k < times.Length; k++) vals[k] = Quaternion.Slerp(from[bones[b]], to[bones[b]], blends[k]).normalized; // Плавный slerp.
+                BuildCurves(clip, bones[b], times, vals, loop); // Кривые localRotation.
+            }
+            EditorUtility.SetDirty(clip); // Сохраняем.
+            return clip; // Готово.
+        }
+
+        // Клип удержания рабочей позы (два одинаковых ключа — поза постоянна).
+        static AnimationClip CreateHoldEquipClip(string name, Dictionary<string, Quaternion> pose)
+        {
+            string path = Dir + "/" + name + ".anim"; // Путь клипа.
+            AnimationClip clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path); if (clip == null) { clip = new AnimationClip(); AssetDatabase.CreateAsset(clip, path); } else clip.ClearCurves(); // Создаём/очищаем.
+            clip.name = name; clip.frameRate = 60f; clip.wrapMode = WrapMode.ClampForever; // Постоянная поза.
+            AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(clip); settings.loopTime = false; AnimationUtility.SetAnimationClipSettings(clip, settings); // Настройки.
+            float[] times = { 0f, 0.2f }; string[] bones = { "ArmR", "ArmR/ArmRElbow", "ArmR/ArmRElbow/HandSocket" }; // Кости маски (полные пути).
+            for (int b = 0; b < bones.Length; b++) // По костям.
+            {
+                Quaternion q = pose[bones[b]].normalized; BuildCurves(clip, bones[b], times, new[] { q, q }, false); // Два ключа.
+            }
+            EditorUtility.SetDirty(clip); // Сохраняем.
+            return clip; // Готово.
         }
 
         // Создаёт/обновляет клип с ключами локальных поворотов ArmL/ArmR/LegL/LegR/коленей.

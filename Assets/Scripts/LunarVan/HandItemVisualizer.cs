@@ -180,6 +180,13 @@ namespace LunarVan // Пространство имён игры.
                     C("Mast", new Vector3(0f, 0.10f, 0.03f), new Vector3(0.025f, 0.07f, 0.025f), metal, Vector3.zero); // Мачта.
                     S("Tip", new Vector3(0f, 0.19f, 0.03f), new Vector3(0.045f, 0.045f, 0.045f), red); // Красный маячок.
                     break;
+                case "cassette": case "tape": // Кассета данных (компакт-кассета).
+                    B("Shell", new Vector3(0f, 0f, 0.03f), new Vector3(0.14f, 0.09f, 0.025f), dark); // Корпус кассеты.
+                    B("Label", new Vector3(0f, 0.012f, 0.045f), new Vector3(0.11f, 0.05f, 0.008f), yellow); // Этикетка.
+                    C("ReelL", new Vector3(-0.032f, 0.005f, 0.05f), new Vector3(0.032f, 0.012f, 0.032f), white, Vector3.zero); // Катушка слева.
+                    C("ReelR", new Vector3(0.032f, 0.005f, 0.05f), new Vector3(0.032f, 0.012f, 0.032f), white, Vector3.zero); // Катушка справа.
+                    B("Window", new Vector3(0f, 0.005f, 0.052f), new Vector3(0.05f, 0.02f, 0.01f), cyan); // Окошко с лентой.
+                    break;
                 default: // Универсальная модель для прочих предметов.
                     B("Box", new Vector3(0f, 0f, 0.03f), new Vector3(0.12f, 0.10f, 0.10f), white); // Коробка.
                     B("Band", new Vector3(0f, 0.0f, 0.03f), new Vector3(0.125f, 0.025f, 0.105f), yellow); // Пояс.
@@ -190,61 +197,88 @@ namespace LunarVan // Пространство имён игры.
         }
     }
 
+    /// <summary>Фаза анимации доставания/убирания предмета (v0.35).</summary>
+    public enum EquipPhase { Idle = 0, ReachingBack = 1, BringingForward = 2, Returning = 3 }
+
     /// <summary>
-    /// Система отображения предметов в руках (v0.22):
-    /// FirstPersonHandSocket (на камере, только локальный игрок, справа снизу, с покачиванием/инерцией/анимацией использования)
-    /// и ThirdPersonHandSocket (на кости правой кисти PlayerBody.RightHandSocket; у локального игрока отключён, у удалённых — виден).
-    /// Текущий предмет берётся из активного быстрого слота инвентаря; при пустых руках/расходе модель мгновенно исчезает.
-    /// Сетевой API ApplyNetworkItem(itemId, useCounter) синхронизирует тип предмета и анимацию использования.
+    /// Система предметов в руках (v0.35): ОДНА родная правая рука персонажа (PlayerBody.RightHandSocket → HandSocket),
+    /// без «фейковой» руки на камере. Модель предмета крепится к кисти и видна одновременно локальному игроку от первого лица
+    /// (тело и руки родные, скрыта только голова) и друзьям в мультиплеере. При смене слота 1–5 / клике в слоте / повторном
+    /// нажатии играет анимация слоя RightArmEquip (Avatar Mask на правую руку): замах за спину к рюкзаку (0.22 с), смена
+    /// модели в кисти за спиной, вынос в рабочую стойку (0.25 с); повторное нажатие убирает предмет тем же путём обратно.
+    /// Спам жёстко отменяет корутину (StopCoroutine), сбрасывает триггеры (ResetTrigger) и перезапускает состояние слоя
+    /// с нулевого кадра через Animator.Play, мгновенно убирая старый объект — дублей и наложений нет.
+    /// Сеть (Radmin VPN/NGO): EquipCounter + целевой id (CurrentItemId) + UseCounter синхронизируются снимком состояния;
+    /// удалённые игроки видят ту же анимацию руки к рюкзаку и предмет в правой кисти.
     /// </summary>
     public class HandItemVisualizer : MonoBehaviour
     {
         public const float UseDuration = 0.36f; // Длительность анимации удара/работы резака.
+        public const float ReachSeconds = 0.22f; // Фаза 1: замах за спину к рюкзаку (0.2–0.25 с).
+        public const float BringSeconds = 0.25f; // Фаза 3: вынос предмета в рабочую стойку.
+        public const float ReturnSeconds = 0.20f; // Возврат пустой руки в Idle.
+        public const float EquipDrawTotalSeconds = ReachSeconds + BringSeconds; // Полное доставание.
+        public const float EquipPutAwayTotalSeconds = ReachSeconds + ReturnSeconds; // Полное убирание.
 
         // --- Публичное состояние (для тестов/сети) ---
         public bool IsLocalPlayer { get; private set; } // Локальный игрок или удалённая модель.
-        public string CurrentItemId { get; private set; } = ""; // id активного предмета ("" — пустые руки).
+        public string CurrentItemId => _desiredItemId; // Целевой/актуальный предмет ("" — пустые руки/убран); синхронизируется по сети.
+        public string SocketItemId => _socketItemId; // Предмет, реально созданный в кисти (меняется в фазе 2 за спиной).
         public string VisualKey { get; private set; } = ""; // Ключ 3D-модели (laser_cutter/minidrill/crystal/...).
-        public Transform FirstPersonSocket { get; private set; } // Сокет от первого лица (на камере).
-        public Transform ThirdPersonSocket { get; private set; } // Сокет от третьего лица (на правой кисти).
-        public GameObject FirstPersonModel { get; private set; } // Модель в руке локального игрока.
-        public GameObject ThirdPersonModel { get; private set; } // Модель в руке удалённого игрока.
-        public bool FirstPersonVisible => FirstPersonModel != null && FirstPersonModel.activeInHierarchy; // Видна ли модель от первого лица.
-        public bool ThirdPersonVisible => ThirdPersonModel != null && ThirdPersonModel.activeInHierarchy; // Видна ли модель от третьего лица.
+        public Transform HandSocket => ThirdPersonSocket; // Единая точка крепления в правой кисти (дочерняя к PlayerBody.RightHandSocket).
+        public Transform ThirdPersonSocket { get; private set; } // Сокет в правой кисти (общий для 1-го и 3-го лица; имя сохранено для совместимости).
+        public Transform FirstPersonSocket => null; // v0.35: отдельного сокета на камере больше нет.
+        public GameObject HeldModel => _socketModelRef; // Единственная 3D-модель предмета в руке.
+        public GameObject ThirdPersonModel => _socketModelRef; // Совместимый алиас.
+        public GameObject FirstPersonModel => null; // v0.35: отдельной модели от 1-го лица больше нет.
+        public bool HeldVisible => _socketModelRef != null && _socketModelRef.activeInHierarchy; // Видна ли модель в руке.
+        public bool ThirdPersonVisible => HeldVisible; // Та же модель видна всем.
+        public bool FirstPersonVisible => HeldVisible; // Та же модель видна локальному игроку через камеру первого лица.
         public int UseCounter { get; private set; } // Счётчик использований (синхронизируется по сети).
+        public int EquipCounter { get; private set; } // Счётчик переключений/доставания (синхронизируется по сети; перезапуск анимации у всех).
+        public bool IsEquipAnimating => _equipRoutine != null; // Идёт ли сейчас анимация доставания/убирания.
+        public EquipPhase Phase { get; private set; } = EquipPhase.Idle; // Текущая фаза (для тестов).
+        public bool Stowed => _stowed; // Предмет убран тем же слотом (лежит «за спиной», слот остаётся выбранным).
         public float Use01 { get; private set; } // Прогресс анимации использования 0..1.
-        public Vector3 BobOffset { get; private set; } // Текущее покачивание при ходьбе/беге.
+        public Vector3 BobOffset { get; private set; } // Текущее покачивание при ходьбе/беге (применяется к модели в руке).
         public Vector3 SwayEuler { get; private set; } // Текущая инерция от поворота камеры.
         public float MoveBlend { get; private set; } // 0..1 — насколько выражено покачивание.
-        public Vector3 FirstPersonBasePosition { get; private set; } // Базовая позиция сокета от 1-го лица.
-        public Quaternion FirstPersonBaseRotation { get; private set; } // Базовый поворот сокета от 1-го лица.
+        public Vector3 FirstPersonBasePosition { get; private set; } // Совместимость: базовая позиция модели в кисти.
+        public Quaternion FirstPersonBaseRotation { get; private set; } // Совместимость: базовый поворот модели в кисти.
+
+        static readonly int HashIdle = Animator.StringToHash("EquipIdle"); // Слой прозрачен, рука в Locomotion.
+        static readonly int HashReachBack = Animator.StringToHash("EquipReachBack"); // Пустая рука → за спину.
+        static readonly int HashPutToBack = Animator.StringToHash("EquipPutToBack"); // С предметом → за спину.
+        static readonly int HashBringForward = Animator.StringToHash("EquipBringForward"); // Из-за спины → рабочая стойка.
+        static readonly int HashHold = Animator.StringToHash("EquipHold"); // Удержание предмета.
+        static readonly int HashReturn = Animator.StringToHash("EquipReturn"); // Из-за спины → пустая стойка.
+        static readonly Vector3 ModelBasePosition = new Vector3(0f, -0.04f, 0.02f); // Базовая позиция модели в кисти.
 
         PlayerRig _player; // Локальный игрок.
         Camera _camera; // Камера локального игрока.
-        PlayerBody _remoteBody; // Тело удалённого игрока.
+        PlayerBody _body; // Родное тело персонажа (Animator + RightHandSocket) — и для локального, и для удалённого.
+        GameObject _socketModelRef; // Единственная модель предмета в кисти.
+        string _desiredItemId = ""; // Целевой предмет (логическое состояние, синхронизируется).
+        string _socketItemId = ""; // Предмет, реально созданный в кисти.
+        bool _stowed; // Убран тем же слотом (рука пуста, слот активен).
+        int _lastSlot = -1; // Последний выбранный быстрый слот (для сброса stowed при смене слота).
+        Coroutine _equipRoutine; // Текущая корутина доставания/убирания.
+        bool _hasNetEquip; int _lastNetEquipCounter; // Первое сетевое состояние и последний применённый счётчик.
         float _bobPhase, _useTimer; // Фаза покачивания и таймер использования.
         Vector3 _lastLook; bool _hasLastLook; // Предыдущее направление взгляда для инерции.
         Vector2 _sway; // Сглаженная инерция (yaw/pitch).
         float _moveBlend; // Сглаженная интенсивность движения.
 
-        // Создаёт визуализатор для локального игрока: сокет от 1-го лица на камере, сокет от 3-го лица на правой кисти (выключен).
+        // Создаёт визуализатор локального игрока: единый сокет в правой кисти родного тела, без руки на камере.
         public void InitializeLocal(PlayerRig player, Camera cam, PlayerBody body)
         {
-            IsLocalPlayer = true; _player = player; _camera = cam; // Ссылки.
-            FirstPersonBasePosition = new Vector3(0.34f, -0.27f, 0.52f); // Правый нижний угол экрана, не перекрывает прицел.
-            FirstPersonBaseRotation = Quaternion.Euler(3f, -18f, 8f); // Лёгкий разворот к центру.
-            FirstPersonSocket = RuntimeKit.Child("FirstPersonHandSocket", cam.transform, FirstPersonBasePosition); // Сокет на основной камере.
-            FirstPersonSocket.localRotation = FirstPersonBaseRotation; FirstPersonSocket.localScale = Vector3.one; // Ориентация.
-            if (body != null && body.RightHandSocket != null) // Сокет от 3-го лица на кости правой кисти.
-            {
-                ThirdPersonSocket = RuntimeKit.Child("ThirdPersonHandSocket", body.RightHandSocket, Vector3.zero); // Дочерний кости кисти.
-                ThirdPersonSocket.localRotation = Quaternion.Euler(-10f, 0f, 0f); ThirdPersonSocket.localScale = Vector3.one; // Ориентация.
-                ThirdPersonSocket.gameObject.SetActive(false); // У локального игрока 3-е лицо отключено, чтобы не мешать камере.
-            }
-            RefreshNow(true); // Сразу показываем предмет из активного слота (если есть).
+            IsLocalPlayer = true; _player = player; _camera = cam; _body = body; // Ссылки.
+            FirstPersonBasePosition = ModelBasePosition; FirstPersonBaseRotation = Quaternion.identity; // Совместимость.
+            CreateHandSocket(body); // Сокет в правой кисти (тот же, что видят друзья).
+            RefreshNow(true); // На старте сразу показываем предмет активного слота (без анимации).
         }
 
-        // Создаёт визуализатор для удалённого игрока (кооп): только ThirdPersonHandSocket на правой кисти, виден всем.
+        // Создаёт визуализатор удалённого игрока (кооп): тот же сокет в правой кисти, виден всем.
         public static HandItemVisualizer CreateRemote(PlayerBody body, string itemId)
         {
             if (body == null) return null; // Нет тела.
@@ -253,74 +287,186 @@ namespace LunarVan // Пространство имён игры.
             return v; // Готово.
         }
 
-        // Инициализация удалённого игрока: FirstPerson отключён, ThirdPerson виден в комнате.
+        // Инициализация удалённого игрока: без камеры, сокет в правой кисти, стартовый предмет сразу.
         public void InitializeRemote(PlayerBody body, string itemId)
         {
-            IsLocalPlayer = false; _remoteBody = body; _player = null; _camera = null; // Удалённый.
-            if (body != null && body.RightHandSocket != null) // Кость правой кисти.
-            {
-                ThirdPersonSocket = RuntimeKit.Child("ThirdPersonHandSocket", body.RightHandSocket, Vector3.zero); // Сокет.
-                ThirdPersonSocket.localRotation = Quaternion.Euler(-10f, 0f, 0f); ThirdPersonSocket.localScale = Vector3.one; // Ориентация.
-                ThirdPersonSocket.gameObject.SetActive(true); // Виден всем остальным.
-            }
-            ApplyNetworkItem(itemId, 0); // Модель предмета (или пустые руки).
+            IsLocalPlayer = false; _body = body; _player = null; _camera = null; // Удалённый.
+            FirstPersonBasePosition = ModelBasePosition; FirstPersonBaseRotation = Quaternion.identity; // Совместимость.
+            CreateHandSocket(body); // Единый сокет в правой кисти.
+            ApplyNetworkItem(itemId, 0); // Стартовая модель (или пустые руки).
+            _hasNetEquip = false; // Первое сетевое состояние применится сразу, без анимации.
         }
 
-        // Мгновенно синхронизирует предмет с активным быстрым слотом инвентаря (вызывается каждый кадр и после действий).
+        // Создаёт дочерний сокет на кости правой кисти (RightHandSocket) — единую точку крепления для всех предметов.
+        void CreateHandSocket(PlayerBody body)
+        {
+            if (body == null || body.RightHandSocket == null) return; // Нет родной кисти.
+            ThirdPersonSocket = RuntimeKit.Child("ThirdPersonHandSocket", body.RightHandSocket, Vector3.zero); // Дочерний кости кисти.
+            ThirdPersonSocket.localRotation = Quaternion.Euler(-12f, -8f, 0f); ThirdPersonSocket.localScale = Vector3.one; // Базовая ориентация (совпадает с PlayerBody.HandSocket).
+            ThirdPersonSocket.gameObject.SetActive(true); // Сокет всегда активен; видимость определяет наличие модели.
+        }
+
+        // Публично: сброс/принудительное обновление предмета в руке по активному быстрому слоту.
+        // force = true — мгновенно (старт, расход предмета); false — с анимацией доставания при смене слота.
         public void RefreshNow(bool force = false)
         {
-            if (!IsLocalPlayer || _player == null) return; // Только локальный игрок.
-            string id = _player.Inventory != null && _player.Inventory.SelectedQuickItem() != null ? _player.Inventory.SelectedQuickItem().Id : ""; // Активный предмет.
-            if (force || id != CurrentItemId) SetItem(id); // Изменился/принудительно — перестраиваем модель.
+            if (!IsLocalPlayer || _player == null || _player.Inventory == null) return; // Только локальный игрок.
+            Inventory inv = _player.Inventory; // Инвентарь.
+            ItemStack sel = inv.SelectedQuickItem(); string selId = sel != null ? sel.Id : ""; // Активный предмет.
+            int slot = inv.SelectedQuick; // Активный слот.
+            if (force) // Мгновенная синхронизация (старт/расход/установка бура).
+            {
+                _lastSlot = slot; _stowed = false; // Слот запоминаем, «убран» сбрасываем.
+                if (selId != _socketItemId || selId != _desiredItemId || _equipRoutine != null) ApplyImmediateLocal(selId); // Мгновенно приводим к целевому предмету.
+                return; // Готово.
+            }
+            if (slot != _lastSlot) { _lastSlot = slot; _stowed = false; } // Сменился слот — предмет снова «в руках».
+            string target = _stowed ? "" : selId; // Целевой предмет в руке (или пусто, если убран).
+            if (target != _desiredItemId) BeginEquip(target, true); // Смена предмета/слота → анимация доставания из-за спины.
         }
 
-        // Сетевая синхронизация активного предмета и счётчика использования (вызывается у удалённых/клиентов и в тестах).
+        // Повторное нажатие той же цифры/слота: убрать предмет за спину или снова достать его из-за спины.
+        public bool ToggleStow()
+        {
+            if (!IsLocalPlayer || _player == null || _player.Inventory == null) return false; // Только локальный.
+            ItemStack sel = _player.Inventory.SelectedQuickItem(); if (sel == null) return false; // Слот пуст — убирать нечего.
+            if (_stowed) { _stowed = false; BeginEquip(sel.Id, true); } // Достаём тот же предмет из-за спины.
+            else { _stowed = true; BeginEquip("", true); } // Убираем предмет в рюкзак.
+            return true; // Действие выполнено.
+        }
+
+        // Мгновенно выставляет предмет в руке локального игрока (без анимации) — старт, расход, принудительный сброс.
+        void ApplyImmediateLocal(string itemId)
+        {
+            itemId = itemId ?? ""; // Нормализация.
+            StopEquipRoutine(); // Любая текущая анимация отменяется.
+            _desiredItemId = itemId; VisualKey = HandItemModels.ResolveKey(itemId); // Запоминаем.
+            ApplySocketItem(itemId); // Мгновенно строим/убираем модель в кисти.
+            PlayEquipState(string.IsNullOrEmpty(itemId) ? HashIdle : HashHold, 0f); // Рука в рабочей стойке (или слой выключен).
+        }
+
+        // Сетевая синхронизация (совместимость v0.22): мгновенно применяет предмет и счётчик использования без анимации.
         public void ApplyNetworkItem(string itemId, int useCounter = 0)
         {
             itemId = itemId ?? ""; // Нормализация.
-            if (itemId != CurrentItemId) SetItem(itemId); // Мгновенно меняем модель (или убираем при пустых руках).
+            StopEquipRoutine(); // Отменяем анимацию.
+            _desiredItemId = itemId; VisualKey = HandItemModels.ResolveKey(itemId); // Запоминаем.
+            ApplySocketItem(itemId); // Мгновенная модель.
+            PlayEquipState(string.IsNullOrEmpty(itemId) ? HashIdle : HashHold, 0f); // Стойка.
+            ApplyUseCounter(useCounter); // Анимация использования.
+        }
+
+        // v0.35: сетевая синхронизация переключения слота/доставания. При новом EquipCounter у всех игроков
+        // перезапускается та же анимация руки к рюкзаку с тем же целевым предметом и сменой модели в фазе 2.
+        public void ApplyNetworkEquip(string targetItemId, int equipCounter, int useCounter = 0)
+        {
+            targetItemId = targetItemId ?? ""; // Нормализация.
+            if (!_hasNetEquip) // Первое состояние (вход/позднее подключение) — сразу без анимации.
+            {
+                _hasNetEquip = true; _lastNetEquipCounter = equipCounter; EquipCounter = Mathf.Max(EquipCounter, equipCounter); // Запоминаем счётчик.
+                ApplyNetworkItem(targetItemId, useCounter); // Мгновенно.
+                return; // Готово.
+            }
+            if (equipCounter > _lastNetEquipCounter) // Новая смена слота/доставание у напарника.
+            {
+                _lastNetEquipCounter = equipCounter; EquipCounter = Mathf.Max(EquipCounter, equipCounter); // Синхронизируем счётчик.
+                BeginEquip(targetItemId, false); // Та же анимация доставания/убирания (без изменения счётчика).
+            }
+            else if (targetItemId != _desiredItemId && !IsEquipAnimating) // Коррекция без счётчика (совместимость).
+            {
+                _desiredItemId = targetItemId; VisualKey = HandItemModels.ResolveKey(targetItemId); ApplySocketItem(targetItemId); PlayEquipState(string.IsNullOrEmpty(targetItemId) ? HashIdle : HashHold, 0f); // Мгновенно.
+            }
+            ApplyUseCounter(useCounter); // Счётчик использования (удар/работа).
+        }
+
+        // Применяет счётчик использования (анимация удара/работы) без перезапуска доставания.
+        void ApplyUseCounter(int useCounter)
+        {
             if (useCounter > UseCounter) { UseCounter = useCounter; _useTimer = UseDuration; } // Новая анимация использования.
             else UseCounter = useCounter; // Синхронизируем счётчик.
         }
 
-        // Меняет активный предмет: строит одну модель в нужном сокете (1-е или 3-е лицо) и мгновенно убирает старую.
-        void SetItem(string itemId)
+        // Запускает анимацию доставания/убирания. local=true — переключение локального игрока (увеличивает EquipCounter).
+        void BeginEquip(string targetItemId, bool local)
         {
-            itemId = itemId ?? ""; CurrentItemId = itemId; VisualKey = HandItemModels.ResolveKey(itemId); // Запоминаем.
-            DestroyModel(ref _fpModelRef, true); DestroyModel(ref _tpModelRef, false); // Убираем старые модели.
-            FirstPersonModel = null; ThirdPersonModel = null; // Ссылки сброшены.
-            if (string.IsNullOrEmpty(itemId)) return; // Пустые руки — моделей нет.
-            if (IsLocalPlayer) // Локальный игрок — модель только от 1-го лица.
-            {
-                if (FirstPersonSocket != null) // Сокет есть.
-                {
-                    _fpModelRef = HandItemModels.Build(itemId, FirstPersonSocket, "FirstPersonItem"); // Строим.
-                    _fpModelRef.transform.localPosition = Vector3.zero; _fpModelRef.transform.localRotation = Quaternion.identity; // В сокете.
-                    _fpModelRef.transform.localScale = Vector3.one * (VisualKey == "pickaxe" ? 0.62f : (VisualKey == "minidrill" ? 0.76f : (VisualKey == "reinforced_cutter" ? 0.92f : 0.88f))); // Масштаб под руку.
-                    FirstPersonModel = _fpModelRef; // Публичная ссылка.
-                }
-                if (ThirdPersonSocket != null) ThirdPersonSocket.gameObject.SetActive(false); // У локального 3-е лицо отключено.
-            }
-            else // Удалённый игрок — модель только от 3-го лица.
-            {
-                if (ThirdPersonSocket != null) // Сокет на кисти.
-                {
-                    _tpModelRef = HandItemModels.Build(itemId, ThirdPersonSocket, "ThirdPersonItem"); // Строим.
-                    _tpModelRef.transform.localPosition = new Vector3(0f, -0.04f, 0.02f); _tpModelRef.transform.localRotation = Quaternion.identity; // В руке.
-                    _tpModelRef.transform.localScale = Vector3.one * (VisualKey == "pickaxe" ? 0.72f : 0.95f); // Масштаб.
-                    ThirdPersonModel = _tpModelRef; // Публичная ссылка.
-                }
-            }
+            targetItemId = targetItemId ?? ""; // Нормализация.
+            bool wasBusy = _equipRoutine != null; // Уже шла анимация (спам клавиш/кликов).
+            StopEquipRoutine(); // Жёсткая отмена: StopCoroutine + ResetTrigger.
+            if (wasBusy) { DestroySocketModel(); _socketItemId = ""; } // Спам: старый объект в руке мгновенно удаляется, дублей нет.
+            bool holdingVisual = !string.IsNullOrEmpty(_socketItemId); // В руке визуально есть предмет → сначала уводим его за спину.
+            _desiredItemId = targetItemId; VisualKey = HandItemModels.ResolveKey(targetItemId); // Новый целевой предмет.
+            if (local) EquipCounter++; // Счётчик для сети (перезапуск анимации у всех).
+            PlayEquipState(holdingVisual ? HashPutToBack : HashReachBack, 0f); // Фаза 1: замах за спину с нулевого кадра.
+            Phase = EquipPhase.ReachingBack; // Текущая фаза.
+            _equipRoutine = StartCoroutine(EquipRoutine(targetItemId)); // Фазы 2–3.
         }
-        GameObject _fpModelRef, _tpModelRef; // Внутренние ссылки на модели (для уничтожения).
 
-        void DestroyModel(ref GameObject reference, bool firstPerson)
+        // Корутина фаз: 1) рука за спиной → 2) смена объекта в кисти → 3) вынос в рабочую стойку / возврат пустой руки.
+        System.Collections.IEnumerator EquipRoutine(string targetItemId)
         {
-            if (reference == null) return; // Нет модели.
-            reference.SetActive(false); // Мгновенно скрываем.
-            Destroy(reference); // Удаляем в конце кадра.
-            reference = null; // Ссылка сброшена.
-            if (firstPerson) FirstPersonModel = null; else ThirdPersonModel = null; // Публичная ссылка.
+            yield return new WaitForSeconds(ReachSeconds); // Фаза 1: кисть дошла до рюкзака за спиной.
+            ApplySocketItem(targetItemId); // Фаза 2: в кисти появляется выбранный предмет (или старый скрыт/удалён).
+            if (!string.IsNullOrEmpty(targetItemId)) // Фаза 3а: вынос предмета вперёд.
+            {
+                Phase = EquipPhase.BringingForward; // Фаза выноса.
+                PlayEquipState(HashBringForward, 0f); // Анимация из-за спины в рабочую стойку.
+                yield return new WaitForSeconds(BringSeconds); // Ждём завершения выноса.
+                PlayEquipState(HashHold, 0f); // Фиксируем рабочую стойку.
+            }
+            else // Фаза 3б: возврат пустой руки в Idle.
+            {
+                Phase = EquipPhase.Returning; // Фаза возврата.
+                PlayEquipState(HashReturn, 0f); // Анимация возврата.
+                yield return new WaitForSeconds(ReturnSeconds); // Ждём завершения.
+                PlayEquipState(HashIdle, 0f); // Слой выключается — рука снова в Locomotion/Idle.
+            }
+            _equipRoutine = null; Phase = EquipPhase.Idle; // Анимация завершена.
+        }
+
+        // Останавливает текущую корутину и сбрасывает триггеры Animator (жёсткая отмена при спаме).
+        void StopEquipRoutine()
+        {
+            if (_equipRoutine != null) { StopCoroutine(_equipRoutine); _equipRoutine = null; } // StopCoroutine.
+            Phase = EquipPhase.Idle; // Сброс фазы.
+            if (_body != null && _body.AnimatorReady) { _body.AnimatorComponent.ResetTrigger("EquipDraw"); _body.AnimatorComponent.ResetTrigger("EquipPutAway"); } // ResetTrigger старых триггеров.
+        }
+
+        // Запускает состояние слоя RightArmEquip с сбросом триггеров (мгновенный перезапуск с нулевого кадра).
+        void PlayEquipState(int stateHash, float normalizedTime)
+        {
+            if (_body == null) return; // Нет тела.
+            if (_body.AnimatorReady) { _body.AnimatorComponent.ResetTrigger("EquipDraw"); _body.AnimatorComponent.ResetTrigger("EquipPutAway"); } // Чистим старые триггеры.
+            if (stateHash == HashIdle) { _body.PlayEquipState(HashIdle, 0f); _body.SetEquipLayerWeight(0f); return; } // Покой: рука следует базовому слою.
+            _body.SetEquipLayerWeight(1f); // Слой руки активен (перекрывает только правую руку поверх ходьбы/бега/прыжка).
+            _body.PlayEquipState(stateHash, normalizedTime); // Запуск состояния (для спама — с кадра 0).
+        }
+
+        // Создаёт/убирает модель в единой точке крепления (RightHandSocket). Старая модель всегда уничтожается.
+        void ApplySocketItem(string itemId)
+        {
+            itemId = itemId ?? ""; // Нормализация.
+            DestroySocketModel(); // Убираем старую модель (без дублей).
+            _socketItemId = itemId; // Запоминаем фактический предмет в кисти.
+            if (string.IsNullOrEmpty(itemId)) return; // Пустые руки — модели нет.
+            if (ThirdPersonSocket == null) return; // Нет сокета.
+            _socketModelRef = HandItemModels.Build(itemId, ThirdPersonSocket, "HandItem"); // Строим модель в правой кисти.
+            _socketModelRef.transform.localPosition = ModelBasePosition; _socketModelRef.transform.localRotation = Quaternion.identity; // В кисти.
+            _socketModelRef.transform.localScale = Vector3.one * ModelScale(VisualKey); // Масштаб под руку.
+        }
+
+        // Масштаб модели под размер кисти/кадра (единый для 1-го и 3-го лица).
+        static float ModelScale(string key)
+        {
+            if (key == "pickaxe") return 0.68f; // Кирка.
+            if (key == "minidrill") return 0.78f; // Мини-буровая.
+            if (key == "reinforced_cutter") return 0.86f; // Усиленный резак.
+            if (key == "cassette" || key == "tape") return 1.10f; // Кассета.
+            return 0.82f; // Резак/кристалл/фильтр и остальные (крупнее не перекрывает обзор от 1-го лица).
+        }
+
+        void DestroySocketModel()
+        {
+            if (_socketModelRef != null) { _socketModelRef.SetActive(false); Destroy(_socketModelRef); _socketModelRef = null; } // Скрываем и удаляем.
         }
 
         // Запускает анимацию удара/работы (резак/сканер/кирка/буровая) и увеличивает сетевой счётчик.
@@ -335,24 +481,22 @@ namespace LunarVan // Пространство имён игры.
             float dt = Time.deltaTime; if (dt <= 0f) return; // Пауза.
             if (IsLocalPlayer) // Локальный игрок: опрос активного слота + покачивание/инерция/использование.
             {
-                RefreshNow(); // Активный слот/расход предмета → мгновенное обновление.
-                UpdateFirstPerson(dt); // Анимация руки от 1-го лица.
+                RefreshNow(); // Смена слота/расход/клик в рюкзаке → анимация или обновление.
+                UpdateLocalVisual(dt); // Покачивание/инерция/использование модели в родной руке.
             }
-            else UpdateRemote(dt); // Удалённый игрок: только анимация использования на 3-м лице.
+            else UpdateRemoteVisual(dt); // Удалённый игрок: только анимация использования на 3-м лице.
         }
 
-        void UpdateFirstPerson(float dt)
+        void UpdateLocalVisual(float dt)
         {
-            if (_player == null || _camera == null || FirstPersonSocket == null) return; // Нет ссылок.
-            bool visible = !string.IsNullOrEmpty(CurrentItemId) && _player.Mode == PlayerMode.OnFoot && !_player.IsRespawning; // В руках есть предмет и мы пешком от первого лица.
-            if (_fpModelRef != null && _fpModelRef.activeSelf != visible) _fpModelRef.SetActive(visible); // Показ/скрытие модели.
+            if (_player == null || _camera == null) return; // Нет ссылок.
             float speed = _player.MoveSpeed; // Скорость игрока.
             bool sprint = _player.IsSprinting; // Бег на Shift.
             float targetMove = _player.Mode == PlayerMode.OnFoot && _player.IsGrounded ? Mathf.Clamp01(speed / 4f) : 0f; // Интенсивность движения 0..1.
             _moveBlend = Mathf.MoveTowards(_moveBlend, targetMove, dt * 5f); MoveBlend = _moveBlend; // Плавно.
             if (_moveBlend > 0.01f && targetMove > 0.01f) _bobPhase += dt * (sprint ? 11.5f : 7.5f) * (0.65f + 0.35f * Mathf.Clamp01(speed / 5.6f)); // Частота шагов/бега.
-            // Покачивание предмета при ходьбе/беге (вертикальная «восьмёрка»).
-            BobOffset = new Vector3(Mathf.Sin(_bobPhase) * 0.014f, Mathf.Abs(Mathf.Cos(_bobPhase)) * 0.011f, 0f) * _moveBlend; // Смещение.
+            // Покачивание предмета при ходьбе/беге (лёгкая «восьмёрка» поверх родной руки).
+            BobOffset = new Vector3(Mathf.Sin(_bobPhase) * 0.012f, Mathf.Abs(Mathf.Cos(_bobPhase)) * 0.009f, 0f) * _moveBlend; // Смещение.
             // Инерция при поворотах камеры (Sway).
             Vector3 look = _camera.transform.forward; // Текущий взгляд.
             if (_hasLastLook) // Есть предыдущий кадр.
@@ -364,7 +508,7 @@ namespace LunarVan // Пространство имён игры.
             }
             _lastLook = look; _hasLastLook = true; // Запоминаем.
             SwayEuler = new Vector3(-_sway.y, -_sway.x, _sway.x * 0.5f); // Итоговая инерция.
-            // Анимация использования (удар/работа резака/инструмента).
+            // Анимация использования (удар/работа резака/инструмента) — смещается только модель в кисти, рука ведёт Animator.
             Vector3 usePos = Vector3.zero; Quaternion useRot = Quaternion.identity; // Смещение/поворот при использовании.
             if (_useTimer > 0f) // Анимация активна.
             {
@@ -376,13 +520,15 @@ namespace LunarVan // Пространство имён игры.
                 Use01 = 1f - _useTimer / UseDuration; // Прогресс 0..1.
             }
             else Use01 = 0f; // Покой.
-            FirstPersonSocket.localPosition = FirstPersonBasePosition + BobOffset + usePos; // Позиция сокета.
-            FirstPersonSocket.localRotation = FirstPersonBaseRotation * Quaternion.Euler(SwayEuler) * useRot; // Поворот сокета.
+            if (_socketModelRef != null) // Модель в родной руке: лёгкий боб/инерция/использование в локальных осях кисти.
+            {
+                _socketModelRef.transform.localPosition = ModelBasePosition + BobOffset + usePos; // Позиция.
+                _socketModelRef.transform.localRotation = Quaternion.Euler(SwayEuler) * useRot; // Поворот.
+            }
         }
 
-        void UpdateRemote(float dt)
+        void UpdateRemoteVisual(float dt)
         {
-            if (ThirdPersonSocket == null) return; // Нет сокета.
             Quaternion useRot = Quaternion.identity; // Анимация использования у удалённого.
             if (_useTimer > 0f) // Активна.
             {
@@ -392,8 +538,7 @@ namespace LunarVan // Пространство имён игры.
                 Use01 = 1f - _useTimer / UseDuration;
             }
             else Use01 = 0f;
-            ThirdPersonSocket.localRotation = Quaternion.Euler(-10f, 0f, 0f) * useRot; // Поворот модели в руке.
-            ThirdPersonSocket.gameObject.SetActive(!string.IsNullOrEmpty(CurrentItemId)); // Пустые руки — сокет/модель скрыты.
+            if (_socketModelRef != null) { _socketModelRef.transform.localPosition = ModelBasePosition; _socketModelRef.transform.localRotation = useRot; } // Модель в кисти (позу руки ведёт Animator).
         }
     }
 }

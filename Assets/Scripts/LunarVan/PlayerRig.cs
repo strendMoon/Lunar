@@ -222,7 +222,8 @@ namespace LunarVan // Пространство имён игры.
             return key != null && key.wasPressedThisFrame; // Новый Input System: wasPressedThisFrame.
         }
 
-        // Обрабатывает клавиши 1–5: выбор быстрого слота.
+        // Обрабатывает клавиши 1–5: выбор быстрого слота. v0.35: смена предмета запускает анимацию доставания из-за спины
+        // (слой RightArmEquip), повторное нажатие той же цифры убирает предмет обратно в рюкзак тем же движением.
         void HandleQuickSlots()
         {
             if (Keyboard.current == null) return; // Нет клавиатуры.
@@ -231,10 +232,20 @@ namespace LunarVan // Пространство имён игры.
             {
                 if (keys[i] != null && keys[i].wasPressedThisFrame) // Нажата цифра.
                 {
-                    Inventory.SelectedQuick = i; // Выбираем слот.
-                    UI.RefreshHotbar(); // Обновляем HUD.
                     ItemStack s = Inventory.Quick[i]; // Что в слоте.
-                    UI.Toast(s != null ? $"Выбран слот {i + 1}: {s.DisplayName}" : $"Слот {i + 1} пуст"); // Сообщение.
+                    if (Inventory.SelectedQuick == i) // Повторное нажатие той же цифры.
+                    {
+                        if (HandItems != null && HandItems.ToggleStow()) // Убираем/достаём предмет из-за спины.
+                            UI.Toast(HandItems.Stowed ? $"Убрано в рюкзак: {s.DisplayName}" : $"Достаём из рюкзака: {s.DisplayName}"); // Сообщение.
+                        else UI.Toast($"Слот {i + 1} пуст"); // Убирать нечего.
+                    }
+                    else // Переключение на другой слот.
+                    {
+                        Inventory.SelectedQuick = i; // Выбираем слот.
+                        if (HandItems != null) HandItems.RefreshNow(); // v0.35: перезапуск анимации доставания из-за спины.
+                        UI.RefreshHotbar(); // Обновляем HUD.
+                        UI.Toast(s != null ? $"Выбран слот {i + 1}: {s.DisplayName}" : $"Слот {i + 1} пуст"); // Сообщение.
+                    }
                 }
             }
         }
@@ -484,7 +495,7 @@ namespace LunarVan // Пространство имён игры.
         // Точка вылета луча: дуло/линза инструмента в руке от первого лица (или камера).
         Vector3 GetToolMuzzle()
         {
-            if (HandItems != null && HandItems.FirstPersonSocket != null) return HandItems.FirstPersonSocket.position + HandItems.FirstPersonSocket.forward * 0.28f; // Из сокета в руке.
+            if (HandItems != null && HandItems.HandSocket != null) return HandItems.HandSocket.position + HandItems.HandSocket.forward * 0.28f; // v0.35: из единого сокета в правой кисти.
             return _camera != null ? _camera.transform.position + _camera.transform.forward * 0.3f : transform.position + Vector3.up * 1.4f; // Запасной вариант.
         }
 
@@ -908,6 +919,7 @@ namespace LunarVan // Пространство имён игры.
             _oxygen = Mathf.Min(100f, _oxygen + OxygenPerCrystal); // Заправляем.
             if (_oxygen > 25f) { _warnedOxygenLow = false; _warnedOxygenEmpty = false; } // Сбрасываем предупреждения.
             UI.Toast($"Баллон заправлен кристаллом: O₂ {Mathf.RoundToInt(before)}% → {Mathf.RoundToInt(_oxygen)}%"); // Сообщение.
+            if (HandItems != null) HandItems.RefreshNow(true); // v0.35: израсходованный кристалл мгновенно исчезает из кисти.
             RefreshEquipmentUI(); // Обновляем шкалу в слоте и HUD.
             return true; // Успех.
         }
@@ -1335,8 +1347,9 @@ namespace LunarVan // Пространство имён игры.
                 velocityX = _body != null ? _body.LastVelocityX : 0f, velocityZ = _body != null ? _body.LastVelocityZ : 0f, // Оси Blend Tree.
                 sprint = IsSprinting, isGrounded = _grounded, // Спринт/опора.
                 jumpCounter = JumpCount, landCounter = LandCount, // Триггеры Jump/Land (по счётчикам).
-                handItemId = HandItems != null ? HandItems.CurrentItemId : "", // Активный предмет в руках (SyncVar/NetworkVariable).
+                handItemId = HandItems != null ? HandItems.CurrentItemId : "", // Активный/целевой предмет в руках (SyncVar/NetworkVariable).
                 handUseCounter = HandItems != null ? HandItems.UseCounter : 0, // Счётчик использования (анимация удара/работы).
+                handEquipCounter = HandItems != null ? HandItems.EquipCounter : 0, // v0.35: счётчик переключения слота/доставания из-за спины.
                 profile = CharacterProfile.Current.Clone(), profileSynced = true // v0.26: никнейм, внешность и одежда (CharacterProfile).
             };
         }
@@ -1349,7 +1362,7 @@ namespace LunarVan // Пространство имён игры.
             bool land = _netLastLand >= 0 && s.landCounter > _netLastLand; // Новое приземление.
             _netLastJump = s.jumpCounter; _netLastLand = s.landCounter; // Запоминаем счётчики.
             if (_body != null) _body.AnimateLocomotion(s.velocityX, s.velocityZ, Mathf.Max(Mathf.Abs(s.velocityX), Mathf.Abs(s.velocityZ)) * 4f, s.isGrounded, s.sprint, jump, land, Time.deltaTime); // Animator.
-            if (HandItems != null) HandItems.ApplyNetworkItem(s.handItemId, s.handUseCounter); // Предмет в руке (мгновенно).
+            if (HandItems != null) HandItems.ApplyNetworkEquip(s.handItemId, s.handEquipCounter, s.handUseCounter); // v0.35: предмет + анимация доставания из-за спины по сети.
             if (jump) JumpCount = Mathf.Max(JumpCount, s.jumpCounter); // Счётчики для последующих снимков.
             if (land) { LandCount = Mathf.Max(LandCount, s.landCounter); if (Footsteps != null) FootstepSystem.PlayRemoteLanding(Body != null ? Body.transform : transform, LastLandingSurface); } // Звук приземления удалённого игрока.
             if (s.profileSynced && s.profile != null && _body != null) // v0.26: профиль (никнейм, внешность, одежда) применяется к телу.
@@ -1378,8 +1391,9 @@ namespace LunarVan // Пространство имён игры.
         public bool isGrounded; // На земле.
         public int jumpCounter; // Счётчик прыжков (триггер Jump).
         public int landCounter; // Счётчик приземлений (триггер Land).
-        public string handItemId; // Активный предмет в руках (ID для HandItemVisualizer).
+        public string handItemId; // Активный/целевой предмет в руках (ID для HandItemVisualizer).
         public int handUseCounter; // Счётчик использования предмета (анимация удара/работы).
+        public int handEquipCounter; // v0.35: счётчик переключения быстрого слота/анимации доставания из-за спины.
         public CharacterProfile profile; // v0.26: никнейм, внешность и одежда игрока (SyncVar/NetworkVariable).
         public bool profileSynced; // v0.26: заполнено ли поле profile (совместимость со старыми снимками).
     }

@@ -493,6 +493,16 @@ namespace LunarVan // Пространство имён игры.
         public Animator AnimatorComponent => _animator; // Компонент Animator.
         public bool AnimatorReady => _animator != null && _animator.runtimeAnimatorController != null; // Назначен ли контроллер.
         public Transform RightHandSocket => _rightHandSocket; // Кость правой кисти для ThirdPersonHandSocket.
+        // --- v0.35: слой анимации правой руки (Avatar Mask ArmR/ArmRElbow/HandSocket) поверх ходьбы/бега/прыжка ---
+        public const int EquipLayerIndex = 1; // Индекс слоя RightArmEquip в PlayerLocomotion.
+        public bool EquipLayerReady => AnimatorReady && _animator.layerCount > EquipLayerIndex; // Доступен ли слой руки.
+        public void PlayEquipState(int stateHash, float normalizedTime = 0f) { if (!EquipLayerReady) return; _animator.Play(stateHash, EquipLayerIndex, normalizedTime); } // Жёсткий запуск состояния слоя с нужного кадра.
+        public void SetEquipLayerWeight(float weight) { if (EquipLayerReady) _animator.SetLayerWeight(EquipLayerIndex, Mathf.Clamp01(weight)); } // 0 — рука следует Locomotion, 1 — поза удержания/перехода.
+        public float EquipLayerWeight => EquipLayerReady ? _animator.GetLayerWeight(EquipLayerIndex) : 0f; // Текущий вес слоя (для тестов).
+        public bool FirstPerson => _firstPerson; // Вид от первого лица (голова скрыта, тело и руки включены).
+        public bool HeadHidden => _headRoot != null && !_headRoot.gameObject.activeSelf; // Скрыта ли голова локальной камерой.
+        public bool ArmsVisible => _armR != null && _armR.gameObject.activeInHierarchy && _armL != null && _armL.gameObject.activeInHierarchy; // Включены ли родные руки тела.
+        public Transform RightArm => _armR; public Transform RightElbow => _elbowR; // Кости правой руки (для тестов анимации).
         public int JumpAnimCount { get; private set; } // Сколько раз отправлен триггер Jump.
         public int LandAnimCount { get; private set; } // Сколько раз отправлен триггер Land.
         public float LastVelocityX => _lastVelocityX; // Последний VelocityX.

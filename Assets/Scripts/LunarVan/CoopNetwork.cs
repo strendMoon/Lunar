@@ -468,6 +468,7 @@ namespace LunarVan // Пространство имён игры.
         public Vector3 vanLocalPos; public Quaternion vanLocalRot; // Локальные координаты относительно фургона (Parent Space).
         public float velocityX, velocityZ, speed; // Анимация ходьбы (Blend Tree).
         public int jumpCounter, landCounter, stepCounter, handUseCounter, equipmentMask; // Счётчики/экипировка (5 бит).
+        public int handEquipCounter; // v0.35: счётчик переключения слота/анимации доставания предмета из-за спины.
         public byte surface; // Поверхность последнего шага (SurfaceType).
         public FixedString64Bytes handItemId; // Активный предмет в руках.
 
@@ -483,6 +484,7 @@ namespace LunarVan // Пространство имён игры.
             serializer.SerializeValue(ref vanLocalPos); serializer.SerializeValue(ref vanLocalRot); // Локально в фургоне.
             serializer.SerializeValue(ref velocityX); serializer.SerializeValue(ref velocityZ); serializer.SerializeValue(ref speed); // Анимация.
             serializer.SerializeValue(ref jumpCounter); serializer.SerializeValue(ref landCounter); serializer.SerializeValue(ref stepCounter); serializer.SerializeValue(ref handUseCounter); serializer.SerializeValue(ref equipmentMask); // Счётчики.
+            serializer.SerializeValue(ref handEquipCounter); // v0.35: счётчик доставания/убирания предмета.
             serializer.SerializeValue(ref surface); serializer.SerializeValue(ref handItemId); // Поверхность/предмет.
         }
     }

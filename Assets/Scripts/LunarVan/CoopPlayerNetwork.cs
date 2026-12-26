@@ -29,7 +29,7 @@ namespace LunarVan // Пространство имён игры.
         // Цели интерполяции удалённого игрока.
         Vector3 _targetWorldPos; Quaternion _targetWorldRot; Vector3 _targetVanLocalPos; Quaternion _targetVanLocalRot; // Цели.
         float _velX, _velZ, _speed; bool _grounded, _sprint; int _equipmentMask = -1; // Анимация/экипировка.
-        int _lastJump = -1, _lastLand = -1, _lastStep = -1, _lastHandUse = -1; bool _pendingJump, _pendingLand; // Счётчики.
+        int _lastJump = -1, _lastLand = -1, _lastStep = -1, _lastHandUse = -1, _lastHandEquip = -1; bool _pendingJump, _pendingLand; // Счётчики.
         string _handItem = ""; // Текущий предмет для визуала.
         FixedString64Bytes _handItemFixed; // Последний полученный id.
 
@@ -110,6 +110,7 @@ namespace LunarVan // Пространство имён игры.
             s.jumpCounter = p.JumpCount; s.landCounter = p.LandCount; // Прыжок/приземление.
             s.stepCounter = p.Footsteps != null ? p.Footsteps.StepCount : 0; s.surface = p.Footsteps != null ? (byte)p.Footsteps.LastSurface : (byte)SurfaceType.Regolith; // 3D-шаги.
             s.handUseCounter = p.HandItems != null ? p.HandItems.UseCounter : 0; string item = p.HandItems != null ? p.HandItems.CurrentItemId : ""; // Предмет в руках.
+            s.handEquipCounter = p.HandItems != null ? p.HandItems.EquipCounter : 0; // v0.35: счётчик переключения/доставания из-за спины.
             FixedString64Bytes fs = default; if (!string.IsNullOrEmpty(item)) { try { fs = new FixedString64Bytes(item); } catch { fs = default; } } s.handItemId = fs; // id предмета.
             int mask = 0; if (p.Inventory != null) for (int i = 0; i < EquipmentRules.SlotCount; i++) if (p.Inventory.EquippedId(i) != null) mask |= 1 << i; // 5 слотов экипировки.
             s.equipmentMask = mask; // Маска.
@@ -178,10 +179,10 @@ namespace LunarVan // Пространство имён игры.
                 _equipmentMask = s.equipmentMask; // Запоминаем.
                 _body.SetEquipment((_equipmentMask & 1) != 0, (_equipmentMask & 2) != 0, (_equipmentMask & 4) != 0, (_equipmentMask & 8) != 0, (_equipmentMask & 16) != 0); // Шлем/куртка/штаны/обувь/рюкзак.
             }
-            if (s.handUseCounter != _lastHandUse || !s.handItemId.Equals(_handItemFixed)) // Предмет в руках/анимация использования.
+            if (s.handEquipCounter != _lastHandEquip || s.handUseCounter != _lastHandUse || !s.handItemId.Equals(_handItemFixed)) // v0.35: предмет/анимация доставания из-за спины/использование.
             {
-                _lastHandUse = s.handUseCounter; _handItemFixed = s.handItemId; _handItem = s.handItemId.ToString(); // Запоминаем.
-                if (_hand != null) _hand.ApplyNetworkItem(_handItem, s.handUseCounter); // Модель/замах.
+                _lastHandEquip = s.handEquipCounter; _lastHandUse = s.handUseCounter; _handItemFixed = s.handItemId; _handItem = s.handItemId.ToString(); // Запоминаем.
+                if (_hand != null) _hand.ApplyNetworkEquip(_handItem, s.handEquipCounter, s.handUseCounter); // Та же анимация руки к рюкзаку и модель в кисти.
             }
             if (_lastJump < 0) _lastJump = s.jumpCounter; if (_lastLand < 0) _lastLand = s.landCounter; if (_lastStep < 0) _lastStep = s.stepCounter; // Первичная инициализация счётчиков.
             if (s.jumpCounter > _lastJump) { _pendingJump = true; _lastJump = s.jumpCounter; } // Прыжок.
