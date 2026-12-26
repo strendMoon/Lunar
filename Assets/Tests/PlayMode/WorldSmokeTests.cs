@@ -2468,9 +2468,9 @@ namespace LunarVan.Tests
             BoxCollider tbc = trig.GetComponent<BoxCollider>(); Assert.IsNotNull(tbc); // Коллайдер.
             Assert.That(tbc.size.x, Is.InRange(2.7f, 2.9f), $"Внутренний триггер должен быть растянут под новую ширину салона (сейчас {tbc.size.x:0.00} м)"); // Триггер.
             Vector3[] mounts = Field<Vector3[]>(van, "_mounts"); // Точки подвески.
-            Assert.AreEqual(4, mounts.Length); for (int i = 0; i < 4; i++) Assert.That(Mathf.Abs(mounts[i].x), Is.InRange(1.28f, 1.38f), "Колея должна быть расширена на +0.25 м в каждую сторону"); // Колея.
+            Assert.AreEqual(4, mounts.Length); for (int i = 0; i < 4; i++) Assert.That(Mathf.Abs(mounts[i].x), Is.InRange(1.53f, 1.63f), "Колея должна быть расширена на +0.25 м в каждую сторону (v0.33: точки подвески ±1.58)"); // Колея.
             Transform[] wheels = Field<Transform[]>(van, "_wheels"); // Визуал колёс.
-            for (int i = 0; i < 4; i++) { Assert.IsNotNull(wheels[i]); float wx = Mathf.Abs(van.transform.InverseTransformPoint(wheels[i].position).x); Assert.That(wx, Is.InRange(1.72f, 2.0f), $"Колесо {i} должно стоять на расширенной колее (x={wx:0.00})"); } // Колёса.
+            for (int i = 0; i < 4; i++) { Assert.IsNotNull(wheels[i]); float wx = Mathf.Abs(van.transform.InverseTransformPoint(wheels[i].position).x); Assert.That(wx, Is.InRange(2.05f, 2.2f), $"Колесо {i} должно стоять на расширенной колее (x={wx:0.00}, v0.33: ±2.12)"); } // Колёса.
             // Ровно два кресла: водитель и передний пассажир; задние сиденья и стол удалены.
             int seatCount = 0; bool driverSeat = false, passengerSeat = false; // Счётчики.
             foreach (Transform t in van.GetComponentsInChildren<Transform>(true)) // По всем объектам фургона.
@@ -4898,6 +4898,77 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время проверки коопа v0.32 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        // Минимальная/максимальная локальная X-координата точек геометрии шины (цилиндр радиуса 0.76, полуширина 0.26, ось X) в осях кузова.
+        static void TireLocalXExtents(Transform van, Transform wheelPivot, out float minX, out float maxX)
+        {
+            float sideSign = Mathf.Sign(van.InverseTransformPoint(wheelPivot.position).x); // Сторона колеса (+1 справа, -1 слева).
+            minX = float.MaxValue; maxX = float.MinValue; // Границы.
+            for (int side = -1; side <= 1; side += 2) // Внутренняя и внешняя боковины шины.
+            {
+                float lx = side * 0.26f; // Полуширина шины 0.26 м (масштаб цилиндра 0.26).
+                for (int k = 0; k < 72; k++) // По окружности радиуса 0.76 (0.72 + протектор).
+                {
+                    float a = k * Mathf.PI * 2f / 72f; // Угол.
+                    Vector3 pLocal = new Vector3(lx, Mathf.Cos(a) * 0.76f, Mathf.Sin(a) * 0.76f); // Точка на шине в локальных осях пивота колеса.
+                    Vector3 pVan = van.InverseTransformPoint(wheelPivot.TransformPoint(pLocal)); // В осях кузова.
+                    if (pVan.x < minX) minX = pVan.x; if (pVan.x > maxX) maxX = pVan.x; // Учёт.
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator VanV033_SteeringTireClearance_Track_SuspensionTop_And_PhysicsIntact() // v0.33: колёса вынесены наружу (+0.25 м), угол руля ограничен 25°, расширенные приподнятые арки; при полном вывороте шина не заходит в салон (x > внутренней стенки 1.535) и не выходит за арку; верх сжатия подвески ограничен; физика/энергия/сеть не изменены.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); VanRig van = world.Van; Assert.IsNotNull(van); // Ссылки.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Без случайных сбоев.
+            Vector3[] mounts = Field<Vector3[]>(van, "_mounts"); Transform[] wheels = Field<Transform[]>(van, "_wheels"); // Данные подвески/колёс.
+            Assert.AreEqual(4, mounts.Length); Assert.AreEqual(4, wheels.Length); // Комплект.
+            Assert.AreEqual(VanRig.MountHalfTrackX, 1.58f, 0.001f, "Точки подвески (аналог WheelCollider) сдвинуты наружу на +0.25 м: |x| = 1.58"); // Колея.
+            Assert.That(VanRig.MaxSteerAngleDegrees, Is.InRange(25f, 30f), $"Максимальный угол поворота передних колёс ограничен 25–30° (сейчас {VanRig.MaxSteerAngleDegrees}°)"); // Угол.
+            for (int i = 0; i < 4; i++) // Все четыре колеса.
+            {
+                Assert.AreEqual(Mathf.Sign(mounts[i].x) * VanRig.MountHalfTrackX, mounts[i].x, 0.001f, $"Точка подвески {i} расширена наружу"); // Колея.
+                float wx = Mathf.Abs(van.transform.InverseTransformPoint(wheels[i].position).x); Assert.That(wx, Is.InRange(VanRig.WheelCenterX - 0.08f, VanRig.WheelCenterX + 0.08f), $"Визуальный меш колеса {i} синхронизирован с точкой подвески: x={wx:0.00} (ожидается ~{VanRig.WheelCenterX})"); // Меш.
+            }
+            float restWheelY = van.transform.InverseTransformPoint(wheels[0].position).y; // Высота центра колеса в покое.
+            Assert.Less(restWheelY, VanRig.SuspensionMaxWheelLocalY - 0.02f, "В покое колесо ниже визуального предела сжатия подвески"); // Запас.
+            float tireTopAtMax = VanRig.SuspensionMaxWheelLocalY + 0.76f; // Верх шины при максимальном сжатии.
+            float archInnerTop = VanRig.FenderCenterY + VanRig.FenderArcRadius - 0.04f; // Внутренняя верхняя точка приподнятой арки.
+            Assert.Less(tireTopAtMax, archInnerTop - 0.01f, $"При максимальном сжатии подвески шина не пробивает приподнятую арку (верх шины {tireTopAtMax:0.00} < арка {archInnerTop:0.00})"); // Верх.
+            Assert.Greater(archInnerTop, 1.60f, "Арка приподнята под верхний ход подвески (внутренний верх > 1.60 м)"); // Арка.
+            // Полный выворот вправо (удалённый снимок руля = +1): колёса поворачиваются не более чем на 25°.
+            float chargeBefore = van.Power != null ? van.Power.chargePercent : 0f; VanRig.VehicleNetworkState sysBefore = van.CaptureVehicleNetworkState(); // До.
+            van.ApplyRemoteVehicleTransform(van.transform.position, van.transform.rotation, Vector3.zero, Vector3.zero, 1f, false); // Ру ль до упора вправо.
+            yield return new WaitForSecondsRealtime(0.7f); // Сглаживание руля и LateUpdate колёс.
+            Assert.That(Mathf.Abs(van.SteerSmoothNow), Is.InRange(22f, VanRig.MaxSteerAngleDegrees + 0.05f), $"Фактический угол передних колёс при полном вывороте не превышает {VanRig.MaxSteerAngleDegrees}° (сейчас {Mathf.Abs(van.SteerSmoothNow):0.0}°)"); // Угол.
+            Transform rightFrontFender = van.transform.Find("Visual/Fender_R_2.7"); Assert.IsNotNull(rightFrontFender, "Найдена расширенная передняя правая арка"); Bounds fenderBounds = BoundsInVanSpace(rightFrontFender, van); // Границы арки.
+            Assert.Greater(fenderBounds.max.x, 2.62f, $"Расширенная накладка арки перекрывает колесо снаружи (max X={fenderBounds.max.x:0.00})"); // Арка.
+            Assert.Less(fenderBounds.min.x, 1.66f, "Арка примыкает к борту кузова без щели"); // Примыкание.
+            for (int i = 0; i < 2; i++) // Передние колёса на полном вывороте.
+            {
+                float minX, maxX; TireLocalXExtents(van.transform, wheels[i], out minX, out maxX); // Крайние точки шины в осях кузова.
+                float innerAbs; // Ближайшая к центру кузова точка шины.
+                if (mounts[i].x > 0f) { innerAbs = minX; Assert.Greater(minX, 1.535f, $"Правое переднее колесо на вывороте не заходит в салон за внутреннюю стенку (min X={minX:0.000}, стенка 1.535)"); Assert.Less(minX, 1.62f, "Колесо остаётся в пределах арки, не выходит за борт"); Assert.Greater(maxX, 2.55f, "Внешняя кромка шины на вывороте перекрыта расширенной аркой"); } // Правое.
+                else { innerAbs = -maxX; Assert.Less(maxX, -1.535f, $"Левое переднее колесо на вывороте не заходит в салон за внутреннюю стенку (max X={maxX:0.000}, стенка -1.535)"); Assert.Greater(maxX, -1.62f, "Колесо остаётся в пределах арки, не выходит за борт"); Assert.Less(minX, -2.55f, "Внешняя кромка шины на вывороте перекрыта расширенной аркой"); } // Левое.
+                Assert.Greater(innerAbs, 1.535f, "Шина не пересекает внутреннюю плоскость борта (салон/пол кабины) на полном вывороте"); // В салон не заходит.
+            }
+            // Задние колёса не поворачиваются и также не входят в кузов.
+            for (int i = 2; i < 4; i++) { float minX, maxX; TireLocalXExtents(van.transform, wheels[i], out minX, out maxX); if (mounts[i].x > 0f) Assert.Greater(minX, 1.535f, "Заднее правое колесо вне салона"); else Assert.Less(maxX, -1.535f, "Заднее левое колесо вне салона"); } // Задние.
+            // Скриншот снаружи (переднее правое колесо на полном вывороте): шина в расширенной арке и не входит в кузов.
+            Vector3 camPos = van.transform.TransformPoint(new Vector3(4.9f, 2.0f, 5.2f)); Vector3 lookWheel = wheels[1].position + Vector3.up * 0.25f; CaptureTerrainShot(camPos, lookWheel, 52f, "Logs/van_v033_steer_right.png", false); // Кадр.
+            van.ApplyRemoteVehicleTransform(van.transform.position, van.transform.rotation, Vector3.zero, Vector3.zero, 0f, true); yield return new WaitForSecondsRealtime(0.3f); // Возвращаем руль/парковку.
+            Assert.IsFalse(van.RemoteDriven, "После теста броневик снова припаркован (удалённое управление снято)"); Assert.IsTrue(van.GetComponent<Rigidbody>().isKinematic, "Физика стоянки не изменена"); // Парковка.
+            VanRig.VehicleNetworkState sysAfter = van.CaptureVehicleNetworkState(); // После.
+            if (van.Power != null) Assert.That(van.Power.chargePercent, Is.InRange(chargeBefore - 1f, chargeBefore + 0.01f), "Энергосистема (VehiclePowerSystem) работает штатно: за время теста только естественный расход без скачков"); // Энергия.
+            Assert.AreEqual(sysBefore.sideDoorClosed, sysAfter.sideDoorClosed); Assert.AreEqual(sysBefore.frontShutterOpen, sysAfter.frontShutterOpen); Assert.AreEqual(sysBefore.windowsOpen.Length, sysAfter.windowsOpen.Length); // Системы/шторки/дверь целы.
+            Assert.IsNotNull(van.CockpitCamera); Assert.IsNotNull(van.Power); Assert.IsNotNull(van.RadarScreen); // Приборка/кабина/энергия на месте.
+            Debug.Log($"[LunarVanTest] v0.33 wheel clearance ok: track=±{VanRig.MountHalfTrackX:0.00} (mount) / ±{VanRig.WheelCenterX:0.00} (wheel), maxSteer={VanRig.MaxSteerAngleDegrees}°, actual={Mathf.Abs(van.SteerSmoothNow):0.0}°, fenderX={fenderBounds.min.x:0.00}..{fenderBounds.max.x:0.00}, restY={restWheelY:0.00}, maxWheelY={VanRig.SuspensionMaxWheelLocalY:0.00}, archTop={archInnerTop:0.00}"); // Лог.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки зазоров колёс v0.33 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)
         {
             bool oldFog = RenderSettings.fog; float oldDensity = RenderSettings.fogDensity; // Запоминаем туман.
@@ -5055,7 +5126,7 @@ namespace LunarVan.Tests
             Assert.GreaterOrEqual(PlanetTerrain.BridgeColliderWidth, 8.8f, "Ширина настила моста — с запасом под расширенный броневик (≥8,8 м)"); // Ширина.
             Bounds vanBounds = new Bounds(world.Van.transform.position, Vector3.zero); bool vanBoundsInit = false; foreach (Renderer r in world.Van.GetComponentsInChildren<Renderer>()) { if (r == null || !r.enabled) continue; if (!vanBoundsInit) { vanBounds = r.bounds; vanBoundsInit = true; } else vanBounds.Encapsulate(r.bounds); } // Габарит фургона по рендерерам.
             float bridgeClearance = (PlanetTerrain.BridgeColliderWidth - vanBounds.size.x) * 0.5f; // Свободный запас с каждой стороны.
-            Assert.Greater(bridgeClearance, 1.5f, $"Запас ширины моста под расширенный броневик: коллайдер {PlanetTerrain.BridgeColliderWidth:0.0} м, фургон {vanBounds.size.x:0.0} м (по {bridgeClearance:0.0} м с каждой стороны)"); // Запас.
+            Assert.Greater(bridgeClearance, 1.3f, $"Запас ширины моста под расширенный броневик (v0.33: колея/арки шире): коллайдер {PlanetTerrain.BridgeColliderWidth:0.0} м, фургон {vanBounds.size.x:0.0} м (по {bridgeClearance:0.0} м с каждой стороны)"); // Запас.
             float[] centers = { 2320f, 2720f, 6320f, 6720f }; // Центры разломов.
             int bridgeSegs = 0, bridgeRayHits = 0; // Счётчики.
             for (int b = 0; b < centers.Length; b++) // По мостам.

@@ -31,7 +31,9 @@ namespace LunarVan // Пространство имён игры.
         readonly Transform[] _wheels = new Transform[4]; // Визуальные колёса.
         public const float HalfWiden = 0.25f; // Расширение борта в каждую сторону по X (итого +0.5 м).
         public const float DoorLandingX = 1.71f; // X центра порожка/площадки у двери после расширения кузова.
-        readonly Vector3[] _mounts = { new Vector3(-1.33f, 0.92f, 2.70f), new Vector3(1.33f, 0.92f, 2.70f), new Vector3(-1.33f, 0.92f, -2.55f), new Vector3(1.33f, 0.92f, -2.55f) }; // Точки подвески большого RV (колея расширена на +0.25 м в каждую сторону).
+        // v0.33: колея расширена ещё на +0.25 м в каждую сторону (суммарно +0.50 м к базовой), чтобы при вывороте шины не заходили в кузов.
+        public const float MountHalfTrackX = 1.58f; // Локальный |X| точек подвески/лучей (было 1.33).
+        readonly Vector3[] _mounts = { new Vector3(-MountHalfTrackX, 0.92f, 2.70f), new Vector3(MountHalfTrackX, 0.92f, 2.70f), new Vector3(-MountHalfTrackX, 0.92f, -2.55f), new Vector3(MountHalfTrackX, 0.92f, -2.55f) }; // Точки подвески большого RV (колея +0.25 м наружу с каждой стороны).
         readonly bool[] _grounded = new bool[4]; // Касание земли.
         readonly float[] _spin = new float[4]; // Угол вращения колёс.
         float _throttle, _steer, _handbrake; // Ввод.
@@ -39,6 +41,12 @@ namespace LunarVan // Пространство имён игры.
         float _resetHold; // Удержание R.
         const float WheelRadius = 0.72f; // Радиус огромных колёс (визуал; физика подвески от радиуса не зависит).
         const float WheelOutset = 0.54f; // Насколько колесо вынесено наружу от точки луча подвески (открытая подвеска).
+        public const float WheelCenterX = MountHalfTrackX + WheelOutset; // Итоговый |X| центра колеса: 2.12 м (было 1.87).
+        public const float MaxSteerAngleDegrees = 25f; // v0.33: максимальный угол поворота передних колёс (было 28°; 25–30° без задевания арок/стенок).
+        public const float FenderCenterY = 0.74f; // v0.33: арка приподнята (было 0.60) под верхнюю точку сжатия подвески.
+        public const float FenderArcRadius = 0.94f; // Радиус дуги арки (было 0.87) — зазор до шины при полном сжатии.
+        public const float FenderWidthX = 1.08f; // Ширина накладки арки по X (было 0.74) — перекрывает шину на полном вывороте.
+        public const float SuspensionMaxWheelLocalY = 0.86f; // Визуальный предел подъёма центра колеса в локальных осях кузова (антипровал в арку/пол).
         const float SuspensionRest = 1.22f; // Максимальная длина луча подвески.
         const float SpringStiffness = 11000f; // Жёсткость пружины.
         const float SpringDamper = 3600f; // Демпфер (гасит колебания).
@@ -594,7 +602,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 float sideSign = _mounts[i].x < 0f ? -1f : 1f; // Сторона колеса (-1 слева, +1 справа).
                 float wz = _mounts[i].z; // Z колеса.
-                Vector3 restLocal = new Vector3(sideSign * 1.87f, 0.58f, wz); // Приблизительная локальная позиция (точную ставит LateUpdate).
+                Vector3 restLocal = new Vector3(sideSign * WheelCenterX, 0.58f, wz); // Приблизительная локальная позиция (точную ставит LateUpdate).
                 Transform pivot = RuntimeKit.Child($"Wheel{i}", transform, restLocal); // Пивот колеса (мировую позицию ставит LateUpdate).
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "Tire", pivot, Vector3.zero, new Vector3(WheelRadius * 2f, 0.26f, WheelRadius * 2f), tireMat, Layers.Van, false, 0.12f, new Vector3(0f, 0f, 90f)); // Огромная дутая шина (ширина 0,52 м).
                 HxTorus("SidewallOut", pivot, sidewallRing, dark, new Vector3(sideSign * 0.265f, 0f, 0f), new Vector3(0f, 90f, 0f)); // Боковина снаружи.
@@ -781,22 +789,23 @@ namespace LunarVan // Пространство имён игры.
         void BuildFender(Transform visual, float side, float wheelZ, Material armor, Material plate, Material yellow, Material bolt, Material weld)
         {
             Transform fender = RuntimeKit.Child("Fender_" + (side < 0 ? "L" : "R") + "_" + wheelZ, visual, Vector3.zero); // Контейнер арки.
-            float cx = side * 1.89f; // Центр арки по X (по центру расширенного колеса).
-            float cy = 0.60f; // Высота центра колеса в локальных осях.
-            float radius = 0.87f; // Радиус арки (колесо 0.76 с протектором + зазор).
+            float cx = side * (WheelCenterX + 0.02f); // Центр арки по X: чуть наружу от центра расширенного колеса (2.14).
+            float cy = FenderCenterY; // Приподнятый центр арки (под верхний ход подвески).
+            float radius = FenderArcRadius; // Увеличенный радиус арки (зазор до шины при сжатии).
+            float outerBoltX = cx + side * (FenderWidthX * 0.5f - 0.015f); // Болты на внешней кромке расширенной накладки.
             for (int k = -3; k <= 3; k++) // Семь сегментов дуги от -75° до +75°.
             {
                 float deg = k * 25f; // Угол сегмента.
                 float rad = deg * Mathf.Deg2Rad; // Радианы.
                 Vector3 pos = new Vector3(cx, cy + Mathf.Cos(rad) * radius, wheelZ + Mathf.Sin(rad) * radius); // Точка на дуге.
-                RuntimeKit.Primitive(PrimitiveType.Cube, "Arch" + (k + 3), fender, pos, new Vector3(0.74f, 0.08f, 0.43f), armor, Layers.Van, false, 0.3f, new Vector3(deg, 0f, 0f)); // Сегмент брони.
-                AddBolt(fender, "ArchBoltA" + (k + 3), new Vector3(cx + side * 0.385f, pos.y, pos.z - 0.11f), new Vector3(0f, 0f, 90f), 0.085f, bolt); // Болт 1.
-                AddBolt(fender, "ArchBoltB" + (k + 3), new Vector3(cx + side * 0.385f, pos.y, pos.z + 0.11f), new Vector3(0f, 0f, 90f), 0.085f, bolt); // Болт 2.
+                RuntimeKit.Primitive(PrimitiveType.Cube, "Arch" + (k + 3), fender, pos, new Vector3(FenderWidthX, 0.08f, 0.45f), armor, Layers.Van, false, 0.3f, new Vector3(deg, 0f, 0f)); // Расширенный сегмент брони.
+                AddBolt(fender, "ArchBoltA" + (k + 3), new Vector3(outerBoltX, pos.y, pos.z - 0.11f), new Vector3(0f, 0f, 90f), 0.085f, bolt); // Болт 1.
+                AddBolt(fender, "ArchBoltB" + (k + 3), new Vector3(outerBoltX, pos.y, pos.z + 0.11f), new Vector3(0f, 0f, 90f), 0.085f, bolt); // Болт 2.
             }
-            RuntimeKit.Primitive(PrimitiveType.Cube, "ArchTopPlate", fender, new Vector3(cx, cy + radius + 0.06f, wheelZ), new Vector3(0.62f, 0.035f, 1.05f), plate, Layers.Van, false, 0.35f); // Верхняя броненакладка.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "ArchTopHazard", fender, new Vector3(cx + side * 0.05f, cy + radius + 0.085f, wheelZ), new Vector3(0.46f, 0.018f, 0.16f), yellow, Layers.Van, false); // Жёлтая полоса сверху.
-            WeldLine(fender, "ArchWeldL", new Vector3(cx, cy + radius + 0.04f, wheelZ - 0.55f), new Vector3(0.58f, 0.03f, 0.035f), Vector3.zero, weld); // Сварной шов спереди арки.
-            WeldLine(fender, "ArchWeldR", new Vector3(cx, cy + radius + 0.04f, wheelZ + 0.55f), new Vector3(0.58f, 0.03f, 0.035f), Vector3.zero, weld); // Сварной шов сзади.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ArchTopPlate", fender, new Vector3(cx, cy + radius + 0.06f, wheelZ), new Vector3(FenderWidthX - 0.14f, 0.035f, 1.08f), plate, Layers.Van, false, 0.35f); // Расширенная верхняя броненакладка.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "ArchTopHazard", fender, new Vector3(cx + side * 0.07f, cy + radius + 0.085f, wheelZ), new Vector3(0.58f, 0.018f, 0.16f), yellow, Layers.Van, false); // Жёлтая полоса сверху.
+            WeldLine(fender, "ArchWeldL", new Vector3(cx, cy + radius + 0.04f, wheelZ - 0.56f), new Vector3(FenderWidthX - 0.22f, 0.03f, 0.035f), Vector3.zero, weld); // Сварной шов спереди арки.
+            WeldLine(fender, "ArchWeldR", new Vector3(cx, cy + radius + 0.04f, wheelZ + 0.56f), new Vector3(FenderWidthX - 0.22f, 0.03f, 0.035f), Vector3.zero, weld); // Сварной шов сзади.
         }
 
         // Создаёт визуальные элементы открытой подвески для колеса: верхний и нижний рычаги, жёлтый амортизатор со штоком и кольцами.
@@ -2423,7 +2432,7 @@ namespace LunarVan // Пространство имён игры.
                 float k = 1f - Mathf.Exp(-14f * dt); // Плавность интерполяции.
                 Vector3 np = Vector3.Lerp(transform.position, _remoteTargetPos, k); Quaternion nr = Quaternion.Slerp(transform.rotation, _remoteTargetRot, k); // Цели.
                 transform.position = np; transform.rotation = nr; _rb.position = np; _rb.rotation = nr; // Кузов и физическое тело.
-                _steer = Mathf.Lerp(_steer, _remoteSteer, k); _steerSmooth = _steer * 28f; _throttle = 0f; _handbrake = 0f; // Руль/колёса.
+                _steer = Mathf.Lerp(_steer, _remoteSteer, k); _steerSmooth = _steer * MaxSteerAngleDegrees; _throttle = 0f; _handbrake = 0f; // Руль/колёса (ограниченный угол 25°).
                 if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Визуал руля.
                 float spd = _remoteLinVel.magnitude; for (int wi = 0; wi < 4; wi++) _spin[wi] += (spd / WheelRadius) * Mathf.Rad2Deg * dt; // Вращение колёс по скорости.
                 UpdateAutoDoor(dt); UpdateStairsAnimation(dt); SyncStairs(); UpdateWorkbenchAnimation(dt); // Дверь/трап/верстак (состояния из сети).
@@ -2535,7 +2544,7 @@ namespace LunarVan // Пространство имён игры.
             float forwardSpeed = Vector3.Dot(_rb.linearVelocity, fwd); // Скорость вперёд.
             bool stalled = Power != null && Power.EngineLocked; // v0.25: при 0% заряда двигатель заглушен — тяга отсутствует, машина тормозит до остановки.
             int groundedCount = 0; // Колёс на земле.
-            _steerSmooth = Mathf.Lerp(_steerSmooth, _steer * 28f, 1f - Mathf.Exp(-8f * dt)); // Сглаживание угла.
+            _steerSmooth = Mathf.Lerp(_steerSmooth, _steer * MaxSteerAngleDegrees, 1f - Mathf.Exp(-8f * dt)); // Сглаживание угла (макс. 25° — шины не задевают арки/стенки).
             for (int i = 0; i < 4; i++) // Колёса.
             {
                 Vector3 mount = transform.TransformPoint(_mounts[i]); // Точка крепления.
@@ -2591,11 +2600,16 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 wheelForward = Quaternion.AngleAxis(i < 2 ? _steerSmooth : 0f, up) * fwd; // Направление.
                 float wheelSide = _mounts[i].x < 0f ? -1f : 1f; // Сторона колеса.
                 Vector3 outset = transform.right * (wheelSide * WheelOutset); // Колесо вынесено наружу для открытой подвески и арок.
+                Vector3 wheelPos; // Позиция центра колеса.
                 if (_grounded[i] && Physics.Raycast(mount, -up, out RaycastHit hit, SuspensionRest, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) // На земле.
-                    _wheels[i].position = hit.point + up * WheelRadius + outset; // Центр огромного колеса над землёй, снаружи борта.
+                    wheelPos = hit.point + up * WheelRadius + outset; // Центр огромного колеса над землёй, снаружи борта.
                 else // В воздухе.
-                    _wheels[i].position = mount - up * (SuspensionRest - WheelRadius) + outset; // На отбое подвески.
-                _wheels[i].rotation = Quaternion.LookRotation(wheelForward, up) * Quaternion.Euler(_spin[i] * Mathf.Rad2Deg, 0f, 0f); // Вращение колеса.
+                    wheelPos = mount - up * (SuspensionRest - WheelRadius) + outset; // На отбое подвески.
+                // v0.33: визуальный предел сжатия подвески вверх — на кочках шина не проваливается в приподнятую арку и пол кабины (физика не меняется).
+                Vector3 wheelLocal = transform.InverseTransformPoint(wheelPos); // В локальных осях кузова.
+                if (wheelLocal.y > SuspensionMaxWheelLocalY) { wheelLocal.y = SuspensionMaxWheelLocalY; wheelPos = transform.TransformPoint(wheelLocal); } // Ограничиваем верхнюю точку хода.
+                _wheels[i].position = wheelPos; // Ставим колесо (визуальный меш синхронизирован с точкой подвески/GetWorldPose).
+                _wheels[i].rotation = Quaternion.LookRotation(wheelForward, up) * Quaternion.Euler(_spin[i] * Mathf.Rad2Deg, 0f, 0f); // Вращение колеса (ограниченный угол руля).
             }
             UpdateSuspension(); // Рычаги и амортизаторы следуют за фактическим положением колёс.
             UpdateDriveArms(Time.deltaTime); // Руки водителя на руле: хват, перехват и IK (после поворота руля в Update).
