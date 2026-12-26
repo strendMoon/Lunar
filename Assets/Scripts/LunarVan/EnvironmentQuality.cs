@@ -19,7 +19,14 @@ namespace LunarVan // Пространство имён игры.
         public float LargeDecorDistance; // Дистанция отрисовки крупного декора (шпили, монолиты, кристальные поля, вехи).
         public float DecorDensity; // Плотность инопланетной флоры (0..1).
         public float LodBias; // QualitySettings.lodBias (агрессивность перехода на простые модели).
+        public int MaxLODLevel; // QualitySettings.maximumLODLevel (Low = 1: принудительно упрощённый LOD у LODGroup).
         public int MeshDetailLevel; // 0..3 — как рано включается упрощённый LOD декора.
+        public float DetailObjectDistance; // Terrain.detailObjectDistance — дальность деталей/мелкой травы Terrain (Low 25 … Ultra 180 м).
+        public float DetailObjectDensity; // Terrain.detailObjectDensity — плотность деталей Terrain.
+        public float TreeDistance; // Terrain.treeDistance / QualitySettings.terrainTreeDistance — дальность деревьев.
+        public float TreeBillboardDistance; // Terrain.treeBillboardDistance — переход деревьев в билборд.
+        public float HazeStrength; // Сила объёмной дымки у горизонта (HorizonHaze): Low 0.35 → Ultra 1.15.
+        public bool VolumetricFog; // Объёмная дымка/многослойный атмосферный туман (High/Ultra).
         public ShadowQuality ShadowQuality; // Режим теней.
         public int ShadowCascades; // Каскады теней.
         public int ShadowResolutionLevel; // 0..3 (Low..VeryHigh).
@@ -55,7 +62,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile Low = new EnvQualityProfile
         {
             Tier = 0, Name = "Низкое", TerrainLod1Radius = 200f, TerrainActiveRadius = 380f, TerrainLod1Res = 12, TerrainLod2Res = 6,
-            SmallDecorDistance = 34f, LargeDecorDistance = 95f, DecorDensity = 0.30f, LodBias = 0.55f, MeshDetailLevel = 0,
+            SmallDecorDistance = 34f, LargeDecorDistance = 95f, DecorDensity = 0.30f, LodBias = 0.55f, MaxLODLevel = 1, MeshDetailLevel = 0,
+            DetailObjectDistance = 25f, DetailObjectDensity = 0.35f, TreeDistance = 75f, TreeBillboardDistance = 30f, HazeStrength = 0.35f, VolumetricFog = false,
             ShadowQuality = ShadowQuality.HardOnly, ShadowCascades = 1, ShadowResolutionLevel = 0, ShadowDistance = 28f, PixelLightCount = 0,
             SmallDecorShadows = false, SoftShadows = false, PointLightsLevel = 0,
             StormParticlesMax = 90, StormParticleRate = 18f, StormFogDensity = 0.58f, StormFogMode = 2,
@@ -69,7 +77,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile Medium = new EnvQualityProfile
         {
             Tier = 1, Name = "Среднее", TerrainLod1Radius = 270f, TerrainActiveRadius = 520f, TerrainLod1Res = 14, TerrainLod2Res = 6,
-            SmallDecorDistance = 68f, LargeDecorDistance = 170f, DecorDensity = 0.60f, LodBias = 0.80f, MeshDetailLevel = 1,
+            SmallDecorDistance = 68f, LargeDecorDistance = 170f, DecorDensity = 0.60f, LodBias = 0.80f, MaxLODLevel = 0, MeshDetailLevel = 1,
+            DetailObjectDistance = 55f, DetailObjectDensity = 0.60f, TreeDistance = 140f, TreeBillboardDistance = 55f, HazeStrength = 0.62f, VolumetricFog = false,
             ShadowQuality = ShadowQuality.HardOnly, ShadowCascades = 2, ShadowResolutionLevel = 1, ShadowDistance = 58f, PixelLightCount = 2,
             SmallDecorShadows = false, SoftShadows = false, PointLightsLevel = 1,
             StormParticlesMax = 280, StormParticleRate = 55f, StormFogDensity = 0.58f, StormFogMode = 2,
@@ -83,7 +92,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile High = new EnvQualityProfile
         {
             Tier = 2, Name = "Высокое", TerrainLod1Radius = 320f, TerrainActiveRadius = 640f, TerrainLod1Res = 16, TerrainLod2Res = 8,
-            SmallDecorDistance = 130f, LargeDecorDistance = 320f, DecorDensity = 1.0f, LodBias = 1.15f, MeshDetailLevel = 2,
+            SmallDecorDistance = 130f, LargeDecorDistance = 320f, DecorDensity = 1.0f, LodBias = 1.15f, MaxLODLevel = 0, MeshDetailLevel = 2,
+            DetailObjectDistance = 110f, DetailObjectDensity = 1.0f, TreeDistance = 280f, TreeBillboardDistance = 100f, HazeStrength = 1.0f, VolumetricFog = true,
             ShadowQuality = ShadowQuality.All, ShadowCascades = 4, ShadowResolutionLevel = 2, ShadowDistance = 95f, PixelLightCount = 4,
             SmallDecorShadows = true, SoftShadows = true, PointLightsLevel = 2,
             StormParticlesMax = 700, StormParticleRate = 130f, StormFogDensity = 0.58f, StormFogMode = 2,
@@ -97,7 +107,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile Ultra = new EnvQualityProfile
         {
             Tier = 3, Name = "Ультра", TerrainLod1Radius = 420f, TerrainActiveRadius = 820f, TerrainLod1Res = 20, TerrainLod2Res = 10,
-            SmallDecorDistance = 220f, LargeDecorDistance = 600f, DecorDensity = 1.0f, LodBias = 1.60f, MeshDetailLevel = 3,
+            SmallDecorDistance = 220f, LargeDecorDistance = 600f, DecorDensity = 1.0f, LodBias = 1.60f, MaxLODLevel = 0, MeshDetailLevel = 3,
+            DetailObjectDistance = 180f, DetailObjectDensity = 1.0f, TreeDistance = 460f, TreeBillboardDistance = 160f, HazeStrength = 1.15f, VolumetricFog = true,
             ShadowQuality = ShadowQuality.All, ShadowCascades = 4, ShadowResolutionLevel = 3, ShadowDistance = 150f, PixelLightCount = 8,
             SmallDecorShadows = true, SoftShadows = true, PointLightsLevel = 2,
             StormParticlesMax = 1200, StormParticleRate = 220f, StormFogDensity = 0.58f, StormFogMode = 2,
@@ -155,6 +166,7 @@ namespace LunarVan // Пространство имён игры.
         int _colliderStatFrame; // Кадр, после которого временные коллайдеры примитивов уже уничтожены.
 
         // --- Многослойные частицы, туман и молнии бури ---
+        HorizonHaze _horizonHaze; // Объёмная дымка горизонта (сила зависит от пресета: Low 0.35 → Ultra 1.15).
         ParticleSystem _storm; // Слой 1: мелкая летящая взвесь пыли вокруг игрока/камеры.
         ParticleSystemRenderer _stormRenderer; // Рендерер слоя 1.
         ParticleSystem _stormClouds; // Слой 2: густые клубящиеся пылевые валы/облака.
@@ -219,6 +231,8 @@ namespace LunarVan // Пространство имён игры.
         public float PostBloomNow { get; private set; } // Текущий Bloom (для тестов).
         public float PostVignetteNow { get; private set; } // Текущая виньетка (для тестов).
         public float PostGrainNow { get; private set; } // Текущая зернистость/помехи (для тестов).
+        public float HazeStrengthNow { get; private set; } // Сила объёмной дымки горизонта на текущем пресете (0.35 Low … 1.15 Ultra).
+        public float LandmarkDrawDistance => _profile.LargeDecorDistance * 1.5f; // Максимальная дальность отрисовки лендмарков (DistanceScale 1.5 у Landmark_*).
 
         // Инициализация (вызывается один раз из WorldBootstrap.Start после создания мира и UI).
         public void Initialize(WorldBootstrap world)
@@ -330,6 +344,10 @@ namespace LunarVan // Пространство имён игры.
                 bool on = _profile.PostFx; if (_postGo.activeSelf != on) _postGo.SetActive(on); // Вкл/выкл.
                 if (on) { SetVolumeParam(_postBloom, "intensity", _profile.BloomIntensity); SetVolumeParam(_postVignette, "intensity", _profile.VignetteIntensity); SetVolumeParam(_postGrain, "intensity", 0f); PostBloomNow = _profile.BloomIntensity; PostVignetteNow = _profile.VignetteIntensity; PostGrainNow = 0f; } // Базовые значения (буря усилит их динамически).
             }
+            // Объёмная дымка горизонта: High/Ultra — полная, Medium — ослабленная, Low — минимальная (базовый туман остаётся на всех пресетах).
+            if (_horizonHaze == null) _horizonHaze = UnityEngine.Object.FindFirstObjectByType<HorizonHaze>(); // Находим купол дымки (создан BuildSky).
+            HazeStrengthNow = _profile.HazeStrength; // Для тестов/отладки.
+            if (_horizonHaze != null) _horizonHaze.SetStrength(_profile.HazeStrength); // Меняем только прозрачность дымки (визуал).
             // Пар гейзеров: на Low — разрежённый, на Medium — умеренный, на High/Ultra — плотный (частицы только визуал).
             float geyserMul = _profile.Tier <= 0 ? 0.35f : (_profile.Tier == 1 ? 0.65f : (_profile.Tier == 2 ? 1.0f : 1.3f)); // Множитель плотности пара.
             for (int i = 0; i < _geysers.Count; i++) // По гейзерам.

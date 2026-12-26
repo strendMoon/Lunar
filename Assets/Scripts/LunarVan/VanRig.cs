@@ -578,6 +578,7 @@ namespace LunarVan // Пространство имён игры.
             _cockpitCamera.farClipPlane = 16000f; // Дальняя.
             _cockpitCamera.depth = 2; // Поверх основной при переключении.
             _cockpitCamera.cullingMask &= ~(1 << Layers.Preview); // Служебную сцену предпросмотра не рисуем.
+            _cockpitCamera.useOcclusionCulling = true; // Occlusion Culling для вида из кабины.
             _cockpitCamera.enabled = false; // Только за рулём.
 
             // --- Огромные колёса с глубоким протектором, выступающие арки и открытая подвеска (рычаги + амортизаторы) ---
@@ -2223,6 +2224,7 @@ namespace LunarVan // Пространство имён игры.
                 cam.fieldOfView = i == 0 ? 62f : 70f; // Обзор.
                 cam.nearClipPlane = 0.1f; cam.farClipPlane = 9000f; // Плоскости.
                 cam.depth = -5; // Не влияет на основной рендер.
+                cam.useOcclusionCulling = true; // Зеркала тоже используют Occlusion Culling.
                 cam.enabled = false; // Только при виде из кабины.
                 _mirrorCameras[i] = cam; // Запоминаем.
                 Material mat = new Material(unlit) { name = $"MirrorScreen{i}" }; // Материал экрана.

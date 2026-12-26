@@ -4606,6 +4606,185 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время проверки шага 3 (биомы/лендмарки/POI) были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        // Отпечаток состояния кристальных жил (прочность/стадии/позиции/индексы) — смена графики не должна менять игровые/сетевые данные.
+        static string VeinFingerprint(WorldBootstrap world)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(); // Строка-отпечаток.
+            for (int i = 0; i < world.CrystalVeins.Count; i++) // По жилам.
+            {
+                CrystalVein v = world.CrystalVeins[i]; if (v == null) { sb.Append("null\n"); continue; } // Пропуск.
+                Vector3 p = v.transform.position; sb.Append(v.VeinIndex).Append('|').Append(v.Durability.ToString("0.000")).Append('|').Append(v.ThresholdsCrossed).Append('|').Append(v.DroppedShardCount).Append('|').Append(p.x.ToString("0.00")).Append(',').Append(p.y.ToString("0.00")).Append(',').Append(p.z.ToString("0.00")).Append('\n'); // Запись.
+            }
+            return sb.ToString(); // Результат.
+        }
+
+        [UnityTest]
+        public IEnumerator OptV031_Step4_GPUInstancing_LODGroups_Static_Occlusion_And_QualityPresets_CollidersIntact() // Шаг 4 сборки карты: GPU Instancing на всех материалах, LODGroup у всего крупного декора/конструкций, Static и Occlusion Culling (OcclusionArea + камеры + рантайм-окклюзия), только примитивные коллайдеры; пресеты Низкое/Среднее/Высокое/Ультра меняют только визуал (дистанции, LOD Bias, максимальный LOD, детали/деревья, тени флоры, огни, дымка), а коллайдеры, чекпоинты, почтоматы, жилы и сетевые данные неизменны.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlanetTerrain planet = world.Planet; Transform gen = world.GeneratedRoot; WorldQualityManager q = world.Quality; // Ссылки.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.5f); // «Высокое» по умолчанию (и после SetupAndTest).
+            Assert.AreEqual(2, q.CurrentTier, "Пресет «Высокое» применён"); // Проверка.
+
+            // --- 1. GPU Instancing на всех материалах геометрии мира (деревья, камни, кристаллы, детали окружения, постройки) ---
+            int geomRenderers = 0, geomMaterials = 0, nonInstanced = 0; HashSet<Material> uniqueMats = new HashSet<Material>(); // Счётчики.
+            foreach (Renderer r in gen.GetComponentsInChildren<Renderer>(true)) // По рендерерам мира.
+            {
+                if (r == null || r is Terrain || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue; // Только геометрия.
+                geomRenderers++; Material[] mats = r.sharedMaterials; // Материалы.
+                for (int k = 0; k < mats.Length; k++) { Material m = mats[k]; if (m == null) { nonInstanced++; continue; } geomMaterials++; uniqueMats.Add(m); if (!m.enableInstancing) nonInstanced++; } // Учёт.
+            }
+            Assert.AreEqual(0, nonInstanced, "Enable GPU Instancing должен быть включён на всех материалах повторяющихся объектов мира"); // Instancing.
+            Assert.Greater(uniqueMats.Count, 25, "Мир переиспользует общие материалы (а не создаёт копии на объект)"); // Общие материалы.
+            Assert.AreEqual(world.OptMaterialCount, world.OptInstancedMaterialCount, "Все уникальные материалы геометрии мира инстансируемые"); // Статистика шага 4.
+            Assert.GreaterOrEqual(world.OptInstancedMaterialCount, uniqueMats.Count, "Статистика охватывает все материалы геометрии"); // Полнота.
+            Assert.Greater(geomRenderers, 2000, "Тысячи рендереров геометрии используют общие инстансируемые материалы"); // Объём.
+            Debug.Log($"[LunarVanTest] v0.31 instancing ok: geomRenderers={geomRenderers}, materialSlots={geomMaterials}, uniqueMaterials={uniqueMats.Count}, nonInstanced={nonInstanced}, optMaterials={world.OptInstancedMaterialCount}/{world.OptMaterialCount}"); // Лог.
+
+            // --- 2. LODGroup у всех крупных скал, деревьев, конструкций и лут-зон: полный LOD → упрощённый → отсечение ---
+            int lodGroups = gen.GetComponentsInChildren<LODGroup>(true).Length; // Все LODGroup.
+            Assert.GreaterOrEqual(lodGroups, 1000, "LODGroup настроен для всего крупного декора и конструкций"); // Количество.
+            Assert.GreaterOrEqual(world.OptLodGroupCount, lodGroups, "Статистика шага 4 совпадает с числом LODGroup в сцене"); // Согласованность.
+            int decorMulti = 0, decorWithLod = 0, badLodStructure = 0, missingKeyLod = 0; string firstMissing = ""; // Проверки.
+            string[] keyPrefixes = { "DressRock_", "Flora_Tree_", "ForestTree_", "GiantMushroom_", "IndustrialOverpass_", "IndustrialDerrick_", "IndustrialContainer_", "DressSupport_", "Flora_Bush_", "Geyser_", "FloatingStone_", "BigCrystal_", "CrystalField_", "Landmark_", "SidePoi_", "Checkpoint_" }; // Крупные объекты/конструкции.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                bool key = false; for (int k = 0; k < keyPrefixes.Length; k++) if (ch.name.StartsWith(keyPrefixes[k])) { key = true; break; } // Ключевая категория.
+                int mr = ch.GetComponentsInChildren<MeshRenderer>(true).Length; LODGroup lg = ch.GetComponent<LODGroup>(); // Геометрия и LODGroup.
+                if (ch.GetComponent<DecorTag>() != null && mr >= 2) { decorMulti++; if (lg != null) decorWithLod++; else { badLodStructure++; if (firstMissing.Length == 0) firstMissing = ch.name; } } // Весь многочастный декор.
+                if (key && mr >= 2 && lg == null) { missingKeyLod++; if (firstMissing.Length == 0) firstMissing = ch.name; } // Крупные категории обязаны иметь LODGroup.
+                if (lg != null) // Проверка структуры LODGroup.
+                {
+                    LOD[] lods = lg.GetLODs(); // Уровни.
+                    if (lods == null || lods.Length < 2) { badLodStructure++; continue; } // Должно быть ≥2 уровня.
+                    int n0 = lods[0].renderers != null ? lods[0].renderers.Length : 0, n1 = lods[lods.Length - 1].renderers != null ? lods[lods.Length - 1].renderers.Length : 0; // Число рендереров.
+                    if (n0 == 0 || n1 == 0 || n1 >= n0 || lods[lods.Length - 1].screenRelativeTransitionHeight > 0.05f) badLodStructure++; // Упрощённый LOD легче полного, дальний порог отсечения мал.
+                }
+            }
+            Assert.AreEqual(decorMulti, decorWithLod, $"LODGroup должен быть у всего многочастного декора (нет у {firstMissing})"); // Полнота.
+            Assert.AreEqual(0, missingKeyLod, $"Крупные скалы/деревья/конструкции/чекпоинты без LODGroup (например, {firstMissing})"); // Ключевые категории.
+            Assert.AreEqual(0, badLodStructure, "У всех LODGroup: ≥2 уровня, упрощённый LOD легче полного, дальний порог отсечения ≤0.05"); // Качество LOD.
+            Debug.Log($"[LunarVanTest] v0.31 lod ok: lodGroups={lodGroups} (+{world.OptAddedLodGroups} проходом шага 4), decorMulti={decorMulti}, decorWithLod={decorWithLod}, keyPrefixes={keyPrefixes.Length}"); // Лог.
+
+            // --- 3. Static для неподвижных объектов + Occlusion Culling (Occlusion Area, камеры, рантайм-окклюзия) ---
+            int decorRoots = 0, decorNotStatic = 0, staticChecked = 0; // Счётчики Static.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                if (ch.GetComponent<DecorTag>() != null) { decorRoots++; if (!ch.gameObject.isStatic) decorNotStatic++; } // Весь декор Static.
+                if (ch.name.StartsWith("Checkpoint_") || ch.name.StartsWith("Road_") || ch.name.StartsWith("StartPad") || ch.name.StartsWith("FinishPad")) { staticChecked++; if (!ch.gameObject.isStatic) decorNotStatic++; } // Чекпоинты/дорожные площадки Static.
+                if (ch.name.StartsWith("Bridge_") || ch.name.StartsWith("BridgeSegment_") || ch.name.Contains("Bridge")) { foreach (Transform sub in ch.GetComponentsInChildren<Transform>(true)) if (sub.GetComponent<BoxCollider>() != null && !sub.gameObject.isStatic) decorNotStatic++; } // Мосты Static.
+            }
+            Assert.Greater(decorRoots, 1500, "Много декоративных объектов учтено"); // Объём.
+            Assert.AreEqual(0, decorNotStatic, "Все неподвижные объекты (декор, чекпоинты, площадки, мосты) помечены Static"); // Static.
+            int terrainStaticCount = 0; foreach (Terrain t in planet.Terrains) if (t != null && t.gameObject.isStatic) terrainStaticCount++; Assert.AreEqual(planet.Terrains.Length, terrainStaticCount, "Все тайлы Terrain помечены Static"); // Terrain Static.
+            Assert.Greater(world.OptStaticTransformCount, 3000, "Тысячи неподвижных трансформов мира помечены Static"); // Статистика.
+            // Динамика не должна быть Static: парящие камни (FloatBob) и кристаллы жил остаются динамическими.
+            Transform floating = gen.Find("FloatingStone_1"); Assert.IsNotNull(floating, "Найден парящий камень FloatingStone_1"); // Камень.
+            Transform bob = floating.Find("BobRoot"); Assert.IsNotNull(bob, "У парящего камня есть визуальный BobRoot"); Assert.IsNotNull(bob.GetComponent<FloatBob>()); // Парение.
+            Assert.IsTrue(floating.gameObject.isStatic, "Корневой фрейм парящего камня с коллайдером — Static"); // Корень.
+            Assert.IsFalse(bob.gameObject.isStatic, "Покачивающийся BobRoot (FloatBob) не помечается Static"); // Динамика.
+            CrystalVein anyVein = world.CrystalVeins[0]; bool veinRootStatic = anyVein.gameObject.isStatic, veinPartStatic = anyVein.CorePart.gameObject.isStatic; Assert.IsTrue(veinRootStatic, "Корень кристальной жилы — Static (декор)"); Assert.IsFalse(veinPartStatic, "Кристаллы жилы динамические (не Static)"); // Жила.
+            // Occlusion Culling: Occlusion Area на всю карту + камеры с useOcclusionCulling + рантайм-окклюзия декора по рельефу.
+            OcclusionArea oa = gen.GetComponentInChildren<OcclusionArea>(true); Assert.IsNotNull(oa, "В мире должна быть Occlusion Area для Occlusion Culling"); // Область.
+            Assert.GreaterOrEqual(oa.size.x, 1999f, "Occlusion Area покрывает всю ширину карты"); Assert.GreaterOrEqual(oa.size.z, 7999f, "Occlusion Area покрывает всю длину карты"); Assert.GreaterOrEqual(oa.size.y, 500f, "Occlusion Area покрывает высоту рельефа"); Assert.AreEqual(1, world.OptOcclusionAreas); // Размер.
+            Assert.IsTrue(world.Player.PlayerCamera.useOcclusionCulling, "Камера игрока использует Occlusion Culling"); // Камера игрока.
+            Assert.IsNotNull(world.Van.CockpitCamera); Assert.IsTrue(world.Van.CockpitCamera.useOcclusionCulling, "Камера водителя использует Occlusion Culling"); // Камера кабины.
+            Vector3 canyon = planet.RoutePointAt(560f, 0f) + Vector3.up * 0.1f; world.Player.transform.position = canyon; SetField(world.Player, "_velocity", Vector3.zero); SetField(world.Player, "_verticalSpeed", 0f); SetField(world.Player, "_grounded", true); // Точка серпантина у каньона.
+            yield return new WaitForSecondsRealtime(0.8f); // Менеджер пересчитывает окклюзию.
+            Assert.Greater(q.DecorOccluded, 0, "Рантайм-окклюзия по рельефу скрывает часть декора за гребнем/каньоном"); // Окклюзия.
+            Debug.Log($"[LunarVanTest] v0.31 static+occlusion ok: decorRoots={decorRoots}, staticTransforms={world.OptStaticTransformCount}, terrainStatic={terrainStaticCount}/{planet.Terrains.Length}, occlusionArea={oa.size.x:0}×{oa.size.z:0}×{oa.size.y:0}, occludedAtCanyon={q.DecorOccluded}"); // Лог.
+
+            // --- 4. Только простые примитивные коллайдеры (Box/Sphere/Capsule) вместо тяжёлых MeshCollider ---
+            yield return null; // Отложенное уничтожение MeshCollider завершено.
+            int meshColliders = gen.GetComponentsInChildren<MeshCollider>(true).Length; // MeshCollider в мире.
+            int primColliders = gen.GetComponentsInChildren<BoxCollider>(true).Length + gen.GetComponentsInChildren<SphereCollider>(true).Length + gen.GetComponentsInChildren<CapsuleCollider>(true).Length; // Примитивы.
+            int terrainCols = gen.GetComponentsInChildren<TerrainCollider>(true).Length; // Стандартные коллайдеры рельефа.
+            Assert.AreEqual(0, meshColliders, "В сгенерированном мире не осталось тяжёлых MeshCollider"); // Без Mesh.
+            Assert.Greater(primColliders, 1000, "Физика декора/конструкций на простых Box/Sphere/Capsule-коллайдерах"); // Примитивы.
+            Assert.AreEqual(PlanetTerrain.TerrainTilesX * PlanetTerrain.TerrainTilesZ, terrainCols, "Рельеф — стандартные TerrainCollider на всех 16 тайлах"); // Terrain.
+            Debug.Log($"[LunarVanTest] v0.31 colliders ok: meshColliders={meshColliders}, primitiveColliders={primColliders}, terrainColliders={terrainCols}, replacedByStep4={world.OptMeshCollidersReplaced}"); // Лог.
+
+            // --- 5. Привязка к пресетам графики: профили, QualitySettings и реальное окружение ---
+            EnvQualityProfile low = EnvironmentQuality.Get(0), medium = EnvironmentQuality.Get(1), high = EnvironmentQuality.Get(2), ultra = EnvironmentQuality.Get(3); // Профили.
+            Assert.Less(low.SmallDecorDistance, medium.SmallDecorDistance); Assert.Less(medium.SmallDecorDistance, high.SmallDecorDistance); Assert.Less(high.SmallDecorDistance, ultra.SmallDecorDistance); // Дистанция мелкого декора растёт.
+            Assert.Less(low.LargeDecorDistance, medium.LargeDecorDistance); Assert.Less(medium.LargeDecorDistance, high.LargeDecorDistance); Assert.Less(high.LargeDecorDistance, ultra.LargeDecorDistance); // Дистанция крупного декора растёт.
+            Assert.Less(low.LodBias, medium.LodBias); Assert.Less(medium.LodBias, high.LodBias); Assert.Less(high.LodBias, ultra.LodBias); // LOD Bias растёт (Low агрессивный).
+            Assert.AreEqual(1, low.MaxLODLevel, "На «Низком» принудительно упрощённый LOD (maximumLODLevel=1)"); Assert.AreEqual(0, medium.MaxLODLevel); Assert.AreEqual(0, high.MaxLODLevel); Assert.AreEqual(0, ultra.MaxLODLevel); // Max LOD.
+            Assert.Less(low.DetailObjectDistance, medium.DetailObjectDistance); Assert.Less(medium.DetailObjectDistance, high.DetailObjectDistance); Assert.Less(high.DetailObjectDistance, ultra.DetailObjectDistance); // Detail Distance.
+            Assert.Less(low.TreeDistance, medium.TreeDistance); Assert.Less(medium.TreeDistance, high.TreeDistance); Assert.Less(high.TreeDistance, ultra.TreeDistance); // Tree Distance.
+            Assert.Less(low.HazeStrength, medium.HazeStrength); Assert.Less(medium.HazeStrength, high.HazeStrength); Assert.LessOrEqual(high.HazeStrength, ultra.HazeStrength); // Объёмная дымка.
+            Assert.IsFalse(low.VolumetricFog); Assert.IsFalse(medium.VolumetricFog); Assert.IsTrue(high.VolumetricFog); Assert.IsTrue(ultra.VolumetricFog); // Объёмный туман High/Ultra.
+            Assert.IsFalse(low.SmallDecorShadows); Assert.IsFalse(medium.SmallDecorShadows); Assert.IsTrue(high.SmallDecorShadows); Assert.IsTrue(ultra.SmallDecorShadows); // Тени флоры.
+            Assert.AreEqual(0, low.PointLightsLevel); Assert.AreEqual(1, medium.PointLightsLevel); Assert.AreEqual(2, high.PointLightsLevel); Assert.AreEqual(2, ultra.PointLightsLevel); // Огни.
+            Assert.AreEqual(1.0f, high.DecorDensity, 0.001f); Assert.AreEqual(1.0f, ultra.DecorDensity, 0.001f); Assert.Less(low.DecorDensity, medium.DecorDensity); Assert.Less(medium.DecorDensity, high.DecorDensity); // Плотность флоры.
+            Assert.GreaterOrEqual(q.LandmarkDrawDistance, 450f, "На «Высоком» лендмарки видны на ~480 м"); // Лендмарки High.
+            Assert.GreaterOrEqual(ultra.LargeDecorDistance * 1.5f, 850f, "На «Ультра» максимальная дальность видимости лендмарков (~900 м)"); // Лендмарки Ultra.
+            // Эталон физики/геймплея до переключений.
+            string colliderFp = CollidersFingerprint(gen); string veinFp = VeinFingerprint(world); // Отпечатки.
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); List<Vector3> cpPos = Field<List<Vector3>>(world, "_checkpointPos"); IReadOnlyList<WorldMailbox> mailboxes = world.Mailboxes; int veinCount = world.CrystalVeins.Count; // Данные.
+            Transform crystalField = gen.Find("CrystalField_1"); Assert.IsNotNull(crystalField); Renderer crystalShard = crystalField.Find("Shard0") != null ? crystalField.Find("Shard0").GetComponent<Renderer>() : crystalField.GetComponentInChildren<Renderer>(); // Кристалл.
+            Renderer floraR = null; foreach (Transform ch in gen) if (ch.name.StartsWith("Flora_")) { floraR = ch.GetComponentInChildren<Renderer>(true); break; } Assert.IsNotNull(floraR, "Найдена флора"); // Флора.
+            int[] visibleAtTier = new int[4]; int[] culledAtTier = new int[4]; int[] floraAtTier = new int[4]; int[] lightsAtTier = new int[4]; // Метрики по пресетам.
+            for (int tier = 0; tier < 4; tier++) // Прогон всех четырёх пресетов.
+            {
+                GameSettings.QualityIndex = tier; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.45f); // Переключаем как в меню настроек.
+                EnvQualityProfile p = EnvironmentQuality.Get(tier); // Профиль.
+                Assert.AreEqual(tier, q.CurrentTier, $"Пресет {p.Name} применён в реальном времени"); // Тир.
+                Assert.AreEqual(p.LodBias, QualitySettings.lodBias, 0.001f, $"{p.Name}: LOD Bias"); // LOD Bias.
+                Assert.AreEqual(p.MaxLODLevel, QualitySettings.maximumLODLevel, $"{p.Name}: maximumLODLevel"); // Max LOD.
+                Terrain tq = planet.Terrains[0]; // Первый тайл Terrain (настройки применяются ко всем 16 тайлам).
+                Assert.AreEqual(p.DetailObjectDistance, tq.detailObjectDistance, 0.01f, $"{p.Name}: Terrain.detailObjectDistance"); // Detail.
+                Assert.AreEqual(p.DetailObjectDensity, tq.detailObjectDensity, 0.001f, $"{p.Name}: Terrain.detailObjectDensity"); // Плотность деталей.
+                Assert.AreEqual(p.TreeDistance, tq.treeDistance, 0.01f, $"{p.Name}: Terrain.treeDistance"); // Tree.
+                Assert.AreEqual(p.TreeBillboardDistance, tq.treeBillboardDistance, 0.01f, $"{p.Name}: Terrain.treeBillboardDistance"); // Билборд.
+                Assert.AreEqual(p.TreeDistance, QualitySettings.terrainTreeDistance, 0.01f, $"{p.Name}: QualitySettings.terrainTreeDistance"); // Глобальная дальность деревьев.
+                int terrainApplied = 0; foreach (Terrain tt in planet.Terrains) if (tt != null && Mathf.Abs(tt.detailObjectDistance - p.DetailObjectDistance) < 0.01f && Mathf.Abs(tt.treeDistance - p.TreeDistance) < 0.01f) terrainApplied++; Assert.AreEqual(planet.Terrains.Length, terrainApplied, $"{p.Name}: дистанции деталей/деревьев применены ко всем тайлам Terrain"); // Все тайлы.
+                Assert.AreEqual(tier <= 1 ? ShadowQuality.HardOnly : ShadowQuality.All, QualitySettings.shadows, $"{p.Name}: режим теней"); // Тени.
+                Assert.AreEqual(p.SoftShadows, QualitySettings.shadows == ShadowQuality.All, $"{p.Name}: мягкие тени только High/Ultra"); // Мягкость.
+                Assert.AreEqual(p.ShadowDistance, QualitySettings.shadowDistance, 0.01f, $"{p.Name}: дальность теней"); // Дальность теней.
+                Assert.AreEqual(p.PixelLightCount, QualitySettings.pixelLightCount, $"{p.Name}: pixelLightCount"); // Пиксельные огни.
+                Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared, $"{p.Name}: базовый атмосферный туман включён"); // Туман базовый на всех.
+                Assert.AreEqual(p.HazeStrength, q.HazeStrengthNow, 0.001f, $"{p.Name}: сила объёмной дымки горизонта"); // Дымка.
+                Assert.AreEqual(p.LargeDecorDistance * 1.5f, q.LandmarkDrawDistance, 0.01f, $"{p.Name}: дальность лендмарков"); // Лендмарки.
+                if (tier == 0) { Assert.AreEqual(0, q.ActiveLights, "Низкое: все декоративные Point Lights выключены"); } // Low огни.
+                else if (tier == 1) { Assert.Greater(q.ActiveLights, 0, "Среднее: ключевые огни включены"); Assert.Less(q.ActiveLights, q.TotalLights, "Среднее: второстепенные огни выключены"); } // Medium огни.
+                else { Assert.AreEqual(q.TotalLights, q.ActiveLights, $"{p.Name}: включены все декоративные огни"); } // High/Ultra огни.
+                foreach (Light l in crystalField.GetComponentsInChildren<Light>(true)) Assert.AreEqual(tier >= 1, l.enabled, $"{p.Name}: свет кристального поля (Importance=1) включён только на Среднем+"); // Свет кристаллов.
+                Assert.IsTrue(crystalShard != null && crystalShard.sharedMaterial != null && crystalShard.sharedMaterial.IsKeywordEnabled("_EMISSION"), $"{p.Name}: Emission кристаллов остаётся активным (на Low светит только материал)"); // Emission.
+                Assert.AreEqual(p.SmallDecorShadows ? ShadowCastingMode.On : ShadowCastingMode.Off, floraR.shadowCastingMode, $"{p.Name}: тени мелкой флоры по пресету"); // Тени флоры.
+                Assert.AreEqual(colliderFp, CollidersFingerprint(gen), $"{p.Name}: коллайдеры дороги/мостов/скал/POI/жил идентичны — физика не зависит от графики"); // Коллайдеры.
+                Assert.AreEqual(veinFp, VeinFingerprint(world), $"{p.Name}: состояние кристальных жил (сеть/добыча) не изменилось"); // Жилы.
+                Assert.AreEqual(veinCount, world.CrystalVeins.Count, $"{p.Name}: число жил не изменилось"); // Кол-во жил.
+                AssertGameplayIntact(world, pickups, cpPos, mailboxes, p.Name); // Ресурсы/чекпоинты/почтоматы на месте.
+                visibleAtTier[tier] = q.DecorVisible; culledAtTier[tier] = q.DecorCulled; floraAtTier[tier] = q.FloraVisible; lightsAtTier[tier] = q.ActiveLights; // Метрики.
+                Assert.AreEqual(crystalField.gameObject.isStatic, true, $"{p.Name}: Static-флаги декора не сбрасываются"); // Static.
+                Debug.Log($"[LunarVanTest] v0.31 preset {p.Name} ok: lodBias={QualitySettings.lodBias:0.00}, maxLOD={QualitySettings.maximumLODLevel}, detail={tq.detailObjectDistance:0}/{tq.treeDistance:0}, shadows={QualitySettings.shadows}/{QualitySettings.shadowDistance:0} m, lights={q.ActiveLights}/{q.TotalLights}, haze={q.HazeStrengthNow:0.00}, landmark={q.LandmarkDrawDistance:0} m, decorVisible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}"); // Лог.
+            }
+            Assert.Less(floraAtTier[0], floraAtTier[2], "На «Низком» видимой флоры меньше, чем на «Высоком»"); Assert.Less(floraAtTier[1], floraAtTier[2], "На «Среднем» видимой флоры меньше, чем на «Высоком»"); // Плотность.
+            Assert.Greater(culledAtTier[0], culledAtTier[2], "На «Низком» больше декора отсечено по дистанции, чем на «Высоком»"); // Отсечение.
+            Assert.AreEqual(lightsAtTier[2], lightsAtTier[3], "На «Высоком» и «Ультра» включены все огни"); // Огни.
+            Assert.GreaterOrEqual(visibleAtTier[3], visibleAtTier[2], "На «Ультра» видно не меньше декора, чем на «Высоком»"); // Дальность.
+
+            // --- 6. Скриншоты сравнения пресетов (одна точка мира: Низкое / Высокое / Ультра) ---
+            Vector3 start = planet.RoutePointAt(0f, 0f); Vector3 shotCam = start + new Vector3(10f, 8f, -24f), shotLook = start + new Vector3(26f, 4f, 180f); // Точка старта.
+            world.Player.transform.position = planet.PointOnSurface(start.x, start.z) + Vector3.up * 0.2f; yield return null; // Игрок у старта.
+            int[] shotTiers = { 0, 2, 3 }; string[] shotNames = { "low", "high", "ultra" }; // Пресеты для кадров.
+            for (int k = 0; k < shotTiers.Length; k++) // По кадрам.
+            {
+                GameSettings.QualityIndex = shotTiers[k]; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.45f); Priv(q, "EvaluateDecor", true); yield return null; // Применяем пресет и пересчитываем видимость.
+                CaptureTerrainShot(shotCam, shotLook, 60f, $"Logs/step4_quality_{shotNames[k]}.png", false); // Кадр с туманом.
+            }
+            Debug.Log("[LunarVanTest] v0.31 screenshots saved: Logs/step4_quality_{low,high,ultra}.png"); // Лог.
+
+            // Возвращаем «Высокое» по умолчанию.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.3f); Assert.AreEqual(2, q.CurrentTier); // Назад.
+            Assert.AreEqual(colliderFp, CollidersFingerprint(gen), "После всех переключений и скриншотов коллайдеры мира не изменились"); // Финал.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки шага 4 (оптимизация/пресеты) были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)
         {
             bool oldFog = RenderSettings.fog; float oldDensity = RenderSettings.fogDensity; // Запоминаем туман.

@@ -207,6 +207,8 @@ namespace LunarVan // Общее пространство имён игры.
             {
                 // v0.23: корень кристаллической жилы остаётся Static (декор), а её кристаллы динамические (тряска/откол/масштаб).
                 if (t.gameObject != root && t.GetComponentInParent<CrystalVein>() != null) { t.gameObject.isStatic = false; continue; }
+                // Парящие камни (FloatBob): корневой фрейм с коллайдером статичен, а покачивающийся визуал BobRoot — динамический.
+                if (t.GetComponentInParent<FloatBob>() != null) { t.gameObject.isStatic = false; continue; }
                 t.gameObject.isStatic = true; // Статичный объект.
             }
         }

@@ -123,7 +123,7 @@ namespace LunarVan // Пространство имён игры.
             Material src = r.sharedMaterial; Material inst = null; Color baseEmission = Color.black; Color baseColor = Color.white; // Материал.
             if (src != null) // Создаём уникальную копию материала этой жилы.
             {
-                inst = new Material(src) { name = src.name + "_Vein" + VeinIndex }; // Копия.
+                inst = new Material(src) { name = src.name + "_Vein" + VeinIndex }; inst.enableInstancing = true; // Копия с GPU Instancing.
                 if (inst.HasProperty("_EmissionColor")) { inst.EnableKeyword("_EMISSION"); baseEmission = inst.GetColor("_EmissionColor"); } // Свечение.
                 if (inst.HasProperty("_BaseColor")) baseColor = inst.GetColor("_BaseColor"); else if (inst.HasProperty("_Color")) baseColor = inst.GetColor("_Color"); // Цвет.
                 r.sharedMaterial = inst; // Назначаем копию.

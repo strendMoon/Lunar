@@ -211,6 +211,8 @@ namespace LunarVan // Пространство имён игры.
         {
             EnvQualityProfile q = EnvironmentQuality.Get(QualityIndex); // Профиль текущего пресета (0 Низкое … 3 Ультра).
             QualitySettings.lodBias = q.LodBias; // Агрессивность LOD: Low 0.55 (ранний переход на простые модели) … Ultra 1.6.
+            QualitySettings.maximumLODLevel = q.MaxLODLevel; // Low = 1: все LODGroup сразу показывают упрощённый LOD (лёгкая геометрия).
+            QualitySettings.terrainTreeDistance = q.TreeDistance; // Глобальная дальность деревьев Terrain (Low 75 … Ultra 460 м); детальные дистанции Terrain применяет WorldQualityManager через PlanetTerrain.SetQuality.
             QualitySettings.shadows = q.ShadowQuality; // Тени: HardOnly на Low/Medium, All (мягкие) на High/Ultra.
             QualitySettings.shadowDistance = q.ShadowDistance; // Дальность теней.
             QualitySettings.shadowCascades = q.ShadowCascades; // Каскады теней.

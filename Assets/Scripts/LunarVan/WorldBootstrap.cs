@@ -436,6 +436,7 @@ namespace LunarVan // Пространство имён игры.
             BuildBiomeEnvironment(); // Четыре биома (лес, руины, разломы, гейзеры) и лендмарки на переходах; LODGroup/instancing/Static.
             AttachPendingGrottos(); // Кристальные гроты боковых лут-зон становятся добываемыми жилами (в конце списка, после полей и кластеров).
             BuildWorldDressing(); // Шаг 3: сотни 3D-объектов по всей карте (скалы, деревья, кристаллы, кусты, индустриальные опоры/трубы/маячки, обломки) с GPU Instancing и LODGroup.
+            BuildWorldOptimizations(); // Шаг 4: GPU Instancing на всех материалах мира, LODGroup для всего крупного декора/конструкций, Static, Occlusion Area и простые коллайдеры.
             // --- Ставим фургон и игрока ---
             int finalIdx = Planet.RoutePoints.Length - 1; // Индекс финальной точки.
             Vector3 padP = Planet.RoutePoints[finalIdx]; // Точка финиша в плане.
@@ -1878,7 +1879,10 @@ namespace LunarVan // Пространство имён игры.
         void AddLodGroup(Transform root, float height, params Renderer[] simplified)
         {
             if (root == null) return; // Нет объекта.
-            Renderer[] all = root.GetComponentsInChildren<Renderer>(true); // Все рендереры объекта.
+            Renderer[] raw = root.GetComponentsInChildren<Renderer>(true); // Все рендереры объекта.
+            List<Renderer> meshRenderers = new List<Renderer>(); // Только геометрия: частицы/линии LODGroup не переключает.
+            for (int i = 0; i < raw.Length; i++) { Renderer rr = raw[i]; if (rr != null && !(rr is ParticleSystemRenderer) && !(rr is TrailRenderer) && !(rr is LineRenderer)) meshRenderers.Add(rr); } // Фильтр.
+            Renderer[] all = meshRenderers.ToArray(); // Рендереры для LODGroup.
             if (all.Length < 2) return; // Для одного рендерера LODGroup не требуется.
             if (simplified == null || simplified.Length == 0) // Упрощённый набор не задан — выбираем основные части автоматически.
             {
@@ -1892,6 +1896,10 @@ namespace LunarVan // Пространство имён игры.
                 simplified = chosen.ToArray(); // Итог.
             }
             if (simplified == null || simplified.Length == 0) return; // Нечего упрощать.
+            List<Renderer> filtered = new List<Renderer>(); // Убираем из упрощённого набора частицы/линии и дубликаты.
+            for (int i = 0; i < simplified.Length; i++) { Renderer rr = simplified[i]; if (rr == null || rr is ParticleSystemRenderer || rr is TrailRenderer || rr is LineRenderer) continue; if (!filtered.Contains(rr)) filtered.Add(rr); } // Только геометрия.
+            if (filtered.Count == 0) filtered.Add(all[0]); // Хотя бы один основной рендерер.
+            simplified = filtered.ToArray(); // Итог.
             LODGroup lg = root.gameObject.AddComponent<LODGroup>(); // Компонент LODGroup.
             LOD[] lods = new LOD[2]; // Два уровня: полный и упрощённый.
             lods[0] = new LOD(0.20f, all); // Полный силуэт вблизи и на среднем плане (с учётом QualitySettings.lodBias).

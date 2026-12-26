@@ -1357,6 +1357,8 @@ namespace LunarVan // Пространство имён игры.
         public void SetQuality(EnvQualityProfile q)
         {
             _lod1Radius = q.TerrainLod1Radius; _activeRadius = q.TerrainActiveRadius; _lod1Res = q.TerrainLod1Res; _lod2Res = q.TerrainLod2Res; _lod1Shadows = q.Tier >= 3; // Запоминаем профиль.
+            // Шаг 4: дистанции/плотность деталей и деревьев Terrain (Detail Distance / Tree Distance) — только визуал, рельеф и коллайдеры те же.
+            if (_terrains != null) for (int i = 0; i < _terrains.Length; i++) { Terrain t = _terrains[i]; if (t == null || t.terrainData == null) continue; t.detailObjectDistance = q.DetailObjectDistance; t.detailObjectDensity = q.DetailObjectDensity; t.treeDistance = q.TreeDistance; t.treeBillboardDistance = q.TreeBillboardDistance; }
         }
 
         // Совместимость: потоковая генерация чанков больше не нужна — весь Terrain построен сразу.

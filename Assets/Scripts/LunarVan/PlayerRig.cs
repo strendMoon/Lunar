@@ -113,6 +113,7 @@ namespace LunarVan // Пространство имён игры.
             cam.farClipPlane = 16000f; // Дальняя — видеть небо и планеты.
             cam.depth = 1; // Основная камера.
             cam.cullingMask &= ~(1 << Layers.Preview); // Не рисуем служебную сцену предпросмотра из рюкзака.
+            cam.useOcclusionCulling = true; // Occlusion Culling: отсечение скрытых за рельефом/объектами мешей (вместе с рантайм-окклюзией декора).
             p._camera = cam; // Запоминаем.
             p._listener = camGo.AddComponent<AudioListener>(); // Слушатель звука.
             p._body = PlayerBody.Create(root.transform, "CharacterBody", false); // Типовое тело от первого лица (голова скрыта).
