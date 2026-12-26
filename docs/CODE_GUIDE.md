@@ -2039,3 +2039,23 @@
 ### Тесты и сборка
 - Новый `CollidersV050_HoodAndWheelBody_BlockPlayer_IgnoreVan_AndSuspensionIntact`: слой `WheelBody`, 6 корневых коллайдеров, габариты капота против `BoundsInVanSpace(bind.BodyModel)` (`zmax=5.01`), 4 `SphereCollider` на `Wheel_FL/FR/RL/RR` (радиус 0.78, слой `WheelBody`, дети на том же слое), отсутствие пересечения капота со сферами (локальный зазор > 0), `Physics.GetIgnoreLayerCollision` (Van/Terrain/Step — true, Player — false), луч в каждую шину, капсульный каст в капот в точках `x=-1.25/0/1.25`, реальное движение игрока: остановка перед капотом `local z=5.38` и снаружи передней левой шины `x=-3.20` (`radial=1.15`). В `VanV037` обновлено ожидание 6 корневых `BoxCollider`.
 - PlayMode **45/45**; Windows v0.50-dev (x64, Mono2x): 187 908 904 байта, zip 65 842 594 байта (`LunarVan_Windows_x64_v0.50-dev.zip`).
+
+---
+
+## 64. Посадка и камера переднего пассажира · v0.51-dev
+
+### Зеркальные анкоры (`VanRig.cs`)
+- `VanRig`: `public static readonly Vector3 DriverSeatAnchorLocalPosition = (-0.68, 2.72, 2.12)`, `DriverSeatLocalPosition = (-0.68, 1.28, 2.05)`, `PassengerSeatLocalPosition = (0.68, 1.28, 2.05)`; свойства `Transform DriverSeatAnchor`, `Transform PassengerSeatAnchor`.
+- `BuildVisuals`: `BuildSeat("DriverSeat", DriverSeatLocalPosition, ...)`, `BuildSeat("PassengerSeat", PassengerSeatLocalPosition, ...)` (пассажирское кресло сдвинуто с `x=0.85` на симметричное `x=+0.68`), затем `BuildSeatAnchors()`.
+- `BuildSeatAnchors()`: дочерние корню `VanRig` объекты `DriverSeatAnchor` (localPosition — эталон, `localRotation = identity`) и `PassengerSeatAnchor` (`localPosition = (-d.x, d.y, d.z)`, `localRotation = identity`). Оба смотрят строго вперёд; пассажирский анкор ровно по центру кресла пассажира.
+
+### Посадка и камера (`PlayerRig.cs`)
+- `SnapPassengerToAnchor()`: `_vanLocal = PassengerSeatAnchor.localPosition − Vector3.up * VanEyeHeight`, сброс скоростей; камера (`transform.position + up * VanEyeHeight`) попадает точно в анкор.
+- `SitPassenger()` (вызывается в `HandleVanInteractable` для `PassengerSeat` по `F`): `_passengerSeated = true`, `SnapPassengerToAnchor()`, `_lookForward` = вперёд анкера в плоскости фургона, `_pitch = 0`.
+- `UpdateInVan` (`if (_passengerSeated)`): каждый кадр `SnapPassengerToAnchor()`, `transform.position`, `UpdateCameraTransform()`; MouseLook идёт через общие `GameSettings.MouseLookYawDelta/MouseLookPitchDelta` (`InvertMouse` учитывается). Прицел: `Van.FindAimedCockpitButton(_camera, 4f)` (кнопки/тумблеры/радар) и `FindAimedFrontShutter()` (v0.51: лобовые бронешторки — подсказка `FrontShutterPromptText`, `E`/ЛКМ → `FrontArmorShutter.Toggle()`); иначе подсказка `F — встать...`.
+- `UpdateCameraTransform()`: `eye = VanEyeHeight` для всех режимов; в режиме пассажира позиция камеры = `PassengerSeatAnchor.position` (иначе `transform.position + up * eye`); rotation = `LookRotation(_lookForward, up) * Euler(-_pitch, 0, 0)` → при посадке `localRotation = identity`.
+- Геометрия: `PassengerSeatAnchor (0.68, 2.72, 2.12)`, верх `PilotChairModel` `≈2.323` — зазор до меша кресла `0.397 м` при `nearClipPlane = 0.05`; `PlayerBody` в первом лице (голова скрыта).
+
+### Тесты и сборка
+- Новый `PassengerSeatV051_AnchorMirror_CameraForward_NoSeatNearClip_MouseLookReachesConsoleAndFrontShutters`: зеркальные анкоры и центр кресла (`center.x=0.680`), посадка по F, камера в анкоре (<0.002 м), `localRotation = identity` (0.000°), `localForward=(0,0,1)`, зазор кресла `0.397 м`, наведение мышью (SimMouseDelta, с расчётом знака под `InvertMouse=false/true`) на 5 кнопок центральной консоли и лобовые шторки (`x=-0.8/0/+0.8`), E-клаксон и E-переключение шторок с кресла, скриншоты `v051_passenger_seat_view.png`, `v051_passenger_console_aim.png`. В `VanV017`/`InteriorV044` анкоры исключены из проверки «лишних кресел», в `VanV039` взгляд «мимо кнопок» — вверх-назад.
+- PlayMode **46/46**; Windows v0.51-dev (x64, Mono2x): 187 910 448 байт, zip 65 844 265 байт (`LunarVan_Windows_x64_v0.51-dev.zip`).

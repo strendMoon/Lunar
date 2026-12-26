@@ -2509,7 +2509,7 @@ namespace LunarVan.Tests
             {
                 if (t.name == "DriverSeat") { driverSeat = true; seatCount++; } // Водительское.
                 else if (t.name == "PassengerSeat") { passengerSeat = true; seatCount++; } // Пассажирское.
-                else if (t.name.Contains("Seat")) Assert.Fail("Лишнее пассажирское сиденье в салоне: " + t.name); // Задних быть не должно.
+                else if (t.name.Contains("Seat") && !t.name.EndsWith("SeatAnchor")) Assert.Fail("Лишнее пассажирское сиденье в салоне: " + t.name); // Задних быть не должно (v0.51: анкоры DriverSeatAnchor/PassengerSeatAnchor — не кресла).
                 if (t.name == "TableTop" || t.name == "TableLeg") Assert.Fail("Старый центральный стол должен быть убран из рабочей зоны"); // Стол.
             }
             Assert.AreEqual(2, seatCount, "В салоне должно остаться строго два передних кресла"); // Количество.
@@ -5455,7 +5455,7 @@ namespace LunarVan.Tests
             bool paxBefore = van.InteriorLightsOn; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; yield return new WaitForSecondsRealtime(0.12f); // E пассажира по кнопке.
             Assert.AreNotEqual(paxBefore, van.InteriorLightsOn, "v0.39: E на кресле пассажира нажимает кнопку/тумблер приборки"); Assert.IsTrue(pl.PassengerSeated, "E в кресле пассажира НЕ поднимает с кресла"); // E.
             SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; yield return new WaitForSecondsRealtime(0.12f); Assert.AreEqual(paxBefore, van.InteriorLightsOn); Assert.IsTrue(pl.PassengerSeated, "Пассажир остаётся на месте"); // Возврат.
-            AimCameraAtTarget(world, pl.PlayerCamera.transform.position + van.transform.forward * 6f + van.transform.up * 5f); yield return null; yield return null; // Взгляд вверх мимо кнопок.
+            AimCameraAtTarget(world, pl.PlayerCamera.transform.position + van.transform.up * 6f - van.transform.forward * 1.5f); yield return null; yield return null; // v0.51: взгляд вверх-назад мимо кнопок, приборки и лобовых бронешторок.
             Assert.IsNull(pl.AimedCockpitButton(pl.PlayerCamera), "Пассажир не наводит кнопку"); string paxIdle = Field<Text>(ui, "_prompt").text; Assert.IsTrue(paxIdle.Contains("F — встать с кресла пассажира"), "Подсказка пассажиру: F — встать с кресла пассажира: " + paxIdle); Assert.IsFalse(paxIdle.Contains("E — встать"), "Старая подсказка E — встать удалена"); // Подсказка.
             SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; Assert.IsTrue(pl.PassengerSeated, "v0.39: E без наведения на кнопку не поднимает пассажира с кресла"); // E игнор.
             SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; Assert.IsFalse(pl.PassengerSeated, "v0.39: F поднимает пассажира с кресла"); Assert.AreEqual(PlayerMode.InVan, pl.Mode); // F выход.
@@ -5707,7 +5707,7 @@ namespace LunarVan.Tests
             Bounds cb = BoundsInVanSpace(bind.CassetteDeckRoot, van); Bounds db = BoundsInVanSpace(bind.DynamoCrankRoot, van); // Новые настенные модули.
             Assert.Less(cb.max.x, -1.05f, "Кассетный плеер на левой стене, не перекрывает проход: " + cb); Assert.Less(cb.max.y, 1.98f, "Кассетный плеер ниже окон: " + cb); Assert.Less(db.max.x, -1.05f, "Динамо на левой стене, не перекрывает проход: " + db); Assert.Less(db.max.y, 1.98f, "Динамо ниже окон: " + db); // Габариты.
             Assert.That(van.transform.InverseTransformPoint(bind.CassetteDeckRoot.position).x, Is.InRange(-1.58f, -1.45f), "Кассетный плеер прижат к левой стене"); Assert.That(van.transform.InverseTransformPoint(bind.DynamoCrankRoot.position).x, Is.InRange(-1.58f, -1.45f), "Динамо прижато к левой стене"); // У стены.
-            int seatCount = 0; foreach (Transform t in van.GetComponentsInChildren<Transform>(true)) { if (t.name == "DriverSeat" || t.name == "PassengerSeat") seatCount++; else if (t.name.Contains("Seat")) Assert.Fail("Лишний объект с именем Seat: " + t.name); } Assert.AreEqual(2, seatCount, "В салоне строго два передних кресла"); // Только два кресла.
+            int seatCount = 0; foreach (Transform t in van.GetComponentsInChildren<Transform>(true)) { if (t.name == "DriverSeat" || t.name == "PassengerSeat") seatCount++; else if (t.name.Contains("Seat") && !t.name.EndsWith("SeatAnchor")) Assert.Fail("Лишний объект с именем Seat: " + t.name); } Assert.AreEqual(2, seatCount, "В салоне строго два передних кресла"); // Только два кресла.
             Debug.Log($"[LunarVanTest] v0.44 layout ok: cassette={cb}, dynamo={db}, seats={seatCount}, passage free"); // Лог.
 
             // --- 4. Динамо: дочерняя рукоятка CrankHandle вращается при кручении мышкой (E/ЛКМ + движение мыши, глядя на блок) ---
@@ -6967,6 +6967,102 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки коллизий капота/колёс v0.50 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator PassengerSeatV051_AnchorMirror_CameraForward_NoSeatNearClip_MouseLookReachesConsoleAndFrontShutters() // v0.51: зеркальная точка посадки PassengerSeatAnchor (X = -DriverSeatAnchor.x, те же Y/Z, localRotation identity), камера ровно в анкоре и смотрит строго вперёд, меш кресла вне ближней плоскости, мышью (с инверсией и без) пассажир дотягивается до кнопок центральной консоли и лобовых бронешторок.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Мир и броневик готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            VanRig van = world.Van; PlayerRig pl = world.Player; GameUI ui = world.UI; Transform visual = Field<Transform>(van, "_visual"); // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(ui); Assert.IsNotNull(visual); // Проверка.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; van.Power.chargePercent = 100f; } // Детерминированность.
+            bool oldInvert = GameSettings.InvertMouse; float oldSens = GameSettings.MouseSensitivity; // Сохраняем настройки мыши.
+
+            // --- 1. Зеркальные анкоры: DriverSeatAnchor — эталон (глаза водителя), PassengerSeatAnchor — X с противоположным знаком, те же Y/Z, identity ---
+            Transform da = van.DriverSeatAnchor; Transform pa = van.PassengerSeatAnchor; Assert.IsNotNull(da, "DriverSeatAnchor создан (эталон точки глаз водителя)"); Assert.IsNotNull(pa, "PassengerSeatAnchor создан (зеркальная точка посадки пассажира)"); // Наличие.
+            Assert.AreEqual("DriverSeatAnchor", da.name); Assert.AreEqual("PassengerSeatAnchor", pa.name); Assert.AreEqual(van.transform, da.parent, "DriverSeatAnchor — дочерний корню броневика"); Assert.AreEqual(van.transform, pa.parent, "PassengerSeatAnchor — дочерний корню броневика"); // Иерархия.
+            Assert.AreEqual(VanRig.DriverSeatAnchorLocalPosition, da.localPosition, "DriverSeatAnchor стоит в точке глаз водителя (-0.68, 2.72, 2.12)"); Assert.Less(Quaternion.Angle(da.localRotation, Quaternion.identity), 0.01f, "DriverSeatAnchor смотрит строго вперёд (localRotation = identity)"); // Эталон.
+            Camera cock = van.CockpitCamera; Assert.IsNotNull(cock); Assert.Less(Vector3.Distance(cock.transform.localPosition, da.localPosition), 0.001f, "Камера водителя совпадает с DriverSeatAnchor"); // Сверка с водителем.
+            Assert.AreEqual(-da.localPosition.x, pa.localPosition.x, 0.0001f, "X пассажира строго симметричен: +0.68 = -(-0.68)"); Assert.AreEqual(da.localPosition.y, pa.localPosition.y, 0.0001f, "Y (высота глаз) скопирован у водителя: 2.72"); Assert.AreEqual(da.localPosition.z, pa.localPosition.z, 0.0001f, "Z (вынос вперёд) скопирован у водителя: 2.12"); Assert.Less(Quaternion.Angle(pa.localRotation, Quaternion.identity), 0.001f, "PassengerSeatAnchor.localRotation = identity — взгляд строго вперёд, без кривого наклона"); // Зеркало.
+            Transform dSeat = visual.Find("DriverSeat"), pSeat = visual.Find("PassengerSeat"); Assert.IsNotNull(dSeat); Assert.IsNotNull(pSeat); // Кресла.
+            Assert.AreEqual(-dSeat.localPosition.x, pSeat.localPosition.x, 0.001f, "Кресло пассажира переставлено зеркально водительскому (x=+0.68)"); Assert.AreEqual(dSeat.localPosition.y, pSeat.localPosition.y, 0.001f); Assert.AreEqual(dSeat.localPosition.z, pSeat.localPosition.z, 0.001f); // Симметрия кресел.
+            Assert.AreEqual(pa.localPosition.x, pSeat.localPosition.x, 0.001f, "PassengerSeatAnchor стоит ровно по центру кресла пассажира по X"); Bounds pSeatBounds = BoundsInVanSpace(pSeat, van); Assert.That(pSeatBounds.center.x, Is.InRange(pa.localPosition.x - 0.04f, pa.localPosition.x + 0.04f), $"Центр визуального меша кресла пассажира совпадает с анкором (center.x={pSeatBounds.center.x:0.000}, anchor.x={pa.localPosition.x:0.000})"); // Центр кресла.
+            Debug.Log($"[LunarVanTest] v0.51 anchors ok: driver={da.localPosition}, passenger={pa.localPosition} (mirror x), paxSeatBoundsCenterX={pSeatBounds.center.x:0.000}"); // Лог.
+
+            // --- 2. Посадка по F: камера ровно в PassengerSeatAnchor и строго вперёд; меш кресла не в ближней плоскости ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К трапу.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // Трап раскрывается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап готов для входа"); pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // В проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок в салоне"); van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.45f); // Дверь закрыта.
+            VanInteriorInteractable paxIt = null; foreach (VanInteriorInteractable it in van.InteriorInteractables) if (it != null && it.Kind == VanInteractKind.PassengerSeat) paxIt = it; Assert.IsNotNull(paxIt, "Интерактивная точка кресла пассажира найдена"); // Кресло.
+            SetField(pl, "_vanLocal", new Vector3(0.68f, 0.95f, 1.00f)); SetField(pl, "_passengerSeated", false); SetField(pl, "_pitch", 27f); SetField(pl, "_lookForward", new Vector3(-0.6f, 0f, 0.8f).normalized); yield return null; yield return null; // Стоим перед креслом, взгляд нарочно криво/в сторону (чтобы проверить сброс при посадке).
+            AimLook(world, paxIt.AimPoint); yield return null; yield return null; // Наводим на кресло для подсказки F.
+            Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("[F] Сесть в кресло"), "Подсказка [F] Сесть в кресло сохранена"); // Подсказка.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // F — садимся.
+            Assert.IsTrue(pl.PassengerSeated, "F садит игрока на место пассажира"); Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Режим InVan (сидя на кресле)"); // Посадка.
+            Camera cam = pl.PlayerCamera; Vector3 camLocal = van.transform.InverseTransformPoint(cam.transform.position); // Камера в осях броневика.
+            Assert.Less(Vector3.Distance(camLocal, pa.localPosition), 0.002f, $"Камера пассажира стоит ровно в PassengerSeatAnchor (сейчас {camLocal}, анкор {pa.localPosition})"); // Позиция.
+            Quaternion camLocalRot = Quaternion.Inverse(van.transform.rotation) * cam.transform.rotation; Assert.Less(Quaternion.Angle(camLocalRot, Quaternion.identity), 0.2f, "Начальный поворот камеры пассажира — localRotation = identity (ровно, без кривого наклона)"); // Ориентация.
+            Vector3 camLocalFwd = van.transform.InverseTransformDirection(cam.transform.forward); Assert.Greater(camLocalFwd.z, 0.999f, "Камера пассажира смотрит строго вперёд по оси броневика (local forward ≈ +Z)"); Assert.Less(Mathf.Abs(camLocalFwd.x), 0.005f, "Нет перекоса влево-вправо"); Assert.Less(Mathf.Abs(camLocalFwd.y), 0.01f, "Нет наклона вверх-вниз (взгляд на горизонт)"); // Взгляд.
+            Assert.Less(Vector3.Distance(cam.transform.position, pa.position), 0.001f, "Мировая позиция камеры совпадает с PassengerSeatAnchor"); // Мир.
+            Debug.Log($"[LunarVanTest] v0.51 passenger pose ok: camLocal={camLocal}, anchor={pa.localPosition}, localFwd={camLocalFwd}, localRot={Quaternion.Angle(camLocalRot, Quaternion.identity):0.000}°"); // Лог.
+            // Кресло не попадает в ближнюю плоскость: все рендереры кресла ниже камеры и дальше nearClip.
+            Assert.Greater(camLocal.y - pSeatBounds.max.y, 0.25f, $"Верх кресла ({pSeatBounds.max.y:0.00}) ниже камеры ({camLocal.y:0.00}) с запасом — кресло не перекрывает обзор"); // Высота.
+            float minSeatDist = float.MaxValue; string minSeatName = ""; foreach (Renderer r in pSeat.GetComponentsInChildren<Renderer>(false)) { if (r == null) continue; Bounds rb = r.bounds; if (rb.Contains(cam.transform.position)) { minSeatDist = 0f; minSeatName = r.name; break; } float d = Vector3.Distance(cam.transform.position, rb.ClosestPoint(cam.transform.position)); if (d < minSeatDist) { minSeatDist = d; minSeatName = r.name; } } // Дистанция до мешей кресла.
+            Assert.Greater(minSeatDist, cam.nearClipPlane + 0.15f, $"Меш кресла не попадает в ближнюю плоскость камеры (мин. дистанция {minSeatDist:0.000} м до {minSeatName}, near={cam.nearClipPlane:0.00})"); // Ближняя плоскость.
+            Assert.Greater(cam.nearClipPlane, 0.01f); CaptureCamera(cam, "Logs/v051_passenger_seat_view.png"); // Скриншот вида пассажира строго вперёд.
+
+            // --- 3. Свободный обзор мышкой: кнопки центральной консоли и лобовые бронешторки (обычный режим и InvertMouse) ---
+            Vector3 up = van.transform.up; GameSettings.MouseSensitivity = 0.1f; GameSettings.SimMouseDelta = Vector2.zero; // Настройки для точного теста мыши.
+            void MouseAim(Vector3 target, bool invert) // Поворачивает камеру пассажира к цели ТОЛЬКО через тестовую дельту мыши (как реальный ввод).
+            {
+                Vector3 dir = (target - pl.PlayerCamera.transform.position).normalized; // Направление на цель.
+                Vector3 flat = LunarMath.Tangent(dir, up).normalized; // Горизонталь.
+                Vector3 cur = LunarMath.Tangent(Field<Vector3>(pl, "_lookForward"), up).normalized; // Текущий горизонтальный взгляд.
+                float yaw = Vector3.SignedAngle(cur, flat, up); // Нужный поворот по Y.
+                float wantPitch = Mathf.Asin(Mathf.Clamp(Vector3.Dot(dir, up), -1f, 1f)) * Mathf.Rad2Deg; // Нужный наклон (вверх +).
+                float curPitch = Field<float>(pl, "_pitch"); float sens = GameSettings.MouseSensitivity; // Текущий наклон/чувствительность.
+                float dx = yaw / sens; float dy = (wantPitch - curPitch) / ((invert ? 1f : -1f) * sens); // Обратный расчёт сырой дельты мыши с учётом инверсии.
+                GameSettings.SimMouseDelta = new Vector2(dx, dy); // Имитируем движение мыши.
+            }
+            GameSettings.InvertMouse = false; // Обычный обзор.
+            CockpitButtonId[] consoleIds = { CockpitButtonId.SideDoor, CockpitButtonId.EmergencySeal, CockpitButtonId.ResetElectronics, CockpitButtonId.Boost, CockpitButtonId.Horn }; // Все 5 кнопок центральной части приборной панели.
+            for (int i = 0; i < consoleIds.Length; i++) // По кнопкам центральной консоли.
+            {
+                CockpitInteractiveButton btn = van.GetCockpitButton(consoleIds[i]); Assert.IsNotNull(btn, "Кнопка центральной консоли существует: " + consoleIds[i]); // Кнопка.
+                MouseAim(btn.transform.position, false); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; // Двигаем мышь.
+                CockpitInteractiveButton aimed = van.FindAimedCockpitButton(pl.PlayerCamera, 4f); Assert.AreEqual(btn, aimed, "Пассажир наводит прицел мышью на кнопку центральной консоли: " + consoleIds[i]); Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains(btn.HintText), "Подсказка кнопки при мышином наведении пассажира: " + btn.HintText); // Наведение.
+            }
+            CaptureCamera(cam, "Logs/v051_passenger_console_aim.png"); // Скриншот: пассажир мышью навёл на центр приборной панели.
+            int hornBefore = van.HornCount; CockpitInteractiveButton hornBtn = van.GetCockpitButton(CockpitButtonId.Horn); MouseAim(hornBtn.transform.position, false); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; Assert.Greater(van.HornCount, hornBefore, "E пассажира по кнопке, наведённой мышью, срабатывает (клаксон)"); Assert.IsTrue(pl.PassengerSeated, "Нажатие кнопки не поднимает пассажира с кресла"); // Нажатие.
+            // С инверсией мыши: тот же заход мышью на кнопку приборки и на лобовые бронешторки.
+            GameSettings.InvertMouse = true; CockpitInteractiveButton sealBtn = van.GetCockpitButton(CockpitButtonId.EmergencySeal); MouseAim(sealBtn.transform.position, true); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; Assert.AreEqual(sealBtn, van.FindAimedCockpitButton(pl.PlayerCamera, 4f), "С InvertMouse=true пассажир также наводит мышь на кнопку центральной консоли"); // Инверсия.
+            FrontArmorShutter fs = van.FrontShutter; Assert.IsNotNull(fs, "Лобовые бронешторки существуют"); // Шторки.
+            float[] shutterOffsets = { -0.8f, 0f, 0.8f }; // Левая/центральная/правая часть лобовых шторок.
+            for (int inv = 0; inv < 2; inv++) // Без инверсии и с инверсией.
+            {
+                GameSettings.InvertMouse = inv == 1; // Режим мыши.
+                for (int k = 0; k < shutterOffsets.Length; k++) // По точкам шторок.
+                {
+                    Vector3 target = fs.transform.TransformPoint(new Vector3(shutterOffsets[k], 0f, 0f)); // Точка на плоскости шторок.
+                    MouseAim(target, inv == 1); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; // Ведём мышь.
+                    Ray ray = new Ray(pl.PlayerCamera.transform.position, pl.PlayerCamera.transform.forward); Assert.IsTrue(Physics.Raycast(ray, out RaycastHit wh, 6.5f, 1 << Layers.Window, QueryTriggerInteraction.Collide), $"Луч пассажира мышью попадает в лобовые шторки (offset={shutterOffsets[k]:0.0}, invert={inv == 1})"); Assert.AreEqual(fs, wh.collider.GetComponentInParent<FrontArmorShutter>(), "Попадание именно в лобовые бронешторки, а не в боковое окно"); // Рейкаст.
+                    if (k == 1) Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("лобовые бронешторки"), "Подсказка лобовых бронешторок видна пассажиру: " + Field<Text>(ui, "_prompt").text); // Подсказка.
+                }
+            }
+            // E пассажира с кресла по наведённым мышью лобовым шторкам открывает и закрывает их (и не поднимает с кресла).
+            bool fsBefore = fs.IsOpen; MouseAim(fs.transform.TransformPoint(Vector3.zero), false); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; Assert.AreNotEqual(fsBefore, fs.IsOpen, "E пассажира с кресла переключает лобовые бронешторки"); Assert.IsTrue(pl.PassengerSeated, "Пассажир остаётся на кресле после E по шторкам"); SetPressed(GameAction.Interact); yield return null; SetPressed(); yield return null; Assert.AreEqual(fsBefore, fs.IsOpen, "Повторное E возвращает лобовые шторки в исходное состояние"); // E по шторкам.
+            GameSettings.InvertMouse = oldInvert; GameSettings.MouseSensitivity = oldSens; GameSettings.SimMouseDelta = Vector2.zero; yield return null; // Восстанавливаем настройки.
+            // F поднимает пассажира с кресла (прежнее поведение сохранено).
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; Assert.IsFalse(pl.PassengerSeated, "F поднимает пассажира с кресла"); Assert.AreEqual(PlayerMode.InVan, pl.Mode); // Выход.
+            Debug.Log($"[LunarVanTest] v0.51 passenger seat ok: anchor={pa.localPosition} mirrored, camera local={camLocal} forward={camLocalFwd}, seat near-clip gap={minSeatDist:0.000} m, mouse reached 5 central console buttons + front shutters (x±0.8/0) with InvertMouse false/true, E toggle works"); // Лог.
+            foreach (string shot in new[] { "Logs/v051_passenger_seat_view.png", "Logs/v051_passenger_console_aim.png" }) Assert.Greater(new FileInfo(Path.GetFullPath(shot)).Length, 15000, "Скриншот v0.51 сохранён: " + shot); // Файлы.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки посадки/камеры пассажира v0.51 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static int FindSalvageCard(CraftingPanel panel, string id)

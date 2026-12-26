@@ -23,6 +23,13 @@ namespace LunarVan // Пространство имён игры.
         public float SteerSmoothNow => _steerSmooth; // Сглаженный угол руля (для сетевой синхронизации водителем).
         public bool RemoteDriven => _remoteDriven; // Управляется сетевым снимком водителя (не локальным вводом).
         public Camera CockpitCamera => _cockpitCamera; // Камера водителя.
+        // v0.51: точки посадки (глаз) водителя и переднего пассажира. DriverSeatAnchor — эталон (точка глаз водителя, строго вперёд);
+        // PassengerSeatAnchor — зеркальный: X = -driverAnchor.localPosition.x, те же Y (высота глаз) и Z (вынос вперёд), localRotation = identity.
+        public static readonly Vector3 DriverSeatAnchorLocalPosition = new Vector3(-0.68f, 2.72f, 2.12f); // Эталон: глаза водителя в осях броневика.
+        public static readonly Vector3 DriverSeatLocalPosition = new Vector3(-0.68f, 1.28f, 2.05f); // Корень водительского кресла (PilotSeat).
+        public static readonly Vector3 PassengerSeatLocalPosition = new Vector3(0.68f, 1.28f, 2.05f); // Зеркально водительскому: X = -(-0.68) = +0.68 (центр кресла пассажира).
+        public Transform DriverSeatAnchor => _driverSeatAnchor; // Точка посадки/глаз водителя (эталон).
+        public Transform PassengerSeatAnchor => _passengerSeatAnchor; // Зеркальная точка посадки/глаз пассажира (смотрит строго вперёд).
         public Light[] Headlights => _headlights; // Две мощные фары (Spot Light) — пробиваются сквозь пыльную бурю.
         public Vector3 PlanetUp => LunarMath.Up(transform.position, World.Planet.Center); // Нормаль планеты.
 
@@ -139,6 +146,7 @@ namespace LunarVan // Пространство имён игры.
         readonly Transform[] _shockRings = new Transform[12]; // Пружинные кольца на амортизаторах (по 3 на колесо).
         Mesh _shockRingMesh; // Общий меш кольца пружины.
         Camera _cockpitCamera; // Камера водителя.
+        Transform _driverSeatAnchor, _passengerSeatAnchor; // v0.51: точки посадки/глаз водителя и пассажира.
         readonly Light[] _headlights = new Light[2]; // Фары (Spot Lights) для лучей в пыльной буре.
         Camera[] _mirrorCameras = new Camera[3]; // Камеры зеркал.
         RenderTexture[] _mirrorTextures = new RenderTexture[3]; // Текстуры зеркал.
@@ -509,8 +517,9 @@ namespace LunarVan // Пространство имён игры.
             // Тумблеры и индикаторы на приборке (строятся внутри BuildDashboard).
 
             // --- Только ДВА передних кресла: водительское слева и пассажирское справа; задние сиденья и стол убраны ---
-            BuildSeat(visual, "DriverSeat", new Vector3(-0.68f, 1.28f, 2.05f), seatMat, armor, VanInteractKind.DriverSeat); // Водитель (слева).
-            BuildSeat(visual, "PassengerSeat", new Vector3(0.85f, 1.28f, 2.05f), seatMat, armor, VanInteractKind.PassengerSeat); // Передний пассажир (справа).
+            BuildSeat(visual, "DriverSeat", DriverSeatLocalPosition, seatMat, armor, VanInteractKind.DriverSeat); // Водитель (слева, x=-0.68).
+            BuildSeat(visual, "PassengerSeat", PassengerSeatLocalPosition, seatMat, armor, VanInteractKind.PassengerSeat); // v0.51: передний пассажир строго симметрично (x=+0.68) — центр кресла совпадает с PassengerSeatAnchor.
+            BuildSeatAnchors(); // v0.51: DriverSeatAnchor (эталон) и зеркальный PassengerSeatAnchor для посадки/камеры пассажира.
             // Рабочая зона: пол размечен под свободное перемещение и модули; камбуз и грузовой шкаф сдвинуты к бортам.
             RuntimeKit.Primitive(PrimitiveType.Cube, "WorkspaceMat", visual, new Vector3(0f, 0.956f, -1.35f), new Vector3(1.55f, 0.012f, 2.45f), dark, Layers.Van, false); // Нескользящее покрытие рабочей зоны.
             RuntimeKit.Primitive(PrimitiveType.Cube, "WorkspaceMatStripeL", visual, new Vector3(-0.74f, 0.963f, -1.35f), new Vector3(0.045f, 0.008f, 2.35f), accent, Layers.Van, false); // Синяя направляющая слева.
@@ -682,6 +691,17 @@ namespace LunarVan // Пространство имён игры.
             for (int i = 0; i < _interactables.Count; i++) if (_interactables[i] != null) _interactables[i].gameObject.layer = Layers.Interactable; // Интерактивные точки салона: кресла, генератор, щиток, тумблеры.
             for (int i = 0; i < _cockpitButtons.Count; i++) if (_cockpitButtons[i] != null && _cockpitButtons[i].LinkedInteractable == null) _cockpitButtons[i].gameObject.layer = Layers.Cockpit; // Механические кнопки центральной консоли — слой Cockpit (ЛКМ-Raycast); существующие тумблеры остаются на Interactable (E + ЛКМ).
             _cockpitCamera.gameObject.layer = 0; // Камере слой не важен.
+        }
+
+        // v0.51: точки посадки/глаз водителя (эталон) и пассажира. Пассажирская — строго зеркальная по X и с теми же Y/Z,
+        // обе смотрят строго вперёд (localRotation = Quaternion.identity) — пассажир сидит ровно по центру своего кресла.
+        void BuildSeatAnchors()
+        {
+            _driverSeatAnchor = RuntimeKit.Child("DriverSeatAnchor", transform, DriverSeatAnchorLocalPosition); // Эталон — точка глаз водителя.
+            _driverSeatAnchor.localRotation = Quaternion.identity; // Строго вперёд.
+            Vector3 d = _driverSeatAnchor.localPosition; // Локальные координаты эталона.
+            _passengerSeatAnchor = RuntimeKit.Child("PassengerSeatAnchor", transform, new Vector3(-d.x, d.y, d.z)); // X = -driverAnchor.x, те же Y (высота глаз) и Z (вынос вперёд).
+            _passengerSeatAnchor.localRotation = Quaternion.identity; // Смотрит строго вперёд, без наклона/крена.
         }
 
         // Грубый сварной шов: выступающая полоса + «капли» металла вдоль неё (декор, без коллайдеров).

@@ -1,10 +1,16 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.50-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.50.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.50.0/LunarVan_Windows_x64_v0.50-dev.zip)
+Текущая версия: **v0.51-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.51.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.51.0/LunarVan_Windows_x64_v0.51-dev.zip)
 
-## Скриншоты сборки v0.49-dev (исправления бури и кабины сохранены в v0.50-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.51-dev)
 
-### Исправления бури и кабины броневика · v0.49-dev
+### Посадка и камера переднего пассажира · v0.51-dev
+
+| | |
+|---|---|
+| ![Вид пассажира строго вперёд с зеркальной точки PassengerSeatAnchor: камера ровно по центру кресла, меш кресла не попадает в кадр, видны кнопки центральной консоли и лобовые бронешторки](docs/screenshots/v051_passenger_seat_view.png) | ![Пассажир мышью навёл прицел на кнопки центральной части приборной панели — все 5 кнопок консоли доступны с кресла пассажира](docs/screenshots/v051_passenger_console_aim.png) |
+
+### Исправления бури и кабины броневика · v0.49-dev (сохранены в v0.50/v0.51)
 
 | | |
 |---|---|
@@ -147,6 +153,19 @@
 ---
 
 ## История версий
+
+### Посадка и камера на кресле переднего пассажира: зеркальный анкор, ровный взгляд вперёд, свободный обзор мышкой · v0.51-dev
+
+**Сделано:**
+- **Зеркальные точки посадки (`VanRig.BuildSeatAnchors`, `DriverSeatAnchor`, `PassengerSeatAnchor`):** добавлены дочерние корню броневика трансформы `DriverSeatAnchor` — эталон точки глаз водителя `localPosition = (-0.68, 2.72, 2.12)`, `localRotation = Quaternion.identity` — и `PassengerSeatAnchor` с зеркальной координатой `X = -driverAnchor.localPosition.x = +0.68`, скопированными `Y = 2.72` (высота глаз) и `Z = 2.12` (вынос вперёд) и `localRotation = Quaternion.identity` (взгляд строго вперёд). Свойства `VanRig.DriverSeatAnchor`, `PassengerSeatAnchor`, константы `DriverSeatAnchorLocalPosition`, `DriverSeatLocalPosition`, `PassengerSeatLocalPosition`. Кресло пассажира `PassengerSeat` переставлено строго симметрично водительскому: `(0.68, 1.28, 2.05)` вместо `(0.85, ...)` — `PassengerSeatAnchor` теперь ровно по центру своего кресла (центр визуального меша `center.x = 0.680`).
+- **Посадка и камера пассажира (`PlayerRig`):** `SitPassenger()` (вызывается из `HandleVanInteractable` по `F`) и `SnapPassengerToAnchor()` ставят корень игрока так, чтобы камера `PlayerCamera` была ровно в `PassengerSeatAnchor.position` (`local = (0.68, 2.72, 2.12)`); начальный взгляд сбрасывается строго вперёд по оси фургона (`_lookForward = вперёд анкера`, `_pitch = 0`), поэтому исчезли старое смещение вниз/назад (`y=2.31, z=1.72`) и кривой наклон от предыдущего положения. `UpdateCameraTransform` больше не опускает глаза пассажира на 0.26 м (единая высота глаз 1.62 от корня).
+- **Кресло вне ближней плоскости:** при камере в анкоре `(0.68, 2.72, 2.12)` верх меша `PilotChairModel` (`max.y ≈ 2.32`) на `0.397 м` ниже камеры; минимальная дистанция до рендереров кресла `0.397 м` при `nearClipPlane = 0.05 м` — кресло не перекрывает обзор. `UpdateBody` по-прежнему использует режим первого лица (голова скрыта).
+- **Свободный обзор мышкой и лобовые шторки:** в ветке `_passengerSeated` `UpdateInVan` MouseLook работает через общий `GameSettings.MouseLookYawDelta/MouseLookPitchDelta` (та же настройка `InvertMouse`, что пешком и у водителя). Пассажир может наводить прицел на все 5 кнопок центральной консоли (`SideDoor`, `EmergencySeal`, `ResetElectronics`, `Boost`, `Horn`) и на лобовые бронешторки; для шторок добавлена подсказка `FrontShutterPromptText` и переключение по `E`/ЛКМ прямо с кресла (`FrontArmorShutter.Toggle`) без подъёма с кресла.
+- **Совместимость:** тесты `VanV017`/`InteriorV044` учитывают, что `DriverSeatAnchor`/`PassengerSeatAnchor` — это анкоры, а не дополнительные кресла; в `VanV039` взгляд «мимо кнопок» направлен вверх-назад, чтобы не попадать в лобовые шторки.
+- **Проверка:** PlayMode **46/46** — новый `PassengerSeatV051_AnchorMirror_CameraForward_NoSeatNearClip_MouseLookReachesConsoleAndFrontShutters`: зеркальность анкоров (`(-0.68, 2.72, 2.12)` / `(0.68, 2.72, 2.12)`, identity, центр кресла `0.680`), посадка по `F`, камера ровно в анкоре (погрешность < 0.002 м), `localRotation = identity`, `localForward = (0,0,1)`, зазор до меша кресла `0.397 м`, наведение ТОЛЬКО тестовой мышью на 5 кнопок консоли и лобовые шторки (`x = -0.8/0/+0.8`) при `InvertMouse = false/true`, нажатие клаксона и переключение шторок по `E` с кресла; скриншоты `docs/screenshots/v051_passenger_seat_view.png`, `v051_passenger_console_aim.png`. Все прежние тесты (v0.01–v0.50) проходят.
+- **Windows-сборка v0.51-dev (x64, Mono2x):** 187 910 448 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.51-dev.zip` (65 844 265 байт).
+
+---
 
 ### Коллизии пешего игрока с новым длинным капотом и колёсами броневика · v0.50-dev
 

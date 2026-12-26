@@ -636,15 +636,16 @@ namespace LunarVan // Пространство имён игры.
             bool nearDriver = _vanLocal.x < -0.18f && _vanLocal.x > -1.15f && _vanLocal.z > 1.66f && _vanLocal.z < 2.86f; // У водительского сиденья (резервная зона).
             bool nearDoor = inDoorZ && _vanLocal.x > 0.10f; // Около двери (кнопка двери).
             // Если игрок сидит на пассажирском кресле — движение заблокировано, E возвращает на ноги.
-            if (_passengerSeated) // Сидим справа впереди.
+            if (_passengerSeated) // v0.51: сидим справа впереди строго в зеркальной точке посадки PassengerSeatAnchor.
             {
-                _vanLocal = new Vector3(0.85f, VanFloor, 1.72f); // Позиция на кресле.
+                SnapPassengerToAnchor(); // Корень под точкой глаз: камера ровно в PassengerSeatAnchor (высота/вынос как у водителя, X зеркальный).
                 transform.position = Van.transform.TransformPoint(_vanLocal); // Корень.
-                UpdateCameraTransform(); // Камера с чуть опущенными глазами.
+                UpdateCameraTransform(); // Камера в точке глаз пассажира (без самопроизвольного смещения/наклона).
                 if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
                 if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем.
-                // v0.39: выход из кресла пассажира — строго F; E и ЛКМ в кресле работают только с кнопками/тумблерами/монитором приборки.
+                // v0.39: выход из кресла пассажира — строго F; E и ЛКМ в кресле работают с кнопками/тумблерами/монитором приборки и лобовыми шторками.
                 CockpitInteractiveButton aimedCockpit = Van.FindAimedCockpitButton(_camera, 4f); // Кнопка/тумблер под центром экрана.
+                FrontArmorShutter paxFront = FindAimedFrontShutter(); // v0.51: лобовые бронешторки под прицелом пассажира.
                 if (aimedCockpit != null) // Навели на кнопку.
                 {
                     UI.ShowPrompt(aimedCockpit.GetHint()); // Подсказка «[ЛКМ] ...».
@@ -653,6 +654,16 @@ namespace LunarVan // Пространство имён игры.
                         bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame; // ЛКМ.
                         bool interactE = GameSettings.Pressed(GameAction.Interact); // E.
                         if (click || interactE) aimedCockpit.Press(); // E или ЛКМ — нажать кнопку/тумблер/монитор; из кресла не высаживает.
+                    }
+                }
+                else if (paxFront != null) // v0.51: пассажир может дотянуться прицелом до лобовых бронешторок и открыть/закрыть их.
+                {
+                    UI.ShowPrompt(FrontShutterPromptText(paxFront)); // Подсказка E.
+                    if (!GameUI.IsAnyUIOpen) // Не мешаем открытым окнам.
+                    {
+                        bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame; // ЛКМ.
+                        bool interactE = GameSettings.Pressed(GameAction.Interact); // E.
+                        if (click || interactE) paxFront.Toggle(); // Открыть/закрыть лобовые шторки, не вставая с кресла.
                     }
                 }
                 else UI.ShowPrompt("F — встать с кресла пассажира · Q — радио · H — шлем"); // Обычная подсказка: выход только F.
@@ -730,7 +741,7 @@ namespace LunarVan // Пространство имён игры.
                     break;
                 case VanInteractKind.PassengerSeat: // Кресло переднего пассажира.
                     UI.ShowPrompt("[F] Сесть в кресло"); // v0.39: подсказка [F] вместо [E].
-                    if (GameSettings.SeatPressed()) { _passengerSeated = true; _vanLocal = new Vector3(0.85f, VanFloor, 1.72f); UI.Toast("Вы сели на место переднего пассажира. F — встать."); } // Садимся строго по F.
+                    if (GameSettings.SeatPressed()) { SitPassenger(); UI.Toast("Вы сели на место переднего пассажира. F — встать."); } // v0.51: садимся строго по F в зеркальную точку PassengerSeatAnchor, взгляд строго вперёд.
                     break;
                 case VanInteractKind.ToggleHeadlights: // Тумблер внешних фар.
                     UI.ShowPrompt($"{key} — {(Van.HeadlightsOn ? "выключить" : "включить")} внешние фары"); // Подсказка.
@@ -1325,14 +1336,37 @@ namespace LunarVan // Пространство имён игры.
             _jumpAnimPending = false; _landAnimPending = false; // Триггеры одноразовые.
         }
 
+        // v0.51: посадка пассажира строго в зеркальную точку PassengerSeatAnchor (X = -driverAnchor.x, те же Y/Z, взгляд строго вперёд).
+        void SnapPassengerToAnchor()
+        {
+            Vector3 anchorLocal = Van != null && Van.PassengerSeatAnchor != null ? Van.PassengerSeatAnchor.localPosition : new Vector3(0.68f, 2.72f, 2.12f); // Точка глаз пассажира в осях фургона.
+            _vanLocal = anchorLocal - Vector3.up * VanEyeHeight; // Корень ниже на высоту глаз: камера (+VanEyeHeight) попадает ровно в анкор.
+            _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // В кресле не двигаемся.
+        }
+
+        // v0.51: сесть на пассажирское кресло: позиция/высота камеры из PassengerSeatAnchor, начальный взгляд строго вперёд по оси фургона
+        // (без кривого наклона от предыдущего положения), далее мышь свободно вращает обзор с общей настройкой инверсии.
+        void SitPassenger()
+        {
+            _passengerSeated = true; // Сидим.
+            SnapPassengerToAnchor(); // Зеркальная позиция.
+            Vector3 up = Van != null ? Van.transform.up : Vector3.up; // Верх фургона.
+            Vector3 fwd = Vector3.forward; // Локальный взгляд анкера (localRotation = identity → строго вперёд).
+            if (Van != null && Van.PassengerSeatAnchor != null) fwd = Van.transform.TransformDirection(Van.PassengerSeatAnchor.localRotation * Vector3.forward); // Вперёд по ориентации анкера.
+            _lookForward = LunarMath.Tangent(fwd, up).normalized; // Горизонтальный взгляд строго вперёд.
+            if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van != null ? Van.transform.forward : Vector3.forward, up).normalized; // Защита.
+            _pitch = 0f; // Горизонт без наклона/крена.
+        }
+
         // Ставит камеру относительно корня игрока: снаружи выше, в салоне — ниже (потолок фургона).
         void UpdateCameraTransform()
         {
             Vector3 up = Mode == PlayerMode.OnFoot ? Up : Van.transform.up; // Нормаль: планета или фургон.
             _lookForward = LunarMath.Tangent(_lookForward, up).normalized; // Держим направление в касательной плоскости.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van != null ? Van.transform.forward : Vector3.forward, up).normalized; // Если выродилось — берём вперёд фургона.
-            float eye = Mode == PlayerMode.OnFoot ? EyeHeight : (VanEyeHeight - (_passengerSeated ? 0.26f : 0f)); // Высота глаз (на кресле пассажира чуть ниже).
-            _camera.transform.position = transform.position + up * eye; // Позиция камеры.
+            float eye = Mode == PlayerMode.OnFoot ? EyeHeight : VanEyeHeight; // v0.51: в салоне/на кресле пассажира единая высота глаз 1.62 от корня (пассажир — ровно в анкоре).
+            if (Mode != PlayerMode.OnFoot && _passengerSeated && Van != null && Van.PassengerSeatAnchor != null) _camera.transform.position = Van.PassengerSeatAnchor.position; // Пассажир: камера ровно в PassengerSeatAnchor.
+            else _camera.transform.position = transform.position + up * eye; // Позиция камеры.
             _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
             if (World != null && World.StormManager != null) // Лёгкая реалистичная тряска камеры от порывов бури.
             {
