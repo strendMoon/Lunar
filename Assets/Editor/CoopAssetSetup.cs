@@ -14,7 +14,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
     {
         const string Dir = "Assets/Resources/Prototype/Coop"; // Папка Resources.
 
-        [MenuItem("Lunar Van → Пересобрать сетевые префабы (Coop)")]
+        [MenuItem("Lunar Board → Пересобрать сетевые префабы (Coop)")]
         public static void EnsureAssets()
         {
             Directory.CreateDirectory(Dir); // Создаём папку.

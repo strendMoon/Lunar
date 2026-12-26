@@ -2347,7 +2347,7 @@ namespace LunarVan // Пространство имён игры.
             string hint; // Подсказка.
             if (hintOverride != null) hint = hintOverride; // Внешний текст (при отказе запуска).
             else hint = CanLaunchNow() ? "Enter — запустить двигатели · Esc — закрыть" : "Запуск недоступен: проверьте чек-лист · Esc — закрыть"; // Авто-подсказка.
-            UI.ShowMap("ОРБИТАЛЬНАЯ КАРТА · ЗАПУСК", body, checklist, hint); // Показываем.
+            UI.ShowMap("LUNAR BOARD · ОРБИТАЛЬНАЯ КАРТА · ЗАПУСК", body, checklist, hint); // Показываем.
         }
 
         // Имя следующей планеты (по номеру следующей экспедиции).
@@ -2460,6 +2460,7 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
+        string _lastObjectiveTitle = "", _lastObjectiveGoal = ""; // v0.34: последний отправленный текст задания (не дёргаем баннер каждый кадр).
         // Обновляет строку цели в HUD.
         void UpdateObjective()
         {
@@ -2475,7 +2476,11 @@ namespace LunarVan // Пространство имён игры.
             else if (!Van.FuelLoaded) goal = "Финиш · заправьте фургон у топливного терминала (E)"; // Нужно топливо.
             else if (Player.Mode != PlayerMode.Driving) goal = "Топливо в баке · сядьте за руль и нажмите M"; // Нужно сесть за руль.
             else goal = "Готово к запуску · M — орбитальная карта"; // Готово.
-            UI.SetObjective($"ЭКСПЕДИЦИЯ {ExpeditionIndex} · {name}", goal); // Обновляем HUD.
+            string title = $"ЭКСПЕДИЦИЯ {ExpeditionIndex} · {name}"; // Заголовок задания.
+            if (title != _lastObjectiveTitle || goal != _lastObjectiveGoal) // v0.34: отправляем только при изменении текста (баннер 5 с не перезапускается каждый кадр).
+            {
+                _lastObjectiveTitle = title; _lastObjectiveGoal = goal; UI.SetObjective(title, goal); // Обновляем HUD.
+            }
         }
 
         // Собирает полное сохранение: текущий мир + все данные игроков (в мультиплеере хост добавит сюда остальных) + фургон +

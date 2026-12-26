@@ -1334,7 +1334,7 @@ namespace LunarVan.Tests
             Text[] eqNames = Field<Text[]>(ui, "_equipNames"); // Названия в слотах.
             Text[] eqExtras = Field<Text[]>(ui, "_equipExtras"); // Нижние строки.
             Assert.AreEqual(5, eqButtons.Length, "Должно быть 5 слотов экипировки"); // Пять.
-            for (int e = 0; e < 5; e++) { Assert.IsNotNull(eqButtons[e]); Assert.IsTrue(eqIcons[e].enabled && eqIcons[e].sprite != null, "В слоте экипировки " + e + " нет иконки"); Assert.IsFalse(string.IsNullOrEmpty(eqNames[e].text) || eqNames[e].text.StartsWith("—"), "В слоте экипировки " + e + " нет названия"); } // Заполнены.
+            for (int e = 0; e < 5; e++) { Assert.IsNotNull(eqButtons[e]); Assert.IsTrue(eqIcons[e].enabled && eqIcons[e].sprite != null, "В слоте экипировки " + e + " нет иконки"); Assert.IsFalse(eqNames[e].gameObject.activeSelf, "v0.34: текст названия надетого предмета внутри ячейки скрыт (только тултип)"); Assert.IsTrue(string.IsNullOrEmpty(eqNames[e].text), "Скрытый текст названия пуст"); Assert.IsTrue(eqButtons[e].GetComponent<UiTooltipTrigger>() != null, "Тултип слота экипировки сохранён"); } // Заполнены.
             Assert.IsTrue(eqExtras[4].text.Contains("O₂") && eqExtras[4].text.Contains("%"), "На слоте рюкзака должен отображаться процент кислорода: " + eqExtras[4].text); // Шкала O₂ на слоте.
             Image o2Bar = Field<Image>(ui, "_o2BarFill"); Assert.IsNotNull(o2Bar); Assert.IsTrue(o2Bar.enabled && o2Bar.rectTransform.anchorMax.x > 0.9f, "Шкала кислорода на слоте рюкзака должна быть заполнена почти на 100%"); // Полоса.
             Assert.IsTrue(preview.HelmetVisualActive && !preview.BareHeadVisualActive, "В превью должен быть шлем"); // Шлем.
@@ -1396,17 +1396,22 @@ namespace LunarVan.Tests
             int helmetSlot = inv.FindSlot("helmet"); Assert.GreaterOrEqual(helmetSlot, 0, "Снятый шлем должен лежать в рюкзаке"); // В рюкзаке.
             Assert.IsFalse(pl.HelmetEquipped, "Шлем больше не надет"); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "Флаг _helmetOn должен стать false"); // Логика.
             Assert.IsFalse(preview.HelmetVisualActive, "Шлем должен исчезнуть с превью"); Assert.IsTrue(preview.BareHeadVisualActive, "В превью должна появиться голова без шлема"); // Визуал превью.
-            yield return null; // Кадр HUD.
-            Assert.IsTrue(statusText.text.Contains("БЕЗ ШЛЕМА"), "HUD должен показывать «БЕЗ ШЛЕМА»: " + statusText.text); // HUD.
+            yield return null; yield return null; // Кадр HUD (визор скрывается при снятом шлеме).
+            Assert.IsTrue(statusText.text.Contains("БЕЗ ШЛЕМА"), "Статус скафандра обновляется: «БЕЗ ШЛЕМА»"); // Текст статуса.
+            Assert.IsFalse(ui.HudVisible, "v0.34: при снятом шлеме весь игровой HUD скрыт (визор-режим)"); // Видимость.
+            Assert.IsFalse(Field<RectTransform>(ui, "_oxygenPanel").gameObject.activeInHierarchy || Field<RectTransform>(ui, "_weatherPanel").gameObject.activeInHierarchy, "Датчики HUD не видны без шлема"); // Скрыто.
+            Assert.IsTrue(ui.InventoryOpen, "Окно инвентаря продолжает работать без шлема"); // Инвентарь доступен.
             CaptureCanvas(ui.GetComponentInChildren<Canvas>(true), "Logs/inventory_no_helmet.png"); // Скриншот: куртка и шлем сняты (виден комбинезон и голова).
             // Надеваем шлем обратно через H (ToggleHelmetInVan) — проверяем и горячую клавишу.
-            Priv(pl, "ToggleHelmetInVan"); yield return null; // Надеть.
+            Priv(pl, "ToggleHelmetInVan"); yield return null; yield return null; // Надеть.
+            Assert.IsTrue(ui.HudVisible, "После надевания шлема HUD снова виден"); // Видимость.
             Assert.IsTrue(pl.HelmetEquipped && Field<bool>(pl, "_helmetOn"), "H в герметичной кабине должен надеть шлем из рюкзака"); // Надет.
             Assert.IsTrue(preview.HelmetVisualActive && !preview.BareHeadVisualActive, "Шлем должен вернуться на превью"); // Превью.
             Assert.IsTrue(inv.HasEquipped((int)EquipmentSlot.Head, "helmet")); // Шлем на месте.
             // И снимаем/надеваем шлем через H ещё раз (штатный тумблер).
             Priv(pl, "ToggleHelmetInVan"); yield return null; Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "H должен снять шлем в герметичной кабине"); // Снят.
-            Priv(pl, "ToggleHelmetInVan"); yield return null; Assert.IsTrue(Field<bool>(pl, "_helmetOn") && inv.HasEquipped((int)EquipmentSlot.Head, "helmet"), "Повторный H должен надеть шлем"); // Надет.
+            Priv(pl, "ToggleHelmetInVan"); yield return null; yield return null; Assert.IsTrue(Field<bool>(pl, "_helmetOn") && inv.HasEquipped((int)EquipmentSlot.Head, "helmet"), "Повторный H должен надеть шлем"); // Надет.
+            Assert.IsTrue(ui.HudVisible, "HUD снова виден после повторного надевания шлема"); // Видимость.
             ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
             Debug.Log("[LunarVanTest] equipment removal ok: jacket/helmet unequipped in sealed cabin, preview+body+HUD updated, re-equipped via UI and H"); // Лог.
 
@@ -4967,6 +4972,127 @@ namespace LunarVan.Tests
             Debug.Log($"[LunarVanTest] v0.33 wheel clearance ok: track=±{VanRig.MountHalfTrackX:0.00} (mount) / ±{VanRig.WheelCenterX:0.00} (wheel), maxSteer={VanRig.MaxSteerAngleDegrees}°, actual={Mathf.Abs(van.SteerSmoothNow):0.0}°, fenderX={fenderBounds.min.x:0.00}..{fenderBounds.max.x:0.00}, restY={restWheelY:0.00}, maxWheelY={VanRig.SuspensionMaxWheelLocalY:0.00}, archTop={archInnerTop:0.00}"); // Лог.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки зазоров колёс v0.33 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static List<Text> AllTexts(Transform root)
+        {
+            List<Text> list = new List<Text>(); // Результат.
+            if (root == null) return list; // Нет корня.
+            Text[] arr = root.GetComponentsInChildren<Text>(true); for (int i = 0; i < arr.Length; i++) if (arr[i] != null) list.Add(arr[i]); // Все тексты (включая скрытые).
+            return list; // Готово.
+        }
+
+        static bool AnyTextContains(Transform root, string needle, bool ignoreCase = false)
+        {
+            List<Text> texts = AllTexts(root); // Все тексты.
+            for (int i = 0; i < texts.Count; i++) { string t = texts[i].text ?? ""; if (ignoreCase ? t.ToLowerInvariant().Contains(needle.ToLowerInvariant()) : t.Contains(needle)) return true; } // Поиск.
+            return false; // Не найдено.
+        }
+
+        [UnityTest]
+        public IEnumerator UiV034_LunarBoard_Rename_CleanCraftInventory_DynamicObjectiveStack_And_VisorHud() // v0.34: переименование в Lunar Board (productName + заголовки), чистое окно верстака, доработанное окно «Полевой рюкзак» и 5 слотов экипировки (центрированные заголовки/иконки, без названий и лишних подсказок), динамический баннер заданий 5 с + ContentSizeFitter/VerticalLayoutGroup + стек с ассистентом, удаление старых дефолтных подсказок, визор-HUD только при надетом шлеме (инвентарь/верстак/пауза/подсказка прицела работают).
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            Assert.AreEqual("Lunar Board", Application.productName, "Название проекта/игры — Lunar Board (ProjectSettings productName)"); // Имя продукта.
+            SceneManager.LoadScene("MainMenu"); yield return null; yield return new WaitForSecondsRealtime(0.9f); // Главное меню.
+            MainMenuController menu = UnityEngine.Object.FindFirstObjectByType<MainMenuController>(); Assert.IsNotNull(menu, "Главное меню загрузилось"); // Меню.
+            bool hasTitle = false; foreach (Text t in AllTexts(menu.transform)) { if (t.text != null && t.text.Trim() == "LUNAR BOARD") hasTitle = true; } // Крупный заголовок.
+            Assert.IsTrue(hasTitle, "В главном меню крупный заголовок «LUNAR BOARD»"); // Заголовок.
+            Assert.IsFalse(AnyTextContains(menu.transform, "ЛУННЫЙ ФУРГОН", true), "Старое название «Лунный фургон» убрано из меню"); // Нет старого названия.
+            Assert.IsTrue(AnyTextContains(menu.transform, "LUNAR BOARD"), "Подписи меню используют Lunar Board"); // Бренд.
+            CaptureCanvas(menu.GetComponentInChildren<Canvas>(true), "Logs/mainmenu_lunar_board.png"); // Скриншот меню.
+            Debug.Log("[LunarVanTest] v0.34 rename ok: productName=Lunar Board, main title + footer updated, old draft title removed"); // Лог.
+
+            // --- 1. Загрузка игры, чистое окно верстака ---
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); GameUI ui = world.UI; PlayerRig pl = world.Player; VanRig van = world.Van; Inventory inv = world.Inventory; // Ссылки.
+            Assert.IsNotNull(ui); Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(inv); // Проверка.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Без случайных сбоев.
+            world.Crafting.Open(); yield return null; // Открываем верстак.
+            CraftingPanel cp = Field<CraftingPanel>(world.Crafting, "_panel"); Assert.IsNotNull(cp); Canvas craftCanvas = cp.GetComponentInChildren<Canvas>(true); Assert.IsNotNull(craftCanvas); // Окно.
+            Assert.IsTrue(AnyTextContains(craftCanvas.transform, "ВЕРСТАК · КРАФТ-ТЕРМИНАЛ"), "Заголовок верстака сохранён"); // Заголовок.
+            Assert.IsFalse(AnyTextContains(craftCanvas.transform, "Лунная экспедиция"), "Подзаголовок «Лунная экспедиция…» удалён из верстака"); // Чистка.
+            Assert.IsFalse(AnyTextContains(craftCanvas.transform, "В РЮКЗАКЕ:"), "Верхняя сводка «В рюкзаке…» удалена из верстака"); // Чистка.
+            Assert.IsFalse(AnyTextContains(craftCanvas.transform, "E / Esc — закрыть верстак"), "Нижняя подсказка «E / Esc — закрыть…» удалена"); // Чистка.
+            Assert.IsFalse(AnyTextContains(craftCanvas.transform, "Закрыть верстак"), "Дублирующая подсказка «Закрыть верстак…» удалена"); // Чистка.
+            Assert.IsFalse(AnyTextContains(craftCanvas.transform, "Здесь собираются детали"), "Описание вкладки «Рабочий стол» удалено"); // Чистка.
+            cp.SetCatalogTab(false); yield return null; Assert.IsTrue(cp.WorkspaceVisible && cp.CatalogVisible == false, "Вкладки верстака и крафт-логика работают"); cp.SetCatalogTab(true); yield return null; // Вкладки.
+            world.Crafting.Close(); yield return null; // Закрываем верстак.
+            Debug.Log("[LunarVanTest] v0.34 crafting clean ok: no summary/sub/footer/detail hints, catalog/workspace tabs intact"); // Лог.
+
+            // --- 2. Окно инвентаря: заголовок, превью, 5 слотов экипировки без лишних подписей ---
+            ui.SetInventoryOpen(true); yield return null; Canvas.ForceUpdateCanvases(); // Открываем рюкзак.
+            RectTransform invRoot = Field<RectTransform>(ui, "_inventoryRoot"); Assert.IsNotNull(invRoot); // Корень.
+            Text invTitle = Field<Text>(ui, "_invTitle"); Assert.AreEqual("Полевой рюкзак", invTitle.text.Trim(), "Заголовок окна — строго «Полевой рюкзак»"); // Заголовок.
+            Assert.IsFalse(AnyTextContains(invRoot, "20 СЛОТОВ"), "Подзаголовок со слотами под заголовком удалён"); // Чистка.
+            Assert.IsFalse(AnyTextContains(invRoot, "ЛКМ — выбрать предмет"), "Пояснение под заголовком удалено"); // Чистка.
+            Assert.IsFalse(AnyTextContains(invRoot, "Типовая модель"), "Подпись «Типовая модель…» под 3D-моделью удалена"); // Чистка.
+            Assert.IsFalse(AnyTextContains(invRoot, "ПЕРСОНАЖ · ТИПОВОЙ"), "Старый заголовок «ПЕРСОНАЖ · ТИПОВОЙ» заменён"); // Чистка.
+            bool hasCharacter = false; foreach (Text t in AllTexts(invRoot)) if (t.text != null && t.text.Trim() == "Персонаж") hasCharacter = true; Assert.IsTrue(hasCharacter, "Над головой персонажа только заголовок «Персонаж»"); // Заголовок превью.
+            Assert.IsFalse(AnyTextContains(invRoot, "Tab / I / Esc"), "Нижняя строка подсказок «Tab / R / ESC…» удалена"); // Чистка.
+            Assert.IsFalse(AnyTextContains(invRoot, "ЛКМ по слоту экипировки"), "Подсказка над кнопкой «Использовать» удалена"); // Чистка.
+            Assert.IsFalse(AnyTextContains(invRoot, "Выбрано: —"), "Строка-подсказка «Выбрано: —…» над кнопкой удалена"); // Чистка.
+            Assert.IsNull(invRoot.Find("Panel/ActionHint")); Assert.IsNull(invRoot.Find("Panel/Footer")); Assert.IsNull(invRoot.Find("Panel/Info")); Assert.IsNull(invRoot.Find("Panel/Sub")); // Объекты удалены.
+            Button[] eqButtons = Field<Button[]>(ui, "_equipButtons"); Image[] eqIcons = Field<Image[]>(ui, "_equipIcons"); Text[] eqNames = Field<Text[]>(ui, "_equipNames"); // 5 слотов.
+            string[] eqTitles = { "Голова", "Куртка", "Штаны", "Обувь", "Рюкзак" }; // Ожидаемые заголовки.
+            for (int e = 0; e < EquipmentRules.SlotCount; e++) // По 5 слотам.
+            {
+                RectTransform cell = eqButtons[e].transform as RectTransform; RectTransform label = cell.Find("Label") as RectTransform; RectTransform icon = eqIcons[e].rectTransform; // Элементы ячейки.
+                Assert.IsNotNull(label, "Заголовок категории в ячейке " + e); Text lt = label.GetComponent<Text>(); Assert.AreEqual(eqTitles[e], lt.text.Trim(), "Заголовок категории «" + eqTitles[e] + "»"); Assert.AreEqual(TextAnchor.UpperCenter, lt.alignment, "Заголовок категории выровнен по центру"); // Заголовок.
+                float cellCx = cell.TransformPoint(cell.rect.center).x, labelCx = label.TransformPoint(label.rect.center).x, iconCx = icon.TransformPoint(icon.rect.center).x; // Центры по X.
+                Assert.Less(Mathf.Abs(labelCx - cellCx), 1.2f, "Заголовок категории " + e + " ровно по центру ячейки"); Assert.Less(Mathf.Abs(iconCx - cellCx), 1.5f, "Иконка " + e + " ровно по центру ячейки по X"); // Центрирование.
+                float iconCy = icon.TransformPoint(icon.rect.center).y, cellCy = cell.TransformPoint(cell.rect.center).y; Assert.Less(Mathf.Abs(iconCy - cellCy), 3.2f, "Иконка " + e + " центрирована по вертикали ячейки"); // Центр Y.
+                Assert.GreaterOrEqual(icon.rect.width, 58f, "Иконка надетого предмета увеличена для читаемости (" + icon.rect.width + " px)"); // Размер.
+                Vector3[] lb = new Vector3[4], ib = new Vector3[4]; label.GetWorldCorners(lb); icon.GetWorldCorners(ib); float gap = cell.InverseTransformPoint(lb[0]).y - cell.InverseTransformPoint(ib[1]).y; Assert.GreaterOrEqual(gap, 5f, "Чёткий отступ между заголовком категории и иконкой (" + gap.ToString("0.0") + " px)"); // Отступ в локальных пикселях ячейки.
+                Assert.IsFalse(eqNames[e].gameObject.activeInHierarchy, "Текстовое название надетого предмета в ячейке " + e + " скрыто"); Assert.IsTrue(string.IsNullOrEmpty(eqNames[e].text), "Скрытый текст названия пуст"); // Имя скрыто.
+                Assert.IsNotNull(eqButtons[e].GetComponent<UiTooltipTrigger>(), "Тултип ItemTooltipSystem на ячейке " + e + " сохранён"); // Тултип.
+            }
+            CaptureCanvas(ui.GetComponentInChildren<Canvas>(true), "Logs/inventory_clean_v034.png"); // Скриншот чистого рюкзака.
+            ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
+            Debug.Log("[LunarVanTest] v0.34 inventory ok: 'Полевой рюкзак', preview 'Персонаж', 5 centered equip slots (icon 60px, hidden names, gap>=5px), no sub/footer/action hints"); // Лог.
+
+            // --- 3. Динамический баннер заданий (5 с) + ContentSizeFitter/VerticalLayoutGroup + стек с ассистентом ---
+            Assert.IsNotNull(ui.LeftStackRoot, "Единый вертикальный контейнер баннеров"); Assert.IsNotNull(ui.LeftStackRoot.GetComponent<VerticalLayoutGroup>(), "LeftStack использует VerticalLayoutGroup"); // Стек.
+            Assert.IsNotNull(ui.ObjectiveBannerRoot.GetComponent<ContentSizeFitter>(), "Баннер заданий использует ContentSizeFitter"); Assert.IsNotNull(ui.ObjectiveBannerRoot.GetComponent<VerticalLayoutGroup>(), "Баннер заданий использует VerticalLayoutGroup"); // Авто-размер.
+            ui.SetObjective("ТЕСТ", "Короткий текст задания"); yield return null; yield return new WaitForSecondsRealtime(0.35f); // Показ.
+            Assert.IsTrue(ui.ObjectiveBannerVisible, "Баннер задания появился при обновлении текста"); Assert.Greater(ui.ObjectiveBannerAlpha, 0.85f, "Баннер плавно появился"); Assert.That(ui.ObjectiveBannerRemaining, Is.InRange(3.5f, 5.0f), "Таймер скрытия — 5 секунд"); // 5 с.
+            Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(ui.LeftStackRoot); yield return null; float hShort = ui.ObjectiveBannerRoot.rect.height; // Короткая высота.
+            float r1 = ui.ObjectiveBannerRemaining; yield return new WaitForSecondsRealtime(0.3f); ui.SetObjective("ТЕСТ", "Короткий текст задания"); float r2 = ui.ObjectiveBannerRemaining; Assert.Less(r2, r1 - 0.15f, "Повторный вызов с тем же текстом (каждый кадр из UpdateObjective) не перезапускает таймер 5 с"); // Не сбрасывается.
+            string longGoal = "Очень длинный текст задания для проверки автоматического размера тёмной подложки баннера: следуйте по колее, проверяйте почтоматы, закрывайте бронешторки в бурю и не забывайте заправлять баллон кислорода кристаллами."; // Длинный текст.
+            ui.SetObjective("ТЕСТ", longGoal); yield return null; Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(ui.LeftStackRoot); yield return null; float hLong = ui.ObjectiveBannerRoot.rect.height; // Длинная высота.
+            Assert.Greater(hLong, hShort + 10f, $"Фон баннера автоматически растёт под объём текста (короткий {hShort:0.0} px → длинный {hLong:0.0} px)"); // Авто-высота.
+            ui.ShowAssistantHint("ui_v034_test", "Проверка стека уведомлений: при скрытии верхнего баннера эта подсказка должна подняться вверх.", 14f); yield return null; Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(ui.LeftStackRoot); yield return null; // Показываем ассистента.
+            Assert.IsTrue(ui.AssistantHintVisible, "Подсказка ассистента видна в стеке под баннером"); float assistantTopBefore = ui.AssistantRoot.position.y; // Верх ассистента до скрытия баннера.
+            ui.SetObjective("ТЕСТ", longGoal); // Обновляем таймер баннера на 5 с (текст тот же — SetObjective не сбросит; зададим новый).
+            ui.SetObjective("ТЕСТ 2", longGoal); yield return null; yield return new WaitForSecondsRealtime(5.35f); // Ждём полные 5 с + запас.
+            Assert.IsFalse(ui.ObjectiveBannerVisible, "Через 5 секунд баннер задания скрывается (SetActive(false))"); // Скрылся.
+            Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(ui.LeftStackRoot); yield return null; float assistantTopAfter = ui.AssistantRoot.position.y; // Верх ассистента после скрытия.
+            Assert.IsTrue(ui.AssistantHintVisible, "Подсказка ассистента остаётся видимой"); Assert.Greater(assistantTopAfter, assistantTopBefore + 15f, $"Нижнее уведомление поднимается на освободившееся место (ΔY={assistantTopAfter - assistantTopBefore:0.0} px)"); // Stacking.
+            Debug.Log($"[LunarVanTest] v0.34 objective ok: 5s auto-hide, same-text no reset, auto-height {hShort:0.0}→{hLong:0.0} px, stack assistant moved up ΔY={assistantTopAfter - assistantTopBefore:0.0} px"); // Лог.
+
+            // --- 4. Визор-HUD: виден только при надетом шлеме; инвентарь/верстак/пауза/подсказка прицела работают ---
+            ui.HideAssistantHint(); ui.ShowPrompt(""); // Чистим временные уведомления.
+            Assert.IsTrue(ui.HudVisible, "При надетом шлеме HUD виден"); RectTransform vitals = Field<RectTransform>(ui, "_oxygenPanel"); RectTransform weather = Field<RectTransform>(ui, "_weatherPanel"); RectTransform quick0 = ui.transform.Find("UI_Canvas/HudRoot/Quick1") as RectTransform; // Элементы HUD.
+            Assert.IsTrue(vitals.gameObject.activeInHierarchy && weather.gameObject.activeInHierarchy, "Датчики HP/O₂/RAD и погоды видимы при шлеме"); // Видимость.
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // К трапу.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); // В салон.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.7f); Assert.IsTrue(pl.CanRemoveGearNow(), "В герметичной кабине шлем можно снять"); // Герметичная кабина.
+            Assert.IsTrue(pl.TryUnequipEquipment((int)EquipmentSlot.Head), "Шлем снят из слота «Голова»"); yield return null; yield return null; // Кадры HUD.
+            Assert.IsFalse(pl.HelmetEquipped, "Слот головы без шлема"); Assert.IsFalse(ui.HudVisible, "Весь игровой HUD полностью скрыт при снятом шлеме"); // Скрыт.
+            Assert.IsFalse(vitals.gameObject.activeInHierarchy || weather.gameObject.activeInHierarchy || ui.LeftStackRoot.gameObject.activeInHierarchy, "Датчики, погода и верхние баннеры скрыты без шлема"); // Все датчики.
+            if (quick0 != null) Assert.IsFalse(quick0.gameObject.activeInHierarchy, "Быстрые слоты HUD скрыты без шлема"); // Слоты.
+            ui.ShowPrompt("E — сесть за руль"); RectTransform promptPanel = Field<RectTransform>(ui, "_promptPanel"); Assert.IsTrue(promptPanel.gameObject.activeInHierarchy, "Интерактивная подсказка прицела продолжает работать без шлема"); Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("сесть за руль")); // Подсказка (до кадра, пока PlayerRig не обновил её).
+            ui.SetInventoryOpen(true); yield return null; Assert.IsTrue(invRoot.gameObject.activeInHierarchy, "Инвентарь открывается без шлема"); ui.SetInventoryOpen(false); yield return null; // Инвентарь.
+            world.Crafting.Open(); yield return null; Assert.IsTrue(world.Crafting.IsOpen, "Верстак открывается без шлема"); world.Crafting.Close(); yield return null; // Верстак.
+            PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm); pm.Open(); yield return null; Assert.IsTrue(pm.IsOpen, "Меню паузы работает без шлема"); pm.Close(); yield return null; // Пауза.
+            Assert.IsFalse(ui.HudVisible, "После закрытия меню HUD всё ещё скрыт (шлема нет)"); ui.ShowPrompt(""); // Чисто.
+            int hslot = inv.FindSlot("helmet"); Assert.GreaterOrEqual(hslot, 0, "Шлем лежит в рюкзаке"); Assert.IsTrue(pl.TryEquipFromInventory(hslot, (int)EquipmentSlot.Head), "Шлем надет обратно"); yield return null; yield return null; // Кадры.
+            Assert.IsTrue(ui.HudVisible, "После надевания шлема визор-HUD возвращается"); Assert.IsTrue(vitals.gameObject.activeInHierarchy && weather.gameObject.activeInHierarchy, "Датчики снова видимы"); // Возврат.
+            Assert.IsNotNull(world.Tutorial, "TutorialManager сохранён"); Assert.IsNotNull(world.ContextHints, "ContextHintManager сохранён"); Assert.IsNotNull(ItemTooltipSystem.Instance, "ItemTooltipSystem сохранён"); Assert.AreEqual(4, TutorialManager.StepCount, "Обучение по-прежнему 4 шага"); // Сохранность.
+            Debug.Log("[LunarVanTest] v0.34 visor ok: HUD hidden without helmet; inventory/crafting/pause/aim prompt work; HUD restored with helmet; tutorial/context/tooltips intact"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки UI v0.34 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)

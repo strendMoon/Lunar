@@ -16,7 +16,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
         const string Dir = "Assets/Resources/Prototype/Anim"; // Папка анимаций в Resources.
         const string ControllerPath = Dir + "/PlayerLocomotion.controller"; // Контроллер движения.
 
-        [MenuItem("Lunar Van/Анимации — пересоздать контроллер персонажа")]
+        [MenuItem("Lunar Board/Анимации — пересоздать контроллер персонажа")]
         public static void EnsureAnimatorAssetsMenu()
         {
             EnsureAnimatorAssets(); // Пересоздаём.

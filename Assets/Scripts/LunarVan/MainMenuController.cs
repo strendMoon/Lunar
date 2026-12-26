@@ -117,9 +117,11 @@ namespace LunarVan // Пространство имён игры.
             // Левая полупрозрачная панель под заголовок и кнопки.
             RuntimeKit.UiPanel("LeftShade", canvasGo.transform, new Color(0.02f, 0.04f, 0.08f, 0.78f), new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(760f, 0f)); // Полоса слева.
             _mainPanel = RuntimeKit.UiPanel("MainPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(92f, -90f), new Vector2(560f, 900f)); // Колонка меню.
-            RuntimeKit.UiText("Kicker", _mainPanel, "КООПЕРАТИВНАЯ ЭКСПЕДИЦИЯ · UNITY 6.7 LTS", RuntimeKit.UiFont(), 18, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -56f), new Vector2(600f, -20f)); // Надзаголовок.
-            RuntimeKit.UiText("Title", _mainPanel, "ЛУННЫЙ\nФУРГОН", RuntimeKit.UiFont(), 72, new Color(0.98f, 0.95f, 0.88f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -214f), new Vector2(620f, -68f), true); // Заголовок.
-            RuntimeKit.UiText("Subtitle", _mainPanel, "Плоская Луна, дорога с чекпоинтами, обычный фургон,\nкоторый летает в космос. Один экипаж. Одна дорога.", RuntimeKit.UiFont(), 20, new Color(0.82f, 0.86f, 0.92f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -286f), new Vector2(560f, -226f)); // Подзаголовок.
+            RuntimeKit.UiText("Kicker", _mainPanel, "LUNAR BOARD · КООПЕРАТИВНАЯ ЭКСПЕДИЦИЯ", RuntimeKit.UiFont(), 18, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -56f), new Vector2(620f, -20f)); // Надзаголовок.
+            RuntimeKit.UiText("Title", _mainPanel, "LUNAR BOARD", RuntimeKit.UiFont(), 62, new Color(0.98f, 0.95f, 0.88f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -190f), new Vector2(700f, -84f), true); // v0.34: крупный стилизованный заголовок Lunar Board.
+            RuntimeKit.UiPanel("TitleAccent", _mainPanel, Accent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -200f), new Vector2(300f, 6f)); // Акцентная линия под заголовком.
+            RuntimeKit.UiPanel("TitleAccentCyan", _mainPanel, new Color(0.30f, 0.80f, 0.95f, 0.9f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(306f, -200f), new Vector2(70f, 6f)); // Бирюзовый сегмент.
+            RuntimeKit.UiText("Subtitle", _mainPanel, "Лунная экспедиция: плоская Луна, дорога с чекпоинтами и фургон,\nкоторый летает в космос. Один экипаж. Одна дорога.", RuntimeKit.UiFont(), 20, new Color(0.82f, 0.86f, 0.92f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -282f), new Vector2(560f, -220f)); // Подзаголовок.
             // Кнопки. Если есть сохранение — первой показываем «Продолжить».
             float y = 370f; // Стартовая Y кнопок.
             if (SaveSystem.HasSave()) // Есть сохранение.
@@ -137,12 +139,12 @@ namespace LunarVan // Пространство имён игры.
             UiWidgets.MakeButton(_mainPanel, "НАСТРОЙКИ", 0f, y, 460f, 60f, OpenSettings, 24); // Настройки.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "ВЫЙТИ", 0f, y, 460f, 60f, () => Application.Quit(), 24); // Выход.
-            RuntimeKit.UiText("Footer", _mainPanel, "v0.32-dev · кооп по Radmin VPN (IPv4:7777, Unity Netcode) · хост/клиент, IP в один клик, синхронизация фургона, мира и бури · 8 км, 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
+            RuntimeKit.UiText("Footer", _mainPanel, "LUNAR BOARD · v0.34-dev · кооп по Radmin VPN (IPv4:7777) · 8 км · 4 биома · один экипаж", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
 
             // Панель «Создать комнату» (лобби хоста, v0.32).
             _roomPanel = RuntimeKit.UiPanel("RoomPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.
             RectTransform room = RuntimeKit.UiPanel("Room", _roomPanel, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(920f, 650f)); // Центральная панель.
-            RuntimeKit.UiText("Title", room, "КООПЕРАТИВНАЯ КОМНАТА · ХОСТ (Radmin VPN / LAN)", RuntimeKit.UiFont(), 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -72f), new Vector2(-44f, -26f)); // Заголовок.
+            RuntimeKit.UiText("Title", room, "LUNAR BOARD · КООПЕРАТИВНАЯ КОМНАТА (Radmin VPN / LAN)", RuntimeKit.UiFont(), 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -72f), new Vector2(-44f, -26f)); // Заголовок.
             RuntimeKit.UiText("Sub", room, "Сервер запущен (StartHost) и слушает все интерфейсы 0.0.0.0:7777 · клиенты подключаются по вашему IPv4", RuntimeKit.UiFont(), 15, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -102f), new Vector2(-44f, -78f)); // Подзаголовок.
             RuntimeKit.UiPanel("IpBox", room, new Color(0.10f, 0.15f, 0.23f, 0.95f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -118f), new Vector2(832f, 92f)); // Блок IP.
             _hostIpText = RuntimeKit.UiText("HostIp", room, "Ваш IPv4 (Radmin VPN): определяется...", RuntimeKit.UiFont(), 24, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(64f, -160f), new Vector2(680f, -112f)); // IP крупно.
@@ -161,7 +163,7 @@ namespace LunarVan // Пространство имён игры.
             // Всплывающее окно «Присоединиться» (клиент, v0.32).
             _joinPanel = RuntimeKit.UiPanel("JoinPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.
             RectTransform jp = RuntimeKit.UiPanel("Join", _joinPanel, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(720f, 430f)); // Панель.
-            RuntimeKit.UiText("Title", jp, "ПОДКЛЮЧЕНИЕ К КОМНАТЕ", RuntimeKit.UiFont(), 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -70f), new Vector2(-44f, -26f)); // Заголовок.
+            RuntimeKit.UiText("Title", jp, "LUNAR BOARD · ПОДКЛЮЧЕНИЕ К КОМНАТЕ", RuntimeKit.UiFont(), 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -70f), new Vector2(-44f, -26f)); // Заголовок.
             RuntimeKit.UiText("Hint", jp, "Введите IPv4-адрес хоста в Radmin VPN (начинается на 26.) или IP:порт (по умолчанию 7777):", RuntimeKit.UiFont(), 15, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -112f), new Vector2(-44f, -84f)); // Подсказка.
             RectTransform ipBg = RuntimeKit.UiPanel("IpField", jp, new Color(0.10f, 0.15f, 0.23f, 0.95f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -136f), new Vector2(632f, 56f)); // Фон поля.
             _joinIpInput = ipBg.gameObject.AddComponent<InputField>(); // InputField.

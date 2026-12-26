@@ -11,8 +11,8 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
 
-        // Пункт меню Unity: Lunar Van → Создать сцену прототипа.
-        [MenuItem("Lunar Van/Создать сцену прототипа")]
+        // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
+        [MenuItem("Lunar Board/Создать сцену прототипа")]
         public static void CreateSceneMenu()
         {
             SetupLayers(); // Сначала слои.
@@ -67,7 +67,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
 
         // Создаёт (или обновляет) набор ScriptableObject-рецептов крафта в Resources/Prototype/Recipes.
         // Двухуровневая цепочка: уровень 1 — компоненты из базовых ресурсов, уровень 2 — снаряжение из ресурсов и компонентов.
-        [MenuItem("Lunar Van/Создать ассеты рецептов крафта")]
+        [MenuItem("Lunar Board/Создать ассеты рецептов крафта")]
         public static void CreateRecipeAssets()
         {
             const string dir = "Assets/Resources/Prototype/Recipes"; // Папка ресурсов-рецептов.
@@ -150,7 +150,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             }; // Ровно две сцены в нужном порядке.
             // Имена продукта/компании.
             PlayerSettings.companyName = "LunarVanTeam"; // Компания.
-            PlayerSettings.productName = "LunarVan"; // Название продукта.
+            PlayerSettings.productName = "Lunar Board"; // Название продукта.
             PlayerSettings.colorSpace = ColorSpace.Linear; // Линейное цветовое пространство.
             AssetDatabase.SaveAssets(); // Сохраняем ассеты.
             Debug.Log("[LunarVan] Scene created: " + ScenePath); // Лог.
@@ -249,7 +249,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
         }
 
         // Сборка Windows x64 (Mono). Запуск из меню или batchmode: -executeMethod LunarVan.EditorTools.PrototypeSetup.BuildWindows.
-        [MenuItem("Lunar Van/Собрать Windows-билд")]
+        [MenuItem("Lunar Board/Собрать Windows-билд")]
         public static void BuildWindows()
         {
             CreateRecipeAssets(); // Гарантируем наличие ScriptableObject-рецептов в сборке.

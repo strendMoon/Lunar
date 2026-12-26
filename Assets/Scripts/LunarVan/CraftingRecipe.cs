@@ -20,11 +20,11 @@ namespace LunarVan // Пространство имён игры.
     }
 
     /// <summary>
-    /// ScriptableObject-рецепт крафта. Создаётся в инспекторе: ПКМ → Create → Lunar Van → Рецепт крафта,
+    /// ScriptableObject-рецепт крафта. Создаётся в инспекторе: ПКМ → Create → Lunar Board → Рецепт крафта,
     /// либо редакторным методом PrototypeSetup.CreateRecipeAssets (готовый набор из 8 рецептов).
     /// Файлы лежат в Resources/Prototype/Recipes и автоматически подхватываются верстаком.
     /// </summary>
-    [CreateAssetMenu(menuName = "Lunar Van/Рецепт крафта", fileName = "Recipe_New", order = 10)]
+    [CreateAssetMenu(menuName = "Lunar Board/Рецепт крафта", fileName = "Recipe_New", order = 10)]
     public class CraftingRecipe : ScriptableObject
     {
         [Header("Основное")]

@@ -169,7 +169,7 @@ namespace LunarVan // Пространство имён игры.
             GameObject playerPrefab = Resources.Load<GameObject>(PlayerPrefabPath); // Префаб игрока.
             if (sessionPrefab == null || playerPrefab == null) // Ассеты ещё не собраны.
             {
-                Debug.LogError("[CoopNetwork] Не найдены сетевые префабы в Resources/Prototype/Coop — выполните Lunar Van → Пересобрать ассеты (CoopAssetSetup).");
+                Debug.LogError("[CoopNetwork] Не найдены сетевые префабы в Resources/Prototype/Coop — выполните Lunar Board → Пересобрать ассеты (CoopAssetSetup).");
                 LastError = "Сетевые ассеты не собраны (Prototype/Coop)"; // Понятная ошибка.
                 UnityEngine.Object.Destroy(_runtimeGo); _runtimeGo = null; Manager = null; Transport = null; // Откат.
                 return false; // Не готово.

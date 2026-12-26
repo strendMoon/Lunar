@@ -7,7 +7,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
 {
     /// <summary>
     /// Назначает реальные CC0-аудиофайлы из Assets/Audio/... в ScriptableObject AudioLibrary (Resources/Audio/AudioLibrary.asset).
-    /// Вызывается из SetupAndTest / CreateSceneMenu / BuildWindows и доступен в меню Lunar Van.
+    /// Вызывается из SetupAndTest / CreateSceneMenu / BuildWindows и доступен в меню Lunar Board.
     /// Никакого процедурного синтеза: только импортированные .ogg/.wav файлы.
     /// </summary>
     public static class AudioAssetSetup
@@ -15,8 +15,8 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
         const string LibraryPath = "Assets/Resources/Audio/AudioLibrary.asset"; // Путь библиотеки в Resources (грузится в рантайме).
         const string AudioRoot = "Assets/Audio"; // Корень аудиофайлов.
 
-        // Пункт меню Unity: Lunar Van → Аудио — перепривязать CC0 клипы.
-        [MenuItem("Lunar Van/Аудио — перепривязать CC0 клипы")]
+        // Пункт меню Unity: Lunar Board → Аудио — перепривязать CC0 клипы.
+        [MenuItem("Lunar Board/Аудио — перепривязать CC0 клипы")]
         public static void EnsureLibraryMenu()
         {
             EnsureLibrary(); // Перепривязка.

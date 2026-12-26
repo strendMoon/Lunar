@@ -39,8 +39,8 @@ namespace LunarVan.EditorTools // Редакторные утилиты наст
             PlanetTerrain.BakeTerrainToAssets(TerrainDir, 1969, Color.white); // Запекаем эталонный рельеф (сид 1969, Луна).
         }
 
-        // Принудительное перезапекание Terrain (меню Unity: Lunar Van → Пересобрать ассеты Terrain).
-        [MenuItem("Lunar Van/Пересобрать ассеты Terrain (Шаг 1)")]
+        // Принудительное перезапекание Terrain (меню Unity: Lunar Board → Пересобрать ассеты Terrain).
+        [MenuItem("Lunar Board/Пересобрать ассеты Terrain (Шаг 1)")]
         public static void ForceBake()
         {
             EnsureFolders(); // Папки.

@@ -85,9 +85,6 @@ namespace LunarVan // Пространство имён игры.
             P("TopGlow", _panel, new Color(0.25f, 0.75f, 0.92f, 0.55f), 0f, 5f, PanelW, 2f); // Тонкая бирюзовая линия.
             // Заголовок и подзаголовок.
             T("Title", _panel, "ВЕРСТАК · КРАФТ-ТЕРМИНАЛ", 30, Accent, TextAnchor.UpperLeft, 36f, 18f, 720f, 40f, true);
-            T("Sub", _panel, "Лунная экспедиция · переработка ресурсов и снаряжение · рецепты ScriptableObject", 15, Muted, TextAnchor.UpperLeft, 38f, 58f, 720f, 24f);
-            _invSummary = T("InvSummary", _panel, "", 14, Ink, TextAnchor.UpperRight, 700f, 20f, 944f, 56f); // Сводка запасов справа сверху.
-            _invSummary.lineSpacing = 1.05f; // Плотнее.
             // Вкладки: «СПИСОК КРАФТОВ / РЕЦЕПТЫ» и «РАБОЧИЙ СТОЛ».
             Button tabCatalog = UiWidgets.MakeButton(_panel, "СПИСОК КРАФТОВ / РЕЦЕПТЫ", 36f, 96f, 380f, 46f, () => SetCatalogTab(true), 19); // Главная вкладка-каталог.
             _tabCatalogBg = tabCatalog.GetComponent<Image>(); // Фон вкладки каталога.
@@ -97,7 +94,6 @@ namespace LunarVan // Пространство имён игры.
             _catalogRoot = C("CatalogRoot", _panel, CatalogX, CatalogY, CatalogW, CatalogH); // Контейнер каталога.
             _workspaceRoot = C("WorkspaceRoot", _panel, CatalogX, CatalogY, CatalogW, CatalogH); // Контейнер рабочего стола.
             _detailRoot = C("DetailRoot", _panel, DetailX, DetailY, DetailW, DetailH); // Контейнер выбранного рецепта.
-            T("Footer", _panel, "E / Esc — закрыть верстак · ЛКМ — выбрать рецепт · «СКРАФТИТЬ» запускает сборку", 14, Muted, TextAnchor.MiddleLeft, 36f, 912f, 1250f, 32f); // Подсказка внизу.
             Button closeBtn = UiWidgets.MakeButton(_panel, "ЗАКРЫТЬ", 1470f, 906f, 174f, 38f, () => _system.Close(), 16); // Кнопка закрытия.
             if (closeBtn != null) { RectTransform crt = closeBtn.GetComponent<RectTransform>(); crt.anchoredPosition = new Vector2(1470f, -906f); crt.sizeDelta = new Vector2(174f, 38f); } // Точная позиция внизу справа.
             BuildWorkspace(); // Вкладка «Рабочий стол».
@@ -178,10 +174,8 @@ namespace LunarVan // Пространство имён игры.
             P("Bg", _workspaceRoot, PaneBg, 0f, 0f, CatalogW, CatalogH); // Фон.
             P("Stripe", _workspaceRoot, Accent, 0f, 0f, CatalogW, 4f); // Акцентная линия.
             T("Title", _workspaceRoot, "РАБОЧИЙ СТОЛ ВЕРСТАКА", 26, Accent, TextAnchor.UpperLeft, 28f, 22f, 950f, 36f, true);
-            T("Sub", _workspaceRoot, "Здесь собираются детали и снаряжение из ресурсов, найденных вдоль лунной трассы.", 16, Muted, TextAnchor.UpperLeft, 30f, 62f, 950f, 26f);
             _wsBody = T("Body", _workspaceRoot, "", 19, Ink, TextAnchor.UpperLeft, 30f, 108f, 950f, 420f); // Текст о выбранном рецепте и запасах.
             _wsBody.lineSpacing = 1.25f; // Читаемость.
-            _wsHint = T("Hint", _workspaceRoot, "Выберите рецепт во вкладке «СПИСОК КРАФТОВ / РЕЦЕПТЫ» → нажмите «СКРАФТИТЬ».\nГотовый предмет сразу появится в рюкзаке (Tab / I).", 15, Cyan, TextAnchor.LowerLeft, 30f, 596f, 950f, 70f); // Подсказка.
         }
 
         // Строит правую панель выбранного рецепта с кнопкой «СКРАФТИТЬ» и полосой прогресса.
@@ -218,7 +212,6 @@ namespace LunarVan // Пространство имён игры.
             _progressFill = fill.GetComponent<Image>(); // Картинка заполнения.
             _progressFill.raycastTarget = false; _progressFill.enabled = false; // Заполнение меняет ширину (anchorMax.x) и включается только во время сборки.
             _dProgressLabel = T("ProgressLabel", _detailRoot, "", 14, Muted, TextAnchor.MiddleCenter, 24f, 650f, 534f, 22f); // Подпись прогресса.
-            T("DetailFooter", _detailRoot, "Закрыть верстак: E или Esc · после сборки предмет появится в рюкзаке", 13, Muted, TextAnchor.MiddleCenter, 24f, 684f, 534f, 40f); // Нижняя подсказка.
         }
 
         // Строит полный каталог рецептов: две группы (компоненты и снаряжение), карточки в два столбца.
@@ -295,8 +288,6 @@ namespace LunarVan // Пространство имён игры.
             if (_catalogRoot != null) _catalogRoot.gameObject.SetActive(_catalogTab); // Показ каталога.
             if (_workspaceRoot != null) _workspaceRoot.gameObject.SetActive(!_catalogTab); // Показ рабочего стола.
             Inventory inv = _system.Inventory; // Инвентарь.
-            string summary = BuildInventorySummary(inv); // Сводка запасов.
-            if (_invSummary != null) _invSummary.text = summary; // Верхняя строка.
             if (_catalogCount != null) _catalogCount.text = $"В каталоге: {_system.Recipes.Count} рецептов · доступно сейчас: {_system.CountAffordable()}"; // Счётчик.
             // --- Карточки каталога ---
             for (int ci = 0; ci < _cards.Count; ci++)
@@ -459,7 +450,6 @@ namespace LunarVan // Пространство имён игры.
                 sb.Append("\nРезультат: ×").Append(sel.resultCount).Append(" · ").Append(sel.displayName); // Результат.
             }
             else sb.Append("Кликните по карточке рецепта в каталоге, чтобы выбрать его."); // Ничего не выбрано.
-            sb.Append("\n\n").Append(BuildInventorySummary(inv)); // Запасы.
             return sb.ToString(); // Готово.
         }
     }

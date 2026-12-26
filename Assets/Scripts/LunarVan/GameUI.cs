@@ -37,6 +37,21 @@ namespace LunarVan // Пространство имён игры.
         // --- v0.19: индикатор автосохранения, панель контекстных подсказок и триггеры тултипов ---
         RectTransform _autoSaveRoot; CanvasGroup _autoSaveGroup; Text _autoSaveText; float _autoSaveUntil; // Индикатор «Автосохранение...».
         RectTransform _assistantRoot; CanvasGroup _assistantGroup; Text _assistantText; float _assistantUntil; float _assistantShownAt; string _assistantId = ""; // «Бортовой ассистент».
+        // --- v0.34: единый контейнер визор-HUD, динамический баннер заданий и стек уведомлений ---
+        public const float ObjectiveVisibleSeconds = 5f; // Баннер чекпоинта/задания виден 5 секунд после старта/обновления текста.
+        RectTransform _hudRoot; // Корень всего игрового HUD (скрывается при снятом шлеме; подсказки прицела — вне него).
+        RectTransform _leftStack; // Вертикальный контейнер (VerticalLayoutGroup) баннера заданий и подсказок ассистента.
+        RectTransform _objectiveRoot; CanvasGroup _objectiveGroup; Text _objectiveTitleLegacy; // Корень/группа/старое поле (не используется).
+        string _objectiveLastTitle = "", _objectiveLastSub = ""; // Последние тексты задания (повтор каждым кадром не перезапускает таймер).
+        float _objectiveUntil, _objectiveShownAt; bool _objectiveInitialized; // Таймер 5 с и время плавного появления.
+        LayoutElement _objectiveSubLayout, _assistantLayout; // Элементы авторазмера по высоте текста.
+        public bool HudVisible => _hudRoot != null && _hudRoot.gameObject.activeSelf; // Виден ли визор-HUD (шлем надет).
+        public bool ObjectiveBannerVisible => _objectiveRoot != null && _objectiveRoot.gameObject.activeSelf; // Виден ли баннер задания.
+        public string ObjectiveBannerTitle => _objectiveTitle != null ? _objectiveTitle.text : ""; // Заголовок баннера.
+        public string ObjectiveBannerText => _objectiveSub != null ? _objectiveSub.text : ""; // Текст задания.
+        public float ObjectiveBannerRemaining => Mathf.Max(0f, _objectiveUntil - Time.unscaledTime); // Остаток 5-секундного показа.
+        public float ObjectiveBannerAlpha => _objectiveGroup != null ? _objectiveGroup.alpha : 0f; // Прозрачность (плавное появление/скрытие).
+        public RectTransform ObjectiveBannerRoot => _objectiveRoot; public RectTransform LeftStackRoot => _leftStack; public RectTransform AssistantRoot => _assistantRoot; // Для тестов вёрстки.
         readonly UiTooltipTrigger[] _slotTooltips = new UiTooltipTrigger[Inventory.SlotCount]; // Тултипы 20 ячеек рюкзака.
         readonly UiTooltipTrigger[] _equipTooltips = new UiTooltipTrigger[EquipmentRules.SlotCount]; // Тултипы 5 слотов экипировки.
         readonly List<UiTooltipTrigger> _quickSlotTooltips = new List<UiTooltipTrigger>(); // Тултипы быстрых слотов в рюкзаке.
@@ -119,7 +134,9 @@ namespace LunarVan // Пространство имён игры.
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; // Масштабируем от референсного разрешения.
             scaler.referenceResolution = new Vector2(1920f, 1080f); // Референс 1920×1080.
             scaler.matchWidthOrHeight = 0.5f; // Компромисс между шириной и высотой.
-            BuildHud(canvasGo.transform); // Строим HUD.
+            _hudRoot = RuntimeKit.UiPanel("HudRoot", canvasGo.transform, new Color(0f, 0f, 0f, 0f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // v0.34: единый корень визор-HUD (датчики/баннеры/слоты) — скрывается без шлема.
+            TransparentHit(_hudRoot); // Не перехватывает клики.
+            BuildHud(_hudRoot); // Строим HUD внутри визор-корня (подсказка прицела остаётся вне него).
             BuildInventory(canvasGo.transform); // Строим окно рюкзака.
             BuildNote(canvasGo.transform); // Строим окно записки.
             BuildMap(canvasGo.transform); // Строим орбитальную карту.
@@ -135,15 +152,31 @@ namespace LunarVan // Пространство имён игры.
             // Виньетка (пульсирует при HP<25% и удушье) и вспышка урона — позади панелей HUD, клики не перехватывают.
             _vignette = MakeFullscreenOverlay("LowHealthVignette", root, BuildVignetteSprite(), new Color(0.9f, 0.08f, 0.06f, 0f)); // Лёгкая виньетка по краям экрана.
             _damageFlash = MakeFullscreenOverlay("DamageFlash", root, null, new Color(0.95f, 0.08f, 0.05f, 0f)); // Красная вспышка при уроне.
-            // Левая верхняя панель с целью экспедиции.
-            RectTransform obj = RuntimeKit.UiPanel("Objective", root, PanelBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -24f), new Vector2(660f, 92f));
-            _objectiveTitle = RuntimeKit.UiText("Title", obj, "ЭКСПЕДИЦИЯ", _font, 24, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(18f, 42f), new Vector2(-18f, -12f), true); // Заголовок.
-            _objectiveSub = RuntimeKit.UiText("Sub", obj, "", _font, 16, Ink, TextAnchor.LowerLeft, Vector2.zero, Vector2.one, new Vector2(18f, 8f), new Vector2(-18f, -46f)); // Подзаголовок.
+            // ================= v0.34: ЛЕВЫЙ ВЕРХНИЙ СТЕК (VerticalLayoutGroup): баннер заданий + подсказки ассистента =================
+            _leftStack = RuntimeKit.UiPanel("LeftTopStack", root, new Color(0f, 0f, 0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -20f), new Vector2(520f, 80f)); // Контейнер стека.
+            TransparentHit(_leftStack); // Не перехватывает клики.
+            VerticalLayoutGroup stackVlg = _leftStack.gameObject.AddComponent<VerticalLayoutGroup>(); // Вертикальная раскладка дочерних баннеров.
+            stackVlg.childAlignment = TextAnchor.UpperLeft; stackVlg.childControlWidth = true; stackVlg.childControlHeight = true; stackVlg.childForceExpandWidth = true; stackVlg.childForceExpandHeight = false; stackVlg.spacing = 6f; stackVlg.padding = new RectOffset(0, 0, 0, 0); // Компактные отступы.
+            ContentSizeFitter stackFit = _leftStack.gameObject.AddComponent<ContentSizeFitter>(); stackFit.horizontalFit = ContentSizeFitter.FitMode.Unconstrained; stackFit.verticalFit = ContentSizeFitter.FitMode.PreferredSize; // Высота стека по содержимому.
+            // Баннер цели экспедиции/чекпоинта: фон автоматически подстраивается под объём текста (ContentSizeFitter + VerticalLayoutGroup).
+            _objectiveRoot = RuntimeKit.UiPanel("Objective", _leftStack, PanelBg, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), Vector2.zero, new Vector2(520f, 56f)); // Фон баннера.
+            Image objBg = _objectiveRoot.GetComponent<Image>(); if (objBg != null) objBg.raycastTarget = false; // Не ловит клики.
+            _objectiveGroup = _objectiveRoot.gameObject.AddComponent<CanvasGroup>(); _objectiveGroup.alpha = 0f; _objectiveGroup.blocksRaycasts = false; // Плавное появление/затухание.
+            VerticalLayoutGroup objVlg = _objectiveRoot.gameObject.AddComponent<VerticalLayoutGroup>(); // Вертикальная раскладка заголовка и текста.
+            objVlg.childAlignment = TextAnchor.UpperLeft; objVlg.childControlWidth = true; objVlg.childControlHeight = true; objVlg.childForceExpandWidth = true; objVlg.childForceExpandHeight = false; objVlg.spacing = 1f; objVlg.padding = new RectOffset(12, 12, 6, 7); // Уменьшенные отступы.
+            ContentSizeFitter objFit = _objectiveRoot.gameObject.AddComponent<ContentSizeFitter>(); objFit.horizontalFit = ContentSizeFitter.FitMode.Unconstrained; objFit.verticalFit = ContentSizeFitter.FitMode.PreferredSize; // Фон по высоте текста.
+            _objectiveTitle = RuntimeKit.UiText("Title", _objectiveRoot, "LUNAR BOARD · ЭКСПЕДИЦИЯ", _font, 18, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, true); // Заголовок задания (компактнее).
+            _objectiveTitle.horizontalOverflow = HorizontalWrapMode.Wrap; _objectiveTitle.verticalOverflow = VerticalWrapMode.Overflow; _objectiveTitle.lineSpacing = 0.92f; _objectiveTitle.raycastTarget = false; // Плотные строки.
+            LayoutElement titleLe = _objectiveTitle.gameObject.AddComponent<LayoutElement>(); titleLe.preferredHeight = 22f; // Высота заголовка.
+            _objectiveSub = RuntimeKit.UiText("Sub", _objectiveRoot, "", _font, 13, Ink, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero); // Подзаголовок задания (компактнее).
+            _objectiveSub.horizontalOverflow = HorizontalWrapMode.Wrap; _objectiveSub.verticalOverflow = VerticalWrapMode.Overflow; _objectiveSub.lineSpacing = 0.95f; _objectiveSub.raycastTarget = false; // Плотные строки.
+            _objectiveSubLayout = _objectiveSub.gameObject.AddComponent<LayoutElement>(); _objectiveSubLayout.preferredHeight = 18f; // Высота текста (пересчитывается в SetObjective).
+            _objectiveRoot.gameObject.SetActive(false); // До первого задания баннер скрыт.
             // Прицел в центре экрана — маленькая точка.
             RuntimeKit.UiPanel("Crosshair", root, new Color(1f, 1f, 1f, 0.82f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(6f, 6f));
             // (Текстовая инструкция управления в правом верхнем углу удалена: остаются обучение и контекстные подсказки.)
-            // Панель контекстной подсказки внизу по центру.
-            _promptPanel = RuntimeKit.UiPanel("PromptPanel", root, PanelBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 252f), new Vector2(980f, 46f)); // Над панелью жизнеобеспечения (не перекрывает её).
+            // Панель контекстной подсказки внизу по центру — ВНЕ визор-корня, чтобы интерактивные подсказки прицела работали и без шлема.
+            _promptPanel = RuntimeKit.UiPanel("PromptPanel", root.parent, PanelBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 252f), new Vector2(980f, 46f)); // Над панелью жизнеобеспечения (не перекрывает её).
             _prompt = RuntimeKit.UiText("Prompt", _promptPanel, "", _font, 19, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 4f), new Vector2(-14f, -4f));
 
             // ================= ПАНЕЛЬ ЖИЗНЕОБЕСПЕЧЕНИЯ (слева снизу): HP, O₂, RAD, фильтр, статус =================
@@ -209,16 +242,17 @@ namespace LunarVan // Пространство имён игры.
             _stormText = RuntimeKit.UiText("StormText", _stormPanel, "", _font, 18, new Color(1f, 0.78f, 0.42f), TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(14f, 3f), new Vector2(-14f, -3f)); // Текст.
             _stormPanel.gameObject.SetActive(false); // Пока нет бури — скрыта.
             // ================= v0.19: ПАНЕЛЬ КОНТЕКСТНЫХ ПОДСКАЗОК «БОРТОВОЙ АССИСТЕНТ» (слева сверху под целью) =================
-            _assistantRoot = RuntimeKit.UiPanel("AssistantHint", root, new Color(0.04f, 0.07f, 0.12f, 0.93f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -128f), new Vector2(660f, 112f)); // Компактная панель.
+            _assistantRoot = RuntimeKit.UiPanel("AssistantHint", _leftStack, new Color(0.04f, 0.07f, 0.12f, 0.93f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), Vector2.zero, new Vector2(520f, 74f)); // Баннер «Бортового ассистента» в общем вертикальном стеке.
             Image abg = _assistantRoot.GetComponent<Image>(); if (abg != null) abg.raycastTarget = false; // Не перехватывает клики.
             _assistantGroup = _assistantRoot.gameObject.AddComponent<CanvasGroup>(); _assistantGroup.alpha = 1f; _assistantGroup.blocksRaycasts = false; // Плавное появление.
-            RectTransform aAccent = RuntimeKit.UiPanel("Accent", _assistantRoot, new Color(0.97f, 0.68f, 0.33f, 1f), new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(4f, 0f)); // Оранжевая полоса слева.
-            if (aAccent.GetComponent<Image>() != null) aAccent.GetComponent<Image>().raycastTarget = false;
-            RectTransform aLine = RuntimeKit.UiPanel("TopLine", _assistantRoot, new Color(0.30f, 0.80f, 0.95f, 0.80f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 2f)); // Бирюзовая линия сверху.
-            if (aLine.GetComponent<Image>() != null) aLine.GetComponent<Image>().raycastTarget = false;
-            RuntimeKit.UiText("Title", _assistantRoot, "БОРТОВОЙ АССИСТЕНТ · КОНТЕКСТНАЯ ПОДСКАЗКА", _font, 11, new Color(0.42f, 0.86f, 1f, 1f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(18f, -32f), new Vector2(-18f, -8f), true); // Заголовок.
-            _assistantText = RuntimeKit.UiText("Text", _assistantRoot, "", _font, 15, Ink, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(18f, -104f), new Vector2(-18f, -36f)); // Текст подсказки.
-            _assistantText.lineSpacing = 1.08f; // Читаемость.
+            VerticalLayoutGroup asVlg = _assistantRoot.gameObject.AddComponent<VerticalLayoutGroup>(); // Вертикальная раскладка: заголовок + текст.
+            asVlg.childAlignment = TextAnchor.UpperLeft; asVlg.childControlWidth = true; asVlg.childControlHeight = true; asVlg.childForceExpandWidth = true; asVlg.childForceExpandHeight = false; asVlg.spacing = 2f; asVlg.padding = new RectOffset(14, 14, 7, 8); // Компактные отступы.
+            ContentSizeFitter asFit = _assistantRoot.gameObject.AddComponent<ContentSizeFitter>(); asFit.horizontalFit = ContentSizeFitter.FitMode.Unconstrained; asFit.verticalFit = ContentSizeFitter.FitMode.PreferredSize; // Высота по тексту.
+            Text asTitle = RuntimeKit.UiText("Title", _assistantRoot, "БОРТОВОЙ АССИСТЕНТ · ПОДСКАЗКА", _font, 11, new Color(0.42f, 0.86f, 1f, 1f), TextAnchor.UpperLeft, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, true); // Заголовок.
+            asTitle.raycastTarget = false; LayoutElement asTitleLe = asTitle.gameObject.AddComponent<LayoutElement>(); asTitleLe.preferredHeight = 16f; // Высота заголовка.
+            _assistantText = RuntimeKit.UiText("Text", _assistantRoot, "", _font, 14, Ink, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero); // Текст подсказки.
+            _assistantText.horizontalOverflow = HorizontalWrapMode.Wrap; _assistantText.verticalOverflow = VerticalWrapMode.Overflow; _assistantText.lineSpacing = 1.0f; _assistantText.raycastTarget = false; // Плотные строки.
+            _assistantLayout = _assistantText.gameObject.AddComponent<LayoutElement>(); _assistantLayout.preferredHeight = 20f; // Высота текста (пересчитывается в ShowAssistantHint).
             _assistantRoot.gameObject.SetActive(false); // Скрыта до первой подсказки.
             // ================= v0.19: ИНДИКАТОР АВТОСОХРАНЕНИЯ (правый нижний угол, 2–3 с) =================
             _autoSaveRoot = RuntimeKit.UiPanel("AutoSaveIndicator", root, new Color(0.04f, 0.07f, 0.12f, 0.90f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-22f, 20f), new Vector2(252f, 34f)); // Уголок экрана.
@@ -318,8 +352,7 @@ namespace LunarVan // Пространство имён игры.
         {
             _inventoryRoot = RuntimeKit.UiPanel("InventoryRoot", root, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // На весь экран.
             RectTransform panel = RuntimeKit.UiPanel("Panel", _inventoryRoot, PanelSolid, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1580f, 820f)); // Центральная панель.
-            _invTitle = RuntimeKit.UiText("Title", panel, "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ + 5 БЫСТРЫХ · 5 СЛОТОВ ЭКИПИРОВКИ", _font, 27, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(30f, -58f), new Vector2(-360f, -14f)); // Заголовок.
-            _invSub = RuntimeKit.UiText("Sub", panel, "ЛКМ — выбрать предмет; клик по слоту экипировки — надеть/снять; ПКМ — надеть, использовать или заправить баллон.", _font, 15, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(30f, -90f), new Vector2(-360f, -58f)); // Пояснение.
+            _invTitle = RuntimeKit.UiText("Title", panel, "Полевой рюкзак", _font, 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(30f, -58f), new Vector2(-360f, -14f)); // v0.34: только заголовок «Полевой рюкзак» без пояснений.
             // --- Основная сетка 5×4 (сжата по ширине, чтобы справа поместились слоты экипировки и превью) ---
             for (int i = 0; i < Inventory.SlotCount; i++) // Двадцать ячеек.
             {
@@ -354,31 +387,31 @@ namespace LunarVan // Пространство имён игры.
             for (int e = 0; e < EquipmentRules.SlotCount; e++) // Пять слотов: голова, куртка, штаны, обувь, рюкзак с баллоном.
             {
                 int slot = e; // Локальная копия.
-                float ex = 1084f, ey = 128f + e * 112f; // Колонка 150×106 с шагом 112 (напротив превью 126…726).
-                RectTransform cell = RuntimeKit.UiPanel($"EquipSlot{e}", panel, EquipSlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(ex, -ey), new Vector2(150f, 106f)); // Ячейка слота.
+                float ex = 1084f, ey = 128f + e * 120f; // Колонка 150×118 с шагом 120 (напротив превью 126…726): больше места под центрированную иконку.
+                RectTransform cell = RuntimeKit.UiPanel($"EquipSlot{e}", panel, EquipSlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(ex, -ey), new Vector2(150f, 118f)); // Ячейка слота.
                 _equipBgs[e] = cell.GetComponent<Image>(); // Фон.
                 _equipButtons[e] = MakeSlotButton(cell, _equipBgs[e], () => OnEquipSlotClicked(slot)); // Клик — надеть/снять/вставить фильтр/заправить.
                 UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnEquipSlotClicked(slot); // ПКМ — то же действие.
                 _equipTooltips[e] = cell.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: тултип слота экипировки.
-                RuntimeKit.UiText("Label", cell, EquipmentRules.SlotLabel(e), _font, 11, Accent, TextAnchor.UpperLeft, Vector2.zero, Vector2.one, new Vector2(8f, 4f), new Vector2(-6f, -18f)); // Название слота.
-                _equipIcons[e] = MakeIcon(cell, 44f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(8f, -20f), new Vector2(44f, 44f)); // Иконка предмета.
-                _equipNames[e] = RuntimeKit.UiText("Name", cell, "", _font, 12, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(56f, 34f), new Vector2(-6f, -20f)); // Название (до двух строк).
-                _equipNames[e].lineSpacing = 1.0f; // Плотнее.
-                _equipExtras[e] = RuntimeKit.UiText("Extra", cell, "", _font, 11, Muted, TextAnchor.LowerCenter, Vector2.zero, Vector2.one, new Vector2(4f, 3f), new Vector2(-4f, -84f)); // Нижняя строка (O₂ / фильтр).
-                if (e == (int)EquipmentSlot.Backpack) // Полоса кислорода на слоте рюкзака с баллоном (шкала заряда прямо на иконке слота).
+                // v0.34: заголовок категории ровно по центру в верхней части ячейки (Голова / Куртка / Штаны / Обувь / Рюкзак).
+                string[] equipTitles = { "Голова", "Куртка", "Штаны", "Обувь", "Рюкзак" }; // Точные названия категорий.
+                RuntimeKit.UiText("Label", cell, equipTitles[Mathf.Clamp(e, 0, equipTitles.Length - 1)], _font, 12, Accent, TextAnchor.UpperCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(4f, -23f), new Vector2(-4f, -5f)); // Центрированный заголовок.
+                _equipIcons[e] = MakeIcon(cell, 60f, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -2f), new Vector2(60f, 60f)); // Увеличенная иконка ровно по центру ячейки (с отступом от заголовка).
+                _equipNames[e] = RuntimeKit.UiText("Name", cell, "", _font, 12, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(4f, 16f), new Vector2(-4f, -24f)); // v0.34: название предмета внутри ячейки скрыто — только в тултипе.
+                _equipNames[e].lineSpacing = 1.0f; _equipNames[e].gameObject.SetActive(false); // Полностью скрываем текст названия.
+                _equipExtras[e] = RuntimeKit.UiText("Extra", cell, "", _font, 10, Muted, TextAnchor.LowerCenter, Vector2.zero, Vector2.one, new Vector2(4f, 2f), new Vector2(-4f, -102f)); // Нижняя строка (O₂ / фильтр).
+                if (e == (int)EquipmentSlot.Backpack) // Полоса кислорода на слоте рюкзака с баллоном (под иконкой, над нижней строкой).
                 {
-                    RectTransform barBg = RuntimeKit.UiPanel("O2BarBg", cell, new Color(0.05f, 0.08f, 0.13f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(8f, 20f), new Vector2(134f, 10f)); // Фон шкалы.
+                    RectTransform barBg = RuntimeKit.UiPanel("O2BarBg", cell, new Color(0.05f, 0.08f, 0.13f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(20f, 17f), new Vector2(110f, 6f)); // Фон шкалы.
                     barBg.GetComponent<Image>().raycastTarget = false; // Не мешает клику.
                     RectTransform fill = RuntimeKit.UiPanel("O2BarFill", barBg, OxygenGood, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Заполнение шкалы.
                     _o2BarFill = fill.GetComponent<Image>(); _o2BarFill.raycastTarget = false; // Запоминаем.
                 }
             }
             // --- Строка выбранного предмета и контекстная кнопка действия ---
-            _invInfo = RuntimeKit.UiText("Info", panel, "Выбрано: —", _font, 15, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(30f, -646f), new Vector2(1078f, -604f)); // Строка выбранного предмета.
             _useButton = UiWidgets.MakeButton(panel, "ИСПОЛЬЗОВАТЬ", 30f, 648f, 330f, 34f, OnUseButtonClicked, 16, false); // Кнопка «Использовать / Надеть / Заправить баллон».
             _useButtonLabel = _useButton != null ? _useButton.GetComponentInChildren<Text>() : null; // Подпись кнопки.
-            RuntimeKit.UiText("ActionHint", panel, "ЛКМ по слоту экипировки — надеть выбранное или снять надетое · ПКМ — использовать / заправить / надеть", _font, 13, Muted, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(372f, -648f), new Vector2(1078f, -682f)); // Подсказка.
-            _invFooter = RuntimeKit.UiText("Footer", panel, "Tab / I / Esc — закрыть · снаряжение снимается только в герметичной кабине броневика (дверь и все шторки закрыты)", _font, 14, Muted, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(30f, 14f), new Vector2(-30f, 48f)); // Подсказка внизу.
+            // v0.34: строки-подсказки над кнопкой, ActionHint и нижний Footer («Tab / R / ESC...») удалены из окна рюкзака.
             _inventoryRoot.gameObject.SetActive(false); // Изначально рюкзак закрыт.
             BuildCharacterPreview(panel); // Панель персонажа справа (обновляется по экипировке).
         }
@@ -452,19 +485,18 @@ namespace LunarVan // Пространство имён игры.
         void BuildCharacterPreview(RectTransform panel)
         {
             RectTransform frame = RuntimeKit.UiPanel("CharacterFrame", panel, new Color(0.06f, 0.10f, 0.16f, 0.96f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -126f), new Vector2(312f, 600f)); // Рамка справа, напротив слотов экипировки (x 1244…1556, y 126…726).
-            RuntimeKit.UiText("Label", frame, "ПЕРСОНАЖ · ТИПОВОЙ", _font, 17, Accent, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(8f, -42f), new Vector2(-8f, -8f)); // Заголовок панели.
+            RuntimeKit.UiText("Label", frame, "Персонаж", _font, 17, Accent, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(8f, -42f), new Vector2(-8f, -8f)); // v0.34: только заголовок «Персонаж».
             // Область картинки (RawImage) — сюда выводится RenderTexture камеры предпросмотра.
             GameObject rawGo = new GameObject("PreviewImage", typeof(RectTransform), typeof(RawImage)); // Объект RawImage.
             rawGo.transform.SetParent(frame, false); // В рамку.
             RectTransform rt = rawGo.GetComponent<RectTransform>(); // RectTransform.
-            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = new Vector2(8f, 58f); rt.offsetMax = new Vector2(-8f, -44f); // Растягиваем внутри рамки с отступами.
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = new Vector2(8f, 10f); rt.offsetMax = new Vector2(-8f, -44f); // Растягиваем внутри рамки (подпись снизу удалена).
             RawImage raw = rawGo.GetComponent<RawImage>(); // Компонент RawImage.
             raw.raycastTarget = false; // Не перехватывает клики (клики идут по слотам слева).
             raw.color = Color.white; // Без тонировки.
             _previewRT = new RenderTexture(420, 700, 16, RenderTextureFormat.ARGB32); // Текстура предпросмотра.
             _previewRT.name = "CharacterPreviewRT"; _previewRT.antiAliasing = 2; _previewRT.wrapMode = TextureWrapMode.Clamp; _previewRT.Create(); // Параметры и создание.
             raw.texture = _previewRT; // Показываем текстуру в UI.
-            RuntimeKit.UiText("Caption", frame, "Типовая модель · кастомизация позже", _font, 14, Muted, TextAnchor.MiddleCenter, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(8f, 8f), new Vector2(-8f, 48f)); // Подпись снизу.
             // Сцена предпросмотра далеко под миром; её видит только камера предпросмотра (слой Preview = 30).
             GameObject stage = new GameObject("CharacterPreviewStage"); // Отдельная сцена-контейнер.
             stage.transform.position = new Vector3(0f, -4000f, 0f); // Вдали от игрового мира.
@@ -639,11 +671,33 @@ namespace LunarVan // Пространство имён игры.
             return s.Length > 8 ? s.Substring(0, 7) + "." : s; // Не длиннее 8 символов.
         }
 
-        // Устанавливает верхнюю строку цели экспедиции.
+        // Устанавливает верхнюю строку цели экспедиции. Баннер плавно появляется на 5 секунд при каждом изменении текста и скрывается.
         public void SetObjective(string title, string subtitle)
         {
+            title = title ?? ""; subtitle = subtitle ?? ""; // Нормализация.
+            if (title == _objectiveLastTitle && subtitle == _objectiveLastSub) return; // Тот же текст (UpdateObjective зовётся каждый кадр) — таймер не перезапускаем.
+            _objectiveLastTitle = title; _objectiveLastSub = subtitle; // Запоминаем новый текст.
             if (_objectiveTitle != null) _objectiveTitle.text = title; // Заголовок.
             if (_objectiveSub != null) _objectiveSub.text = subtitle; // Подзаголовок.
+            if (_objectiveSubLayout != null) _objectiveSubLayout.preferredHeight = MeasureTextHeight(_objectiveSub, 496f); // Авто-высота фона по объёму текста.
+            if (_objectiveRoot != null) // Показываем баннер на 5 секунд с плавным появлением.
+            {
+                _objectiveUntil = Time.unscaledTime + ObjectiveVisibleSeconds; // Таймер скрытия 5 с.
+                _objectiveShownAt = Time.unscaledTime; // Старт плавного появления.
+                if (_objectiveGroup != null) _objectiveGroup.alpha = 0f; // Появится плавно.
+                if (!_objectiveRoot.gameObject.activeSelf) _objectiveRoot.gameObject.SetActive(true); // Включаем.
+                if (_leftStack != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_leftStack); // Пересчёт стека (нижние уведомления сдвигаются).
+            }
+        }
+
+        // Высота обёрнутого текста в пикселях UI для заданной ширины (для ContentSizeFitter + VerticalLayoutGroup).
+        public static float MeasureTextHeight(Text t, float width)
+        {
+            if (t == null) return 18f; // Нет текста.
+            TextGenerationSettings gs = t.GetGenerationSettings(new Vector2(Mathf.Max(40f, width), 0f)); // Настройки генерации.
+            gs.horizontalOverflow = HorizontalWrapMode.Wrap; gs.verticalOverflow = VerticalWrapMode.Overflow; gs.scaleFactor = 1f; // Перенос строк.
+            float h = t.cachedTextGeneratorForLayout.GetPreferredHeight(t.text ?? "", gs) / Mathf.Max(0.01f, t.pixelsPerUnit); // Высота в UI-единицах.
+            return Mathf.Max(t.fontSize + 4f, h + 2f); // Минимальная высота строки + запас.
         }
 
         // Показывает контекстную подсказку внизу; пустая строка скрывает панель.
@@ -848,7 +902,7 @@ namespace LunarVan // Пространство имён игры.
         public void RefreshInventoryUI()
         {
             if (_inventory == null) return; // Нет данных.
-            if (_invTitle != null) _invTitle.text = "ПОЛЕВОЙ РЮКЗАК · 20 СЛОТОВ + 5 БЫСТРЫХ · 5 СЛОТОВ ЭКИПИРОВКИ"; // Заголовок.
+            if (_invTitle != null) _invTitle.text = "Полевой рюкзак"; // v0.34: строго «Полевой рюкзак».
             for (int i = 0; i < Inventory.SlotCount; i++) // Основные ячейки.
             {
                 ItemStack s = _inventory.Slots[i]; // Предмет.
@@ -880,13 +934,8 @@ namespace LunarVan // Пространство имён игры.
             for (int e = 0; e < EquipmentRules.SlotCount; e++) // По слотам.
             {
                 ItemStack eq = _inventory.Equipment[e]; // Надетый предмет.
-                if (_equipNames[e] != null) // Название или прочерк (для рюкзака — компактно, чтобы не налезало на шкалу O₂).
-                {
-                    if (eq == null) _equipNames[e].text = "— пусто —"; // Пустой слот.
-                    else if (e == (int)EquipmentSlot.Backpack) _equipNames[e].text = eq.Id == "oxygen_tank" ? "Улучшенный баллон" : "Рюкзак с баллоном"; // Короткое имя рюкзака.
-                    else _equipNames[e].text = eq.DisplayName; // Обычное название.
-                }
-                SetIcon(_equipIcons[e], eq); // Иконка (или скрыта).
+                if (_equipNames[e] != null) { _equipNames[e].text = ""; if (_equipNames[e].gameObject.activeSelf) _equipNames[e].gameObject.SetActive(false); } // v0.34: название надетого предмета внутри ячейки скрыто — только в тултипе ItemTooltipSystem.
+                SetIcon(_equipIcons[e], eq); // Иконка (или скрыта) по центру ячейки.
                 if (_equipTooltips[e] != null) _equipTooltips[e].SetItem(eq != null ? eq.Id : null, eq != null ? eq.DisplayName : null); // v0.19: тултип слота экипировки.
                 if (_equipBgs[e] != null) _equipBgs[e].color = eq != null ? EquipSlotOn : EquipSlotBg; // Фон слота.
                 if (_equipExtras[e] != null) // Нижняя строка слота.
@@ -943,7 +992,6 @@ namespace LunarVan // Пространство имён игры.
                 info = $"Выбрано: {sel.DisplayName} — ПКМ, «Надеть» или клик по слоту «{EquipmentRules.SlotName(sl)}» справа"; // Подсказка.
             }
             else info = $"Выбрано: {sel.DisplayName} ×{sel.Count} — кликните по быстрому слоту внизу, чтобы экипировать"; // Обычный предмет.
-            if (_invInfo != null) _invInfo.text = info; // Строка выбранного предмета.
             if (_useButton != null) // Контекстная кнопка.
             {
                 _useButton.interactable = canUse; // Доступность.
@@ -1037,8 +1085,42 @@ namespace LunarVan // Пространство имён игры.
                 float remain = _titleUntil - Time.unscaledTime; // Сколько осталось.
                 _titleGroup.alpha = Mathf.Clamp01(remain / 0.8f); // Плавно исчезает за последние 0,8 с.
             }
-            UpdateHudAnimations(); // Пульсация HP<25%, виньетка, вспышка урона, мигание O₂ и датчика бури.
+            UpdateObjectiveBanner(); // v0.34: плавное появление/скрытие баннера задания через 5 секунд.
             UpdateAssistantAndAutoSave(); // v0.19: плавное появление/затухание подсказок ассистента и индикатора «Автосохранение...».
+            UpdateVisorVisibility(); // v0.34: весь игровой HUD виден только при надетом шлеме скафандра (подсказка прицела — отдельно).
+            UpdateHudAnimations(); // Пульсация HP<25%, виньетка, вспышка урона, мигание O₂ и датчика бури.
+        }
+
+        // v0.34: таймер баннера задания — 5 секунд, плавное появление 0.25 с / исчезновение 0.5 с, затем SetActive(false).
+        void UpdateObjectiveBanner()
+        {
+            if (_objectiveRoot == null || !_objectiveRoot.gameObject.activeSelf) return; // Баннер не показан.
+            float now = Time.unscaledTime; float remain = _objectiveUntil - now; // Остаток времени.
+            if (remain <= 0f) // 5 секунд истекли — скрываем баннер (нижние уведомления поднимаются вверх через VerticalLayoutGroup).
+            {
+                if (_objectiveGroup != null) _objectiveGroup.alpha = 0f; // Прозрачность.
+                _objectiveRoot.gameObject.SetActive(false); // Скрываем.
+                if (_leftStack != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_leftStack); // Пересчёт стека.
+                return;
+            }
+            if (_objectiveGroup != null) // Плавная альфа.
+            {
+                float fadeIn = Mathf.Clamp01((now - _objectiveShownAt) / 0.25f); // Появление.
+                float fadeOut = Mathf.Clamp01(remain / 0.5f); // Исчезновение в конце.
+                _objectiveGroup.alpha = Mathf.Min(fadeIn, fadeOut); // Итог.
+            }
+        }
+
+        // v0.34: визор-режим — весь HUD (датчики, баннеры, слоты, тосты, прицел) виден только при надетом шлеме в слоте «Голова».
+        void UpdateVisorVisibility()
+        {
+            if (_hudRoot == null) return; // HUD не построен.
+            bool helmetOn = Player == null || Player.HelmetEquipped; // Шлем надет (до привязки игрока не прячем).
+            if (_hudRoot.gameObject.activeSelf != helmetOn) // Состояние изменилось.
+            {
+                _hudRoot.gameObject.SetActive(helmetOn); // Скрываем/показываем весь игровой HUD; меню, рюкзак, верстак и _promptPanel — вне него.
+                if (helmetOn && _leftStack != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_leftStack); // При возврате шлема пересчитываем стек.
+            }
         }
 
         // Показывает ненавязчивый индикатор «Автосохранение...» в углу экрана на 2–3 секунды (без паузы и фризов).
@@ -1063,10 +1145,12 @@ namespace LunarVan // Пространство имён игры.
             if (_assistantRoot == null) return; // UI не построен.
             _assistantId = id ?? ""; // id подсказки.
             if (_assistantText != null) _assistantText.text = text ?? ""; // Текст.
+            if (_assistantLayout != null) _assistantLayout.preferredHeight = MeasureTextHeight(_assistantText, 492f); // Авто-высота подсказки.
             _assistantUntil = Time.unscaledTime + Mathf.Max(0.1f, seconds); // Длительность.
             _assistantShownAt = Time.unscaledTime; // Для плавного появления.
             _assistantGroup.alpha = 0f; // Появится плавно за 0.18 с.
             _assistantRoot.gameObject.SetActive(true); // Показываем.
+            if (_leftStack != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_leftStack); // Пересчёт стека.
         }
 
         // Прячет подсказку ассистента.

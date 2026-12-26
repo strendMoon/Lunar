@@ -82,7 +82,7 @@ namespace LunarVan // Пространство имён игры.
             _panelImage = _panel.GetComponent<Image>(); if (_panelImage != null) _panelImage.raycastTarget = false; // Фон не перехватывает клики/обзор.
             P("TopLine", PanelLineColor(), 0f, 0f, 440f, 3f); // Бирюзовая линия сверху.
             P("TopAccent", Accent, 0f, 0f, 110f, 3f); // Оранжевый сегмент.
-            T("Header", "БОРТОВОЙ ИНСТРУКТАЖ", 13, Cyan, TextAnchor.UpperLeft, 20f, 14f, 280f, 22f, true); // Заголовок.
+            T("Header", "LUNAR BOARD · БОРТОВОЙ ИНСТРУКТАЖ", 13, Cyan, TextAnchor.UpperLeft, 20f, 14f, 280f, 22f, true); // Заголовок.
             _stepCounter = T("StepCounter", "ШАГ 1 / 4", 13, Accent, TextAnchor.UpperRight, 270f, 14f, 150f, 22f); // Счётчик шагов.
             _title = T("Title", Titles[0], 19, Accent, TextAnchor.UpperLeft, 20f, 48f, 400f, 28f, true); // Заголовок шага.
             _body = T("Body", Bodies[0], 15, Ink, TextAnchor.UpperLeft, 20f, 84f, 400f, 118f); // Текст шага.

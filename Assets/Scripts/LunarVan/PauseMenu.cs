@@ -45,7 +45,7 @@ namespace LunarVan // Пространство имён игры.
             _root = RuntimeKit.UiPanel("PauseRoot", canvasGo.transform, new Color(0f, 0f, 0f, 0.68f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.
             _pausePanel = RuntimeKit.UiPanel("PausePanel", _root, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560f, 640f)); // Панель.
             RuntimeKit.UiText("Title", _pausePanel, "ПАУЗА", RuntimeKit.UiFont(), 36, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -72f), new Vector2(-44f, -28f)); // Заголовок.
-            RuntimeKit.UiText("Sub", _pausePanel, "Экспедиция приостановлена. Мир ждёт.", RuntimeKit.UiFont(), 17, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -106f), new Vector2(-44f, -76f)); // Подзаголовок.
+            RuntimeKit.UiText("Sub", _pausePanel, "LUNAR BOARD · экспедиция приостановлена. Мир ждёт.", RuntimeKit.UiFont(), 17, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -106f), new Vector2(-44f, -76f)); // Подзаголовок.
             UiWidgets.MakeButton(_pausePanel, "ПРОДОЛЖИТЬ", 44f, 128f, 472f, 58f, Close, 22); // Продолжить.
             UiWidgets.MakeButton(_pausePanel, "НАСТРОЙКИ", 44f, 198f, 472f, 58f, OpenSettings, 22); // Настройки.
             UiWidgets.MakeButton(_pausePanel, "В ГЛАВНОЕ МЕНЮ", 44f, 268f, 472f, 58f, GoMainMenu, 22); // В меню.
