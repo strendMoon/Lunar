@@ -147,6 +147,8 @@ namespace LunarVan // Пространство имён игры.
         // --- Энергосистема, приборная панель, энергоприёмник, щиток и сбои (v0.17) ---
         public VehiclePowerSystem Power { get; private set; } // Энергосистема броневика (заряд/расход/кристаллы/сбои).
         public Transform DashboardRoot => _dashboardRoot; // Корень интерактивной приборной панели.
+        public Transform CenterConsoleRoot => _centerConsoleRoot; // v0.43: корень центральной консоли с кнопками.
+        public LunarCockpitBinder Cockpit { get; private set; } // v0.43: рантайм-биндер стилизованной ретро-кабины из FBX.
         public Transform SteeringWheelTransform => _steeringWheel; // Пивот руля (v0.20: эргономика водительского места).
         public Transform SteeringTiltTransform => _wheelTilt; // Наклонный узел рулевой колонки.
         public const float DashboardTiltDegrees = 50f; // Наклон приборной панели по локальной X (45–60°, лицом к водителю).
@@ -207,7 +209,7 @@ namespace LunarVan // Пространство имён игры.
         public float HornTimeLeft => _hornTimeLeft; // Остаток гудка, с.
         public AudioSource HornSource => _hornSource; // 3D-источник гудка (для тестов/отладки).
 
-        Transform _dashboardRoot, _generatorRoot, _fusePanelRoot; // Корни новых модулей.
+        Transform _dashboardRoot, _centerConsoleRoot, _generatorRoot, _fusePanelRoot; // Корни новых модулей.
         readonly List<CockpitInteractiveButton> _cockpitButtons = new List<CockpitInteractiveButton>(); // Кнопки/тумблеры v0.21.
         float _boostTimeLeft, _boostCooldownLeft; // Таймеры форсажа.
         AudioSource _hornSource; AudioClip _hornClip; int _hornCounter; float _hornTimeLeft; // 3D-гудок и его сетевой счётчик.
@@ -271,6 +273,7 @@ namespace LunarVan // Пространство имён игры.
             van.BuildInteriorTrigger(); // Триггер «внутри кабины» для определения поверхности шагов (Raycast вниз).
             van.SyncStairs(); // Ступени на место.
             van.BindExteriorModel(); // v0.37: подключаем детализированную модель из FBX к существующим пивотам/коллайдерам/скриптам (ступени уже синхронизированы).
+            van.BindCockpitModel(); // v0.43: стилизованная ретро-торпеда/руль/ЭЛТ-корпус из FBX поверх старых примитивов (интерактив сохранён).
             van.SetParked(true); // Сразу паркуем: без водителя фургон стоит как вкопанный.
             return van; // Готово.
         }
@@ -1230,6 +1233,7 @@ namespace LunarVan // Пространство имён игры.
         {
             // Панель центральной консоли: тот же наклон 50°, что и у водительской приборки (эргономика v0.20 сохранена).
             Transform console = RuntimeKit.Child("CenterConsolePanel", visual, new Vector3(0.45f, 2.28f, 2.80f), Quaternion.Euler(DashboardTiltDegrees, 0f, 0f)); // Наклонённая центральная консоль.
+            _centerConsoleRoot = console; // v0.43: запоминаем корень для привязки рамки кнопок из FBX.
             RuntimeKit.Primitive(PrimitiveType.Cube, "ConsolePlate", console, new Vector3(0f, 0f, 0.012f), new Vector3(0.84f, 0.22f, 0.03f), dark, Layers.Van, false, 0.3f); // Тёмная лицевая пластина 0.84×0.22 м.
             RuntimeKit.Primitive(PrimitiveType.Cube, "ConsoleAccent", console, new Vector3(0f, 0.102f, 0.004f), new Vector3(0.82f, 0.012f, 0.012f), accent, Layers.Van, false); // Акцентная линия.
             RuntimeKit.Primitive(PrimitiveType.Cube, "ConsoleBracketL", visual, new Vector3(0.09f, 2.21f, 2.72f), new Vector3(0.08f, 0.10f, 0.14f), armor, Layers.Van, false, 0.3f, new Vector3(18f, 0f, 0f)); // Левый кронштейн.
@@ -2215,6 +2219,13 @@ namespace LunarVan // Пространство имён игры.
         void BindExteriorModel()
         {
             Exterior = LunarRoverExteriorBinder.Bind(this, _visual, _wheels, _sideDoor, _stepRoots, _armorWindows); // Привязка (при отсутствии модели — безопасный откат к примитивам).
+        }
+
+        // v0.43: подключает стилизованную ретро-кабину (торпеда, приборная/центральная консоль, ЭЛТ-корпус, руль) из FBX.
+        void BindCockpitModel()
+        {
+            Transform monitor = _radarScreen != null ? _radarScreen.MonitorRoot : null; // Корень существующего ретро-монитора (Screen/CompassArrow/кнопка питания).
+            Cockpit = LunarCockpitBinder.Bind(this, _visual, _dashboardRoot, _centerConsoleRoot, _steeringWheel, monitor); // Безопасный откат при отсутствии prefab.
         }
 
         void BuildMirrors()

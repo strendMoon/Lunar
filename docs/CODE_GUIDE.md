@@ -1826,3 +1826,26 @@
 - `BuildArmorWindow`: окна 0/3 под скошенную A-стойку — `(-1, z=2.20, width=1.28)` и `(1, z=2.38, width=0.84)`; удалены декоративные `HousingBolt/FrameBolt/FrameWeldTop`. В `BuildFrontArmorShutter` удалены `WeldTop/WeldBottom`.
 - Binder после привязки наклоняет `van.FrontShutter.transform`: `localPosition=(0, 2.66, 3.00)`, `localRotation=Euler(-29.9, 0, 0)`; логика/коллайдер/анимация не меняются.
 - Тест `VanV037_...` проходит: bounds `(5.20, 4.43, 9.46)`, 73 активных меша, 12 материалов, missing=0; PlayMode 37/37; Windows-сборка v0.42-dev (x64, 184 769 168 байт, zip 65 027 428 байт).
+
+---
+
+## 56. Ретро-кабина из Blender: торпеда, руль, ЭЛТ-корпус · v0.43-dev
+
+### `Tools/Blender/generate_lunar_cockpit.py` → `Assets/Models/Vehicle/LunarRover_Cockpit.fbx`
+- Запуск установленным Blender в фоне: `Blender --background --python Tools/Blender/generate_lunar_cockpit.py` (с `BLENDER_SYSTEM_SCRIPTS/PYTHON` для 5.3), экспорт `apply_unit_scale=True`, `apply_scale_options="FBX_SCALE_ALL"`, `axis_forward="-Z"`, `axis_up="Y"`.
+- Узлы в локальном нуле: `DashBody` (координаты Visual), `DashPanelFrame`, `ConsoleFrame`, `CrtHousing` (координаты DashboardPanel/CenterConsolePanel), `SteeringWheel` (координаты пивота руля). 30 мешей, 8 материалов.
+- Материалы: `CockpitMetalDark`, `CockpitMetalMid`, `CockpitPlasticBeige`, `CockpitPlasticOlive`, `CockpitSteel`, `CockpitRubber`, `CockpitAmberGlow`, `CockpitAmberDim`.
+- `DashBody`: нижняя торпеда 2.92×0.38×0.64 (y≈1.985, z≈2.985), пластиковая накладка 2.88×0.088×0.62, боковые вентиляционные решётки (±1.24, 2.02, 2.61..2.66), верхняя решётка обдува, нижняя консоль-тумба (0.45, 1.64), массивная рулевая колонка (box 0.185×0.185×0.86, rot 20°, центр (-0.68,1.90,3.08)) + бежевый кожух (-0.68,2.032,2.732).
+- `DashPanelFrame`: задняя плита 1.10×0.31, объёмная рамка-ниша с отверстием 0.935×0.215, боковые щёки и козырёк (y≈0.43) с янтарной лампой, 3D-рамки тумблеров (x=0.205/0.375), безель+янтарное кольцо Гейгера (x=-0.21), янтарный контур шкалы заряда.
+- `ConsoleFrame`: рамка с отверстием 0.808×0.209, пять оливковых подиумов и стальных 3D-рамок под кнопки (x=-0.30…0.30, y=0.025), янтарная линия под рядом.
+- `CrtHousing`: маска (0.435×0.335×0.085) вокруг экрана RadarMonitor (экран в координатах DashboardPanel — центр (0.025,0.194,-0.1275), 0.253×0.190), безель с отверстием 0.280×0.220, ступенчатая пузатая задняя часть (3 короба + горловина cyl 0.07), вентиляционные прорези, визор с янтарной лампой, боковые захваты.
+- `SteeringWheel`: тор `major 0.230, minor 0.034` (совпадает с точками хвата IK), 3 спицы (3/9/6 ч), бежевая ступица 0.082, тёмная/стальная накладка, янтарное кольцо (z=-0.062 к водителю), хром-накладки.
+
+### `LunarCockpitAssetSetup.cs` / `LunarCockpitBinder.cs` / `VanRig.cs`
+- `EnsureAssets()`: импорт FBX (animation/cameras/lights off), создание/обновление материалов `Cockpit*.mat`, сброс локальных трансформов узлов в ноль, сохранение `Assets/Resources/Prototype/Vehicle/LunarRover_Cockpit.prefab`; вызывается из `SetupAndTest`/`BuildWindows`/`CreateSceneMenu`.
+- `VanRig`: поле `_centerConsoleRoot` (запоминается в `BuildCockpitConsole`), свойства `CenterConsoleRoot`, `Cockpit`; `BindCockpitModel()` вызывается в `Create()` после `BindExteriorModel()` и вызывает `LunarCockpitBinder.Bind(this, _visual, _dashboardRoot, _centerConsoleRoot, _steeringWheel, _radarScreen.MonitorRoot)`.
+- Binder: узлы прикрепляются в локальный ноль к Visual/DashboardPanel/CenterConsolePanel/pivot SteeringWheel; скрываются только визуальные старые объекты (`Dashboard`, `DashTop`, `DashAmbient`, `DashPanelR`, `RadioBox`, `RadioDisplay`, `GloveBox`, `DashBracketL/R`, `ConsoleBracketL/R`, `SteeringColumn`, `PanelPlate`, `PanelAccent`, `ConsolePlate`, `ConsoleAccent`, `Rim/Spoke0-2/Hub`, `Cabinet/BackCover/Bezel/ScreenRecess/Hood/BracketL/R/Vent0-3/ChinLed`). Все `CockpitInteractiveButton`, `VanInteriorInteractable`, LED/стрелки, `Screen` + RenderTexture 200×150, `CompassArrow`, `RadarStatus`, `CockpitButton_RadarPower` и коллайдеры остаются активными.
+- Скриншоты: `docs/screenshots/v043_cockpit_driver.png`, `v043_cockpit_full.png`, `v043_cockpit_dash.png`, `v043_cockpit_wheel.png`.
+
+### Тесты
+- Новый `CockpitV043_BlenderCockpitFBX_SwappedVisuals_KeepsAllInteractives`; PlayMode **38/38**; Windows-сборка v0.43-dev (185 353 816 байт, zip 65 116 349 байт).

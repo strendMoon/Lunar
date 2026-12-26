@@ -12,7 +12,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     public static class PrototypeSetup
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
-        public const string BuildVersion = "v0.42-dev"; // v0.41: версия Windows-билда (имя zip-архива и документации).
+        public const string BuildVersion = "v0.43-dev"; // v0.41: версия Windows-билда (имя zip-архива и документации).
 
         // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
         [MenuItem("Lunar Board/Создать сцену прототипа")]
@@ -26,6 +26,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             LunarVan.EditorTools.CoopAssetSetup.EnsureAssets(); // v0.32: сетевые префабы кооператива (CoopSession/CoopPlayer) с GlobalObjectIdHash.
             LunarVan.EditorTools.LunarRoverAssetSetup.EnsureAssets(); // v0.37: детализированная модель броневика из FBX (Blender) → prefab в Resources/Prototype/Vehicle.
+            LunarVan.EditorTools.LunarCockpitAssetSetup.EnsureAssets(); // v0.43: стилизованная ретро-кабина (торпедо/руль/ЭЛТ) из FBX → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Потом сцена.
             RunSelfTest(); // И быстрый самотест математики/чанков.
@@ -43,6 +44,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             LunarVan.EditorTools.CoopAssetSetup.EnsureAssets(); // v0.32: сетевые префабы кооператива (CoopSession/CoopPlayer) с GlobalObjectIdHash.
             LunarVan.EditorTools.LunarRoverAssetSetup.EnsureAssets(); // v0.37: детализированная модель броневика из FBX (Blender) → prefab в Resources/Prototype/Vehicle.
+            LunarVan.EditorTools.LunarCockpitAssetSetup.EnsureAssets(); // v0.43: стилизованная ретро-кабина (торпедо/руль/ЭЛТ) из FBX → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Создаём сцену.
             bool ok = RunSelfTest(); // Проверяем генерацию.
@@ -264,6 +266,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.TmpAssetSetup.EnsureSettings(); // TMP Settings + шейдеры для 3D-никнеймов (v0.26).
             LunarVan.EditorTools.CoopAssetSetup.EnsureAssets(); // v0.32: сетевые префабы кооператива (CoopSession/CoopPlayer) с GlobalObjectIdHash.
             LunarVan.EditorTools.LunarRoverAssetSetup.EnsureAssets(); // v0.37: детализированная модель броневика из FBX (Blender) → prefab в Resources/Prototype/Vehicle.
+            LunarVan.EditorTools.LunarCockpitAssetSetup.EnsureAssets(); // v0.43: стилизованная ретро-кабина (торпедо/руль/ЭЛТ) из FBX → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.

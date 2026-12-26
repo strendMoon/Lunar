@@ -1,8 +1,8 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.42-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.42.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.42.0/LunarVan_Windows_x64_v0.42-dev.zip)
+Текущая версия: **v0.43-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.43.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.43.0/LunarVan_Windows_x64_v0.43-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.42-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.43-dev)
 
 ### Панель обучения с кнопкой «ДАЛЕЕ [ENTER]» (v0.41-dev)
 
@@ -21,6 +21,13 @@
 | | |
 |---|---|
 | ![Напарник без шлема (вид со стороны): голова, лицо, борода, тактический визор и выбранная причёска «Пучок» включены и видны](docs/screenshots/v038_no_helmet_remote.png) | ![Вид от первого лица без шлема: голова не перекрывает камеру (ShadowsOnly), обзор чистый, тень головы сохраняется](docs/screenshots/v038_no_helmet_fp.png) |
+
+### Ретро-кабина из Blender: торпеда, руль, ЭЛТ-корпус радара · v0.43-dev
+
+| | |
+|---|---|
+| ![Вид водителя: массивная ретро-торпеда, козырёк, приборная ниша с янтарными шкалами, кнопки консоли и руль](docs/screenshots/v043_cockpit_driver.png) | ![Вся торпеда из салона: вентиляционные решётки, пузатый ЭЛТ-корпус радара, консоль кнопок и руль](docs/screenshots/v043_cockpit_full.png) |
+| ![Наклонённая приборная ниша и пузатый ЭЛТ-корпус радара/НВ](docs/screenshots/v043_cockpit_dash.png) | ![Ретро-руль с массивной ступицей и колонкой](docs/screenshots/v043_cockpit_wheel.png) |
 
 ### Ретро-универсал Lunar Board: новая геометрия броневика из Blender · v0.42-dev: длинный капот, скошенное лобовое стекло, широкие округлые шины, ретро-палитра с янтарной полосой
 
@@ -104,6 +111,25 @@
 ---
 
 ## История версий
+
+### Ретро-кабина из Blender: торпеда, руль, ЭЛТ-корпус радара · v0.43-dev
+
+**Сделано (`Tools/Blender/generate_lunar_cockpit.py`, `LunarCockpitAssetSetup.cs`, `LunarCockpitBinder.cs`, `VanRig.cs`):**
+- **Blender-модель кабины** (установленный Blender 5.3.1, `--background --python Tools/Blender/generate_lunar_cockpit.py`, экспорт `apply_unit_scale=True`, `apply_scale_options="FBX_SCALE_ALL"`) → `Assets/Models/Vehicle/LunarRover_Cockpit.fbx`: 30 мешей, 8 материалов, узлы `DashBody`, `DashPanelFrame`, `ConsoleFrame`, `CrtHousing`, `SteeringWheel`.
+- **Торпеда `DashBody`** (координаты Visual): массивная угловатая нижняя торпеда из матового тёмно-серого металла, кремово-оливковая пластиковая накладка 80-х, тёмный кант с тёплой янтарной подсветкой, крупные боковые вентиляционные решётки (рамка, тёмная ниша, 4 ламели, янтарный отблеск), верхняя решётка обдува лобового стекла, нижняя центральная консоль-тумба с потёртой оливковой дверцей и хром-ручкой, массивная рулевая колонка с кожухом и поворотниками.
+- **Приборная рамка `DashPanelFrame`** (координаты DashboardPanel, наклон 50° сохранён): объёмная бежево-оливковая рамка-ниша с отверстием 0.935×0.215 м вокруг всех существующих приборов, боковые щёки и верхний защитный козырёк от бликов с янтарной подсветкой, выразительные тёмные подиумы и стальные 3D-рамки вокруг тумблеров фар/салона, стальной безель и яркое янтарное светящееся кольцо шкалы Гейгера, янтарный контур шкалы заряда.
+- **Центральная консоль `ConsoleFrame`** (координаты CenterConsolePanel): объёмная пластиковая рамка, пять оливковых подиумов с выразительными стальными 3D-рамками вокруг механических кнопок (дверь/трап, аварийная герметизация, сброс, форсаж, клаксон), янтарные полоски над гнёздами и общая янтарная линия под рядом кнопок, боковые тёмные прорези.
+- **Пузатый ЭЛТ-корпус `CrtHousing`** (координаты DashboardPanel, вокруг существующего `RadarMonitor`): объёмная пластиковая маска с тёмным безелем и стальной окантовкой вокруг экрана 0.253×0.190 м (отверстие 0.280×0.220 м), ступенчатая пузатая задняя часть (3 скруглённых короба + горловина), вентиляционные прорези, козырёк-визор с янтарной лампой, боковые захваты. Экран `Screen`, `CompassArrow`, `RadarStatus`, кнопка `CockpitButton_RadarPower` и RenderTexture 200×150 остались на точных прежних местах.
+- **Руль `SteeringWheel`** (координаты пивота SteeringWheel, вращение по Z и IK рук сохранены): толстый резиновый обод по центру радиуса 0.230 м, три массивные спицы, бежевая ступица с тёмной накладкой, хром-кнопкой и тёплым янтарным кольцом, хромированные накладки; опущен ниже приборки (Y=2.08).
+- **Рантайм-биндер `LunarCockpitBinder.Bind(...)`** вызывается из `VanRig.Create()` (`BindCockpitModel` после `BindExteriorModel`): прикрепляет узлы FBX к `Visual`/`DashboardPanel`/`CenterConsolePanel`/пивоту `SteeringWheel` в локальный ноль, скрывает старые визуальные примитивы (`Dashboard`, `DashTop`, `DashAmbient`, `DashPanelR`, `RadioBox`, `RadioDisplay`, `GloveBox`, `DashBracketL/R`, `ConsoleBracketL/R`, `SteeringColumn`, `PanelPlate`, `PanelAccent`, `ConsolePlate`, `ConsoleAccent`, старые `Rim/Spoke0-2/Hub`, старые `Cabinet/BackCover/Bezel/ScreenRecess/Hood/BracketL/R/Vent0-3/ChinLed`), не трогая интерактивные объекты, коллайдеры, LED/стрелки, RenderTexture и сеть; при отсутствии prefab — безопасный откат.
+- **Редактор `LunarCockpitAssetSetup`**: импорт FBX (без анимации/камер/света), материалы `CockpitMetalDark`, `CockpitMetalMid`, `CockpitPlasticBeige`, `CockpitPlasticOlive`, `CockpitSteel`, `CockpitRubber`, `CockpitAmberGlow`, `CockpitAmberDim` (тёплый emission), сохранение `Resources/Prototype/Vehicle/LunarRover_Cockpit.prefab`; добавлен в `SetupAndTest`/`BuildWindows`/`CreateSceneMenu`.
+
+**Проверка:**
+- `LUNAR_COCKPIT_ASSETS_OK`: 30 рендереров/30 remapped, 8 материалов, missing=false. PlayMode: **38/38** — новый `CockpitV043_BlenderCockpitFBX_SwappedVisuals_KeepsAllInteractives` (префаб/узел/родители/локальный ноль, bounds `(2.92, 1.42, 1.03)`, 30 рендереров, 33 скрытых старых примитива, палитра и emission, все 8 кнопок/тумблеров активны с включёнными коллайдерами, гермозамок/Гейгер/заряд/тумблеры/экран радара/RenderTexture 200×150/шейдер `LunarVan/RadarNightVision`/компас/статус/кнопка радара живы; ЛКМ-нажатия клаксона и радара из-за руля работают; скриншоты `Logs/v043_cockpit_driver/center/dash/wheel/full.png`). Все прежние тесты v0.20/v0.21/v0.24/v0.37/v0.39–v0.42 проходят.
+- Скриншоты добавлены в `docs/screenshots/v043_cockpit_driver.png`, `v043_cockpit_full.png`, `v043_cockpit_dash.png`, `v043_cockpit_wheel.png`.
+- `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.43-dev (x64, Mono2x): `BUILD_WINDOWS_RESULT=Succeeded`, 185 353 816 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.43-dev.zip` (65 116 349 байт).
+
+---
 
 ### Ретро-универсал: новая геометрия LunarRover_Exterior.fbx в Blender · v0.42-dev
 
