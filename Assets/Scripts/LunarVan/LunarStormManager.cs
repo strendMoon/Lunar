@@ -30,6 +30,9 @@ namespace LunarVan // Пространство имён игры.
         public const float StormFogColorR = 0.14f, StormFogColorG = 0.19f, StormFogColorB = 0.27f; // Плотная тёмно-сине-серая мгла (RenderSettings.fogColor).
         public const float StormFogDensityPeak = 0.58f; // Exp2-плотность на пике: видимость ~3 м (sqrt(3)/0.58 ≈ 2.99 м).
         public const float StormVisibilityMeters = 3.0f; // Целевая видимость на пике, м.
+        public const float CalmFogDensity = 0.0056f; // Exp2-плотность спокойной атмосферной дымки: видимость sqrt(3)/0.0056 ≈ 309 м (250–350 м).
+        public const float CalmFogVisibilityMeters = 309f; // Справочная видимость спокойной погоды, м.
+        public static readonly Color CalmFogColor = new Color(0.24f, 0.27f, 0.42f, 1f); // Холодный сине-фиолетовый/стальной оттенок дымки (дальний горизонт растворяется).
 
         // --- Состояние расписания и фаз ---
         WorldBootstrap _world; // Мир.

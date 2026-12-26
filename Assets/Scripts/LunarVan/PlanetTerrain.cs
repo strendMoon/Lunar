@@ -35,9 +35,9 @@ namespace LunarVan // Пространство имён игры.
         public const int TerrainTilesX = 2; // Тайлов по X.
         public const int TerrainTilesZ = 8; // Тайлов по Z (всего 16 тайлов 1000×1000 м).
         public const int TerrainHeightmapRes = 513; // Разрешение карты высот тайла (шаг ~1,95 м).
-        public const int TerrainAlphamapRes = 256; // Разрешение альфамапы слоёв тайла (шаг ~3,9 м).
-        public const float TerrainBaseY = -110f; // Нижняя граница высот Terrain.
-        public const float TerrainHeightRange = 260f; // Диапазон высот Terrain (−110..+150 м).
+        public const int TerrainAlphamapRes = 512; // Разрешение альфамапы слоёв тайла (шаг ~1,95 м — плавные края колеи без «ребристости»).
+        public const float TerrainBaseY = -150f; // Нижняя граница высот Terrain.
+        public const float TerrainHeightRange = 525f; // Диапазон высот Terrain (−150..+375 м с запасом под горные хребты периметра).
         public int TerrainTileCount => _terrains != null ? _terrains.Length : 0; // Число тайлов Terrain (для тестов/отладки).
         public Terrain[] Terrains => _terrains; // Тайлы Unity Terrain.
         public TerrainData[] TerrainDatas => _terrainDatas; // Данные тайлов Terrain.
@@ -54,8 +54,12 @@ namespace LunarVan // Пространство имён игры.
         public int Lod1ResNow => _lod1Res; // Текущее разрешение LOD1.
         public int Lod2ResNow => _lod2Res; // Текущее разрешение LOD2.
         const float StepMeters = 4f; // Шаг точек маршрута.
-        const float RoadHalfWidth = 4.5f; // Половина ширины выровненной полосы дороги (полотно 4,9 м + обочины).
-        const float RoadShoulder = 10f; // Ширина плавного перехода от дороги к дикому рельефу (зона влияния 14,5 м).
+        public const float RoadShelfHalfWidth = 9.0f; // Полуширина плоской полки дороги: 18 м (широкая трасса под габариты броневика ~4,2 м + запас на разъезд и обочины).
+        public const float RoadShoulderWidth = 14.0f; // Ширина плавного гауссова откоса обочин в каждую сторону (в 2,3 раза шире прежних 6 м — без «бортиков» и ступеней).
+        public const float SafePadHalfWidth = 14.0f; // Полуширина безопасной площадки у чекпоинтов/почтоматов (плоская, на высоте дороги).
+        const float SafePadCore = 8f; // Продольное ядро площадки: |s − s_чекпоинта| ≤ 8 м — плоско на всю ширину площадки.
+        const float SafePadFade = 18f; // Плавный переход безопасной площадки вдоль трассы (8…18 м).
+        const float RiftOpenHalf = 18f; // Полуширина раскрытия разлома вдоль трассы: внутри полку не выравниваем — под мостом зияет пропасть.
         const float TextureTile = 32f; // (совместимость) через сколько метров повторялась старая текстура реголита.
         const int RouteLayoutSeed = 1969; // Фиксированный сид планировки трассы/рельефа: запечённый Terrain (16 тайлов) всегда совпадает с маршрутом любой экспедиции.
         public const string TerrainResourcePath = "Prototype/Terrain"; // Папка Resources с запечёнными TerrainData/слоями (Assets/Resources/Prototype/Terrain).
@@ -96,7 +100,7 @@ namespace LunarVan // Пространство имён игры.
 
         // --- Слои/альфамапа Terrain (аналог прежней альфамапы чанков, теперь настоящий Unity Terrain) ---
         public const float RoadDustCore = 2.6f; // Полуширина уплотнённой колеи (мягкое смешивание).
-        public const float RoadDustFade = 8.5f; // Внешняя граница затухания пыльной колеи.
+        public const float RoadDustFade = 13f; // Внешняя граница мягкого затухания пыльной колеи (плавный градиент без резких полос).
         readonly List<Crater> _craters = new List<Crater>(); // Кратеры (все: герои у трассы, случайные и по всей карте).
         readonly List<Plateau> _plateaus = new List<Plateau>(); // Плато (открытые проходимые столовые возвышенности).
         readonly List<Canyon> _canyons = new List<Canyon>(); // Каньоны.
@@ -634,8 +638,14 @@ namespace LunarVan // Пространство имён игры.
             return best; // Результат.
         }
 
-        // Строит металлические мосты через разломы: сегментные пролёты с BoxCollider на слое Terrain (физика/ван не зависят от качества).
-        // Визуал слегка приподнят над выровненной полкой (без Z-fighting), дорожная лента на пролётах не рисуется.
+        // Мосты шага 2: ширина настила 8,8 м и коллайдера 9,0 м — с запасом под расширенный броневик (~4,2 м по колёсам):
+        // по 2,4 м свободного места с каждой стороны; фермы и перила вынесены за габарит настила (x = ±4,45 м).
+        public const float BridgeDeckWidth = 8.8f; // Ширина металлического настила (визуал).
+        public const float BridgeColliderWidth = 9.0f; // Ширина BoxCollider настила (физика/проезд).
+        const float BridgeRailX = 4.45f; // Координата ферм/перил (вне настила, за габаритом фургона).
+
+        // Строит металлические 3D-мосты через глубокие разломы: сегментные пролёты с простым BoxCollider на слое Terrain
+        // (физика/ван не зависят от качества). Визуал слегка приподнят над полкой (без Z-fighting), колея на пролётах не рисуется.
         void BuildBridges(Transform parent)
         {
             if (_bridges.Count == 0) return; // Нет мостов.
@@ -644,6 +654,8 @@ namespace LunarVan // Пространство имён игры.
             Material frameMat = RuntimeKit.Lit("BridgeFrame", new Color(0.42f, 0.46f, 0.52f), 0.65f, 0.38f); // Рама/фермы.
             Material railMat = RuntimeKit.Lit("BridgeRail", new Color(0.88f, 0.56f, 0.16f), 0.25f, 0.36f, new Color(0.25f, 0.14f, 0.03f)); // Жёлтые перила.
             Material lampMat = RuntimeKit.Lit("BridgeLamp", new Color(0.95f, 0.62f, 0.25f), 0f, 0.3f, new Color(1.1f, 0.55f, 0.18f)); // Тусклые аварийные огни моста.
+            Material stripeMat = RuntimeKit.Lit("BridgeStripe", new Color(0.82f, 0.68f, 0.20f), 0.25f, 0.34f, new Color(0.18f, 0.12f, 0.03f)); // Стёртая жёлтая кромка настила.
+            float halfDeck = BridgeDeckWidth * 0.5f; // Половина настила (4,4 м).
             for (int b = 0; b < _bridges.Count; b++) // По мостам.
             {
                 float s0 = _bridges[b].S0 - 1.5f, s1 = _bridges[b].S1 + 1.5f; // Пролёт с небольшим заходом на берег.
@@ -664,11 +676,12 @@ namespace LunarVan // Пространство имён игры.
                     seg.layer = Layers.Terrain; // Слой поверхности (ван/игрок ездят по нему).
                     seg.isStatic = true; // Static.
                     BoxCollider col = seg.AddComponent<BoxCollider>(); // Простой примитивный коллайдер (BoxCollider) вместо MeshCollider.
-                    col.size = new Vector3(7.4f, 0.5f, len + 0.25f); col.center = new Vector3(0f, -0.25f, 0f); // Верх коллайдера = y=0 (настил).
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Deck", seg.transform, new Vector3(0f, -0.09f, 0f), new Vector3(7.2f, 0.16f, len + 0.1f), deckMat, Layers.Terrain, false); // Металлический настил (чуть ниже коллайдера).
-                    for (int side = -1; side <= 1; side += 2) // Боковые фермы и перила.
+                    col.size = new Vector3(BridgeColliderWidth, 0.5f, len + 1.2f); col.center = new Vector3(0f, -0.25f, 0f); // Верх коллайдера = y=0 (настил), ширина 9 м; перекрытие сегментов 0,6 м — без щелей на стыках.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "Deck", seg.transform, new Vector3(0f, -0.09f, 0f), new Vector3(BridgeDeckWidth, 0.16f, len + 0.1f), deckMat, Layers.Terrain, false); // Металлический настил 8,8 м (чуть ниже коллайдера).
+                    for (int side = -1; side <= 1; side += 2) // Кромки настила, фермы и перила.
                     {
-                        float x = side * 3.55f; // Боковая координата.
+                        float x = side * BridgeRailX; // Боковая координата ферм/перил (за габаритом настила).
+                        RuntimeKit.Primitive(PrimitiveType.Cube, "DeckEdge", seg.transform, new Vector3(side * (halfDeck - 0.22f), 0.015f, 0f), new Vector3(0.44f, 0.035f, len + 0.08f), stripeMat, Layers.Terrain, false); // Стёртая жёлтая кромка настила (в пределах коллайдера).
                         RuntimeKit.Primitive(PrimitiveType.Cube, "TrussBeam", seg.transform, new Vector3(x, 0.42f, 0f), new Vector3(0.18f, 0.22f, len + 0.1f), frameMat, Layers.Prop, false); // Верхний пояс фермы.
                         RuntimeKit.Primitive(PrimitiveType.Cube, "TrussLow", seg.transform, new Vector3(x, -0.28f, 0f), new Vector3(0.16f, 0.24f, len + 0.1f), frameMat, Layers.Prop, false); // Нижний пояс.
                         RuntimeKit.Primitive(PrimitiveType.Cube, "Rail", seg.transform, new Vector3(x, 0.95f, 0f), new Vector3(0.09f, 0.09f, len + 0.1f), railMat, Layers.Prop, false); // Поручень.
@@ -681,17 +694,76 @@ namespace LunarVan // Пространство имён игры.
                     }
                     if (k == 0 || k == segs - 1) // Тусклые аварийные огни на въезде/выезде.
                     {
-                        for (int side = -1; side <= 1; side += 2) RuntimeKit.Primitive(PrimitiveType.Cube, "BridgeLamp", seg.transform, new Vector3(side * 3.55f, 1.06f, k == 0 ? -len * 0.35f : len * 0.35f), new Vector3(0.12f, 0.12f, 0.12f), lampMat, Layers.Prop, false, 0.25f, new Vector3(45f, 45f, 0f)); // Огонёк.
+                        for (int side = -1; side <= 1; side += 2) RuntimeKit.Primitive(PrimitiveType.Cube, "BridgeLamp", seg.transform, new Vector3(side * BridgeRailX, 1.06f, k == 0 ? -len * 0.35f : len * 0.35f), new Vector3(0.12f, 0.12f, 0.12f), lampMat, Layers.Prop, false, 0.25f, new Vector3(45f, 45f, 0f)); // Огонёк.
                     }
                 }
             }
         }
 
         // Высоты дороги по спроектированному профилю (крутые подъёмы/спуски, но без резких уступов).
+        // Шаг 2: высоты маршрута адаптируются к рельефу шага 1. Берём дикий рельеф вдоль трассы, закрываем узкие долины
+        // (поперечный каньон) и разломы под мостами (линейно между берегами), сглаживаем широким фильтром и ограничиваем
+        // продольный уклон 10% — дорога идёт по рельефу с минимальными срезками/насыпями, а откосы обочин остаются плавными.
+        public float MaxRouteCutFill { get; private set; } // Макс. |высота дороги − дикий рельеф| вдоль трассы (диагностика).
+        public float MeanRouteCutFill { get; private set; } // Средн. |высота дороги − дикий рельеф| вдоль трассы (диагностика).
+        public const float RouteMaxGrade = 0.10f; // Максимальный продольный уклон дороги (10 %).
         void ComputeRouteHeights()
         {
-            for (int i = 0; i < RoutePoints.Length; i++) // По всем точкам маршрута.
-                RouteRadii[i] = ProfileHeight(i * StepMeters); // Высота из профиля.
+            int n = RoutePoints.Length; // Число точек трассы.
+            float[] raw = new float[n]; // Дикий рельеф вдоль оси трассы.
+            for (int i = 0; i < n; i++) raw[i] = BaseHeight(RoutePoints[i].x, RoutePoints[i].z); // Шаг 1: Perlin, кратеры, плато, гребни.
+            // 1) Разломы под мостами: высоту на пролёте задаём линейно между берегами (под мостом остаётся пропасть).
+            float[] a = (float[])raw.Clone(); // Рабочий массив.
+            for (int b = 0; b < _bridges.Count; b++) // По мостам.
+            {
+                int i0 = RouteIndex(_bridges[b].S0 - 8f), i1 = RouteIndex(_bridges[b].S1 + 8f); // Берега пролёта ±8 м.
+                i0 = Mathf.Clamp(i0, 1, n - 2); i1 = Mathf.Clamp(i1, i0 + 1, n - 2); // Границы.
+                float y0 = raw[i0 - 1], y1 = raw[i1 + 1]; // Высоты берегов.
+                for (int i = i0; i <= i1; i++) a[i] = Mathf.Lerp(y0, y1, (i - i0 + 1f) / (i1 - i0 + 2f)); // Линейная вставка между берегами.
+            }
+            // 2) Поперечный каньон на s≈890 пересекает трассу: задаём высоту на участке [860, 920] линейно между берегами
+            //    (естественный сухопутный мост, как и раньше; сам каньон по сторонам остаётся глубоким).
+            int c0 = RouteIndex(890f - 30f), c1 = RouteIndex(890f + 30f); c0 = Mathf.Clamp(c0, 1, n - 2); c1 = Mathf.Clamp(c1, c0 + 1, n - 2); // Берега каньона.
+            float cy0 = raw[c0 - 1], cy1 = raw[c1 + 1]; // Высоты берегов.
+            for (int i = c0; i <= c1; i++) a[i] = Mathf.Lerp(cy0, cy1, (i - c0 + 1f) / (c1 - c0 + 2f)); // Линейная вставка над каньоном.
+            // 3) Широкое сглаживание (box-фильтр ×2, радиус 16 точек = 64 м) — плавные подъёмы и спуски без ступенек.
+            float[] s1 = new float[n]; // После первого прохода.
+            BoxBlur1D(a, s1, 16); BoxBlur1D(s1, s1, 16); // Два прохода сглаживания.
+            // 3б) Плавные длинные подъёмы и спуски (волны ~1,5 км и ~0,7 км, амплитуда ±4 м, уклон ~2–3%) — выразительный профиль без крутых стен.
+            for (int i = 0; i < n; i++) { float s = i * StepMeters; s1[i] += 2.6f * Mathf.Sin(s * 0.0042f + 0.6f) + 1.4f * Mathf.Sin(s * 0.0093f + 2.1f); } // Длинные волны.
+            // 4) Ограничение продольного уклона 10% (5 итераций вперёд/назад) — фургон гарантированно заезжает на любой подъём.
+            float maxStep = RouteMaxGrade * StepMeters; // 0.4 м на точку (4 м).
+            for (int iter = 0; iter < 5; iter++) // Итерации релаксации уклона.
+            {
+                for (int i = 1; i < n; i++) s1[i] = Mathf.Clamp(s1[i], s1[i - 1] - maxStep, s1[i - 1] + maxStep); // Вперёд.
+                for (int i = n - 2; i >= 0; i--) s1[i] = Mathf.Clamp(s1[i], s1[i + 1] - maxStep, s1[i + 1] + maxStep); // Назад.
+            }
+            BoxBlur1D(s1, s1, 3); // Лёгкое финальное сглаживание изломов ограничителя уклона (склон остаётся ≤ ~10,5%).
+            // 5) Записываем профиль и диагностику срезок/насыпей (вне пролётов мостов).
+            float sum = 0f, maxD = 0f; int cnt = 0; // Накопители.
+            for (int i = 0; i < n; i++) // По точкам.
+            {
+                RouteRadii[i] = Mathf.Clamp(s1[i], TerrainBaseY + 30f, TerrainBaseY + TerrainHeightRange - 50f); // В допустимый диапазон высот Terrain.
+                float s = i * StepMeters; if (IsBridgeAt(s)) continue; // Под мостом не считаем (там пропасть).
+                float d = Mathf.Abs(RouteRadii[i] - raw[i]); sum += d; if (d > maxD) maxD = d; cnt++; // Срезка/насыпь.
+            }
+            MeanRouteCutFill = cnt > 0 ? sum / cnt : 0f; MaxRouteCutFill = maxD; // Диагностика.
+            Debug.Log($"[LunarVan] Route profile (step 2): y={MinMax(RouteRadii):0.0} m, mean cut/fill={MeanRouteCutFill:0.00} m, max cut/fill={MaxRouteCutFill:0.00} m, max grade={RouteMaxGrade * 100f:0}%"); // Лог.
+        }
+
+        // Линейное сглаживание 1D-массива скользящим окном (радиус radius точек), результат можно писать в тот же массив.
+        static void BoxBlur1D(float[] src, float[] dst, int radius)
+        {
+            int n = src.Length; float[] copy = src == dst ? (float[])src.Clone() : null; float[] s = copy ?? src; // Защита от алиасинга.
+            float[] prefix = new float[n + 1]; for (int i = 0; i < n; i++) prefix[i + 1] = prefix[i] + s[i]; // Префиксные суммы.
+            for (int i = 0; i < n; i++) { int lo = Mathf.Max(0, i - radius), hi = Mathf.Min(n - 1, i + radius); dst[i] = (prefix[hi + 1] - prefix[lo]) / (hi - lo + 1); } // Среднее окна.
+        }
+
+        // Строка min..max для лога.
+        static string MinMax(float[] arr)
+        {
+            float mn = float.MaxValue, mx = float.MinValue; for (int i = 0; i < arr.Length; i++) { if (arr[i] < mn) mn = arr[i]; if (arr[i] > mx) mx = arr[i]; }
+            return $"{mn:0.0}..{mx:0.0}";
         }
 
         // Высота дороги в точке s по опорным точкам профиля (плавная интерполяция SmoothStep).
@@ -807,13 +879,22 @@ namespace LunarVan // Пространство имён игры.
                 float w = 1f - LunarMath.Smooth(r.HalfWidth * 0.20f, r.HalfWidth, d); // Острый гребень.
                 h += r.Height * w; // Поднимаем.
             }
-            // --- Горный бортик по краям карты (естественная граница мира, чтобы не видеть обрыв Terrain) ---
+            // --- Периметр карты: высокие многослойные горные хребты (полоса 100–210 м от края) — скрывают обрубленные границы Terrain ---
             float edge = Mathf.Min(Mathf.Min(x - TerrainXMin, TerrainXMin + TerrainSizeX - x), Mathf.Min(z - TerrainZMin, TerrainZMin + TerrainSizeZ - z)); // Расстояние до края карты.
-            if (edge < 160f) // У самого края.
+            const float rimBand = 210f; // Ширина горной полосы от края карты.
+            if (edge < rimBand) // У края карты.
             {
-                float w = 1f - LunarMath.Smooth(0f, 160f, Mathf.Max(0f, edge)); // Плавный подъём.
-                float n = PerlinNoise.Fbm(x * 0.011f + 5f, z * 0.011f + 9f, 3, 2.05f, 0.5f, Seed + 811); // Скалистая неровность бортика.
-                h += w * w * (48f + 34f * n); // Поднимаем до +48..+82 м.
+                float band = 1f - LunarMath.Smooth(100f, rimBand, edge); // 1 у самой кромки (0–100 м), плавный сход к 210 м.
+                float r1 = PerlinNoise.RidgedFbm(x * 0.0052f + 3.1f, z * 0.0052f + 7.7f, 4, 2.1f, 0.5f, Seed + 811); // Главный хребет (острые пики, 4 октавы).
+                float r2 = PerlinNoise.RidgedFbm(x * 0.0125f + 17.3f, z * 0.0125f + 5.9f, 3, 2.05f, 0.5f, Seed + 823); // Второй ярус скал.
+                float n3 = PerlinNoise.Fbm(x * 0.0031f + 9.4f, z * 0.0031f + 2.6f, 3, 2.02f, 0.5f, Seed + 839); // Крупные массивы.
+                float wall = 130f + 90f * r1 + 40f * r2 + 30f * n3; // Высота горной стены 130…290 м над диким рельефом.
+                float front = Mathf.Pow(band, 1.35f); // Плавный подъём от предгорий (100–210 м от края).
+                float crest = LunarMath.Smooth(0f, 80f, 80f - Mathf.Max(0f, edge)); // У самой кромки — максимальная высота (перекрывает обзор пустоты).
+                h += front * wall * (0.70f + 0.30f * crest); // Горный массив.
+                // Многослойные скалы: террасы-ярусы (≈26 м) на склонах хребта (только приподнимают, не срезают пики).
+                float q = h / 26f, qi = Mathf.Floor(q), fq = q - qi; float stepped = (qi + LunarMath.Smooth(0.24f, 0.76f, fq)) * 26f;
+                h = Mathf.Lerp(h, Mathf.Max(h, stepped), Mathf.Clamp01(band) * 0.30f);
             }
             return h; // Итоговая высота дикого рельефа.
         }
@@ -841,10 +922,11 @@ namespace LunarVan // Пространство имён игры.
             return best; // 0..1.
         }
 
-        // Аналитическая высота поверхности: дикий Perlin-рельеф + ровные старт/финиш + полка дороги + площадки лут-зон.
-        public float AnalyticSurfaceHeight(float x, float z)
+        // Дикая высота поверхности без полки дороги: Perlin-рельеф (шаг 1) + ровные старт/финиш + площадки боковых лут-зон.
+        // Полка дороги и откосы обочин накладываются отдельным проходом шага 2 (SetHeights/ApplyRoadCorridorPass).
+        public float WildSurfaceHeight(float x, float z)
         {
-            float h = BaseHeight(x, z); // Дикий рельеф.
+            float h = BaseHeight(x, z); // Дикий рельеф шага 1 (Perlin, кратеры, каньоны, уступы, плато).
             int last = RoutePoints.Length - 1; // Последняя точка.
             float dStart = Vector2.Distance(new Vector2(x, z), new Vector2(RoutePoints[0].x, RoutePoints[0].z)); // До старта.
             float wStart = 1f - LunarMath.Smooth(16f, 42f, dStart); // Стартовая площадка (широкое ровное плато у старта: фургон, трап и подход к нему).
@@ -852,16 +934,6 @@ namespace LunarVan // Пространство имён игры.
             float dEnd = Vector2.Distance(new Vector2(x, z), new Vector2(RoutePoints[last].x, RoutePoints[last].z)); // До финиша.
             float wEnd = 1f - LunarMath.Smooth(20f, 52f, dEnd); // Финальная площадка (широкое ровное плато под взлёт).
             if (wEnd > 0f) h = Mathf.Lerp(h, RouteRadii[last], wEnd); // Приплюснуть финиш.
-            int best; float dist; // Ближайшая точка трассы.
-            if (NearestRouteFast(x, z, RoadHalfWidth + RoadShoulder, out best, out dist)) // Если точка в зоне влияния дороги.
-            {
-                float sBest = best * StepMeters; // Расстояние вдоль трассы у ближайшей точки.
-                if (!IsBridgeAt(sBest)) // На пролётах мостов полку не выравниваем — под мостом зияет разлом.
-                {
-                    float w = 1f - LunarMath.Smooth(RoadHalfWidth, RoadHalfWidth + RoadShoulder, dist); // 1 на полотне, 0 на краю обочины.
-                    if (w > 0f) h = Mathf.Lerp(h, RouteRadii[best], w); // Выравниваем под профиль дороги.
-                }
-            }
             for (int i = 0; i < _sidePois.Count; i++) // Боковые лут-зоны: мягко выравниваем площадку под точку интереса.
             {
                 SidePoi poi = _sidePois[i]; // Зона.
@@ -872,6 +944,94 @@ namespace LunarVan // Пространство имён игры.
                 h = Mathf.Lerp(h, poi.Pos.y, w); // Выравниваем к высоте площадки.
             }
             return h; // Готово.
+        }
+
+        // Множитель безопасной площадки у чекпоинтов/почтоматов вдоль трассы s (0..1): 1 — середина стоянки, 0 — обычная дорога.
+        // Те же 9 чекпоинтов, что и в WorldBootstrap.BuildCheckpoints (старт, 7 промежуточных на границах биомов, финиш).
+        public float CheckpointPadFactor(float s)
+        {
+            float L = RouteActualLength; // Длина маршрута.
+            float best = 0f; // Максимум по чекпоинтам.
+            for (int i = 0; i < 9; i++) // 9 стоянок.
+            {
+                float c = i == 8 ? L - 1f : (i / 8f) * (L - 2f); // Дуга чекпоинта (как в BuildCheckpoints).
+                float d = Mathf.Abs(s - c); // Расстояние вдоль трассы до стоянки.
+                if (d >= SafePadFade) continue; // Вне площадки.
+                float w = 1f - LunarMath.Smooth(SafePadCore, SafePadFade, d); // 1 в ядре стоянки, 0 на краю перехода.
+                if (w > best) best = w; // Максимум.
+            }
+            return best; // 0..1.
+        }
+
+        // Раскрыт ли разлом под мостом в точке s (внутри — полку дороги не выравниваем, там пропасть и 3D-мост).
+        public bool IsRiftOpenAt(float s)
+        {
+            for (int i = 0; i < BridgeCenters.Length; i++) if (Mathf.Abs(s - BridgeCenters[i]) < RiftOpenHalf) return true; // Внутри раскрытия разлома.
+            return false; // Обычная земля/подход к мосту.
+        }
+
+        // Выравнивание полки дороги в точке: возвращает вес выравнивания (1 — плоско на высоте дороги, 0 — вне зоны влияния)
+        // и высоту дороги roadY. Ширина: полка 18 м (RoadShelfHalfWidth=9), широкие плавные откосы обочин 14 м (RoadShoulderWidth), у чекпоинтов —
+        // безопасные площадки полушириной 14 м. На раскрытии разломов (IsRiftOpenAt) полка не выравнивается.
+        public bool TryRoadFlatten(float x, float z, out float roadY, out float weight, float wildHeight = float.NaN)
+        {
+            roadY = 0f; weight = 0f; // По умолчанию — без влияния.
+            int best; float dist; // Ближайшая точка трассы.
+            if (!NearestRouteFast(x, z, SafePadHalfWidth + RoadShoulderWidth, out best, out dist)) return false; // Вне зоны дороги/площадок.
+            float sBest = best * StepMeters; // Расстояние вдоль трассы.
+            float pad = CheckpointPadFactor(sBest); // Безопасная площадка у чекпоинта/почтомата.
+            float half = Mathf.Lerp(RoadShelfHalfWidth, SafePadHalfWidth, pad); // Плоская полуширина: 9 м на трассе, 14 м на стоянках.
+            float w = 1f - LunarMath.Smooth(half, half + RoadShoulderWidth, dist); // 1 на полке, плавный откос 14 м, 0 на краю обочины.
+            if (w <= 0f) return false; // Вне откоса.
+            float ry = RouteRadii[best]; // Высота дороги в ближайшей точке.
+            if (IsBridgeAt(sBest)) // На пролёте моста: берега/подходы выравниваем под настил, а само раскрытие разлома оставляем пропастью.
+            {
+                float wh = float.IsNaN(wildHeight) ? WildSurfaceHeight(x, z) : wildHeight; // Дикая высота до выравнивания.
+                float depth = ry - wh; // Насколько грунт ниже полотна (глубина разлома).
+                if (depth > 0f) w *= 1f - LunarMath.Smooth(2.5f, 6f, depth); // Глубже 6 м — не выравниваем (под мостом зияет пропасть); у берегов плавный сход.
+                if (w <= 0f) return false; // Открытый разлом под мостом.
+            }
+            roadY = ry; weight = w; // Высота дороги и вес выравнивания.
+            return true; // Точка в зоне выравнивания.
+        }
+
+        // Аналитическая высота поверхности: дикий рельеф шага 1 + полка дороги/откосы/безопасные площадки шага 2.
+        public float AnalyticSurfaceHeight(float x, float z)
+        {
+            float h = WildSurfaceHeight(x, z); // Дикий рельеф без дороги.
+            if (TryRoadFlatten(x, z, out float roadY, out float w, h)) h = Mathf.Lerp(h, roadY, w); // Выравниваем полку дороги и откосы обочин (на мосту глубина разлома сохраняется).
+            return h; // Готово.
+        }
+
+        // Проход шага 2 по высотам TerrainData: сглаживает/выравнивает сетку высот всех тайлов строго под полкой дороги,
+        // широкими откосами обочин (14 м) и безопасными площадками чекпоинтов (14 м). Результат записывается в TerrainData через SetHeights
+        // при создании тайлов (CreateTile/CreateTileAsset). Возвращает число изменённых узлов (диагностика/тесты).
+        public int ApplyRoadCorridorPass()
+        {
+            if (_tileHeights == null) return 0; // Сетка ещё не готова.
+            const int res = TerrainHeightmapRes; // Разрешение карты высот.
+            int changed = 0; // Счётчик изменённых узлов.
+            for (int cz = 0; cz < TerrainTilesZ; cz++) // По тайлам Z.
+            {
+                for (int cx = 0; cx < TerrainTilesX; cx++) // По тайлам X.
+                {
+                    int idx = cz * TerrainTilesX + cx; float[,] hs = _tileHeights[idx]; // Высоты тайла [z,x].
+                    float baseX = TerrainXMin + cx * TerrainTileSize, baseZ = TerrainZMin + cz * TerrainTileSize; // Угол тайла.
+                    for (int j = 0; j < res; j++) // Строки по Z.
+                    {
+                        float z = baseZ + j / (float)(res - 1) * TerrainTileSize; // Мировая Z.
+                        for (int i = 0; i < res; i++) // Столбцы по X.
+                        {
+                            float x = baseX + i / (float)(res - 1) * TerrainTileSize; // Мировая X.
+                            float wild = hs[j, i]; // Дикая высота узла до выравнивания (для сохранения глубины разлома под мостом).
+                            if (!TryRoadFlatten(x, z, out float roadY, out float w, wild)) continue; // Вне коридора дороги/площадок.
+                            float nh = Mathf.Clamp(Mathf.Lerp(wild, roadY, w), TerrainBaseY + 1.5f, TerrainBaseY + TerrainHeightRange - 1.5f); // Плавное выравнивание к высоте дороги.
+                            if (Mathf.Abs(nh - hs[j, i]) > 0.0005f) { hs[j, i] = nh; changed++; } // Пишем только при заметном изменении.
+                        }
+                    }
+                }
+            }
+            return changed; // Число изменённых узлов.
         }
 
         // Итоговая высота поверхности: после сборки Terrain читается из сетки высот (совпадает с TerrainCollider),
@@ -934,13 +1094,15 @@ namespace LunarVan // Пространство имён игры.
                         for (int i = 0; i < res; i++) // Столбцы по X.
                         {
                             float x = baseX + i / (float)(res - 1) * TerrainTileSize; // Мировая X.
-                            world[j, i] = Mathf.Clamp(AnalyticSurfaceHeight(x, z), TerrainBaseY + 1.5f, TerrainBaseY + TerrainHeightRange - 1.5f); // Высота с запасом.
+                            world[j, i] = Mathf.Clamp(WildSurfaceHeight(x, z), TerrainBaseY + 1.5f, TerrainBaseY + TerrainHeightRange - 1.5f); // Дикий рельеф шага 1 (без дороги).
                         }
                     }
                     _tileHeights[idx] = world; // Запоминаем для выборки/альфамап.
                 }
             }
-            long __tHeights = __t.ElapsedMilliseconds; // Конец прохода высот.
+            long __tHeights = __t.ElapsedMilliseconds; // Конец прохода диких высот.
+            int roadNodes = ApplyRoadCorridorPass(); // Шаг 2: выравнивание TerrainData под широкой полкой дороги (18 м), плавными откосами 14 м и площадками чекпоинтов.
+            Debug.Log($"[LunarVan] Road corridor pass: {roadNodes} heightmap nodes flattened/blended (shelf {RoadShelfHalfWidth * 2f:0} m + shoulders {RoadShoulderWidth:0} m)"); // Лог прохода.
             EstimateHeightRange(); // Пороги низин/возвышенностей по фактическому распределению высот.
             // --- Проход 2: нормированные высоты, альфамапы слоёв и создание тайлов Terrain ---
             for (int cz = 0; cz < TerrainTilesZ; cz++) // По Z.
@@ -995,7 +1157,14 @@ namespace LunarVan // Пространство имён игры.
             for (int t = 0; t < tiles; t++) // По тайлам.
             {
                 float[,] hs = _tileHeights[t]; // Высоты.
-                for (int j = 0; j < res; j += step) for (int i = 0; i < res; i += step) { samples[n++] = hs[j, i]; } // Копим.
+                int tcx = t % TerrainTilesX, tcz = t / TerrainTilesX; float baseX = TerrainXMin + tcx * TerrainTileSize, baseZ = TerrainZMin + tcz * TerrainTileSize; // Угол тайла.
+                for (int j = 0; j < res; j += step) for (int i = 0; i < res; i += step) // По узлам выборки.
+                {
+                    float x = baseX + i / (float)(res - 1) * TerrainTileSize, z = baseZ + j / (float)(res - 1) * TerrainTileSize; // Координаты.
+                    float edge = Mathf.Min(Mathf.Min(x - TerrainXMin, TerrainXMin + TerrainSizeX - x), Mathf.Min(z - TerrainZMin, TerrainZMin + TerrainSizeZ - z)); // До края карты.
+                    if (edge < 240f) continue; // Горные хребты периметра не искажают пороги покраски внутреннего рельефа.
+                    samples[n++] = hs[j, i]; // Копим высоты внутренней части карты.
+                }
             }
             System.Array.Sort(samples, 0, n); // Сортируем.
             _lowH = samples[Mathf.Clamp(Mathf.RoundToInt((n - 1) * 0.14f), 0, n - 1)]; // Нижние 14% — низины.
@@ -1036,15 +1205,22 @@ namespace LunarVan // Пространство имён игры.
                     }
                     float steep = LunarMath.Smooth(0.50f, 1.05f, slope); // Крутые скалистые склоны и уступы.
                     float rim = CraterRimWeight(x, z) * (0.78f + 0.22f * PerlinNoise.Fbm(x * 0.02f + 3.3f, z * 0.02f + 8.1f, 2, 2f, 0.5f, Seed + 607)); // Валы и выбросы кратеров.
-                    // Уплотнённая грунтовая колея вдоль трассы (впечена в альфамапу; на пролётах мостов не рисуется).
-                    float track = 0f; int best; float dist; // Вес колеи.
+                    // Уплотнённая грунтовая колея вдоль трассы (впечена в альфамапу SetAlphamaps; на пролётах мостов не рисуется).
+                    // Как старая полузанесённая пылью колея от прошлых экспедиций: мягкий тёмный след с лёгкой двухколейной
+                    // неоднородностью по ширине и светлым ветровым налётом пыли поверх.
+                    float track = 0f, dust = 0f; int best; float dist; // Вес колеи и пыльного налёта.
                     if (NearestRouteFast(x, z, RoadDustFade + 2f, out best, out dist)) // Рядом с трассой.
                     {
                         if (!IsBridgeAt(best * StepMeters)) // Не на мосту.
                         {
-                            float w = 1f - LunarMath.Smooth(3.2f, RoadDustFade, dist); // Мягкое затухание к обочине.
-                            float patch = PerlinNoise.Fbm(x * 0.032f + 5.7f, z * 0.032f + 2.3f, 2, 2f, 0.5f, Seed + 701); // Пыль местами заносит колею.
-                            track = w * Mathf.Clamp01(0.45f + patch * 0.80f) * 0.85f; // Полузанесённая старая колея.
+                            float w = Mathf.Pow(1f - LunarMath.Smooth(2.5f, RoadDustFade, dist), 1.25f); // Очень мягкий градиент к обочине (до 13 м) — без резких полос и «ребристости».
+                            float lat = Mathf.Abs(SignedLateral(x, z, best)); // Боковое смещение от оси.
+                            float rutBand = Mathf.Exp(-Mathf.Pow((lat - 1.6f) / 2.4f, 2f)); // Мягкая двухколейная неоднородность (широкая пара рутсов ≈ ±1,6 м).
+                            float crown = 0.80f + 0.20f * rutBand; // Между колеями — пыльный гребень.
+                            float patch = PerlinNoise.Fbm(x * 0.027f + 5.7f, z * 0.027f + 2.3f, 3, 2.02f, 0.5f, Seed + 701); // Крупные пятна пыли, заносящие колею.
+                            track = w * Mathf.Clamp01(0.38f + patch * 0.80f) * crown * 0.72f; // Мягкая полузанесённая старая колея (не глухая заливка).
+                            float drift = PerlinNoise.Fbm(x * 0.019f + 7.1f, z * 0.019f + 3.7f, 3, 2.02f, 0.5f, Seed + 733); // Ветровые сугробы пыли.
+                            dust = w * LunarMath.Smooth(0.42f, 0.74f, drift) * 0.45f; // Светлый налёт пыли поверх колеи (слой HighlandDust).
                         }
                     }
                     // Последовательное смешивание с приоритетами (сумма весов = 1).
@@ -1053,7 +1229,7 @@ namespace LunarVan // Пространство имён игры.
                     float wRim = Mathf.Clamp01(rim) * 0.88f * rem; rem -= wRim; // Вал кратера.
                     float wScarp = Mathf.Clamp01(steep) * 0.94f * rem; rem -= wScarp; // Крутые склоны/уступы.
                     float wLow = Mathf.Clamp01(low) * 0.90f * rem; rem -= wLow; // Низины.
-                    float wHigh = Mathf.Clamp01(high) * 0.90f * rem; rem -= wHigh; // Плато/возвышенности.
+                    float wHigh = Mathf.Clamp01(high * 0.90f + dust) * 0.90f * rem; rem -= wHigh; // Плато/возвышенности + ветровая пыль на колее.
                     map[j, i, LunarTerrainBuilder.LayerTrack] = wTrack; // Слой 5 — колея.
                     map[j, i, LunarTerrainBuilder.LayerCraterRim] = wRim; // Слой 4 — вал кратера.
                     map[j, i, LunarTerrainBuilder.LayerScarp] = wScarp; // Слой 3 — скалистые склоны.
@@ -1143,6 +1319,29 @@ namespace LunarVan // Пространство имён игры.
             int best; float dist; // Результат.
             NearestRoute(worldPos.x, worldPos.z, out best, out dist); // Ищем.
             return dist; // Расстояние до оси дороги.
+        }
+
+        // Быстрая проверка «точка ближе maxDist к оси трассы» по сетке-ускорителю (для расстановки декора шага 3).
+        public bool IsNearRoute(float x, float z, float maxDist)
+        {
+            int best; float dist; int cells = Mathf.Clamp(Mathf.CeilToInt(maxDist / BucketCell), 1, 64); // Радиус ячеек.
+            return NearestRouteFastEx(x, z, maxDist, cells, out best, out dist); // Нашли точку трассы ближе maxDist.
+        }
+
+        // Публичные описания кратеров и каньонов для наполнения карты 3D-объектами (шаг 3: скалы вокруг кратеров, вдоль каньонов).
+        public struct CraterSite { public Vector3 Center; public float Radius; public float Depth; }
+        public struct CanyonSite { public Vector2[] Pts; public float HalfWidth; public float Depth; }
+        public List<CraterSite> CraterSites()
+        {
+            List<CraterSite> list = new List<CraterSite>(_craters.Count); // Результат.
+            for (int i = 0; i < _craters.Count; i++) list.Add(new CraterSite { Center = new Vector3(_craters[i].Center.x, 0f, _craters[i].Center.y), Radius = _craters[i].Radius, Depth = _craters[i].Depth }); // Копии.
+            return list; // Готово.
+        }
+        public List<CanyonSite> CanyonSites()
+        {
+            List<CanyonSite> list = new List<CanyonSite>(_canyons.Count); // Результат.
+            for (int i = 0; i < _canyons.Count; i++) list.Add(new CanyonSite { Pts = (Vector2[])_canyons[i].Pts.Clone(), HalfWidth = _canyons[i].HalfWidth, Depth = _canyons[i].Depth }); // Копии.
+            return list; // Готово.
         }
 
         // Расстояние от точки (x,z) до ближайшей точки трассы.

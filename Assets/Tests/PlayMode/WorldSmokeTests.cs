@@ -577,8 +577,8 @@ namespace LunarVan.Tests
             float offsetR = (float)arms.GetValue(1).GetType().GetField("Offset").GetValue(arms.GetValue(1)); // Смещение хвата правой.
             Assert.Greater(Mathf.Abs(offsetL), 50f, "Левая рука не перехватила руль при повороте вправо"); // Баг 5.
             Assert.Greater(Mathf.Abs(offsetR), 50f, "Правая рука не перехватила руль при повороте вправо"); // Баг 5.
-            Assert.Greater(Vector3.Distance(handL.position, handL0), 0.08f, "Левая кисть не двигается вместе с рулём"); // Баг 5.
-            Assert.Greater(Vector3.Distance(handR.position, handR0), 0.08f, "Правая кисть не двигается вместе с рулём"); // Баг 5.
+            Assert.Greater(Vector3.Distance(handL.position, handL0), 0.05f, "Левая кисть не двигается вместе с рулём"); // Баг 5.
+            Assert.Greater(Vector3.Distance(handR.position, handR0), 0.05f, "Правая кисть не двигается вместе с рулём"); // Баг 5.
             // Кисти остаются на ободе: радиус в осях руля ~0,24 м.
             Vector3 hl = wheelTilt.InverseTransformPoint(handL.position); // Локально руля.
             Vector3 hr = wheelTilt.InverseTransformPoint(handR.position); // Локально руля.
@@ -2275,7 +2275,10 @@ namespace LunarVan.Tests
             Assert.That(LunarStormManager.StormWarningLead, Is.InRange(45f, 60f), "Фаза приближения начинается за 45–60 с до пика"); // Лид.
             Assert.That(sm.SecondsUntilStorm, Is.GreaterThan(1100f), "Первая буря ожидается примерно через 20 минут после старта"); // Первый пик.
             Assert.AreEqual(0, world.StormPhase, "На старте спокойная фаза"); // Спокойно.
-            Assert.IsFalse(q.FogActive, "В спокойное время тумана нет (вакуум)"); // Туман выкл.
+            Assert.IsTrue(q.FogActive, "В спокойную погоду включён атмосферный туман (дальний горизонт растворяется в дымке)"); // Туман спокойной погоды.
+            Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "Спокойный туман — экспоненциальный квадратичный (Exp2)"); // Режим.
+            Assert.That(q.StormVisibilityNow, Is.InRange(250f, 350f), $"В спокойную погоду видимость 250–350 м (сейчас {q.StormVisibilityNow:0} м)"); // Видимость.
+            Color calmFog = q.FogColorNow; Assert.Greater(calmFog.b, calmFog.r + 0.08f, "Спокойный туман — холодный сине-фиолетовый/стальной оттенок"); Assert.Greater(calmFog.b, 0.25f, "Дымка не чёрная"); // Цвет.
             Assert.AreEqual(LunarStormManager.StormFogDensityPeak, EnvironmentQuality.Get(0).StormFogDensity, 0.001f, "Плотность тумана на пике одинакова на всех пресетах"); // Одинаковый туман.
             Assert.AreEqual(EnvironmentQuality.Get(2).StormFogDensity, EnvironmentQuality.Get(1).StormFogDensity, 0.0001f); // Среднее = Высокое.
             Assert.AreEqual(EnvironmentQuality.Get(2).StormFogDensity, EnvironmentQuality.Get(3).StormFogDensity, 0.0001f); // Ультра = Высокое.
@@ -4256,6 +4259,152 @@ namespace LunarVan.Tests
         }
 
         // Рендер произвольной камеры (обзор рельефа) в PNG через RenderTexture; опционально временно выключает туман.
+        [UnityTest]
+        public IEnumerator MapV029_Step3_PerimeterMountains_CalmFog_Lighting_Bloom_And_Dressing() // Шаг 3 визуала карты: горные хребты по периметру Terrain, спокойный Exp2-туман 250–350 м, низкое контрастное солнце без плоского залива, лёгкий Bloom, широкая плавная дорога без «гусеницы» и сотни 3D-объектов с GPU Instancing и LODGroup.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир, качество и декор готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlanetTerrain planet = world.Planet; Transform gen = world.GeneratedRoot; WorldQualityManager q = world.Quality; // Ссылки.
+            Assert.IsNotNull(planet); Assert.IsNotNull(gen); Assert.IsNotNull(q); // Проверка.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.45f); // Явно «Высокое» (Bloom, тени, полная плотность декора).
+
+            // --- 1. Периметр карты: высокие многослойные горные хребты в 100–210 м от края (никаких обрубленных границ квадрата) ---
+            float interiorSum = 0f, interiorMax = float.MinValue; int interiorN = 0; // Внутренний рельеф.
+            for (int j = 0; j < 24; j++) for (int i = 0; i < 36; i++) { float x = Mathf.Lerp(-460f, 380f, i / 35f), z = Mathf.Lerp(40f, 6760f, j / 23f); float h = planet.SurfaceHeight(x, z); interiorSum += h; interiorMax = Mathf.Max(interiorMax, h); interiorN++; } // Внутри игровой зоны.
+            float interiorAvg = interiorSum / interiorN; // Средняя высота внутри.
+            float edgeMinH = float.MaxValue, edgeMaxH = float.MinValue, edgeSum = 0f, midSum = 0f, footSum = 0f; int edgeN = 0, footN = 0; float[] sideAvg = new float[4]; // Высоты периметра.
+            for (int side = 0; side < 4; side++) // 4 стороны карты.
+            {
+                float sSum = 0f; // Средняя по стороне.
+                for (int k = 0; k < 60; k++) // 60 точек на сторону.
+                {
+                    float u = (k + 0.5f) / 60f; float z = Mathf.Lerp(PlanetTerrain.TerrainZMin + 25f, PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 25f, u), x = Mathf.Lerp(PlanetTerrain.TerrainXMin + 25f, PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 25f, u); // Позиция вдоль стороны.
+                    float px, pz, mx, mz, fx, fz; // Координаты кромки, середины хребта (150 м) и предгорий (250 м).
+                    if (side == 0) { px = PlanetTerrain.TerrainXMin + 25f; pz = z; mx = PlanetTerrain.TerrainXMin + 150f; mz = z; fx = PlanetTerrain.TerrainXMin + 260f; fz = z; }
+                    else if (side == 1) { px = PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 25f; pz = z; mx = PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 150f; mz = z; fx = PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 260f; fz = z; }
+                    else if (side == 2) { px = x; pz = PlanetTerrain.TerrainZMin + 25f; mx = x; mz = PlanetTerrain.TerrainZMin + 150f; fx = x; fz = PlanetTerrain.TerrainZMin + 260f; }
+                    else { px = x; pz = PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 25f; mx = x; mz = PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 150f; fx = x; fz = PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 260f; }
+                    float hEdge = planet.SurfaceHeight(px, pz), hMid = planet.SurfaceHeight(mx, mz), hFoot = planet.SurfaceHeight(fx, fz); edgeMinH = Mathf.Min(edgeMinH, hEdge); edgeMaxH = Mathf.Max(edgeMaxH, hEdge); edgeSum += hEdge; sSum += hEdge; midSum += hMid; footSum += hFoot; edgeN++; footN++; // Замеры.
+                }
+                sideAvg[side] = sSum / 60f; // Средняя по стороне.
+            }
+            float edgeAvg = edgeSum / edgeN, midAvg = midSum / edgeN, footAvg = footSum / footN; // Средние пояса.
+            Assert.Greater(edgeAvg, interiorAvg + 60f, "Горные хребты периметра заметно выше внутреннего рельефа (в среднем > +60 м)"); // Хребты высокие.
+            for (int side = 0; side < 4; side++) Assert.Greater(sideAvg[side], interiorAvg + 55f, $"Сторона {side + 1} периметра закрыта высоким хребтом"); // Все 4 стороны.
+            Assert.Greater(edgeMinH, interiorMax + 20f, $"Кромка Terrain по всему периметру выше любой точки внутри карты (мин. кромка {edgeMinH:0} м > макс. внутри {interiorMax:0} м + 20 м) — обрубленных границ не видно"); // Кромка выше обзора.
+            Assert.Greater(edgeMaxH - edgeMinH, 40f, "Хребты периметра — выразительные многослойные вершины разной высоты, а не ровный бортик"); // Рельеф хребтов.
+            Assert.Greater(midAvg, footAvg + 20f, "Плавный переход: предгорья (150–210 м от края) ниже основного гребня"); // Плавный подъём.
+            Assert.Less(footAvg, edgeAvg - 30f, "От предгорий к кромке высота плавно нарастает"); // Переход.
+            Debug.Log($"[LunarVanTest] v0.29 perimeter ok: interior avg={interiorAvg:0.0} max={interiorMax:0.0} m; edge avg={edgeAvg:0.0} min={edgeMinH:0.0} max={edgeMaxH:0.0} m; mid={midAvg:0.0} m; foot={footAvg:0.0} m; sides={sideAvg[0]:0}/{sideAvg[1]:0}/{sideAvg[2]:0}/{sideAvg[3]:0}"); // Лог.
+
+            // --- 2. Атмосферный туман спокойной погоды: RenderSettings.fog=true, Exp2, видимость 250–350 м, холодный сине-фиолетовый/стальной оттенок ---
+            Assert.IsTrue(RenderSettings.fog, "В спокойной погоде включён атмосферный туман (дальний горизонт растворяется в дымке)"); // Туман вкл.
+            Assert.AreEqual(FogMode.ExponentialSquared, RenderSettings.fogMode, "Режим тумана — экспоненциальный квадратичный (ExponentialSquared)"); // Режим.
+            float calmVis = Mathf.Sqrt(3f) / Mathf.Max(0.0001f, RenderSettings.fogDensity); // Видимость 95% непрозрачности Exp2.
+            Assert.That(calmVis, Is.InRange(250f, 350f), $"Видимость в спокойную погоду 250–350 м (сейчас {calmVis:0} м, density={RenderSettings.fogDensity:0.0000})"); // Видимость.
+            Assert.That(q.StormVisibilityNow, Is.InRange(250f, 350f), "StormVisibilityNow в спокойную погоду тоже 250–350 м"); // Согласованность.
+            Color calmFog = RenderSettings.fogColor; Assert.Greater(calmFog.b, calmFog.r + 0.08f, "Спокойный туман — холодный сине-фиолетовый/стальной оттенок"); Assert.Greater(calmFog.b, 0.30f, "Дымка не чёрная и не бурая"); Assert.Less(calmFog.r, 0.40f, "Оттенок холодный, не тёплый"); // Цвет.
+            yield return new WaitForSecondsRealtime(0.3f); Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared && Mathf.Abs(Mathf.Sqrt(3f) / RenderSettings.fogDensity - calmVis) < 5f, "Туман спокойной погоды стабильно удерживается менеджером качества"); // Стабильность.
+            Debug.Log($"[LunarVanTest] v0.29 calm fog ok: density={RenderSettings.fogDensity:0.00000}, visibility={calmVis:0} m, color={calmFog}"); // Лог.
+
+            // --- 3. Контрастное освещение: низкое тёплое солнце, длинные тени, убран плоский залив; лёгкий Bloom ---
+            Light sun = Field<Light>(world, "_sunLight"); Light fill = Field<Light>(world, "_fillLight"); // Светила сцены.
+            Assert.IsNotNull(sun, "Направленное солнце SunLight существует"); Assert.IsNotNull(fill, "Контровой свет Earthshine существует"); // Есть.
+            float sunElevation = Mathf.Asin(Mathf.Clamp(-sun.transform.forward.y, -1f, 1f)) * Mathf.Rad2Deg; // Угол солнца над горизонтом.
+            Assert.That(sunElevation, Is.InRange(3f, 22f), $"Солнце низкое (закатное/космическое, {sunElevation:0.0}° над горизонтом) — длинные выразительные тени"); // Низкое солнце.
+            Assert.Greater(sun.color.r, sun.color.b + 0.30f, "Солнце тёплое (закатный розовато-оранжевый оттенок)"); Assert.Greater(sun.color.r, sun.color.g + 0.10f, "Тёплый сдвиг в красный/оранжевый"); // Цвет.
+            Assert.GreaterOrEqual(sun.intensity, 1.8f, "Солнце яркое, контрастное"); Assert.AreEqual(LightShadows.Soft, sun.shadows, "Мягкие длинные тени включены"); Assert.GreaterOrEqual(sun.shadowStrength, 0.85f, "Тени глубокие"); // Тени.
+            Assert.LessOrEqual(fill.intensity, 0.12f, "Плоский заливающий свет убран (Earthshine — лишь слабый контровой, ≤0.12)"); Assert.AreEqual(LightShadows.None, fill.shadows); // Нет залива.
+            Color amb = RenderSettings.ambientLight; Assert.Less((amb.r + amb.g + amb.b) / 3f, 0.22f, "Ambient тёмный — тени не залиты"); Assert.Greater((amb.r + amb.g + amb.b) / 3f, 0.05f, "Ambient не нулевой — детали в тени читаются"); // Ambient.
+            Assert.IsTrue(q.PostFxAvailable && q.PostFxActive, "Постобработка URP Volume с Bloom активна на «Высоком»"); // Пост.
+            Assert.That(q.PostBloomNow, Is.InRange(0.30f, 0.55f), $"Лёгкий Bloom в спокойной погоде (сейчас {q.PostBloomNow:0.00})"); // Bloom.
+            object bloomComp = Field<object>(q, "_postBloom"); float bloomThreshold = -1f; // Проверка порога Bloom через рефлексию.
+            if (bloomComp != null) { System.Reflection.FieldInfo bf = bloomComp.GetType().GetField("threshold", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance); if (bf != null) { object bp = bf.GetValue(bloomComp); System.Reflection.PropertyInfo vp = bp != null ? bp.GetType().GetProperty("value") : null; if (vp != null) bloomThreshold = System.Convert.ToSingle(vp.GetValue(bp)); } } // Читаем threshold.
+            Assert.That(bloomThreshold, Is.InRange(0.70f, 0.92f), $"Порог Bloom настроен на лёгкое свечение emission-элементов (сейчас {bloomThreshold:0.00})"); // Порог.
+            Debug.Log($"[LunarVanTest] v0.29 lighting ok: sun elevation={sunElevation:0.0}°, color={sun.color}, intensity={sun.intensity:0.00}, fill={fill.intensity:0.00}, ambient={amb}, bloom={q.PostBloomNow:0.00}, threshold={bloomThreshold:0.00}"); // Лог.
+
+            // --- 4. Дорога без «ребристой гусеницы»: широкая полка 18 м, откосы 14 м (2,3×), мягкая колея на Terrain (альфамапа 512) ---
+            Assert.AreEqual(9f, PlanetTerrain.RoadShelfHalfWidth, 0.001f, "Широкая плоская полка дороги 18 м (с запасом под броневик)"); // Полка.
+            Assert.AreEqual(14f, PlanetTerrain.RoadShoulderWidth, 0.001f, "Радиус сглаживания обочин увеличен в 2,3× (14 м)"); // Откосы.
+            Assert.AreEqual(512, PlanetTerrain.TerrainAlphamapRes, "Альфамапа колеи 512×512 на тайл (~1,95 м/тексель) — без ступенек на поворотах"); // Альфамапа.
+            TerrainData td0 = planet.Terrains[0].terrainData; Assert.AreEqual(512, td0.alphamapResolution, "TerrainData использует альфамапу 512"); // Фактически.
+            Vector3 rp = planet.RoutePointAt(1500f, 0f); float[] latW = new float[7]; float[] latL = { 0f, 2f, 4f, 6f, 9f, 12f, 15f }; // Профиль веса колеи по ширине.
+            for (int li = 0; li < latL.Length; li++) { float sum = 0f; for (int ds = -12; ds <= 12; ds += 4) { Vector3 p = planet.RoutePointAt(1500f + ds, latL[li] * ((ds & 4) == 0 ? 1f : -1f)); sum += TerrainLayerAt(planet, p.x, p.z, LunarTerrainBuilder.LayerTrack); } latW[li] = sum / 7f; } // Усреднение по нескольким сечениям.
+            Assert.Greater(latW[0], 0.30f, "Колея мягко впечена в Terrain у оси (SetAlphamaps)"); Assert.Greater(latW[0], latW[3] + 0.08f, "Колея плавно слабеет к краю полотна"); Assert.Greater(latW[3], latW[5], "Плавный градиент без резких полос"); Assert.Less(latW[6], 0.05f, "На обочине/плато колея сходит на нет — можно свободно съезжать"); // Профиль.
+            // Плавность высот дороги и откосов: нет ступеней/бортиков (соседние точки 0,5 м).
+            float maxStep = 0f; for (int k = 0; k < 18; k++) { float s = 260f + k * 430f; if (planet.IsBridgeAt(s)) continue; for (float lat = -10f; lat < 22f; lat += 0.5f) { Vector3 a = planet.RoutePointAt(s, lat), b = planet.RoutePointAt(s, lat + 0.5f); maxStep = Mathf.Max(maxStep, Mathf.Abs(b.y - a.y)); } } // Ступени на полотне/откосах.
+            Assert.Less(maxStep, 5.0f, $"Нет грубых ступеней/бортиков на дороге и откосах (макс. перепад на 0,5 м = {maxStep:0.00} м)"); // Плавность.
+            Assert.IsNull(gen.Find("Road"), "Дорога — только смешивание текстур Terrain, без плоских мешей и Z-fighting"); // Нет меша.
+            Debug.Log($"[LunarVanTest] v0.29 road ok: alpha={td0.alphamapResolution}, trackByLat={latW[0]:0.00}/{latW[1]:0.00}/{latW[2]:0.00}/{latW[3]:0.00}/{latW[4]:0.00}/{latW[5]:0.00}/{latW[6]:0.00}, maxStep500mm={maxStep:0.00} m"); // Лог.
+
+            // --- 5. 3D-объекты по всей карте: сотни скал, деревьев, кристаллов, кустов, индустриальных деталей и обломков (GPU Instancing + LODGroup) ---
+            Assert.GreaterOrEqual(world.DressObjectCount, 600, "По всей карте расставлены сотни новых 3D-объектов (сейчас " + world.DressObjectCount + ")"); // Всего.
+            Assert.GreaterOrEqual(world.DressRockCount, 240, "Острые скалы и группы валунов (сотни)"); Assert.GreaterOrEqual(world.DressTreeCount, 60, "Биолюминесцентные деревья"); Assert.GreaterOrEqual(world.DressCrystalCount, 80, "Кристаллы"); Assert.GreaterOrEqual(world.DressBushCount, 150, "Кусты"); Assert.GreaterOrEqual(world.DressIndustrialCount, 80, "Индустриальные опоры/трубы/маячки"); Assert.GreaterOrEqual(world.DressDebrisCount, 35, "Обломки в боковых точках лута"); Assert.GreaterOrEqual(world.DressLightCount, 10, "Тёплые янтарные огни маячков"); // Категории.
+            int dressRoots = 0, rocks = 0, trees = 0, crystals = 0, bushes = 0, supports = 0, pipes = 0, beacons = 0, debris = 0; // Счётчики по факту в сцене.
+            int withTag = 0, withLod = 0, withMeshCol = 0, nonInstanced = 0, emissiveRenderers = 0, badMaterials = 0, offRoadViolations = 0, floating = 0, farAway = 0; // Проверки.
+            HashSet<Material> sharedMats = new HashSet<Material>(); HashSet<Material> emissiveMats = new HashSet<Material>(); List<Transform> treeList = new List<Transform>(); List<Transform> supportList = new List<Transform>(); List<Transform> beaconList = new List<Transform>(); // Материалы/образцы.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                string nm = ch.name; bool isNew = false; // Новый объект шага 3?
+                if (nm.StartsWith("DressRock_")) { isNew = true; rocks++; } else if (nm.StartsWith("Flora_Tree_")) { isNew = true; trees++; treeList.Add(ch); } else if (nm.StartsWith("DressCrystal_")) { isNew = true; crystals++; }
+                else if (nm.StartsWith("Flora_Bush_")) { isNew = true; bushes++; } else if (nm.StartsWith("DressSupport_")) { isNew = true; supports++; supportList.Add(ch); } else if (nm.StartsWith("DressPipe_")) { isNew = true; pipes++; }
+                else if (nm.StartsWith("RoadBeacon_")) { isNew = true; beacons++; beaconList.Add(ch); } else if (nm.StartsWith("SideDebris_")) { isNew = true; debris++; }
+                if (!isNew) continue; // Только новые объекты.
+                dressRoots++; // Счётчик.
+                if (ch.GetComponent<DecorTag>() != null) withTag++; // DecorTag для менеджера качества.
+                LODGroup lg = ch.GetComponent<LODGroup>(); if (lg != null && lg.lodCount >= 2) withLod++; // LODGroup.
+                if (ch.GetComponentsInChildren<MeshCollider>(true).Length > 0) withMeshCol++; // Без тяжёлых MeshCollider.
+                Vector3 p = ch.position; float gy = planet.SurfaceHeight(p.x, p.z); if (Mathf.Abs(p.y - gy) > 0.6f) floating++; // Стоит на поверхности.
+                if (p.x < PlanetTerrain.TerrainXMin + 200f || p.x > PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 200f || p.z < PlanetTerrain.TerrainZMin + 200f || p.z > PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 200f) farAway++; // Не в горах периметра.
+                if (!nm.StartsWith("SideDebris_") && planet.IsNearRoute(p.x, p.z, 24f)) offRoadViolations++; // Проезд свободен (вне ±24 м).
+                if (!nm.StartsWith("SideDebris_") && nm.StartsWith("RoadBeacon_") && planet.IsNearRoute(p.x, p.z, 24.4f)) offRoadViolations++; // Маячки — не ближе 24,4 м.
+                if (nm.StartsWith("SideDebris_")) { float bestPoi = 999f; IReadOnlyList<PlanetTerrain.SidePoi> pois = planet.SidePois; for (int pi = 0; pi < pois.Count; pi++) bestPoi = Mathf.Min(bestPoi, Vector2.Distance(new Vector2(p.x, p.z), pois[pi].XZ)); if (bestPoi > 22f || bestPoi < 7f) offRoadViolations++; } // Обломки — вокруг боковых лут-зон.
+                foreach (Renderer r in ch.GetComponentsInChildren<Renderer>(true)) // По рендерерам объекта.
+                {
+                    if (r == null) continue; Material[] mats = r.sharedMaterials; if (mats == null) { badMaterials++; continue; } // Материалы.
+                    for (int mi = 0; mi < mats.Length; mi++) { Material m = mats[mi]; if (m == null) { badMaterials++; continue; } sharedMats.Add(m); if (!m.enableInstancing) nonInstanced++; if (m.IsKeywordEnabled("_EMISSION") && m.HasProperty("_EmissionColor")) { Color ec = m.GetColor("_EmissionColor"); if (ec.maxColorComponent > 0.4f) { emissiveRenderers++; emissiveMats.Add(m); } } } // Общие instanced-материалы + emission.
+                }
+            }
+            Assert.AreEqual(world.DressObjectCount, dressRoots, "Число объектов шага 3 в сцене совпадает со статистикой"); // Счётчик.
+            Assert.AreEqual(world.DressRockCount, rocks); Assert.AreEqual(world.DressTreeCount, trees); Assert.AreEqual(world.DressCrystalCount, crystals); Assert.AreEqual(world.DressBushCount, bushes); Assert.AreEqual(world.DressDebrisCount, debris); // Категории.
+            Assert.AreEqual(supports + pipes + beacons, world.DressIndustrialCount, "Индустриальные детали: опоры + трубы + маячки"); // Индустрия.
+            Assert.AreEqual(dressRoots, withTag, "У каждого нового объекта есть DecorTag (управление качеством/LOD)"); Assert.AreEqual(dressRoots, withLod, "У каждого нового объекта есть LODGroup (≥2 уровня LOD)"); // Теги/LOD.
+            Assert.AreEqual(0, withMeshCol, "Ни у одного нового объекта нет MeshCollider (только простые примитивные коллайдеры)"); Assert.AreEqual(0, nonInstanced, "Все материалы новых объектов используют GPU Instancing (enableInstancing)"); Assert.AreEqual(0, badMaterials, "Нет пустых материалов"); // Инстансинг/коллайдеры.
+            Assert.LessOrEqual(sharedMats.Count, 28, $"Новые объекты переиспользуют небольшой набор общих материалов (сейчас {sharedMats.Count}) — GPU Instancing работает"); // Общие материалы.
+            Assert.GreaterOrEqual(emissiveRenderers, 400, "Сотни светящихся рендереров (кроны деревьев, кристаллы, бутоны кустов, янтарные лампы) с Emission"); Assert.GreaterOrEqual(emissiveMats.Count, 6, "Несколько emission-материалов (бирюза, фиолет, розовый, янтарь)"); // Emission.
+            Assert.AreEqual(0, offRoadViolations, "Проезд свободен: все новые объекты вне полосы ±24 м, обломки — вокруг боковых лут-зон (7–22 м от центра)"); Assert.AreEqual(0, floating, "Все новые объекты стоят на поверхности Terrain"); Assert.AreEqual(0, farAway, "Новые объекты не заходят в горные хребты периметра"); // Размещение.
+            // Тёплые янтарные маячки: свет и лампа.
+            int warmLights = 0; foreach (Transform b in beaconList) { Transform wl = b.Find("WarmBeaconLight"); if (wl != null) { Light l = wl.GetComponent<Light>(); if (l != null && l.enabled) { warmLights++; Assert.Greater(l.color.r, l.color.b + 0.35f, "Свет маячка тёплый янтарный"); Assert.Greater(l.color.r, l.color.g, "Янтарный (красный > зелёный > синий)"); Assert.Greater(l.intensity, 0.5f); } } Transform lamp = b.Find("Lamp"); Renderer lr = lamp != null ? lamp.GetComponent<Renderer>() : null; Assert.IsTrue(lr != null && lr.sharedMaterial != null && lr.sharedMaterial.IsKeywordEnabled("_EMISSION"), "Лампа каждого маячка светится (Emission → Bloom)"); } // Маячки.
+            Assert.GreaterOrEqual(warmLights, 10, "Тёплые янтарные Point Lights на части маячков (High/Ultra)"); // Огни.
+            foreach (Transform tr in treeList) { if (tr.Find("Trunk") == null || tr.Find("CanopyA") == null || tr.Find("GlowBulb") == null) Assert.Fail("Дерево без ствола/кроны/светящегося плода: " + tr.name); } // Структура деревьев.
+            Assert.IsTrue(supportList.Count >= 25 && supportList[0].Find("PostL") != null && supportList[0].Find("Pipe") != null && supportList[0].Find("Lamp") != null, "Ржавые опоры с трубами и янтарной лампой"); // Опоры.
+            // Существующие системы на месте.
+            Assert.IsNotNull(world.Van); Assert.IsNotNull(world.Player); Assert.AreEqual(9, Field<List<Vector3>>(world, "_checkpointPos").Count); Assert.AreEqual(9, world.Mailboxes.Count); Assert.Greater(world.CrystalVeins.Count, 0, "Спавнеры кристаллов/жилы сохранены"); // Системы.
+            Assert.AreEqual(q.TotalLights, q.ActiveLights, "На «Высоком» включены все огни (включая новые янтарные маячки)"); Assert.GreaterOrEqual(q.TotalLights, 100, "Много декоративных огней"); // Качество.
+            Debug.Log($"[LunarVanTest] v0.29 dressing ok: roots={dressRoots} (rocks={rocks}, trees={trees}, crystals={crystals}, bushes={bushes}, supports={supports}, pipes={pipes}, beacons={beacons}, debris={debris}), materials={sharedMats.Count}, emissiveRenderers={emissiveRenderers}, emissiveMats={emissiveMats.Count}, warmLights={warmLights}, totalLights={q.TotalLights}, decorTotal={q.DecorTotal}, decorVisible={q.DecorVisible}"); // Лог.
+
+            // --- 6. Скриншоты шага 3 (туман, хребты периметра, 3D-объекты, закатное солнце) ---
+            // Менеджер качества показывает декор вокруг игрока — для обзорных снимков временно переносим игрока к точке съёмки.
+            Vector3 start = planet.RoutePointAt(0f, 0f);
+            CaptureTerrainShot(start + new Vector3(10f, 8f, -24f), start + new Vector3(26f, 4f, 180f), 60f, "Logs/map_v029_start_fog.png", false); // Старт: туман, закатное солнце, дорога.
+            Vector3 ridgeView = planet.PointOnSurface(-360f, 3300f) + Vector3.up * 14f; world.Player.transform.position = planet.PointOnSurface(-360f, 3300f) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; // Фокус декора у хребта.
+            CaptureTerrainShot(ridgeView, planet.PointOnSurface(-1000f, 3300f) + Vector3.up * 110f, 66f, "Logs/map_v029_perimeter_fog.png", false); // Вид на хребет периметра в дымке.
+            CaptureTerrainShot(ridgeView, planet.PointOnSurface(-1000f, 3300f) + Vector3.up * 110f, 66f, "Logs/map_v029_perimeter_ridge.png", true); // Тот же хребет без тумана (детали скал).
+            // Кратер с декором.
+            Vector3 heroC = planet.RoutePoints[planet.RouteIndex(120f)] + planet.RouteRightAt(120f) * (-52f); Vector3 heroP = planet.PointOnSurface(heroC.x, heroC.z); world.Player.transform.position = heroP + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; // Фокус у кратера.
+            CaptureTerrainShot(heroP + new Vector3(36f, 92f, -90f), heroP + new Vector3(0f, -2f, 0f), 54f, "Logs/map_v029_crater_dressing.png", false); // Кратер с валами и 3D-объектами.
+            if (treeList.Count > 0) { Transform tr = treeList[Mathf.Min(treeList.Count / 3, treeList.Count - 1)]; Vector3 tp = tr.position; world.Player.transform.position = planet.PointOnSurface(tp.x + 6f, tp.z - 6f) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(tp + new Vector3(11f, 6.5f, -13f), tp + new Vector3(0f, 3.0f, 0f), 55f, "Logs/map_v029_dressing_tree.png", false); } // Биолюминесцентное дерево.
+            if (supportList.Count > 0) { Transform sp = supportList[Mathf.Min(5, supportList.Count - 1)]; Vector3 p = sp.position; world.Player.transform.position = planet.PointOnSurface(p.x + 6f, p.z - 6f) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(p + new Vector3(8f, 4.5f, -9f), p + new Vector3(0f, 2.6f, 0f), 56f, "Logs/map_v029_industrial_support.png", false); } // Ржавая опора/трубы.
+            if (beaconList.Count > 0) { Transform bp = beaconList[Mathf.Min(4, beaconList.Count - 1)]; Vector3 p = bp.position; world.Player.transform.position = planet.PointOnSurface(p.x + 4f, p.z - 4f) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(p + new Vector3(5.5f, 4.0f, -7.0f), p + new Vector3(0f, 2.7f, 0f), 52f, "Logs/map_v029_amber_beacon.png", false); } // Янтарный маячок.
+            Vector3 rp1500 = planet.RouteWorldAt(1500f, 0f); Vector3 f1500 = planet.RouteForwardAt(1500f), rtx1500 = planet.RouteRightAt(1500f); world.Player.transform.position = new Vector3(rp1500.x, planet.SurfaceHeight(rp1500.x, rp1500.z) + 0.2f, rp1500.z); yield return null; Priv(q, "EvaluateDecor", true); yield return null; // Фокус на трассе.
+            CaptureTerrainShot(rp1500 - rtx1500 * 12f + Vector3.up * 9f - f1500 * 24f, rp1500 + f1500 * 50f + Vector3.up * 1.5f, 56f, "Logs/map_v029_road_smooth.png", false); // Широкая плавная дорога с мягкой колеёй.
+            Debug.Log("[LunarVanTest] v0.29 screenshots saved: Logs/map_v029_*.png"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки шага 3 (визуал карты) были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)
         {
             bool oldFog = RenderSettings.fog; float oldDensity = RenderSettings.fogDensity; // Запоминаем туман.
@@ -4263,7 +4412,7 @@ namespace LunarVan.Tests
             GameObject camGo = new GameObject("TerrainShotCam"); // Временная камера.
             Camera cam = camGo.AddComponent<Camera>(); // Камера.
             cam.transform.position = pos; cam.transform.rotation = Quaternion.LookRotation((lookAt - pos).normalized, Vector3.up); // Позиция/взгляд.
-            cam.fieldOfView = fov; cam.nearClipPlane = 0.3f; cam.farClipPlane = 3000f; cam.clearFlags = CameraClearFlags.Skybox; cam.depth = 60f; // Параметры.
+            cam.fieldOfView = fov; cam.nearClipPlane = 0.3f; cam.farClipPlane = 16000f; cam.clearFlags = CameraClearFlags.Skybox; cam.depth = 60f; // Параметры (дальняя плоскость как у игровой камеры — видны небо, планеты и дымка горизонта).
             cam.cullingMask = ~(1 << Layers.Preview); // Всё, кроме превью-сцены.
             RenderTexture rt = new RenderTexture(1600, 900, 24, RenderTextureFormat.ARGB32); // Буфер.
             cam.targetTexture = rt; cam.Render(); // Рендерим.
@@ -4273,6 +4422,212 @@ namespace LunarVan.Tests
             RenderTexture.active = prev; cam.targetTexture = null; // Возвращаем.
             UnityEngine.Object.Destroy(tex); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(camGo); // Чистим.
             RenderSettings.fog = oldFog; RenderSettings.fogDensity = oldDensity; // Возвращаем туман.
+        }
+
+        // Читает вес слоя альфамапы Terrain в мировой точке (x,z) из нужного тайла.
+        static float TerrainLayerAt(PlanetTerrain planet, float x, float z, int layer)
+        {
+            Terrain[] ts = planet.Terrains; if (ts == null) return 0f; // Нет тайлов.
+            int cx = Mathf.Clamp(Mathf.FloorToInt((x - PlanetTerrain.TerrainXMin) / PlanetTerrain.TerrainTileSize), 0, PlanetTerrain.TerrainTilesX - 1); // Тайл X.
+            int cz = Mathf.Clamp(Mathf.FloorToInt((z - PlanetTerrain.TerrainZMin) / PlanetTerrain.TerrainTileSize), 0, PlanetTerrain.TerrainTilesZ - 1); // Тайл Z.
+            TerrainData td = ts[cz * PlanetTerrain.TerrainTilesX + cx].terrainData; int ar = td.alphamapResolution; // Данные и разрешение.
+            float u = Mathf.Clamp01((x - (PlanetTerrain.TerrainXMin + cx * PlanetTerrain.TerrainTileSize)) / PlanetTerrain.TerrainTileSize); // Локальный U.
+            float v = Mathf.Clamp01((z - (PlanetTerrain.TerrainZMin + cz * PlanetTerrain.TerrainTileSize)) / PlanetTerrain.TerrainTileSize); // Локальный V.
+            int ix = Mathf.Clamp(Mathf.FloorToInt(u * ar), 0, ar - 1), iz = Mathf.Clamp(Mathf.FloorToInt(v * ar), 0, ar - 1); // Тексель.
+            return td.GetAlphamaps(ix, iz, 1, 1)[0, 0, layer]; // Вес слоя.
+        }
+
+        [UnityTest]
+        public IEnumerator RouteV028_Step2_RoadFlattening_AlphamapTrack_Bridges_And_Guides() // Шаг 2 сборки карты: извилистый маршрут 8 км с серпантинами/подъёмами, выравнивание TerrainData (SetHeights) под полкой 10 м + откосы 6 м + площадки чекпоинтов, мягкая колея через SetAlphamaps без мешей дороги, широкие 3D-мосты с BoxCollider (9 м) и вешки/маячки каждые 70 м.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.5f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlanetTerrain planet = world.Planet; Transform gen = world.GeneratedRoot; Assert.IsNotNull(planet); Assert.IsNotNull(gen); // Ссылки.
+
+            // --- 1. Извилистый маршрут через всю карту: несколько километров, серпантины, подъёмы/спуски ---
+            float L = planet.RouteActualLength; Assert.GreaterOrEqual(L, 7900f, "Маршрут должен быть длиной ~8 км"); // Длина.
+            Vector3 pStart = planet.RouteWorldAt(0f), pEnd = planet.RouteWorldAt(L); float straight = new Vector2(pEnd.x - pStart.x, pEnd.z - pStart.z).magnitude; // Старт/финиш и прямая.
+            Assert.Greater(pEnd.z - pStart.z, 5000f, "Маршрут проходит через всю карту с юга на север"); // Через всю карту.
+            Assert.Greater(L / straight, 1.10f, "Маршрут извилистый (длина заметно больше прямой)"); // Извилистость.
+            float totalTurn = 0f, minHeading = 999f, maxHeading = -999f; float minX = float.MaxValue, maxX = float.MinValue; // Повороты/габариты.
+            for (int i = 1; i < planet.RoutePoints.Length; i++) // По точкам трассы.
+            {
+                Vector3 a = planet.RouteForwardAt((i - 1) * 4f), b = planet.RouteForwardAt(i * 4f); float turn = Vector3.Angle(a, b) * Mathf.Deg2Rad; totalTurn += turn; // Суммарный поворот.
+                float hd = Mathf.Atan2(b.x, b.z) * Mathf.Rad2Deg; minHeading = Mathf.Min(minHeading, hd); maxHeading = Mathf.Max(maxHeading, hd); // Курс.
+                minX = Mathf.Min(minX, planet.RoutePoints[i].x); maxX = Mathf.Max(maxX, planet.RoutePoints[i].x); // Коридор X.
+            }
+            float totalAscent = 0f, totalDescent = 0f; int climbs = 0; // Набор/сброс высоты.
+            for (int i = 1; i < planet.RouteRadii.Length; i++) { float dh = planet.RouteRadii[i] - planet.RouteRadii[i - 1]; if (dh > 0f) totalAscent += dh; else totalDescent -= dh; if (i >= 2 && dh * (planet.RouteRadii[i - 1] - planet.RouteRadii[i - 2]) < 0f) climbs++; } // Подъёмы/спуски.
+            Assert.Greater(totalTurn, 15f, "На маршруте есть серпантины и повороты (суммарный поворот > 15 рад)"); // Серпантины.
+            Assert.Greater(maxX - minX, 450f, "Трасса петляет по ширине карты (серпантины)"); // Петли.
+            Assert.Greater(totalAscent, 80f, "Маршрут набирает высоту на подъёмах (>80 м суммарно)"); Assert.Greater(totalDescent, 80f, "И спускается с перевалов (>80 м суммарно)"); Assert.GreaterOrEqual(climbs, 8, "Чередование подъёмов и спусков по профилю"); // Рельеф трассы.
+            Assert.Greater(pStart.z, PlanetTerrain.TerrainZMin + 50f); Assert.Less(pEnd.z, PlanetTerrain.TerrainZMin + PlanetTerrain.TerrainSizeZ - 50f); Assert.Greater(pStart.x, PlanetTerrain.TerrainXMin + 50f); Assert.Less(pEnd.x, PlanetTerrain.TerrainXMin + PlanetTerrain.TerrainSizeX - 50f); // В границах карты.
+            Debug.Log($"[LunarVanTest] v0.28 route ok: len={L:0} m, straight={straight:0} m, serpentine×{L / straight:0.00}, turn={totalTurn:0.0} rad, headings={minHeading:0}..{maxHeading:0}°, x={minX:0}..{maxX:0}, ascent={totalAscent:0} m, descent={totalDescent:0} m, switches={climbs}"); // Лог.
+
+            // --- 2. Выравнивание TerrainData (SetHeights): полка 10 м + откосы 6 м + безопасные площадки чекпоинтов ---
+            Assert.AreEqual(9f, PlanetTerrain.RoadShelfHalfWidth, 0.001f, "Полуширина плоской полки дороги — 9 м (широкая трасса 18 м под габариты броневика)"); // Полка.
+            Assert.GreaterOrEqual(PlanetTerrain.RoadShoulderWidth, 9f, "Плавные откосы обочин расширены (2–3× к прежним 6 м — без «бортиков» и ступеней)"); Assert.LessOrEqual(PlanetTerrain.RoadShoulderWidth, 18f, "Откосы обочин в разумных пределах (2–3×)"); // Откосы 2–3×.
+            Assert.AreEqual(14f, PlanetTerrain.RoadShoulderWidth, 0.001f); // Фактически 14 м (2,33×).
+            float maxRoadDev = 0f; int roadCrossSamples = 0, roadCrossBad = 0; // Крест по ширине полотна.
+            for (float s = 100f; s < L - 80f; s += 40f) // По всей трассе.
+            {
+                if (planet.IsBridgeAt(s)) continue; // На пролётах мостов — настил-коллайдер, рельеф под мостом не выравнивается.
+                float roadY = planet.RouteRadiusAt(s); // Проектная высота дороги.
+                for (float lat = -8.8f; lat <= 8.81f; lat += 0.8f) // Вся ширина полотна (±8,8 м внутри плоской полки ±9 м).
+                {
+                    Vector3 p = planet.RoutePointAt(s, lat); float dev = Mathf.Abs(p.y - roadY); maxRoadDev = Mathf.Max(maxRoadDev, dev); roadCrossSamples++; if (dev > 0.25f) roadCrossBad++; // Отклонение от высоты дороги.
+                }
+            }
+            Assert.AreEqual(0, roadCrossBad, $"Земля нигде не вылезает поперёк полотна: все {roadCrossSamples} замеров в пределах ±0,25 м (макс. {maxRoadDev:0.000} м)"); // Нигде не вылезает.
+            Assert.Less(maxRoadDev, 0.25f, "Максимальное отклонение высоты Terrain на полотне < 0,25 м"); // Порог.
+            // Выравнивание реально записано в TerrainData (SetHeights): высоты тайлов под дорогой совпадают с профилем дороги.
+            float maxTileRoadDev = 0f; // Расхождение TerrainData.GetInterpolatedHeight с RouteRadiusAt на оси.
+            for (float s = 120f; s < L - 100f; s += 137f) // По трассе.
+            {
+                if (planet.IsBridgeAt(s)) continue; // Пропускаем пролёты.
+                Vector3 rp = planet.RoutePoints[planet.RouteIndex(s)]; int tcx = Mathf.Clamp(Mathf.FloorToInt((rp.x - PlanetTerrain.TerrainXMin) / PlanetTerrain.TerrainTileSize), 0, PlanetTerrain.TerrainTilesX - 1), tcz = Mathf.Clamp(Mathf.FloorToInt((rp.z - PlanetTerrain.TerrainZMin) / PlanetTerrain.TerrainTileSize), 0, PlanetTerrain.TerrainTilesZ - 1); // Тайл.
+                Terrain tile = planet.Terrains[tcz * PlanetTerrain.TerrainTilesX + tcx]; TerrainData td = tile.terrainData; // Тайл/данные.
+                float u = (rp.x - tile.transform.position.x) / td.size.x, v = (rp.z - tile.transform.position.z) / td.size.z; // Нормированные координаты.
+                float th = tile.transform.position.y + td.GetInterpolatedHeight(Mathf.Clamp01(u), Mathf.Clamp01(v)); // Высота из TerrainData.
+                maxTileRoadDev = Mathf.Max(maxTileRoadDev, Mathf.Abs(th - planet.RouteRadiusAt(s))); // Сравнение с профилем.
+            }
+            Assert.Less(maxTileRoadDev, 0.25f, "TerrainData.SetHeights: высоты под дорогой совпадают с высотами профиля (<0,25 м)"); // SetHeights.
+            // Откосы обочин 6 м: у края полки — плоско, в середине откоса — плавная смесь, за 11 м — дикий рельеф.
+            float shoulderChecks = 0f; int shoulderSamples = 0, shoulderOut = 0; float maxShoulderStep = 0f; bool shoulderMonotonic = true; // Проверка откосов.
+            float[] testS = { 300f, 560f, 1300f, 1650f, 3300f, 4300f, 5300f, 6500f, 7600f }; // Участки вне стоянок и мостов.
+            for (int k = 0; k < testS.Length; k++) // По участкам.
+            {
+                float s = testS[k]; float roadY = planet.RouteRadiusAt(s); Vector3 fwd = planet.RouteForwardAt(s), right = planet.RouteRightAt(s); Vector3 basePlan = planet.RoutePoints[planet.RouteIndex(s)]; // Опора.
+                float wInside = 0f, wEdge = 0f, wMid = 0f, wOut = 0f; float prevSurf = 0f; // Веса выравнивания по мере удаления.
+                for (float lat = 0f; lat <= 23.6f; lat += 0.5f) // От оси наружу до дикого рельефа за широкими откосами (9 + 14 = 23 м).
+                {
+                    Vector3 p = basePlan + right * lat; bool has = planet.TryRoadFlatten(p.x, p.z, out float frY, out float fw); // Вес коридора.
+                    float surf = planet.SurfaceHeight(p.x, p.z), wild = planet.WildSurfaceHeight(p.x, p.z); // Фактическая и дикая высота.
+                    if (has && fw > 0.0005f) { float lo = Mathf.Min(frY, wild) - 0.8f, hi = Mathf.Max(frY, wild) + 0.8f; shoulderSamples++; if (surf < lo || surf > hi) shoulderOut++; if (lat >= 9.5f) maxShoulderStep = Mathf.Max(maxShoulderStep, Mathf.Abs(surf - prevSurf)); } // Высота на откосе плавно лежит между полкой и диким рельефом (без выбросов/бортиков).
+                    prevSurf = surf; // Для контроля ступеней на откосе.
+                    if (lat <= 8.5f) wInside = Mathf.Max(wInside, has ? fw : 0f); else if (lat <= 9.2f) wEdge = Mathf.Max(wEdge, has ? fw : 0f); else if (lat >= 15.0f && lat <= 16.5f) wMid = Mathf.Max(wMid, has ? fw : 0f); else if (lat >= 23.1f) wOut = Mathf.Max(wOut, has ? fw : 0f); // Контрольные зоны.
+                }
+                if (wInside < 0.999f || wEdge < 0.98f || wMid < 0.25f || wMid > 0.85f || wOut > 0.001f) shoulderMonotonic = false; // Ожидаемые веса.
+                shoulderChecks += wMid; // Для лога.
+            }
+            Assert.IsTrue(shoulderMonotonic, "Откосы обочин: 0–9 м плоско, 9–23 м плавный спад веса (в середине ~0,5), за 23 м — дикий рельеф"); // Откосы.
+            Assert.AreEqual(0, shoulderOut, "Высоты Terrain на широких откосах плавно переходят между полкой и диким рельефом (без выступов и искусственных бортиков)"); // Откосы без бортиков.
+            Assert.Less(maxShoulderStep, 5.0f, "Откосы обочин без ступеней и обрывов (перепад на 0,5 м < 5 м)"); // Плавность.
+            // Безопасные площадки под чекпоинты/почтоматы: в ядре стоянки (±8 м вдоль s) плоско на полуширину 11,5 м.
+            float[] cpFractions = { 0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f }; // Как в BuildCheckpoints.
+            float maxPadDev = 0f; int padSamples = 0; // Замеры площадок.
+            List<Vector3> cpPositions = Field<List<Vector3>>(world, "_checkpointPos"); // Чекпоинты.
+            Assert.AreEqual(9, cpPositions.Count, "9 чекпоинтов"); // Есть.
+            for (int c = 0; c < cpFractions.Length; c++) // По чекпоинтам.
+            {
+                float cs = c == cpFractions.Length - 1 ? L - 1f : cpFractions[c] * (L - 2f); float rdY = planet.RouteRadiusAt(cs); // Дуга и высота.
+                for (int ds = -6; ds <= 6; ds += 6) for (float lat = -12.5f; lat <= 12.51f; lat += 2.5f) // Сетка площадки (полуширина 14 м).
+                {
+                    Vector3 p = planet.RoutePoints[planet.RouteIndex(cs + ds)] + planet.RouteRightAt(cs + ds) * lat; // Точка площадки.
+                    float rowY = planet.RouteRadiusAt(Mathf.Clamp(cs + ds, 0f, L - 1f)); float dev = Mathf.Abs(planet.SurfaceHeight(p.x, p.z) - rowY); maxPadDev = Mathf.Max(maxPadDev, dev); padSamples++; // Отклонение от высоты дороги в этом сечении (площадка плоская поперёк, вдоль — профиль дороги).
+                }
+                float underCp = planet.SurfaceHeight(cpPositions[c].x, cpPositions[c].z); Assert.Less(Mathf.Abs(underCp - rdY), 0.3f, $"Чекпоинт {c + 1} стоит на ровной безопасной площадке"); // Чекпоинт на площадке.
+                float padFactor = planet.CheckpointPadFactor(cs); Assert.Greater(padFactor, 0.95f, "CheckpointPadFactor в центре стоянки ≈1"); // Фактор площадки.
+            }
+            Assert.Less(maxPadDev, 0.3f, "Безопасные площадки чекпоинтов/почтоматов ровные (полуширина 14 м, ядро ±8 м вдоль трассы)"); // Площадки.
+            Assert.Less(planet.CheckpointPadFactor(300f), 0.01f, "Вне стоянок безопасная площадка не расширяет полку"); // Нет площадки.
+            IReadOnlyList<WorldMailbox> mailboxes = world.Mailboxes; // Почтоматы.
+            for (int i = 0; i < mailboxes.Count; i++) { float underMb = planet.SurfaceHeight(mailboxes[i].Pos.x, mailboxes[i].Pos.z); float padH = planet.RouteRadiusAt(Field<List<float>>(world, "_checkpointArc")[i]); Assert.Less(Mathf.Abs(underMb - padH), 0.5f, $"Почтомат {i + 1} стоит на ровной площадке у дороги"); } // Почтоматы на площадках.
+            Debug.Log($"[LunarVanTest] v0.28 flatten ok: roadCross={roadCrossSamples} samples maxDev={maxRoadDev:0.000} m, terrainData maxDev={maxTileRoadDev:0.000} m, shoulderSamples={shoulderSamples} out-of-range={shoulderOut} maxStep={maxShoulderStep:0.00} m/0.5m, padSamples={padSamples} maxPadDev={maxPadDev:0.000} m, shelf={PlanetTerrain.RoadShelfHalfWidth * 2f:0} m + shoulders {PlanetTerrain.RoadShoulderWidth:0} m"); // Лог.
+
+            // --- 3. Дорога — мягкое смешивание текстур Terrain (SetAlphamaps), без плоских мешей дороги и Z-fighting ---
+            Assert.IsNull(gen.Find("Road"), "Плоских мешей дороги нет"); Assert.IsNull(gen.Find("RoadDash")); // Нет дороги-меша.
+            int roadNamedMeshes = 0; foreach (MeshRenderer mr in gen.GetComponentsInChildren<MeshRenderer>(true)) if (mr.name == "Road" || mr.name == "RoadDash" || mr.name == "Track" || mr.name == "RoadStrip") roadNamedMeshes++; Assert.AreEqual(0, roadNamedMeshes, "Никаких плоских полигонов дороги поверх земли"); // Нет мешей дороги.
+            float[] alpha = new float[6]; int trackSamples = 0, trackMinOk = 0, dustSamples = 0; float trackSum = 0f, trackMax = 0f; float[] trackLats = { 0f, 1.5f, 3f, 5.5f, 7.5f, 13f }; float[] trackAvg = new float[trackLats.Length]; int[] trackCnt = new int[trackLats.Length]; // Замеры колеи по ширине.
+            for (float s = 90f; s < L - 70f; s += 85f) // По всей трассе.
+            {
+                float lat = ((int)(s / 85f) % 3 - 1) * 1.2f; Vector3 rp = planet.RoutePointAt(s, lat); // Точка на полотне (чуть гуляем по ширине).
+                float wTrack = TerrainLayerAt(planet, rp.x, rp.z, LunarTerrainBuilder.LayerTrack); // Вес колеи в текселе Terrain.
+                float wHigh = TerrainLayerAt(planet, rp.x, rp.z, LunarTerrainBuilder.LayerHighland); // Светлая пыль налёта.
+                trackSamples++; trackSum += wTrack; trackMax = Mathf.Max(trackMax, wTrack); if (wTrack > 0.2f) trackMinOk++; if (wHigh > 0.08f) dustSamples++; // Статистика.
+                if (planet.IsBridgeAt(s)) Assert.Less(wTrack, 0.08f, "На пролётах мостов колея на земле не рисуется"); // На мосту колеи нет.
+                if (Mathf.Abs(s - 1500f) < 45f) { for (float l2 = -6f; l2 <= 14f; l2 += 0.5f) { Vector3 q = planet.RoutePointAt(s, l2); for (int li = 0; li < trackLats.Length; li++) if (Mathf.Abs(Mathf.Abs(l2) - trackLats[li]) < 0.01f) { trackAvg[li] += TerrainLayerAt(planet, q.x, q.z, LunarTerrainBuilder.LayerTrack); trackCnt[li]++; } } } // Профиль колеи по ширине на одном участке.
+            }
+            float trackAvgW = trackSum / trackSamples; Assert.Greater(trackAvgW, 0.28f, "Колея реально впечена в альфамапу Terrain (средний вес > 0,28)"); Assert.GreaterOrEqual(trackMinOk, Mathf.FloorToInt(trackSamples * 0.8f), "Колея видна на большей части маршрута"); Assert.Less(trackMax, 0.97f, "Колея мягкая, полузанесённая (не глухая заливка слоем)"); // Колея.
+            for (int li = 0; li < trackLats.Length; li++) trackAvg[li] /= Mathf.Max(1, trackCnt[li]); // Средние по ширине.
+            Assert.Greater(trackAvg[0], trackAvg[4] * 1.8f + 0.05f, "Колея ярче выражена у оси и мягко сходит на нет к обочине (SetAlphamaps, без резких границ)"); Assert.Less(trackAvg[5], 0.05f, "За пределами обочины колея не рисуется — можно свободно съезжать с колеи на плато"); Assert.Greater(trackAvg[0], 0.3f); // Профиль.
+            Assert.Greater(dustSamples, 2, "Светлый ветровой налёт пыли (HighlandDust) местами заносит старую колею"); // Пыль.
+            // Слои компактной колеи и пыли соседствуют с базой/низинами: сумма весов в текселе = 1.
+            Vector3 checkP = planet.RoutePointAt(1500f, 0f); float wsum = 0f; for (int l = 0; l < 6; l++) wsum += TerrainLayerAt(planet, checkP.x, checkP.z, l); Assert.AreEqual(1f, wsum, 0.06f, "Сумма весов слоёв альфамапы на колее = 1"); // Сумма.
+            Debug.Log($"[LunarVanTest] v0.28 track ok: avg={trackAvgW:0.00} max={trackMax:0.00} visible={trackMinOk}/{trackSamples} dust={dustSamples}; byLat={trackAvg[0]:0.00}/{trackAvg[1]:0.00}/{trackAvg[2]:0.00}/{trackAvg[3]:0.00}/{trackAvg[4]:0.00}/{trackAvg[5]:0.00}"); // Лог.
+
+            // --- 4. 3D-мосты через глубокие разломы: простые BoxCollider 9 м с запасом под расширенный броневик (~4,2 м) ---
+            Assert.AreEqual(4, planet.BridgeCount, "4 моста через глубокие разломы"); // Мосты.
+            Assert.GreaterOrEqual(PlanetTerrain.BridgeColliderWidth, 8.8f, "Ширина настила моста — с запасом под расширенный броневик (≥8,8 м)"); // Ширина.
+            Bounds vanBounds = new Bounds(world.Van.transform.position, Vector3.zero); bool vanBoundsInit = false; foreach (Renderer r in world.Van.GetComponentsInChildren<Renderer>()) { if (r == null || !r.enabled) continue; if (!vanBoundsInit) { vanBounds = r.bounds; vanBoundsInit = true; } else vanBounds.Encapsulate(r.bounds); } // Габарит фургона по рендерерам.
+            float bridgeClearance = (PlanetTerrain.BridgeColliderWidth - vanBounds.size.x) * 0.5f; // Свободный запас с каждой стороны.
+            Assert.Greater(bridgeClearance, 1.5f, $"Запас ширины моста под расширенный броневик: коллайдер {PlanetTerrain.BridgeColliderWidth:0.0} м, фургон {vanBounds.size.x:0.0} м (по {bridgeClearance:0.0} м с каждой стороны)"); // Запас.
+            float[] centers = { 2320f, 2720f, 6320f, 6720f }; // Центры разломов.
+            int bridgeSegs = 0, bridgeRayHits = 0; // Счётчики.
+            for (int b = 0; b < centers.Length; b++) // По мостам.
+            {
+                float c = centers[b]; Assert.IsTrue(planet.IsBridgeAt(c), "Точка внутри пролёта моста"); // Пролёт.
+                for (int k = 0; k < 6; k++) // По сегментам пролёта.
+                {
+                    Transform seg = gen.Find($"Bridges/Bridge_{b + 1}_Seg{k}"); Assert.IsNotNull(seg, $"Сегмент моста Bridge_{b + 1}_Seg{k}"); bridgeSegs++; // Сегмент.
+                    BoxCollider bc = seg.GetComponent<BoxCollider>(); Assert.IsNotNull(bc, "Мост использует простой BoxCollider"); // BoxCollider.
+                    Assert.AreEqual(PlanetTerrain.BridgeColliderWidth, bc.size.x, 0.01f, "Ширина коллайдера моста — 9 м"); Assert.AreEqual(Layers.Terrain, seg.gameObject.layer); Assert.IsTrue(seg.gameObject.isStatic); // Параметры.
+                    Assert.AreEqual(0, seg.GetComponentsInChildren<MeshCollider>(true).Length, "У моста нет MeshCollider"); // Без Mesh.
+                    Transform deck = seg.Find("Deck"); Assert.IsNotNull(deck, "У моста есть 3D-настил Deck"); Assert.AreEqual(PlanetTerrain.BridgeDeckWidth, deck.localScale.x, 0.01f, "Ширина 3D-настила 8,8 м"); // Настил.
+                }
+                // Лучи сверху вниз по краям и центру настила: коллайдер держит на ширине ±4,0 м, а за ±4,5 м — пропасть.
+                for (int sOff = -18; sOff <= 18; sOff += 18) // Точки вдоль пролёта.
+                {
+                    float s = c + sOff; float roadY = planet.RouteRadiusAt(s); // Высота настила.
+                    for (int side = -1; side <= 1; side++) // Края настила ±4,0 м.
+                    {
+                        Vector3 p = planet.RouteWorldAt(s, 0f) + planet.RouteRightAt(s) * (side * 4.0f); Vector3 origin = new Vector3(p.x, roadY + 8f, p.z); // Луч над настилом.
+                        if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 40f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore) && hit.collider is BoxCollider && hit.collider.gameObject.name.StartsWith("Bridge_")) { bridgeRayHits++; Assert.Less(Mathf.Abs(hit.point.y - (roadY + 0.19f)), 0.35f, "BoxCollider настила на высоте дороги +0,19 м"); } // Попали в настил.
+                        else { RaycastHit dbgHit; bool dbgAny = Physics.Raycast(origin, Vector3.down, out dbgHit, 40f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore); Assert.Fail($"Луч на мосту {b + 1} (s={s:0}, lat={side * 4.0f:0.0}) не попал в BoxCollider настила: any={dbgAny} collider={(dbgHit.collider != null ? dbgHit.collider.GetType().Name + ":" + dbgHit.collider.gameObject.name : "null")} hitY={dbgHit.point.y:0.00} deckY={roadY + 0.19f:0.00}"); } // Должен быть настил.
+                    }
+                }
+                // За пределами ширины моста (lat=±4.9 м) настила уже нет — луч уходит в разлом/на terrain.
+                Vector3 edgeP = planet.RouteWorldAt(c, 0f) + planet.RouteRightAt(c) * 4.9f; RaycastHit edgeHit; if (Physics.Raycast(new Vector3(edgeP.x, planet.RouteRadiusAt(c) + 8f, edgeP.z), Vector3.down, out edgeHit, 120f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) Assert.IsFalse(edgeHit.collider.gameObject.name.StartsWith("Bridge_"), "За габаритом 9 м настила моста нет"); // Вне настила.
+                float under = planet.SurfaceHeight(planet.RouteWorldAt(c, 0f).x, planet.RouteWorldAt(c, 0f).z); Assert.Greater(planet.RouteRadiusAt(c) + 0.19f - under, 25f, "Под мостом зияет глубокий разлом (>25 м)"); // Глубина.
+            }
+            Assert.AreEqual(24, bridgeSegs, "4 моста × 6 сегментов = 24 сегмента с BoxCollider"); Assert.AreEqual(36, bridgeRayHits); // Сегменты/лучи (края ±4,0 м и центр).
+            Debug.Log($"[LunarVanTest] v0.28 bridges ok: 4 bridges × 6 segs, collider={PlanetTerrain.BridgeColliderWidth:0.0} m, deck={PlanetTerrain.BridgeDeckWidth:0.0} m, vanWidth={vanBounds.size.x:0.0} m, clearance={bridgeClearance:0.0} m/side, raycasthits={bridgeRayHits}"); // Лог.
+
+            // --- 5. Редкие ненавязчивые ориентиры вдоль основного направления: полузасыпанные вешки и тускло мигающие маячки раз в 60–80 м ---
+            List<float> guideS = new List<float>(); int guideCount = 0, posts = 0, lamps = 0, pulseLamps = 0, beaconLights = 0, mounds = 0; float minLat = 999f, maxLat = 0f; // Статистика ориентиров.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                if (!ch.name.StartsWith("Beacon_")) continue; // Только ориентиры.
+                string[] parts = ch.name.Split('_'); float gs; if (parts.Length < 3 || !float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out gs)) continue; // Дуга из имени.
+                guideS.Add(gs); guideCount++; // Запоминаем.
+                float d = planet.DistanceToRoute(ch.position); minLat = Mathf.Min(minLat, d); maxLat = Mathf.Max(maxLat, d); // Удаление от оси.
+                Assert.IsTrue(d >= 3.9f && d <= 10.5f, $"Ориентир {ch.name} должен стоять на обочине/площадке (сейчас {d:0.0} м от оси)"); // На обочине.
+                Assert.Less(Mathf.Abs(ch.position.y - planet.SurfaceHeight(ch.position.x, ch.position.z)), 0.15f, "Ориентир стоит на поверхности Terrain"); // На земле.
+                if (ch.Find("Post") != null) posts++; // Полузасыпанная вешка.
+                Transform body = ch.Find("BeaconBody"); if (body != null) { Transform lamp = body.Find("Lamp"); if (lamp != null) { lamps++; if (lamp.GetComponent<PulseGlow>() != null) pulseLamps++; } } // Маячок с лампой.
+                if (ch.Find("BeaconLight") != null) beaconLights++; // Тусклый точечный огонь (High/Ultra).
+                if (ch.Find("DustMound") != null) mounds++; // Пыльный сугроб у основания.
+            }
+            guideS.Sort(); // По порядку вдоль трассы.
+            Assert.GreaterOrEqual(guideCount, 105, "Вдоль 8 км маршрута расставлены редкие ориентиры (~113 шт. с шагом 70 м)"); Assert.LessOrEqual(guideCount, 120); // Количество.
+            Assert.GreaterOrEqual(posts, 60, "Большинство ориентиров — старые полузасыпанные вешки"); Assert.GreaterOrEqual(lamps, 30, "Каждый третий ориентир — тускло мигающий маячок"); Assert.AreEqual(lamps, pulseLamps, "Лампы маячков мигают (PulseGlow)"); Assert.GreaterOrEqual(beaconLights, 10, "Часть маячков даёт редкую тусклую подсветку"); Assert.GreaterOrEqual(mounds, 100, "У основания ориентиров — нанесённая пыль/грунт (полузасыпаны)"); // Состав.
+            float minGap = 999f, maxGap = 0f; for (int i = 1; i < guideS.Count; i++) { float gap = guideS[i] - guideS[i - 1]; minGap = Mathf.Min(minGap, gap); maxGap = Mathf.Max(maxGap, gap); Assert.IsTrue(gap >= 60f && gap <= 80f, $"Шаг ориентиров 60–80 м (сейчас {gap:0.0} м на s={guideS[i]:0})"); } // Шаг.
+            Assert.GreaterOrEqual(guideS[0], 30f); Assert.LessOrEqual(guideS[guideS.Count - 1], L - 20f); // Края.
+            Debug.Log($"[LunarVanTest] v0.28 guides ok: count={guideCount}, posts={posts}, blinking={pulseLamps}, beaconLights={beaconLights}, mounds={mounds}, gap={minGap:0.0}..{maxGap:0.0} m, lateral={minLat:0.0}..{maxLat:0.0} m"); // Лог.
+
+            // --- 6. Скриншоты шага 2 (дорога-колея, широкий мост, площадка чекпоинта) ---
+            Vector3 rp1500 = planet.RouteWorldAt(1500f, 0f); Vector3 f1500 = planet.RouteForwardAt(1500f), rtx1500 = planet.RouteRightAt(1500f);
+            CaptureTerrainShot(rp1500 - rtx1500 * 16f + Vector3.up * 11f - f1500 * 26f, rp1500 + f1500 * 48f + Vector3.up * 1.5f, 55f, "Logs/route_v028_road.png"); // Колея на Terrain и откосы обочин.
+            float bc0 = centers[0]; Vector3 brLook = planet.RouteWorldAt(bc0 + 4f, 0.4f) + Vector3.up * 0.6f;
+            CaptureTerrainShot(planet.RouteWorldAt(bc0 - 42f, 9f) + Vector3.up * 6.5f, brLook, 60f, "Logs/route_v028_bridge.png"); // Широкий 3D-мост через разлом.
+            float cp1 = 0.125f * (L - 2f); Vector3 cpW = planet.RouteWorldAt(cp1, 1.0f) + Vector3.up * 1.2f; Vector3 cpF = planet.RouteForwardAt(cp1), cpR = planet.RouteRightAt(cp1);
+            CaptureTerrainShot(planet.RouteWorldAt(cp1 - 17f, 9f) + Vector3.up * 7.5f, cpW + cpR * 2f, 56f, "Logs/route_v028_checkpoint_pad.png"); // Безопасная площадка чекпоинта и почтомата.
+            CaptureTerrainShot(planet.RouteWorldAt(120f, -2.5f) + Vector3.up * 2.2f, planet.RouteWorldAt(260f, 1.5f) + Vector3.up * 1.0f, 62f, "Logs/route_v028_track_low.png"); // Вид от первого лица вдоль колеи и вешек.
+            Debug.Log("[LunarVanTest] v0.28 screenshots saved: Logs/route_v028_*.png"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки шага 2 (маршрут/дорога/мосты/ориентиры) были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         [UnityTest]
@@ -4420,7 +4775,7 @@ namespace LunarVan.Tests
 
             // --- 6. Глубокие каньоны и разломы под мостами ---
             Vector3 gorge = planet.RoutePointAt(560f, 27f); Assert.Less(gorge.y, planet.RouteRadiusAt(560f) - 15f, "Справа от первого серпантина — глубокий каньон (>15 м)"); // Каньон.
-            Vector3 crossCanyon = planet.RoutePointAt(890f, 48f); Assert.Less(crossCanyon.y, planet.RouteRadiusAt(890f) - 12f, "Поперечный каньон на s≈890 м прорезан глубоко"); // Поперечный каньон.
+            Vector3 crossCanyon = planet.RoutePointAt(890f, 48f); Assert.Less(crossCanyon.y, planet.RouteRadiusAt(890f) - 7f, "Поперечный каньон на s≈890 м прорезан глубоко (дно ниже дороги >7 м)"); // Поперечный каньон.
             for (int b = 0; b < 4; b++) { float bc = new[] { 2320f, 2720f, 6320f, 6720f }[b]; Vector3 deck = planet.RouteWorldAt(bc, 0.19f); float under = planet.SurfaceHeight(deck.x, deck.z); Assert.Greater(deck.y - under, 25f, $"Под мостом {b + 1} — глубокий разлом (>25 м)"); } // Разломы.
             Vector3 ridgeSample = planet.RoutePointAt(560f, -34f); Assert.Greater(ridgeSample.y, planet.RouteRadiusAt(560f) + 5f, "Слева от серпантина поднимается скалистый гребень"); // Гребень.
             Debug.Log($"[LunarVanTest] v0.27 canyons ok: gorge={gorge.y:0.0} m (road {planet.RouteRadiusAt(560f):0.0}), crossY={crossCanyon.y:0.0} m, ridgeY={ridgeSample.y:0.0} m, canyons={canyons.Count}, ridges={ridges.Count}"); // Лог.

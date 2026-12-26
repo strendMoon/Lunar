@@ -89,7 +89,7 @@ namespace LunarVan // Пространство имён игры.
             StormParticlesMax = 700, StormParticleRate = 130f, StormFogDensity = 0.58f, StormFogMode = 2,
             StormCloudRate = 22f, StormCloudMax = 160, StormStreakRate = 95f, StormStreakMax = 220, StormHeadlightRate = 55f, StormHeadlightMax = 120,
             StormSparkRate = 16f, StormSparkMax = 85, StormLightning = true,
-            PostFx = true, BloomIntensity = 0.28f, VignetteIntensity = 0.18f,
+            PostFx = true, BloomIntensity = 0.38f, VignetteIntensity = 0.18f,
             OcclusionInterval = 0.25f, OcclusionMinDistance = 18f
         };
 
@@ -103,7 +103,7 @@ namespace LunarVan // Пространство имён игры.
             StormParticlesMax = 1200, StormParticleRate = 220f, StormFogDensity = 0.58f, StormFogMode = 2,
             StormCloudRate = 30f, StormCloudMax = 230, StormStreakRate = 130f, StormStreakMax = 310, StormHeadlightRate = 75f, StormHeadlightMax = 170,
             StormSparkRate = 24f, StormSparkMax = 120, StormLightning = true,
-            PostFx = true, BloomIntensity = 0.42f, VignetteIntensity = 0.24f,
+            PostFx = true, BloomIntensity = 0.55f, VignetteIntensity = 0.24f,
             OcclusionInterval = 0.20f, OcclusionMinDistance = 18f
         };
 
@@ -241,9 +241,9 @@ namespace LunarVan // Пространство имён игры.
                 foreach (Transform child in _worldRoot) RegisterFromRoot(child); // По объектам мира.
                 foreach (Transform tr in _worldRoot.GetComponentsInChildren<Transform>(true)) // Ищем декоративные огни.
                 {
-                    if (tr.name != "CrystalLight" && tr.name != "CrystalLightMinor" && tr.name != "BeaconLight" && tr.name != "CheckpointLight") continue; // Только наши огни.
+                    if (tr.name != "CrystalLight" && tr.name != "CrystalLightMinor" && tr.name != "BeaconLight" && tr.name != "CheckpointLight" && tr.name != "WarmBeaconLight") continue; // Только наши огни.
                     Light l = tr.GetComponent<Light>(); if (l == null) continue; // Компонент света.
-                    DecorLight dl = new DecorLight { Light = l, Index = _lights.Count, Importance = tr.name == "CrystalLightMinor" ? 1 : 0 }; // Второстепенные кристаллы — importance 1, ключевые и маяки — 0.
+                    DecorLight dl = new DecorLight { Light = l, Index = _lights.Count, Importance = (tr.name == "CrystalLightMinor" || tr.name == "WarmBeaconLight") ? 1 : 0 }; // Второстепенные (кристаллы/тёплые маячки) — importance 1, ключевые — 0.
                     _lights.Add(dl); // В список.
                 }
                 foreach (ParticleSystem ps in _worldRoot.GetComponentsInChildren<ParticleSystem>(true)) // Ищем паровые системы гейзеров.
@@ -692,18 +692,16 @@ namespace LunarVan // Пространство имён игры.
                 if (_stormSparks != null) { _stormSparks.transform.position = van.transform.position + Vector3.up * 2.0f; _stormSparks.transform.rotation = van.transform.rotation; } // По корпусу и антеннам.
                 // Яркостью/дальностью фар управляет VanRig.UpdateVehicleSystems с учётом энергосистемы и сбоев.
             }
-            // --- Густой объёмный туман: Exp2, видимость ~3 м на пике, ОДИНАКОВАЯ на всех пресетах ---
-            bool fogOn = visual > 0.01f; // Туман появляется уже в фазе приближения и плавно стихает.
-            if (fogOn) // Включаем/обновляем.
-            {
-                RenderSettings.fog = true; // Туман включён.
-                RenderSettings.fogMode = FogMode.ExponentialSquared; // Всегда Exp2 (и на Низком тоже — равные условия видимости).
-                Color fogCol = new Color(LunarStormManager.StormFogColorR, LunarStormManager.StormFogColorG, LunarStormManager.StormFogColorB, 1f); // Плотный тёмно-сине-серый, не чёрный.
-                RenderSettings.fogColor = fogCol + new Color(0.06f, 0.08f, 0.11f) * flash; // Вспышка молнии чуть подсвечивает мглу.
-                RenderSettings.fogDensity = _profile.StormFogDensity * visual; // На пике 0.58 → видимость ~3 м (sqrt(3)/0.58 ≈ 2.99 м).
-                RenderSettings.fogStartDistance = 0f; RenderSettings.fogEndDistance = 0f; // Для Exp2 не используются.
-            }
-            else if (RenderSettings.fog) RenderSettings.fog = false; // В спокойное время тумана нет (вакуум).
+            // --- Атмосферный туман: в спокойную погоду — мягкая холодная дымка (видимость ≈309 м), в бурю — густой Exp2 до ~3 м ---
+            float visual01 = Mathf.Clamp01(visual); // 0 — спокойно, 1 — пик бури.
+            RenderSettings.fog = true; // Туман включён всегда (спокойная дымка + буря).
+            RenderSettings.fogMode = FogMode.ExponentialSquared; // Всегда Exp2 (и на Низком тоже — равные условия видимости).
+            Color calmCol = LunarStormManager.CalmFogColor; // Холодный сине-фиолетовый/стальной оттенок спокойной дымки.
+            Color stormCol = new Color(LunarStormManager.StormFogColorR, LunarStormManager.StormFogColorG, LunarStormManager.StormFogColorB, 1f); // Плотный тёмно-сине-серый, не чёрный.
+            float blend = LunarMath.Smooth(0f, 1f, visual01); // Плавный переход дымка → буря.
+            RenderSettings.fogColor = Color.Lerp(calmCol, stormCol, blend) + new Color(0.06f, 0.08f, 0.11f) * flash; // Вспышка молнии чуть подсвечивает мглу.
+            RenderSettings.fogDensity = Mathf.Lerp(LunarStormManager.CalmFogDensity, _profile.StormFogDensity, visual01); // 0.0056 (≈309 м) → 0.58 (≈3 м).
+            RenderSettings.fogStartDistance = 0f; RenderSettings.fogEndDistance = 0f; // Для Exp2 не используются.
             // --- Молнии и постобработка ---
             UpdateStormLightning(focus, sm); // Молнии только High/Ultra.
             if (_postGo != null && _postGo.activeSelf) // Постобработка включена (High/Ultra).
@@ -740,7 +738,7 @@ namespace LunarVan // Пространство имён игры.
                 object[] addArgs = new object[pc]; for (int i = 0; i < pc; i++) addArgs[i] = true; // overrides = true для всех параметров.
                 _postBloom = add.MakeGenericMethod(bloomType).Invoke(profile, addArgs); // Bloom создаётся профилем и возвращается.
                 _postVignette = add.MakeGenericMethod(vignetteType).Invoke(profile, addArgs); // Vignette.
-                SetVolumeParam(_postBloom, "threshold", 0.95f); SetVolumeParam(_postBloom, "scatter", 0.55f); SetVolumeParam(_postBloom, "intensity", 0.30f); // Параметры Bloom.
+                SetVolumeParam(_postBloom, "threshold", 0.85f); SetVolumeParam(_postBloom, "scatter", 0.62f); SetVolumeParam(_postBloom, "intensity", 0.38f); // Лёгкий Bloom: кристаллы, фары, янтарные маячки.
                 SetVolumeParam(_postVignette, "smoothness", 0.35f); SetVolumeParam(_postVignette, "intensity", 0.20f); // Параметры Vignette.
                 try // FilmGrain (зернистость/помехи) — если тип доступен в URP.
                 {

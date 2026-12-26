@@ -44,7 +44,7 @@ namespace LunarVan // Пространство имён игры.
     /// Точка входа прототипа: строит небо, планету, маршрут, чекпоинты, фургон, игрока и управляет перелётами.
     /// Сцена содержит только один объект с этим компонентом.
     /// </summary>
-    public class WorldBootstrap : MonoBehaviour
+    public partial class WorldBootstrap : MonoBehaviour
     {
         [Header("Настройки прототипа")]
         public int startSeed = 1969; // Стартовый сид Луны.
@@ -108,10 +108,10 @@ namespace LunarVan // Пространство имён игры.
         public bool StormWarning => StormManager != null && StormManager.StormWarning; // Идёт фаза приближения (за 45–60 с до пика).
         public int StormPhase => StormManager != null ? StormManager.StormPhase : 0; // 0 — ясно, 1 — приближение, 2 — пик.
         Light _sunLight, _fillLight; // Солнце и заполняющий свет (меняем оттенок/яркость во время бури).
-        Color _baseSunColor = new Color(1f, 0.90f, 0.86f); // Базовый цвет солнца (как в BuildSky).
-        float _baseSunIntensity = 1.95f; // Базовая яркость солнца.
-        float _baseFillIntensity = 0.36f; // Базовая яркость earthshine.
-        Color _baseAmbientColor = new Color(0.19f, 0.17f, 0.31f); // Базовый окружающий свет (как в BuildSky).
+        Color _baseSunColor = new Color(1f, 0.64f, 0.40f); // Тёплый низкий закатный/космический солнечный свет (контрастные длинные тени).
+        float _baseSunIntensity = 2.05f; // Базовая яркость низкого солнца.
+        float _baseFillIntensity = 0.06f; // Слабый контровой заполняющий свет (плоский залив убран — объём за счёт теней).
+        Color _baseAmbientColor = new Color(0.10f, 0.11f, 0.20f); // Тёмный холодный ambient для контрастных теней (как в BuildSky).
         float _baseSkyExposure = 1.35f; // Базовая экспозиция скайбокса.
         internal Color BaseSunColor => _baseSunColor; // Для LunarStormManager.
         internal float BaseSunIntensity => _baseSunIntensity; // Для LunarStormManager.
@@ -214,24 +214,28 @@ namespace LunarVan // Пространство имён игры.
                 sky.SetFloat("_Exposure", _baseSkyExposure); // Яркость звёзд (запоминаем базу для затемнения неба в бурю).
                 RenderSettings.skybox = sky; // Назначаем скайбокс сцене.
             }
-            RenderSettings.fog = false; // В вакууме тумана нет.
+            // Атмосферный туман спокойной погоды: мягкая холодная сине-фиолетовая/стальная дымка, видимость 250–350 м (Exp2).
+            RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared; // Экспоненциальный квадратичный туман.
+            RenderSettings.fogColor = LunarStormManager.CalmFogColor; RenderSettings.fogDensity = LunarStormManager.CalmFogDensity; // ≈309 м видимости.
+            RenderSettings.fogStartDistance = 0f; RenderSettings.fogEndDistance = 0f; // Для Exp2 не используются.
+            BuildHorizonHaze(); // Дымка у горизонта на небе в тон туману — дальний горизонт мягко растворяется, без резкой линии на фоне космоса.
             RenderSettings.ambientMode = AmbientMode.Flat; // Плоский ambient.
-            _baseAmbientColor = new Color(0.19f, 0.17f, 0.31f); // Фантазийный фиолетово-синий заполняющий свет.
-            RenderSettings.ambientLight = _baseAmbientColor; // Контрастные тени с сиреневым оттенком.
-            // --- Солнце: направленный свет + видимый диск ---
+            _baseAmbientColor = new Color(0.10f, 0.11f, 0.20f); // Тёмный холодный ambient — тени читаются, объём рельефа не «залит».
+            RenderSettings.ambientLight = _baseAmbientColor; // Контрастные тени с сине-фиолетовым оттенком.
+            // --- Солнце: низкий направленный свет (закатное/космическое солнце) + видимый диск ---
             // Плоская Луна: старт смотрит вдоль +Z, справа +X, сверху +Y (без сферического базиса).
-            // Солнце — справа-сверху по курсу, чтобы стартовая площадка была ярко освещена тёплым светом.
-            Vector3 sunDir = new Vector3(0.60f, 0.50f, 0.35f).normalized;
+            // Низкий угол (~9° над горизонтом): от скал, кратеров и деревьев падают длинные выразительные тени.
+            Vector3 sunDir = new Vector3(0.80f, 0.16f, 0.56f).normalized;
             GameObject sunGo = new GameObject("SunLight"); // Объект солнца.
             sunGo.transform.SetParent(_skyRoot, false); // В небо.
             sunGo.transform.rotation = Quaternion.LookRotation(-sunDir, Vector3.up); // Свет светит от Солнца к планете.
             Light sun = sunGo.AddComponent<Light>(); // Компонент света.
             sun.type = LightType.Directional; // Направленный свет.
-            sun.color = new Color(1f, 0.90f, 0.86f); // Тёплый розовато-белый солнечный свет.
+            sun.color = new Color(1f, 0.64f, 0.40f); // Тёплый закатный розовато-оранжевый свет.
             _sunLight = sun; _baseSunColor = sun.color; _baseSunIntensity = sun.intensity; // Запоминаем солнце, его цвет и базовую яркость.
-            sun.intensity = 1.95f; _baseSunIntensity = sun.intensity; // Яркость для контрастных теней.
+            sun.intensity = 2.05f; _baseSunIntensity = sun.intensity; // Яркость для контрастных длинных теней.
             sun.shadows = LightShadows.Soft; // Мягкие тени.
-            sun.shadowStrength = 0.85f; // Сила теней.
+            sun.shadowStrength = 0.90f; // Глубокие тени — объём рельефа и объектов.
             Material sunMat = RuntimeKit.Lit("SunMat", new Color(1f, 0.9f, 0.65f), 0f, 0.1f, new Color(3f, 2.4f, 1.4f)); // Светящийся материал диска.
             GameObject sunDisc = RuntimeKit.Primitive(PrimitiveType.Sphere, "SunDisc", _skyRoot, sunDir * 12500f, Vector3.one * 520f, sunMat, 0, false); // Диск Солнца (радиус ~260 м на 12,5 км).
             sunDisc.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; // Солнце не должно ловить тени.
@@ -261,11 +265,24 @@ namespace LunarVan // Пространство имён игры.
             fillGo.transform.rotation = Quaternion.LookRotation(-earthDir, Vector3.up); // Свет от Земли.
             Light fill = fillGo.AddComponent<Light>(); // Компонент.
             fill.type = LightType.Directional; // Направленный.
-            fill.color = new Color(0.55f, 0.45f, 1.0f); // Сиренево-синяя подсветка ночной стороны.
-            fill.intensity = 0.36f; // Мягкое фантазийное заполнение.
+            fill.color = new Color(0.42f, 0.40f, 0.85f); // Слабая холодная контровая подсветка с ночной стороны.
+            fill.intensity = 0.06f; // Плоский залив убран: только лёгкий контровой свет, объём дают длинные тени низкого солнца.
             fill.shadows = LightShadows.None; // Без теней.
             _fillLight = fill; _baseFillIntensity = fill.intensity; // Запоминаем заполняющий свет.
             // Направление взгляда игрока при старте будет вдоль дороги; Земля специально размещена в той же части неба.
+        }
+
+        // Атмосферная дымка у горизонта: огромная сфера вокруг камеры с градиентом от цвета тумана к прозрачному звёздному небу.
+        void BuildHorizonHaze()
+        {
+            if (transform.Find("HorizonHaze") != null) return; // Уже создана (небо строится один раз).
+            Shader sh = Shader.Find("LunarVan/HorizonHaze"); if (sh == null) return; // Шейдер не найден — работаем без дымки.
+            Material mat = new Material(sh) { name = "HorizonHazeMat", renderQueue = 3020 }; // Материал дымки (после непрозрачных объектов).
+            mat.SetColor("_Color", LunarStormManager.CalmFogColor); mat.SetFloat("_HorizonAlpha", 0.94f); mat.SetFloat("_FadeStart", 0f); mat.SetFloat("_FadeEnd", 0.42f); // Цвет тумана и мягкий спад к зениту (~25°).
+            const float radius = 6200f; // Внутри дальних плоскостей камер (16000), но за пределами тумана и большинства гор.
+            GameObject go = RuntimeKit.Primitive(PrimitiveType.Sphere, "HorizonHaze", transform, Vector3.zero, Vector3.one * (radius * 2f), mat, 0, false); // Сфера-купол (без коллайдера).
+            Renderer r = go.GetComponent<Renderer>(); if (r != null) { r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; } // Без теней.
+            HorizonHaze hz = go.AddComponent<HorizonHaze>(); hz.HorizonAlpha = 0.94f; hz.FadeEnd = 0.42f; hz.Initialize(mat); // Слежение за камерой и цветом тумана.
         }
 
         // Направление стартовой точки (совпадает с BuildRoute в PlanetTerrain).
@@ -414,6 +431,7 @@ namespace LunarVan // Пространство имён игры.
             BuildFantasyProps(); // Светящиеся кристаллы, необычные скалы-шпили и монолиты вдоль трассы.
             BuildAlienFlora(); // Инопланетная флора вдоль обочин (чистый визуал: плотность/дальность зависят от качества, коллайдеров нет).
             BuildBiomeEnvironment(); // Четыре биома (лес, руины, разломы, гейзеры) и лендмарки на переходах; LODGroup/instancing/Static.
+            BuildWorldDressing(); // Шаг 3: сотни 3D-объектов по всей карте (скалы, деревья, кристаллы, кусты, индустриальные опоры/трубы/маячки, обломки) с GPU Instancing и LODGroup.
             // --- Ставим фургон и игрока ---
             int finalIdx = Planet.RoutePoints.Length - 1; // Индекс финальной точки.
             Vector3 padP = Planet.RoutePoints[finalIdx]; // Точка финиша в плане.
@@ -670,12 +688,12 @@ namespace LunarVan // Пространство имён игры.
             Material beaconLampRed = RuntimeKit.Lit("EmergencyBeaconLampRed", new Color(1f, 0.32f, 0.22f), 0f, 0.3f, new Color(0.85f, 0.22f, 0.12f)); // Красноватая лампа.
             float L = Planet.RouteActualLength; // Длина трассы.
             int index = 0; // Номер ориентира.
-            for (float s = 38f; s < L - 22f; s += 70f) // Каждые 70 м (редко и ненавязчиво).
+            for (float s = 38f; s < L - 22f; s += 70f) // Каждые 70 м (в пределах 60–80 м — редко и ненавязчиво, без пропусков на стоянках).
             {
                 index++; // Следующий.
-                if (NearCheckpointArc(s, 12f)) continue; // Не загораживаем стоянки.
                 float side = (index % 2 == 0) ? 1f : -1f; // Чередуем стороны.
                 float lat = side * (4.2f + (index * 37 % 10) / 10f * 1.4f); // 4,2–5,6 м от оси (на обочине, вне полотна).
+                if (NearCheckpointArc(s, 12f)) lat = side * 8.8f; // На стоянке — дальше от чекпоинта/почтомата (на безопасной площадке), шаг 70 м сохраняется.
                 Vector3 dir = RouteOffsetDir(s, lat); // Точка на грунте.
                 Transform frame = MakeSurfaceFrame($"Beacon_{s:0}_{index}", dir, RoadForwardAt(s), _worldRoot); // Фрейм ориентира.
                 AddDecorTag(frame.gameObject, 1, 0.65f, 1f); // Крупный декор с сокращённой дистанцией: на Low виден на ~62 м, High ~208 м.
@@ -683,7 +701,7 @@ namespace LunarVan // Пространство имён игры.
                 float yaw = (index * 67) % 360; // Поворот вокруг оси.
                 if (index % 3 == 0) // Каждый третий — тускло мигающий аварийный маячок.
                 {
-                    Transform body = RuntimeKit.Child("BeaconBody", frame, new Vector3(0f, 0.32f, 0f), Quaternion.Euler(lean, yaw, lean * 0.5f)); // Наклонённый корпус.
+                    Transform body = RuntimeKit.Child("BeaconBody", frame, new Vector3(0f, 0.26f, 0f), Quaternion.Euler(lean, yaw, lean * 0.5f)); // Наклонённый, слегка вросший в грунт корпус.
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Stand", body, new Vector3(0f, 0.22f, 0f), new Vector3(0.10f, 0.55f, 0.10f), beaconBody, Layers.Prop, false, 0.3f); // Стойка.
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Box", body, new Vector3(0f, 0.56f, 0f), new Vector3(0.22f, 0.22f, 0.18f), beaconBody, Layers.Prop, false, 0.3f); // Корпус маячка.
                     Material lampMat = (index % 2 == 0) ? beaconLamp : beaconLampRed; // Цвет лампы.
@@ -692,12 +710,13 @@ namespace LunarVan // Пространство имён игры.
                     pulse.Target = lamp.GetComponent<Renderer>(); pulse.Color = (index % 2 == 0) ? new Color(1f, 0.52f, 0.22f) : new Color(1f, 0.30f, 0.20f); pulse.MinIntensity = 0.12f; pulse.MaxIntensity = 0.85f; pulse.Speed = 1.35f + (index % 5) * 0.17f; pulse.Phase = index * 1.7f; // Параметры.
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Cap", body, new Vector3(0f, 0.85f, 0f), new Vector3(0.18f, 0.03f, 0.16f), rustMat, Layers.Prop, false); // Козырёк.
                     if (index % 6 == 0) AddDecorLight(frame, "BeaconLight", new Vector3(0f, 0.9f, 0f), (index % 2 == 0) ? new Color(1f, 0.55f, 0.28f) : new Color(1f, 0.34f, 0.24f), 0.75f, 5.5f); // Редкая тусклая подсветка (Medium+).
+                    RuntimeKit.Primitive(PrimitiveType.Sphere, "DustMound", frame, new Vector3(0.05f, 0.02f, 0.03f), new Vector3(0.38f, 0.09f, 0.34f), rustMat, Layers.Prop, false); // Нанесённая пыль у основания маячка.
                 }
                 else // Старая полузасыпанная дорожная вешка (без света, только тусклый отражатель).
                 {
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Post", frame, new Vector3(0f, 0.24f, 0f), new Vector3(0.09f, 0.62f, 0.09f), postMat, Layers.Prop, false, 0.3f, new Vector3(lean, yaw, lean * 0.7f)); // Покосившийся столбик.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Band", frame, new Vector3(0f, 0.38f, 0f), new Vector3(0.11f, 0.10f, 0.11f), rustMat, Layers.Prop, false, 0.3f, new Vector3(lean, yaw, lean * 0.7f)); // Ржавый пояс.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Reflector", frame, new Vector3(0f, 0.52f, 0f), new Vector3(0.07f, 0.08f, 0.07f), reflector, Layers.Prop, false, 0.3f, new Vector3(lean + 20f, yaw, lean * 0.7f)); // Тусклый отражатель.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "Post", frame, new Vector3(0f, 0.20f, 0f), new Vector3(0.09f, 0.58f, 0.09f), postMat, Layers.Prop, false, 0.3f, new Vector3(lean, yaw, lean * 0.7f)); // Покосившийся полузасыпанный столбик.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "Band", frame, new Vector3(0f, 0.34f, 0f), new Vector3(0.11f, 0.10f, 0.11f), rustMat, Layers.Prop, false, 0.3f, new Vector3(lean, yaw, lean * 0.7f)); // Ржавый пояс.
+                    RuntimeKit.Primitive(PrimitiveType.Cube, "Reflector", frame, new Vector3(0f, 0.48f, 0f), new Vector3(0.07f, 0.08f, 0.07f), reflector, Layers.Prop, false, 0.3f, new Vector3(lean + 20f, yaw, lean * 0.7f)); // Тусклый отражатель.
                     RuntimeKit.Primitive(PrimitiveType.Sphere, "DustMound", frame, new Vector3(0.06f, 0.02f, 0.04f), new Vector3(0.42f, 0.10f, 0.38f), rustMat, Layers.Prop, false); // Нанесённая пыль/грунт у основания.
                 }
             }
@@ -963,9 +982,17 @@ namespace LunarVan // Пространство имён игры.
             for (float s = 44f; s < L - 30f; s += 82f) // Каждые 82 м.
             {
                 ci++; // Следующее поле.
-                if (NearCheckpointArc(s, 8f)) continue; // Не мешаем стоянкам.
+                if (NearCheckpointArc(s, 15f)) continue; // Не мешаем стоянкам и безопасным площадкам.
                 float side = (ci % 2 == 0) ? 1f : -1f; // Сторона.
-                float lat = side * Mathf.Lerp(11.5f, 24f, LunarMath.Next01(ref st)); // Боковое смещение.
+                // Ищем ровное место: сначала дальше от оси (16–23 м), а на склонах/у каньонов — на широкой плоской полке у края дороги (7,6–8,3 м).
+                float[] cand = { 20f, 23f, 16f, 8.3f, 7.6f }; // Кандидаты бокового смещения.
+                float lat = side * 8.2f; // Запасной вариант — плоская полка.
+                for (int c = 0; c < cand.Length; c++) // По кандидатам.
+                {
+                    Vector3 gp = RouteOffsetDir(s, side * cand[c]); const float e = 2.2f; // Точка и шаг градиента.
+                    float sx = (Planet.SurfaceHeight(gp.x + e, gp.z) - Planet.SurfaceHeight(gp.x - e, gp.z)) / (2f * e), sz = (Planet.SurfaceHeight(gp.x, gp.z + e) - Planet.SurfaceHeight(gp.x, gp.z - e)) / (2f * e); // Уклон.
+                    if (Mathf.Sqrt(sx * sx + sz * sz) <= 0.25f) { lat = side * cand[c]; break; } // Ровно — подходит (жила доступна для добычи).
+                }
                 Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
                 Transform frame = MakeSurfaceFrame($"CrystalField_{ci}", ground, RoadForwardAt(s), _worldRoot); // Фрейм поля.
                 AddDecorTag(frame.gameObject, 1, 1.0f, 1f, new[] { "ShardSmallA", "ShardSmallB" }); // Крупный декор; на упрощённом LOD мелкие шарды скрываются.

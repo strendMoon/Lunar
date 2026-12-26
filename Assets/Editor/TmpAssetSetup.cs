@@ -50,7 +50,7 @@ namespace LunarVan.EditorTools // Редакторные утилиты наст
         // Добавляет TMP-шейдеры в GraphicsSettings → Always Included Shaders (нужно для Shader.Find в Windows-билде).
         static void EnsureAlwaysIncludedShaders()
         {
-            string[] names = { "TextMeshPro/Mobile/Distance Field", "TextMeshPro/Distance Field", "TextMeshPro/Sprite" }; // Шейдеры TMP.
+            string[] names = { "TextMeshPro/Mobile/Distance Field", "TextMeshPro/Distance Field", "TextMeshPro/Sprite", "LunarVan/HorizonHaze" }; // Шейдеры TMP и дымки горизонта.
             Object gs = AssetDatabase.LoadAssetAtPath<Object>("ProjectSettings/GraphicsSettings.asset"); // Ассет настроек графики.
             if (gs == null) return; // Нет доступа — пропускаем.
             SerializedObject so = new SerializedObject(gs); // Сериализованное представление.
