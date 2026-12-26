@@ -1,10 +1,16 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.53-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.53.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.53.0/LunarVan_Windows_x64_v0.53-dev.zip)
+Текущая версия: **v0.54-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.54.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.54.0/LunarVan_Windows_x64_v0.54-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.53-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.54-dev)
 
-### Меню паузы: без «Повторить обучение», с «Начать заново» и строгим вертикальным порядком · v0.53-dev
+### Кооперативная сессия внутри меню паузы (игровой HUD очищен) · v0.54-dev
+
+| |
+|---|
+| ![Меню паузы v0.54 в кооперативе: под кнопками панель «КООПЕРАТИВНАЯ СЕССИЯ · RADMIN VPN» — статус ВЫ ХОСТ, IP:порт, Игроков 1/4, кнопка «СКОПИРОВАТЬ IP» и подтверждение копирования; игровой HUD без плашки](docs/screenshots/v054_pause_coop.png) |
+
+### Меню паузы: без «Повторить обучение», с «Начать заново» и строгим вертикальным порядком · v0.53-dev (сохранено в v0.54)
 
 | |
 |---|
@@ -165,6 +171,18 @@
 ---
 
 ## История версий
+
+### Кооп-плашка убрана с игрового HUD и перенесена в меню паузы (ESC) · v0.54-dev
+
+**Сделано:**
+- **Очистка игрового HUD (`CoopNetwork.cs`):** `CoopNetworkRunner` больше не создаёт `CoopHud`/`CoopHudCanvas` в правом верхнем углу — плашка с IP Radmin VPN, числом игроков и кнопкой «Скопировать IP» полностью убрана с игрового экрана (не перекрывает индикатор атмосферы/датчик бури). Класс `CoopHud` оставлен только как `[Obsolete]`-заглушка для совместимости и не инстанциируется; `CoopNetworkRunner.Update` только вызывает `CoopNetwork.TickRuntime()`.
+- **Панель кооп-сессии в меню паузы (`PauseMenu.cs`):** под списком кнопок создан `CoopInfoPanel` (472×140, `anchoredPosition (44, −478)`): заголовок «КООПЕРАТИВНАЯ СЕССИЯ · RADMIN VPN», текст статуса `CoopStatusText` («КООП · ВЫ ХОСТ · IP:порт (Radmin VPN)
+Игроков: N/4 · автосохранение у хоста» или «КООП · ВЫ КЛИЕНТ · адрес хоста:порт (Radmin VPN)
+Игроков: N/4 · хост ведёт мир и бурю»), кнопка `CopyIpButton` «СКОПИРОВАТЬ IP» и подтверждение `CoopCopyFeedbackText` («IP скопирован: …»). `FormatCoopStatus(role, address, port, players, maxPlayers)` — публичный форматтер. В одиночной игре блок скрыт, панель паузы 560×640; в кооперативе панель паузы 560×784, кооп-блок виден под кнопками. `RefreshCoopPanel()` вызывается в `Build()`, `Open()` и каждый кадр открытой паузы. `CopyCoopIp()` → `CoopNetwork.CopyHostAddress()` (системный буфер + `LastCopiedText`), затем можно сразу продолжить игру.
+- **Проверка:** PlayMode **49/49** — новый `CoopPanelV054_HudRemoved_CoopInfoInsidePauseMenu_CopyIpOneClick_SoloHidden`: в одиночке `CoopHud == null`, `CoopPanel` скрыт, панель паузы 640 px; в кооперативе (`StartHost(7794)` + `StartGameAsHost`) `CoopHud == null`, нет Canvas `CoopHudCanvas` и активных HUD-текстов с «СКОПИРОВАТЬ IP»/«КООП · ВЫ ХОСТ» вне паузы; в паузе `CoopPanel` активен, текст содержит «ВЫ ХОСТ», `HostAddressText`, «1/4», «Radmin VPN»; кнопка «СКОПИРОВАТЬ IP» кликабельна, один клик копирует `HostAddressText` и показывает «IP скопирован…»; панель паузы 784 px, кооп-блок ниже контейнера кнопок и той же ширины; после закрытия паузы сессия жива, `timeScale=1`; клиентский форматтер проверяет «ВЫ КЛИЕНТ», адрес хоста:порт и «2/4»; скриншот `docs/screenshots/v054_pause_coop.png`. В `CoopV032` проверка HUD заменена на проверку отсутствия `CoopHud` и наличия блока с копированием IP в паузе. Все прежние тесты (v0.01–v0.53) проходят.
+- **Windows-сборка v0.54-dev (x64, Mono2x):** 188 895 752 байта, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.54-dev.zip` (66 056 131 байт).
+
+---
 
 ### Меню паузы: удалена «Повторить обучение», добавлена «Начать заново», строгий вертикальный порядок кнопок · v0.53-dev
 

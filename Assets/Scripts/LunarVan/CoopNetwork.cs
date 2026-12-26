@@ -433,25 +433,17 @@ namespace LunarVan // Пространство имён игры.
         static void ClearProxies() { _proxies.Clear(); }
     }
 
-    /// <summary>DontDestroyOnLoad-раннер кооп-режима: таймаут подключения, обработка позднего входа клиента, HUD лобби/игры.</summary>
+    /// <summary>DontDestroyOnLoad-раннер кооп-режима: таймаут подключения и обработка позднего входа клиента. v0.54: без плашки на игровом HUD.</summary>
     public class CoopNetworkRunner : MonoBehaviour
     {
-        float _hudTimer; CoopHud _hud; // Внутриигровой HUD.
         void Update()
         {
-            CoopNetwork.TickRuntime(); // Логика подключения.
-            if (CoopNetwork.IsCoopActive && CoopNetwork.World != null) // В игре — показываем компактный HUD с IP и кнопкой копирования.
-            {
-                _hudTimer -= Time.unscaledDeltaTime; // Таймер.
-                if (_hud == null) _hud = CoopHud.Create(); // Создаём HUD.
-                if (_hud != null && _hudTimer <= 0f) { _hudTimer = 0.5f; _hud.Refresh(); } // Обновляем текст.
-            }
-            else if (_hud != null) { Destroy(_hud.gameObject); _hud = null; } // В меню/оффлайне HUD не нужен.
+            CoopNetwork.TickRuntime(); // Логика подключения/таймаут/поздний вход. Кооп-статус и копирование IP теперь в меню паузы (PauseMenu.CoopInfoPanel).
         }
-        void OnDestroy() { if (_hud != null) Destroy(_hud.gameObject); } // Чистим.
     }
 
-    /// <summary>Компактный внутриигровой кооп-HUD в правом верхнем углу: IP хоста, число игроков, кнопка «Скопировать IP».</summary>
+    /// <summary>v0.54: устаревший внутриигровой кооп-HUD (больше не создаётся CoopNetworkRunner — блок перенесён в меню паузы PauseMenu).</summary>
+    [System.Obsolete("v0.54: кооп-плашка перенесена в меню паузы (PauseMenu.CoopInfoPanel) и не создаётся на игровом HUD.")]
     public class CoopHud : MonoBehaviour
     {
         Canvas _canvas; Text _text; UnityEngine.UI.Button _copy; // Элементы.

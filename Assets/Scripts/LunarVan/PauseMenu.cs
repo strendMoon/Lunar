@@ -24,6 +24,12 @@ namespace LunarVan // Пространство имён игры.
         public Button SettingsButton => _settingsButton; // 4. Настройки.
         public Button MainMenuButton => _mainMenuButton; // 5. Главное меню.
         public bool RestartAllowed => !CoopNetwork.IsCoopActive || CoopNetwork.IsHost; // v0.53: перезапуск доступен в одиночке и только хосту в мультиплеере.
+        // v0.54: панель кооперативной сессии перенесена с игрового HUD внутрь меню паузы (статус Хост/Клиент, IP:порт Radmin VPN, игроки 1/4, кнопка копирования).
+        RectTransform _coopPanel; Text _coopStatus, _coopCopyFeedback; Button _copyIpButton; // Элементы кооп-панели паузы.
+        public RectTransform CoopPanel => _coopPanel; // Доступ для тестов/отладки.
+        public Text CoopStatusText => _coopStatus; // Текст статуса кооп-сессии (роль, IP:порт, игроки).
+        public Button CopyIpButton => _copyIpButton; // Кнопка «Скопировать IP» в паузе.
+        public Text CoopCopyFeedbackText => _coopCopyFeedback; // Подтверждение копирования IP.
         bool _vanInputBeforePause; // Включён ли был ввод фургона до паузы.
         static readonly Color Ink = new Color(0.95f, 0.93f, 0.86f); // Текст.
         static readonly Color Muted = new Color(0.70f, 0.75f, 0.82f); // Второстепенный.
@@ -67,6 +73,13 @@ namespace LunarVan // Пространство имён игры.
             _settingsButton = MakePauseButton("НАСТРОЙКИ", OpenSettings, 22); // 4. Настройки (в паузе есть).
             _mainMenuButton = MakePauseButton("В ГЛАВНОЕ МЕНЮ", GoMainMenu, 22); // 5. Главное меню.
             LayoutRebuilder.ForceRebuildLayoutImmediate(_buttons); // Сразу раскладываем кнопки по порядку сверху вниз.
+            // v0.54: блок кооперативной сессии внутри меню паузы (под списком кнопок; в одиночной игре скрыт).
+            _coopPanel = RuntimeKit.UiPanel("CoopInfoPanel", _pausePanel, new Color(0.04f, 0.07f, 0.12f, 0.82f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -478f), new Vector2(472f, 140f)); // Панель кооп-сессии.
+            RuntimeKit.UiText("CoopTitle", _coopPanel, "КООПЕРАТИВНАЯ СЕССИЯ · RADMIN VPN", RuntimeKit.UiFont(), 13, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(16f, -34f), new Vector2(-16f, -8f)); // Заголовок блока.
+            _coopStatus = RuntimeKit.UiText("CoopStatus", _coopPanel, "", RuntimeKit.UiFont(), 15, new Color(0.86f, 0.92f, 1f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(16f, -96f), new Vector2(-16f, -38f)); // Статус: роль, IP:порт, игроки.
+            _coopCopyFeedback = RuntimeKit.UiText("CoopCopyFeedback", _coopPanel, "", RuntimeKit.UiFont(), 13, new Color(0.55f, 0.9f, 0.6f), TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -126f), new Vector2(266f, -96f)); // Подтверждение копирования.
+            _copyIpButton = UiWidgets.MakeButton(_coopPanel, "СКОПИРОВАТЬ IP", 282f, 96f, 174f, 32f, CopyCoopIp, 13); // Кнопка копирования IP в один клик.
+            _coopPanel.gameObject.SetActive(false); // По умолчанию (одиночка) блок скрыт; включает RefreshCoopPanel().
             _status = RuntimeKit.UiText("Status", _pausePanel, "", RuntimeKit.UiFont(), 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 44f), new Vector2(-44f, 100f)); // Статус сохранения.
             RuntimeKit.UiText("Hint", _pausePanel, "Esc — продолжить · настройки применяются сразу", RuntimeKit.UiFont(), 14, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 16f), new Vector2(-44f, 42f)); // Подсказка.
 
@@ -76,6 +89,7 @@ namespace LunarVan // Пространство имён игры.
             _settings = sp.AddComponent<SettingsPanel>(); // Компонент.
             _settings.Build(canvasGo.transform, OnSettingsClosed); // Строим; при закрытии возвращаемся к панели паузы.
             _root.gameObject.SetActive(false); // Пауза скрыта.
+            RefreshCoopPanel(); // v0.54: если запущена кооп-сессия — панель кооп-статуса сразу видна в паузе.
         }
 
         // v0.53: создаёт кнопку паузы внутри VerticalLayoutGroup с одинаковой высотой 58 px и растяжением по ширине контейнера.
@@ -100,10 +114,42 @@ namespace LunarVan // Пространство имён игры.
                 _world.Van.InputEnabled = false; // Блокируем управление фургоном.
             }
             _status.text = SaveSystem.HasSave() ? "Сохранение: " + SaveSystem.SlotPath() : "Сохранений пока нет"; // Показываем путь.
+            _status.color = Muted; // Обычный цвет статуса сохранения.
+            if (_coopCopyFeedback != null) _coopCopyFeedback.text = ""; // Сброс подтверждения копирования IP.
             _root.gameObject.SetActive(true); // Показываем Canvas паузы.
             _settings.Close(); // Настройки закрыты (если были открыты).
             _pausePanel.gameObject.SetActive(true); // Панель кнопок.
             RefreshRestartAvailability(); // v0.53: в мультиплеере «Начать заново» активна только у хоста.
+            RefreshCoopPanel(); // v0.54: статус Хост/Клиент, IP Radmin VPN, игроки 1/4 и кнопка копирования внутри паузы.
+        }
+
+        // v0.54: обновляет кооперативный блок в меню паузы (в одиночке скрыт, в мультиплеере — статус Хост/Клиент, IP:порт, игроки N/4 и кнопка «Скопировать IP»).
+        public void RefreshCoopPanel()
+        {
+            bool coop = CoopNetwork.Role == CoopRole.Host || CoopNetwork.Role == CoopRole.Client; // Активна ли кооп-сессия (хост или клиент).
+            if (_coopPanel != null) _coopPanel.gameObject.SetActive(coop); // Показываем блок только в кооперативе.
+            if (_pausePanel != null) _pausePanel.sizeDelta = new Vector2(560f, coop ? 784f : 640f); // В кооперативе панель паузы выше — под кнопками размещается блок сессии.
+            if (!coop || _coopStatus == null) return; // В одиночке текст не нужен.
+            int count = CoopNetwork.ConnectedPlayerCount; if (count < 1 && CoopNetwork.Role == CoopRole.Host) count = 1; // Хост всегда в комнате (минимум 1/4).
+            _coopStatus.text = FormatCoopStatus(CoopNetwork.Role, CoopNetwork.Role == CoopRole.Host ? CoopNetwork.HostIp : CoopNetwork.JoinAddress, CoopNetwork.Port, count, CoopNetwork.MaxPlayers); // Статус Хост/Клиент + IP:порт + игроки N/4 (без дублирования порта).
+            if (_copyIpButton != null) _copyIpButton.gameObject.SetActive(true); // Кнопка копирования IP.
+        }
+
+        // v0.54: форматтер текста кооп-блока для паузы (вынесен для тестов/клиентского вида): статус Хост/Клиент, IP:порт Radmin VPN, игроки N/4.
+        public static string FormatCoopStatus(CoopRole role, string address, int port, int players, int maxPlayers)
+        {
+            if (role == CoopRole.Host) return $"КООП · ВЫ ХОСТ · {address}:{port} (Radmin VPN)\nИгроков: {players}/{maxPlayers} · автосохранение у хоста"; // Хост.
+            if (role == CoopRole.Client) return $"КООП · ВЫ КЛИЕНТ · {address}:{port} (Radmin VPN)\nИгроков: {players}/{maxPlayers} · хост ведёт мир и бурю"; // Клиент.
+            return ""; // Оффлайн.
+        }
+
+        // v0.54: копирует IP:порт хоста Radmin VPN в системный буфер обмена в один клик и показывает подтверждение.
+        public void CopyCoopIp()
+        {
+            if (CoopNetwork.Role != CoopRole.Host && CoopNetwork.Role != CoopRole.Client) return; // Только в кооп-сессии.
+            string copied = CoopNetwork.CopyHostAddress(); // Копируем HostAddressText (хост: свой IP:порт; клиент: адрес хоста).
+            if (_coopCopyFeedback != null) _coopCopyFeedback.text = "IP скопирован: " + copied; // Подтверждение.
+            RefreshCoopPanel(); // Актуализируем текст (число игроков/роль).
         }
 
         // v0.53: включает/выключает кнопку «Начать заново» в зависимости от роли в мультиплеере (одиночка/хост — активна, клиент — нет).
@@ -191,6 +237,7 @@ namespace LunarVan // Пространство имён игры.
             if (IsOpen) // Пауза открыта.
             {
                 RefreshRestartAvailability(); // Роль в мультиплеере могла измениться — обновляем доступность «Начать заново».
+                RefreshCoopPanel(); // v0.54: обновляем счётчик игроков/статус кооп-сессии в паузе.
                 if (esc) Close(); // Esc закрывает паузу.
                 return; // Иначе ничего.
             }

@@ -2110,3 +2110,23 @@
 ### Тесты и сборка
 - Новый `PauseMenuV053_NoReplay_VerticalOrder_StartOverResetsSession_AndHostOnlyRestart` (порядок/координаты кнопок `0,-70,-140,-210,-280`, одиночный перезапуск, кооп-хост перезапуск `StartHost(7787)` + `StartGameAsHost`, пересоздание прокси/привязка нового мира); в `TutorialV019` — проверка отсутствия кнопки повтора и прямой `TutorialManager.ReplayTutorial()`.
 - PlayMode **48/48**; скриншот `docs/screenshots/v053_pause_menu.png`; Windows v0.53-dev (x64, Mono2x): 188 894 224 байта, zip 66 055 675 байт (`LunarVan_Windows_x64_v0.53-dev.zip`).
+
+---
+
+## 67. Кооп-плашка перенесена с игрового HUD в меню паузы · v0.54-dev
+
+### `CoopNetwork.cs`
+- `CoopNetworkRunner.Update()` теперь вызывает только `CoopNetwork.TickRuntime()` — без создания `CoopHud`/`CoopHudCanvas`; поля `_hud/_hudTimer` удалены.
+- Класс `CoopHud` помечен `[System.Obsolete]` и не инстанциируется (совместимость типов); на игровом HUD нет плашки с IP/игроками/кнопкой копирования.
+
+### `PauseMenu.cs`
+- Новые поля/свойства: `_coopPanel`, `_coopStatus`, `_coopCopyFeedback`, `_copyIpButton`; `CoopPanel`, `CoopStatusText`, `CopyIpButton`, `CoopCopyFeedbackText`.
+- В `Build()` после списка кнопок: `CoopInfoPanel` (472×140, `(44, −478)`, фон `(0.04,0.07,0.12,0.82)`), заголовок «КООПЕРАТИВНАЯ СЕССИЯ · RADMIN VPN», `CoopStatusText` (15 px), `CoopCopyFeedbackText` (13 px, зелёный), кнопка `СКОПИРОВАТЬ IP` (174×32, `(282, 96)`), скрыт по умолчанию.
+- `RefreshCoopPanel()`: `coop = Role == Host || Role == Client`; `_coopPanel.SetActive(coop)`; `_pausePanel.sizeDelta = (560, coop ? 784 : 640)`; в коопе `_coopStatus.text = FormatCoopStatus(role, host? HostIp : JoinAddress, Port, max(1, ConnectedPlayerCount) для хоста, MaxPlayers)`.
+- `public static string FormatCoopStatus(CoopRole role, string address, int port, int players, int maxPlayers)` — «КООП · ВЫ ХОСТ/ВЫ КЛИЕНТ · address:port (Radmin VPN)\nИгроков: players/maxPlayers · …».
+- `CopyCoopIp()`: `CoopNetwork.CopyHostAddress()` → `_coopCopyFeedback.text = "IP скопирован: " + copied`, `RefreshCoopPanel()`.
+- Вызовы: `Build()`, `Open()` (сброс подтверждения), каждый кадр `Update()` при открытой паузе.
+
+### Тесты и сборка
+- Новый `CoopPanelV054_HudRemoved_CoopInfoInsidePauseMenu_CopyIpOneClick_SoloHidden`; обновлён `CoopV032` (вместо CoopHud проверяются отсутствие HUD и кооп-блок в паузе с копированием IP).
+- PlayMode **49/49**; скриншот `docs/screenshots/v054_pause_coop.png`; Windows v0.54-dev (x64, Mono2x): 188 895 752 байта, zip 66 056 131 байт (`LunarVan_Windows_x64_v0.54-dev.zip`).

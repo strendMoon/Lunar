@@ -4893,7 +4893,9 @@ namespace LunarVan.Tests
             CoopPlayerNetwork hostProxy = CoopNetwork.FindProxy(CoopNetwork.Manager.LocalClientId); Assert.IsNotNull(hostProxy, "Для каждого подключившегося (включая хоста) заспавнен отдельный префаб CoopPlayer"); // Префаб.
             int enabledCams = 0, enabledListeners = 0; foreach (Camera c in hostProxy.GetComponentsInChildren<Camera>(true)) if (c.enabled) enabledCams++; foreach (AudioListener l in hostProxy.GetComponentsInChildren<AudioListener>(true)) if (l.enabled) enabledListeners++; Assert.AreEqual(0, enabledCams, "У локального сетевого префаба нет включённых чужих камер"); Assert.AreEqual(0, enabledListeners, "У локального сетевого префаба нет включённых чужих AudioListener"); // Камеры/слушатели.
             yield return new WaitForSecondsRealtime(0.4f); // HUD.
-            CoopHud hud = UnityEngine.Object.FindFirstObjectByType<CoopHud>(); Assert.IsNotNull(hud, "В игре создан кооп-HUD с IP/копированием"); StringAssert.Contains(CoopNetwork.HostAddressText, hud.StatusText.text, "HUD показывает IP хоста"); // HUD.
+            Assert.IsNull(UnityEngine.Object.FindFirstObjectByType<CoopHud>(), "v0.54: кооп-плашка убрана с игрового HUD (CoopHud не создаётся)"); // HUD чист.
+            PauseMenu coopPm = PauseMenu.Instance; Assert.IsNotNull(coopPm); coopPm.Open(); yield return null; yield return null; // Кооп-блок теперь в паузе.
+            Assert.IsTrue(coopPm.CoopPanel != null && coopPm.CoopPanel.gameObject.activeSelf, "v0.54: блок кооп-сессии показан внутри меню паузы"); StringAssert.Contains(CoopNetwork.HostAddressText, coopPm.CoopStatusText.text, "Пауза показывает IP:порт хоста"); StringAssert.Contains("1/4", coopPm.CoopStatusText.text, "Пауза показывает счётчик игроков 1/4"); Assert.IsNotNull(coopPm.CopyIpButton, "В паузе есть кнопка «Скопировать IP»"); coopPm.CopyIpButton.onClick.Invoke(); yield return null; Assert.AreEqual(CoopNetwork.HostAddressText, CoopNetwork.LastCopiedText, "Кнопка в паузе копирует IP хоста в буфер"); StringAssert.Contains("IP скопирован", coopPm.CoopCopyFeedbackText.text, "Пауза подтверждает копирование IP"); coopPm.Close(); yield return null; // Назад в игру.
 
             // --- 3. Parent-Space Sync: удалённый игрок в салоне привязан к фургону в локальных координатах и не дёргается при движении кузова ---
             GameObject proxyGo = new GameObject("RemoteProxyTest"); CoopPlayerNetwork proxy = proxyGo.AddComponent<CoopPlayerNetwork>(); SetField(proxy, "_world", world); // Тестовый удалённый игрок (не сетевой владелец).
@@ -7222,6 +7224,52 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки меню паузы v0.53 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator CoopPanelV054_HudRemoved_CoopInfoInsidePauseMenu_CopyIpOneClick_SoloHidden() // v0.54: кооп-плашка («КООП • ВЫ ХОСТ… Игроков 1/4… Скопировать IP») полностью убрана с игрового HUD и перенесена в меню паузы (ESC): статус Хост/Клиент, IP:порт Radmin VPN, игроки N/4, кликабельная кнопка «Скопировать IP»; в одиночке блок скрыт.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            CoopNetwork.Shutdown(); try { PlayerPrefs.DeleteKey(CoopNetwork.LastIpPrefKey); } catch { } // Чистый старт.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Одиночный мир.
+            WorldBootstrap soloWorld = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(soloWorld); // Мир.
+            PauseMenu soloPm = PauseMenu.Instance; Assert.IsNotNull(soloPm); soloPm.Open(); yield return null; yield return null; // Пауза в одиночке.
+            Assert.IsTrue(soloPm.CoopPanel != null && !soloPm.CoopPanel.gameObject.activeSelf, "v0.54: в одиночной игре кооп-блок в паузе скрыт"); Assert.AreEqual(640f, ((RectTransform)soloPm.transform.Find("PauseCanvas/PauseRoot/PausePanel")).sizeDelta.y, 0.5f, "В одиночке панель паузы обычной высоты (640)"); Assert.IsTrue(soloPm.RestartButton != null && soloPm.SaveButton != null, "Кнопки паузы на месте"); soloPm.Close(); yield return null; // Закрыли паузу.
+            Assert.IsNull(UnityEngine.Object.FindFirstObjectByType<CoopHud>(), "В одиночной игре CoopHud не создан"); // Нет HUD.
+
+            // --- Кооператив: хост запускает комнату и экспедицию ---
+            GameSession.GoToMainMenu(); yield return null; yield return new WaitForSecondsRealtime(1.0f); // В меню для старта комнаты.
+            bool hosted = CoopNetwork.StartHost(7794); Assert.IsTrue(hosted, "Хост-комната запущена (StartHost 7794)"); Assert.IsTrue(CoopNetwork.StartGameAsHost(), "Хост начал экспедицию"); yield return null; yield return new WaitForSecondsRealtime(3.4f); // Игра.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world, "Кооп-мир загружен"); Assert.IsTrue(CoopNetwork.IsHost, "Локальный игрок — хост"); // Мир.
+            yield return new WaitForSecondsRealtime(0.5f); // Несколько кадров HUD (если бы он создавался).
+            // 1. Игровой HUD чист: нет CoopHud, нет Canvas/панели CoopHud, нет плашки с IP в правом верхнем углу.
+            Assert.IsNull(UnityEngine.Object.FindFirstObjectByType<CoopHud>(), "v0.54: CoopHud больше не создаётся на игровом HUD"); // Нет класса.
+            int hudCanvases = 0, hudTexts = 0; foreach (Canvas c in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None)) { if (c != null && c.name == "CoopHudCanvas") hudCanvases++; if (c != null && c.gameObject.activeInHierarchy) foreach (Text t in c.GetComponentsInChildren<Text>(true)) if (t != null && t.gameObject.activeInHierarchy && (t.text.Contains("СКОПИРОВАТЬ IP") || t.text.Contains("КООП · ВЫ ХОСТ"))) { bool inPause = soloPm != null && t.transform.IsChildOf(soloPm.transform); if (!inPause) hudTexts++; } } Assert.AreEqual(0, hudCanvases, "Canvas CoopHudCanvas удалён с игрового экрана"); Assert.AreEqual(0, hudTexts, "На игровом HUD нет активной плашки с IP/кнопкой «Скопировать IP» (она только внутри меню паузы)"); // HUD чист.
+            // 2. Пауза (ESC): блок кооп-сессии внутри панели паузы под кнопками, со статусом, IP:портом, счётчиком 1/4 и рабочей кнопкой копирования.
+            PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm); pm.Open(); yield return null; yield return null; // Открываем паузу.
+            Assert.IsTrue(pm.CoopPanel != null && pm.CoopPanel.gameObject.activeSelf, "v0.54: кооп-блок отображается в меню паузы"); // Показан.
+            Assert.IsTrue(pm.CoopPanel.gameObject.activeInHierarchy, "Панель кооп-сессии активна при открытой паузе"); // Активна.
+            string coopText = pm.CoopStatusText.text; StringAssert.Contains("ВЫ ХОСТ", coopText, "Статус роли: ВЫ ХОСТ"); StringAssert.Contains(CoopNetwork.HostAddressText, coopText, "Показан IP-адрес Radmin VPN и порт хоста: " + CoopNetwork.HostAddressText); StringAssert.Contains("1/4", coopText, "Счётчик подключённых игроков 1/4"); StringAssert.Contains("Radmin VPN", coopText, "Подпись Radmin VPN"); // Текст.
+            Assert.IsTrue(pm.CopyIpButton != null && pm.CopyIpButton.gameObject.activeInHierarchy && pm.CopyIpButton.interactable, "Кнопка «Скопировать IP» видима и активна в паузе"); Text copyLabel = pm.CopyIpButton.GetComponentInChildren<Text>(true); Assert.IsNotNull(copyLabel); Assert.AreEqual("СКОПИРОВАТЬ IP", copyLabel.text, "Подпись кнопки копирования IP"); // Кнопка.
+            // Геометрия: блок расположен под списком кнопок (не поверх кнопок), панель паузы выше в кооперативе.
+            RectTransform panelRt = (RectTransform)pm.transform.Find("PauseCanvas/PauseRoot/PausePanel"); Assert.AreEqual(784f, panelRt.sizeDelta.y, 0.5f, "В кооперативе панель паузы выше (784) — кооп-блок под кнопками"); // Размер панели.
+            Vector2 buttonsBottomLeft = ((RectTransform)pm.ButtonsRoot).anchoredPosition + new Vector2(0f, -((RectTransform)pm.ButtonsRoot).sizeDelta.y); // Низ контейнера кнопок в координатах панели.
+            Vector2 coopPos = pm.CoopPanel.anchoredPosition; Assert.Less(coopPos.y, buttonsBottomLeft.y, "Кооп-блок расположен ниже списка кнопок паузы (не перекрывает их): " + coopPos + " vs buttons bottom " + buttonsBottomLeft); // Под кнопками.
+            Assert.Less(Mathf.Abs(pm.CoopPanel.sizeDelta.x - ((RectTransform)pm.ButtonsRoot).sizeDelta.x), 1f, "Кооп-блок выровнен по ширине со списком кнопок"); // Аккуратно.
+            // 3. Копирование IP в один клик и возврат в игру без потери сессии.
+            pm.CopyIpButton.onClick.Invoke(); yield return null; // Клик по кнопке в паузе.
+            Assert.AreEqual(CoopNetwork.HostAddressText, CoopNetwork.LastCopiedText, "Один клик в паузе копирует IP:порт хоста (HostAddressText)"); StringAssert.Contains("IP скопирован", pm.CoopCopyFeedbackText.text, "Подтверждение копирования видно в паузе"); // Копирование.
+            CaptureCanvas(pm.transform.Find("PauseCanvas").GetComponent<Canvas>(), "Logs/v054_pause_coop.png"); // Скриншот паузы с кооп-блоком.
+            pm.Close(); yield return null; yield return null; // Продолжаем игру.
+            Assert.IsFalse(pm.IsOpen, "Пауза закрыта — можно продолжать игру"); Assert.IsTrue(CoopNetwork.IsHost && CoopNetwork.Session != null && CoopNetwork.Session.GameStarted, "Кооп-сессия жива после копирования IP и закрытия паузы"); Assert.AreEqual(1f, Time.timeScale, "Время игры идёт после закрытия паузы"); // Продолжение.
+            // 4. Состояние клиента: статус «ВЫ КЛИЕНТ», адрес хоста:порт, N/4 и та же кнопка копирования (проверяем форматтер панели без второго процесса).
+            string clientText = PauseMenu.FormatCoopStatus(CoopRole.Client, "26.12.34.56", 7777, 2, CoopNetwork.MaxPlayers); StringAssert.Contains("ВЫ КЛИЕНТ", clientText, "Клиентский статус в паузе: ВЫ КЛИЕНТ"); StringAssert.Contains("26.12.34.56:7777", clientText, "Клиентский вид показывает адрес хоста Radmin VPN и порт"); StringAssert.Contains("2/4", clientText, "Клиентский вид показывает счётчик игроков 2/4"); Assert.AreEqual(CoopRole.Host, CoopNetwork.Role, "Реальная роль хоста не изменилась"); // Клиентский форматтер.
+            Debug.Log($"[LunarVanTest] v0.54 coop panel ok: HUD clean (no CoopHud/CoopHudCanvas), pause CoopInfoPanel under buttons, text=[{coopText.Replace("\n", " | ")}], copy='{CoopNetwork.LastCopiedText}', session alive after close"); // Лог.
+            CoopNetwork.Shutdown(); try { PlayerPrefs.DeleteKey(CoopNetwork.LastIpPrefKey); } catch { } SaveSystem.Delete(); yield return null; // Уборка.
+            Assert.Greater(new FileInfo(Path.GetFullPath("Logs/v054_pause_coop.png")).Length, 15000, "Скриншот v0.54 сохранён: Logs/v054_pause_coop.png"); // Файл.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки кооп-панели в паузе v0.54 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static int FindSalvageCard(CraftingPanel panel, string id)
