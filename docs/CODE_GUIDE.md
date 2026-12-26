@@ -2014,3 +2014,28 @@
 ### Тесты и сборка
 - Новый `StormCabinV049_SoftStormParticles_CabinShield_RearViewMonitor_FullFrontShutter_AndDoorShutter`; обновлены ожидания `ArmoredWindows...` (доли 2/8, 1/8), `CockpitV024` (8 шторок, 1/8), `VanV037` (8 шторок). PlayMode **44/44**; скриншоты `docs/screenshots/v049_rear_monitor.png`, `v049_front_shutter_closed.png`, `v049_door_shutter_open.png`.
 - Windows v0.49-dev (x64, Mono2x): 187 908 384 байт, zip 65 842 304 байта (`LunarVan_Windows_x64_v0.49-dev.zip`).
+
+---
+
+## 63. Коллизии пешего игрока с капотом и колёсами броневика · v0.50-dev
+
+### Слой `WheelBody`
+- `RuntimeKit.cs` (`Layers`): `public const int WheelBody = 16;`.
+- `PrototypeSetup.SetupLayers`: `SetLayer(layers, Layers.WheelBody, "WheelBody")`; `ProjectSettings/TagManager.asset` — слой 16 `WheelBody`.
+
+### Коллайдер капота/крыльев/бампера (`VanRig.cs`)
+- Константы: `VanRig.HoodColliderCenter = (0, 1.45, 4.255)`, `VanRig.HoodColliderSize = (3.68, 1.22, 1.51)`.
+- `BuildPhysics`: `BoxCollider hood` (не триггер) с этими центром/размером → `HoodCollider`; габариты сняты с FBX `Body`: x `±1.84`, z `3.50…5.01`, y `0.84…2.06` (низ на уровне бампера/рамы, зазор от шины `z≈3.48`). Корневых `BoxCollider` теперь 6 (прежние 5 + капот).
+- Свойства для тестов: `HoodCollider`, `WheelBodyColliders`.
+
+### Коллайдеры шин (`VanRig.BuildWheelBodyColliders`)
+- Вызывается в `VanRig.Create` сразу после `BindExteriorModel()` (когда FBX-узлы `Wheel_FL/FR/RL/RR` уже встроены в пивоты `Wheel0..3`).
+- Для каждого `_wheels[i]`: узел `bind.WheelModels[i]` (или пивот-запасной) получает `SphereCollider` (`center=0`, `radius = VanRig.WheelBodyRadius = 0.78`, `isTrigger=false`), `RuntimeKit.SetLayer(node, Layers.WheelBody)`; ссылки в `_wheelBodyColliders`.
+- `Physics.IgnoreLayerCollision(WheelBody, Player, false)`; `true` для `Van`, `WheelBody`, `Terrain`, `Prop`, `Step`, `Interactable`, `Window`, `Workbench`, `Cockpit`, `Preview`. В конце `Physics.SyncTransforms()`. `WheelCollider`-компоненты не добавляются, `Rigidbody`/подвеска прежние.
+
+### Пеший игрок (`PlayerRig.cs`)
+- `MoveMask` и `ObstacleMask` включают `1 << Layers.WheelBody` — `MoveCapsule` (`Physics.CapsuleCast`) упирается в шины и капот.
+
+### Тесты и сборка
+- Новый `CollidersV050_HoodAndWheelBody_BlockPlayer_IgnoreVan_AndSuspensionIntact`: слой `WheelBody`, 6 корневых коллайдеров, габариты капота против `BoundsInVanSpace(bind.BodyModel)` (`zmax=5.01`), 4 `SphereCollider` на `Wheel_FL/FR/RL/RR` (радиус 0.78, слой `WheelBody`, дети на том же слое), отсутствие пересечения капота со сферами (локальный зазор > 0), `Physics.GetIgnoreLayerCollision` (Van/Terrain/Step — true, Player — false), луч в каждую шину, капсульный каст в капот в точках `x=-1.25/0/1.25`, реальное движение игрока: остановка перед капотом `local z=5.38` и снаружи передней левой шины `x=-3.20` (`radial=1.15`). В `VanV037` обновлено ожидание 6 корневых `BoxCollider`.
+- PlayMode **45/45**; Windows v0.50-dev (x64, Mono2x): 187 908 904 байта, zip 65 842 594 байта (`LunarVan_Windows_x64_v0.50-dev.zip`).

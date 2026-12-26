@@ -12,7 +12,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     public static class PrototypeSetup
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
-        public const string BuildVersion = "v0.49-dev"; // v0.49: версия Windows-билда (имя zip-архива и документации).
+        public const string BuildVersion = "v0.50-dev"; // v0.50: версия Windows-билда (имя zip-архива и документации).
 
         // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
         [MenuItem("Lunar Board/Создать сцену прототипа")]
@@ -73,6 +73,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             SetLayer(layers, Layers.Window, "Window"); // Слой 13 — интерактивные бронеокна (Raycast).
             SetLayer(layers, Layers.Workbench, "Workbench"); // Слой 14 — интерактивный верстак в броневике (Raycast).
             SetLayer(layers, Layers.Cockpit, "Cockpit"); // Слой 15 — механические кнопки приборной панели (ЛКМ-Raycast).
+            SetLayer(layers, Layers.WheelBody, "WheelBody"); // Слой 16 (v0.50) — коллайдеры шин для пешего игрока.
             tagManager.ApplyModifiedPropertiesWithoutUndo(); // Применяем.
         }
 

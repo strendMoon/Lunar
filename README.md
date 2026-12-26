@@ -1,8 +1,8 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.49-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.49.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.49.0/LunarVan_Windows_x64_v0.49-dev.zip)
+Текущая версия: **v0.50-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.50.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.50.0/LunarVan_Windows_x64_v0.50-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.49-dev)
+## Скриншоты сборки v0.49-dev (исправления бури и кабины сохранены в v0.50-dev)
 
 ### Исправления бури и кабины броневика · v0.49-dev
 
@@ -147,6 +147,17 @@
 ---
 
 ## История версий
+
+### Коллизии пешего игрока с новым длинным капотом и колёсами броневика · v0.50-dev
+
+**Сделано:**
+- **Коллайдер передней части кузова (`VanRig.BuildPhysics`, `HoodCollider`):** добавлен отдельный `BoxCollider` на капот/крылья/передний бампер нового FBX-кузова: центр `(0, 1.45, 4.255)`, размер `3.68×1.22×1.51 м` (x `±1.84`, z `3.50…5.01`, y `0.84…2.06`). Старые корневые коллайдеры заканчивались на `z=4.325`, поэтому передний свес длинного капота и бампера оставался без физики. Нижняя грань `0.84 м` — на уровне бампера/рамы (не цепляет землю на кочках), `z≥3.50` — с зазором от шин (сфера колеса заканчивается на `z≈3.48`). Всего 6 корневых `BoxCollider`-ов кузова.
+- **Коллайдеры колёс (`VanRig.BuildWheelBodyColliders`, новый слой `Layers.WheelBody = 16`):** на каждый визуальный узел колеса `Wheel_FL`, `Wheel_FR`, `Wheel_RL`, `Wheel_RR` (FBX-модель, встроенная в пивоты `Wheel0..3`) добавлен `SphereCollider` радиусом `0.78 м` (центр в оси колеса, не триггер). Узлы колёс и их меши переведены на слой `WheelBody`, зарегистрированный в `PrototypeSetup.SetupLayers` и `ProjectSettings/TagManager.asset`. `Physics.IgnoreLayerCollision(WheelBody, Van/WheelBody/Terrain/Prop/Step/Interactable/Window/Workbench/Cockpit/Preview, true)` — шины игнорируют кузов, коллайдеры машины и её ходовую, рельеф, ступени и декор; с `Player` столкновения включены. Подвеска/управление (лучевая ходовая) и `Rigidbody` (3000 кг, `useGravity=false`) не изменены, `WheelCollider` не добавлялись.
+- **Пеший игрок (`PlayerRig`):** маски `MoveMask` и `ObstacleMask` капсульного движения дополнены слоем `WheelBody` — капсула игрока упирается в шины и передний капот/крылья/бампер, не проходя сквозь них.
+- **Проверка:** PlayMode **45/45** — новый `CollidersV050_HoodAndWheelBody_BlockPlayer_IgnoreVan_AndSuspensionIntact` (габариты капота против фактического FBX-кузова `zmax=5.01`, зазор до сфер колёс > 0, слои `WheelBody`/`Physics.GetIgnoreLayerCollision`, луч и капсульный каст в каждую шину и капот в трёх точках, реальное движение игрока: остановился перед капотом на `local z=5.38`, снаружи передней левой шины на `x=-3.20` при расстоянии до центра колеса `1.15 м`); обновлено ожидание `VanV037` (6 корневых коллайдеров). Все прежние тесты (v0.01–v0.49) проходят.
+- **Windows-сборка v0.50-dev (x64, Mono2x):** 187 908 904 байта, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.50-dev.zip` (65 842 594 байта).
+
+---
 
 ### Исправления бури и кабины броневика: мягкие частицы + защита салона, монитор заднего вида, полные лобовые шторки, шторка окна двери · v0.49-dev
 

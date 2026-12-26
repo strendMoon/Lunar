@@ -29,6 +29,16 @@ namespace LunarVan // Пространство имён игры.
         // --- Физика ---
         Rigidbody _rb; // Твёрдое тело.
         readonly Transform[] _wheels = new Transform[4]; // Визуальные колёса.
+        // v0.50: коллайдеры переднего капота/крыльев/бампера и шин (пеший игрок больше не проходит сквозь них).
+        // Габариты сняты с детализированного FBX-кузова: капот/крылья/бампер x ±1.84, z 3.50…5.01, y 0.87…2.04;
+        // нижняя грань 0.84 — на уровне бампера/рамы, z≥3.50 — с зазором от шины (сфера колеса заканчивается на z≈3.48).
+        public static readonly Vector3 HoodColliderCenter = new Vector3(0f, 1.45f, 4.255f); // Центр коллайдера передней части.
+        public static readonly Vector3 HoodColliderSize = new Vector3(3.68f, 1.22f, 1.51f); // Ширина 3.68, высота 1.22, длина 1.51.
+        public const float WheelBodyRadius = 0.78f; // Радиус сферы коллайдера шины (визуальная шина FBX ~0.79 м).
+        readonly SphereCollider[] _wheelBodyColliders = new SphereCollider[4]; // Сферические коллайдеры шин (слой WheelBody).
+        BoxCollider _hoodCollider; // Отдельный BoxCollider капота/крыльев/переднего бампера.
+        public BoxCollider HoodCollider => _hoodCollider; // Коллайдер передней части (для тестов/отладки).
+        public SphereCollider[] WheelBodyColliders => _wheelBodyColliders; // Коллайдеры шин FL/FR/RL/RR (для тестов/отладки).
         public const float HalfWiden = 0.25f; // Расширение борта в каждую сторону по X (итого +0.5 м).
         public const float DoorLandingX = 1.71f; // X центра порожка/площадки у двери после расширения кузова.
         // v0.33: колея расширена ещё на +0.25 м в каждую сторону (суммарно +0.50 м к базовой), чтобы при вывороте шины не заходили в кузов.
@@ -294,6 +304,7 @@ namespace LunarVan // Пространство имён игры.
             van.BuildStormCabinTrigger(); // v0.49: внутренний коллайдер-триггер салона для защиты от частиц бури.
             van.SyncStairs(); // Ступени на место.
             van.BindExteriorModel(); // v0.37: подключаем детализированную модель из FBX к существующим пивотам/коллайдерам/скриптам (ступени уже синхронизированы).
+            van.BuildWheelBodyColliders(); // v0.50: сферические коллайдеры шин Wheel_FL/FR/RL/RR на слое WheelBody (сталкиваются с пешим игроком, игнорируют кузов/рельеф).
             van.BindCockpitModel(); // v0.43: стилизованная ретро-торпеда/руль/ЭЛТ-корпус из FBX поверх старых примитивов (интерактив сохранён).
             van.BindInteriorModules(); // v0.44: 6 стилизованных модулей салона (верстак, генератор, динамо, кассета, щиток, кресла).
             van.SetParked(true); // Сразу паркуем: без водителя фургон стоит как вкопанный.
@@ -2096,7 +2107,41 @@ namespace LunarVan // Пространство имён игры.
             // Верхняя перемычка над дверью (выше 2.85 — игрок ростом 1.8 м проходит свободно).
             BoxCollider header = gameObject.AddComponent<BoxCollider>(); // Перемычка.
             header.center = new Vector3(1.22f, 3.02f, 1.00f); header.size = new Vector3(0.78f, 0.34f, 1.76f); // Центр и размер.
+            // v0.50: отдельный коллайдер длинного переднего капота, крыльев и бампера нового FBX-кузова (x ±1.84, z 3.50…5.01).
+            // Старые корневые коллайдеры заканчивались на z=4.325 — передний свес капота/бампера оставался без физики.
+            // Нижняя грань 0.84 — на уровне бампера/рамы (не цепляет землю на кочках); z≥3.50 — без пересечения с шинами (слой WheelBody).
+            BoxCollider hood = gameObject.AddComponent<BoxCollider>(); // Передняя часть кузова.
+            hood.center = HoodColliderCenter; hood.size = HoodColliderSize; hood.isTrigger = false; _hoodCollider = hood; // Точные габариты капота/крыльев/бампера.
             gameObject.layer = Layers.Van; // Слой.
+        }
+
+        // v0.50: на каждый визуальный узел колеса (Wheel_FL / Wheel_FR / Wheel_RL / Wheel_RR) — лёгкий SphereCollider по шине
+        // на отдельном слое WheelBody. Сталкивается с пешим игроком (CharacterController/капсульный каст), но игнорирует
+        // кузов броневика, его коллайдеры/подвеску, рельеф, ступени и декор (Physics.IgnoreLayerCollision) — ходовая не ломается.
+        void BuildWheelBodyColliders()
+        {
+            LunarRoverExteriorBinder bind = GetComponent<LunarRoverExteriorBinder>(); // Привязанная FBX-модель (узлы колёс Wheel_*).
+            for (int i = 0; i < 4; i++) // FL, FR, RL, RR.
+            {
+                if (_wheels[i] == null) continue; // Нет пивота колеса.
+                Transform node = bind != null && bind.WheelModels[i] != null ? bind.WheelModels[i] : _wheels[i]; // Визуальный узел колеса (или пивот-запасной вариант).
+                SphereCollider sc = node.GetComponent<SphereCollider>(); if (sc == null) sc = node.gameObject.AddComponent<SphereCollider>(); // Примитивный коллайдер шины.
+                sc.center = Vector3.zero; sc.radius = WheelBodyRadius; sc.isTrigger = false; // Сфера по шине (радиус 0.78 м), не триггер.
+                RuntimeKit.SetLayer(node.gameObject, Layers.WheelBody); // Отдельный слой WheelBody (пивоты/кузов остаются на Van).
+                _wheelBodyColliders[i] = sc; // Запоминаем.
+            }
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Player, false); // С пешим игроком шины сталкиваются.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Van, true); // Кузов/коллайдеры машины и её ходовой игнорируют шины.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.WheelBody, true); // Колёса не сталкиваются друг с другом.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Terrain, true); // Не цепляют рельеф (подвеска — на лучах, не на физике коллайдеров).
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Prop, true); // Не цепляют декор.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Step, true); // Не цепляют ступени/трап.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Interactable, true); // Интерактив салона.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Window, true); // Бронеокна/шторки.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Workbench, true); // Верстак.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Cockpit, true); // Кнопки приборной панели.
+            Physics.IgnoreLayerCollision(Layers.WheelBody, Layers.Preview, true); // Служебная сцена предпросмотра.
+            Physics.SyncTransforms(); // Сразу синхронизируем коллайдеры с пивотами колёс.
         }
 
         // Выдвижной трап сбоку у двери: неподвижный порожек на уровне пола + три независимые ступени (свои Transform и коллайдеры),

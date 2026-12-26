@@ -168,8 +168,8 @@ namespace LunarVan // Пространство имён игры.
         Vector3 Up => LunarMath.Up(transform.position, World.Planet.Center);
 
         // Маска препятствий для капсульного движения: земля, фургон, декор.
-        int MoveMask => (1 << Layers.Terrain) | (1 << Layers.Van) | (1 << Layers.Prop); // Всё, что может быть препятствием.
-        int ObstacleMask => (1 << Layers.Van) | (1 << Layers.Prop); // Только твёрдые объекты (рельеф обрабатываем отдельно).
+        int MoveMask => (1 << Layers.Terrain) | (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Всё, что может быть препятствием (v0.50: + колёса броневика).
+        int ObstacleMask => (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Только твёрдые объекты (рельеф обрабатываем отдельно; v0.50: + колёса).
 
         // Главный цикл: модалки, ввод, перемещение, здоровье, подсказки.
         void Update()

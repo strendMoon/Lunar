@@ -5307,7 +5307,7 @@ namespace LunarVan.Tests
 
             // --- 3. Физика, гермозона, интерьер, подвеска, фары/зеркала и материалы ---
             Rigidbody rb = van.GetComponent<Rigidbody>(); Assert.IsNotNull(rb, "Rigidbody броневика сохранён"); Assert.AreEqual(3000f, rb.mass, 0.01f, "Масса Rigidbody не изменилась"); // Физика.
-            BoxCollider[] rootColliders = van.GetComponents<BoxCollider>(); Assert.AreEqual(5, rootColliders.Length, "5 корневых BoxCollider-ов кузова (левый борт, правый перед/зад, порог, перемычка) сохранены"); // Коллайдеры.
+            BoxCollider[] rootColliders = van.GetComponents<BoxCollider>(); Assert.AreEqual(6, rootColliders.Length, "6 корневых BoxCollider-ов кузова (левый борт, правый перед/зад, порог, перемычка, v0.50 капот/крылья/бампер) сохранены"); // Коллайдеры.
             for (int i = 0; i < rootColliders.Length; i++) Assert.IsTrue(rootColliders[i].enabled && !rootColliders[i].isTrigger, "Коллайдер кузова " + i + " включён"); // Кузов.
             Transform trig = van.transform.Find("VanInteriorTrigger"); Assert.IsNotNull(trig, "Триггер гермозоны/салона VanInteriorTrigger сохранён"); BoxCollider tc = trig.GetComponent<BoxCollider>(); Assert.IsTrue(tc != null && tc.isTrigger && tc.enabled, "Триггер VanInteriorTrigger включён"); Assert.AreEqual(new Vector3(2.8f, 0.08f, 5.4f), tc.size, "Размер гермозоны не изменился"); // Гермозона.
             Assert.IsTrue(van.CabinHermetic, "Кабина герметична при закрытых двери/шторках (логика не сломана)"); // Герметичность.
@@ -6890,6 +6890,83 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки багов бури/кабины v0.49 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator CollidersV050_HoodAndWheelBody_BlockPlayer_IgnoreVan_AndSuspensionIntact() // v0.50: коллизии пешего игрока с новым длинным капотом/крыльями/бампером и всеми 4 колёсами (отдельный коллайдер капота в VanRig; SphereCollider на узлах Wheel_FL/FR/RL/RR на слое WheelBody; игнор кузова/рельефа/подвески).
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Мир и броневик готовы.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            VanRig van = world.Van; PlayerRig pl = world.Player; Transform visual = Field<Transform>(van, "_visual"); // Ссылки.
+            Assert.IsNotNull(van); Assert.IsNotNull(pl); Assert.IsNotNull(visual); // Проверка.
+            LunarRoverExteriorBinder bind = van.GetComponent<LunarRoverExteriorBinder>(); Assert.IsNotNull(bind, "FBX-модель броневика привязана"); // Биндер.
+            if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; van.Power.chargePercent = 100f; } // Без случайных сбоев.
+
+            // --- 1. Слой WheelBody зарегистрирован и настроен ---
+            Assert.AreEqual(16, Layers.WheelBody, "Слой WheelBody — индекс 16"); Assert.AreEqual("WheelBody", LayerMask.LayerToName(Layers.WheelBody), "Слой WheelBody зарегистрирован в TagManager (SetupLayers)"); // Слой.
+            int moveMask = (int)typeof(PlayerRig).GetProperty("MoveMask", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pl); // Маска движения капсулы игрока.
+            int obstacleMask = (int)typeof(PlayerRig).GetProperty("ObstacleMask", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pl); // Маска препятствий.
+            Assert.AreNotEqual(0, moveMask & (1 << Layers.WheelBody), "Маска движения пешего игрока включает слой коллайдеров колёс WheelBody"); Assert.AreNotEqual(0, obstacleMask & (1 << Layers.WheelBody), "Маска препятствий пешего игрока включает слой WheelBody"); // Маски.
+
+            // --- 2. Отдельный BoxCollider длинного капота, крыльев и переднего бампера ---
+            BoxCollider hood = van.HoodCollider; Assert.IsNotNull(hood, "Отдельный BoxCollider передней части кузова (капот/крылья/бампер) создан"); // Коллайдер.
+            Assert.IsTrue(hood.enabled && !hood.isTrigger, "Коллайдер капота/крыльев/бампера включён и твёрдый (не триггер)"); Assert.AreEqual(VanRig.HoodColliderCenter, hood.center, "Центр коллайдера капота совпадает с центром передней части"); Assert.AreEqual(VanRig.HoodColliderSize, hood.size, "Габариты коллайдера капота соответствуют новому кузову"); // Параметры.
+            Vector3 hMin = hood.center - hood.size * 0.5f, hMax = hood.center + hood.size * 0.5f; // Локальные границы коллайдера капота.
+            Bounds bodyBounds = BoundsInVanSpace(bind.BodyModel, van); // Фактические габариты детализированного FBX-кузова в локальных осях броневика.
+            Assert.That(hMax.z, Is.InRange(4.96f, 5.06f), "Коллайдер вытянут вперёд до переднего бампера нового длинного капота (z≈5.01)"); Assert.GreaterOrEqual(hMax.z, bodyBounds.max.z - 0.01f, $"Передний свес кузова ({bodyBounds.max.z:0.00}) полностью закрыт коллайдером капота ({hMax.z:0.00})"); // Вперёд.
+            Assert.That(hMin.z, Is.InRange(3.45f, 3.65f), "Коллайдер начинается от начала длинного капота/крыльев (z≈3.50), перекрывая прежний кузовной коллайдер до 4.325"); // Назад.
+            Assert.That(hMax.x, Is.InRange(1.80f, 1.90f), "Ширина коллайдера капота охватывает передние крылья (±1.84 м)"); Assert.That(hMin.x, Is.InRange(-1.90f, -1.80f), "Левая и правая стороны капота/крыльев симметричны"); // Ширина.
+            Assert.That(hMin.y, Is.InRange(0.80f, 0.90f), "Нижняя грань коллайдера на уровне бампера/рамы (0.84) — не цепляет землю на кочках"); Assert.That(hMax.y, Is.InRange(2.0f, 2.15f), "Верхняя грань коллайдера на уровне верха капота (≈2.04)"); // Высота.
+            BoxCollider[] rootColliders = van.GetComponents<BoxCollider>(); Assert.AreEqual(6, rootColliders.Length, "6 корневых BoxCollider-ов кузова: прежние 5 + новый капот/крылья/бампер"); // Корневые коллайдеры.
+
+            // --- 3. Сферические коллайдеры шин на визуальных узлах Wheel_FL / Wheel_FR / Wheel_RL / Wheel_RR (слой WheelBody) ---
+            SphereCollider[] wheelCols = van.WheelBodyColliders; Assert.AreEqual(4, wheelCols.Length, "Массив коллайдеров колёс на 4 колеса"); // Коллайдеры колёс.
+            string[] wheelNames = { "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR" }; // Ожидаемые имена узлов FBX.
+            for (int i = 0; i < 4; i++) // По всем 4 колёсам.
+            {
+                SphereCollider sc = wheelCols[i]; Assert.IsNotNull(sc, "SphereCollider создан для колеса " + wheelNames[i]); // Наличие.
+                Assert.IsTrue(sc.enabled && !sc.isTrigger, "Коллайдер шины включён и твёрдый: " + wheelNames[i]); Assert.AreEqual(VanRig.WheelBodyRadius, sc.radius, 0.001f, "Радиус сферы по шине (0.78 м): " + wheelNames[i]); Assert.AreEqual(Vector3.zero, sc.center, "Сфера центрирована по оси колеса: " + wheelNames[i]); // Параметры.
+                Assert.AreEqual(wheelNames[i], sc.gameObject.name, "Коллайдер висит на визуальном узле " + wheelNames[i]); Assert.AreEqual(bind.WheelModels[i], sc.transform, "Узел коллайдера совпадает с FBX-узлом колеса " + wheelNames[i]); Assert.AreEqual(Field<Transform[]>(van, "_wheels")[i], sc.transform.parent, "Коллайдер колеса движется вместе с пивотом подвески: " + wheelNames[i]); // Иерархия.
+                Assert.AreEqual(Layers.WheelBody, sc.gameObject.layer, "Коллайдер колеса на отдельном слое WheelBody: " + wheelNames[i]); // Слой.
+                foreach (Transform t in sc.GetComponentsInChildren<Transform>(true)) Assert.AreEqual(Layers.WheelBody, t.gameObject.layer, "Все детали колеса " + wheelNames[i] + " на слое WheelBody: " + t.name); // Слой потомков.
+                Vector3 cLocal = van.transform.InverseTransformPoint(sc.transform.TransformPoint(sc.center)); // Центр сферы в осях броневика.
+                Vector3 closest = new Vector3(Mathf.Clamp(cLocal.x, hMin.x, hMax.x), Mathf.Clamp(cLocal.y, hMin.y, hMax.y), Mathf.Clamp(cLocal.z, hMin.z, hMax.z)); // Ближайшая точка коллайдера капота.
+                float gap = Vector3.Distance(cLocal, closest) - sc.radius; // Зазор между капотом и сферой шины.
+                Assert.Greater(gap, 0.0f, $"Коллайдер капота не пересекается с коллайдером колеса {wheelNames[i]} (зазор {gap:0.000} м)"); Assert.IsFalse(new Bounds(hood.center, hood.size).Intersects(new Bounds(cLocal, Vector3.one * (sc.radius * 2f))), "Локальный bounding box капота не пересекается с bounding box колеса " + wheelNames[i]); // Нет пересечения (в локальных осях броневика, без искажения мировым поворотом).
+                // Луч/капсула пешего игрока снаружи упирается именно в коллайдер шины.
+                Vector3 wc = sc.transform.TransformPoint(sc.center); int sideSign = cLocal.x < 0f ? -1 : 1; Vector3 outW = van.transform.right * (sideSign * 1.35f); // Снаружи от колеса.
+                Assert.IsTrue(Physics.Raycast(wc + outW, -van.transform.right * sideSign, out RaycastHit wh, 2.0f, 1 << Layers.WheelBody, QueryTriggerInteraction.Ignore), "Луч со стороны игрока попадает в коллайдер шины " + wheelNames[i]); Assert.AreEqual(sc, wh.collider, "Попадание именно в коллайдер колеса " + wheelNames[i]); Assert.That(wh.distance, Is.InRange(0.35f, 0.85f), "Шина перекрывает путь пешему игроку снаружи: " + wheelNames[i]); // Raycast.
+            }
+            Assert.IsTrue(Physics.GetIgnoreLayerCollision(Layers.WheelBody, Layers.Van), "Physics.IgnoreLayerCollision(WheelBody, Van): шины игнорируют кузов, его коллайдеры и подвеску"); // Игнор кузова.
+            Assert.IsTrue(Physics.GetIgnoreLayerCollision(Layers.WheelBody, Layers.Terrain), "Physics.IgnoreLayerCollision(WheelBody, Terrain): шины не цепляют рельеф"); // Игнор рельефа.
+            Assert.IsTrue(Physics.GetIgnoreLayerCollision(Layers.WheelBody, Layers.Step), "Physics.IgnoreLayerCollision(WheelBody, Step): шины не цепляют трап/ступени"); // Игнор ступеней.
+            Assert.IsFalse(Physics.GetIgnoreLayerCollision(Layers.WheelBody, Layers.Player), "Шины сталкиваются с пешим игроком (слой Player)"); // Игрок.
+            Assert.AreEqual(0, van.GetComponentsInChildren<WheelCollider>(true).Length, "Дополнительных WheelCollider-ов нет — ходовая на прежних лучах подвески не изменена"); // Ходовая.
+            Rigidbody rb = van.GetComponent<Rigidbody>(); Assert.IsNotNull(rb); Assert.AreEqual(3000f, rb.mass, 0.01f, "Масса/физика броневика не изменились"); Assert.IsFalse(rb.useGravity, "Гравитация броневика по-прежнему считается вручную"); // Физика.
+
+            // --- 4. Капсульный каст пешего игрока упирается в капот/крылья/бампер (центр и обе стороны) ---
+            int capsuleMask = (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); Vector3 up = van.transform.up; // Маска как у PlayerRig.
+            foreach (float hx in new[] { -1.25f, 0f, 1.25f }) // Три точки по ширине капота/крыльев.
+            {
+                Vector3 from = van.transform.TransformPoint(new Vector3(hx, 0.50f, 5.90f)); Vector3 p1 = from + up * 0.35f, p2 = from + up * 1.35f; // Капсула игрока (радиус 0.35, рост 1.8).
+                Assert.IsTrue(Physics.CapsuleCast(p1, p2, 0.35f, -van.transform.forward, out RaycastHit hh, 1.8f, capsuleMask, QueryTriggerInteraction.Ignore), $"Капсула игрока перед капотом (x={hx:0.00}) упирается в переднюю часть кузова"); Assert.AreEqual(hood, hh.collider, $"Капсула сталкивается именно с коллайдером капота/крыльев/бампера (x={hx:0.00})"); Assert.That(hh.distance, Is.InRange(0.30f, 0.95f), $"Игрок останавливается перед бампером, а не проходит сквозь капот (x={hx:0.00})"); // Каст.
+            }
+
+            // --- 5. Реальное движение пешего игрока: не проходит сквозь передний капот и сквозь шину переднего левого колеса ---
+            Vector3 frontW = van.transform.TransformPoint(new Vector3(0f, 0f, 6.45f)); // Точка перед капотом.
+            pl.transform.position = new Vector3(frontW.x, world.Planet.SurfaceHeight(frontW.x, frontW.z) + 0.04f, frontW.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return null; // Ставим игрока перед капотом.
+            AimLook(world, van.transform.TransformPoint(new Vector3(0f, 1.3f, 4.3f))); SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(1.4f); SetHeld(); // Идём на капот.
+            Vector3 pHood = van.transform.InverseTransformPoint(pl.transform.position); Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок остаётся на ногах перед броневиком"); Assert.Greater(pHood.z, hMax.z + 0.15f, $"Пеший игрок не проходит сквозь капот: остановился на local z={pHood.z:0.00} (край капота {hMax.z:0.00}, радиус капсулы 0.35)"); Assert.Less(pHood.z, 6.2f, "Игрок реально дошёл до капота и остановился, упёршись в коллайдер"); // Капот.
+            Vector3 sideW = van.transform.TransformPoint(new Vector3(-VanRig.WheelCenterX - 2.35f, 0f, 2.70f)); // Снаружи слева от переднего колеса.
+            pl.transform.position = new Vector3(sideW.x, world.Planet.SurfaceHeight(sideW.x, sideW.z) + 0.04f, sideW.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return null; // Ставим игрока снаружи колеса.
+            AimLook(world, van.transform.TransformPoint(new Vector3(-VanRig.WheelCenterX, 0.9f, 2.70f))); SetHeld(GameAction.Forward); yield return new WaitForSecondsRealtime(1.5f); SetHeld(); // Идём на шину.
+            Vector3 pWheel = van.transform.InverseTransformPoint(pl.transform.position); float dx = pWheel.x + VanRig.WheelCenterX; float dz = pWheel.z - 2.70f; float radial = Mathf.Sqrt(dx * dx + dz * dz); // Горизонтальное расстояние до центра колеса.
+            Assert.Less(pWheel.x, -3.0f, $"Пеший игрок не проходит сквозь шину переднего левого колеса: остановился снаружи на local x={pWheel.x:0.00} (центр колеса {-(VanRig.WheelCenterX):0.00}, внешний край шины {-(VanRig.WheelCenterX + VanRig.WheelBodyRadius):0.00})"); Assert.Greater(radial, VanRig.WheelBodyRadius + 0.35f - 0.12f, $"Капсула игрока не проникает в сферу шины (расстояние до центра {radial:0.00} м, радиус шины {VanRig.WheelBodyRadius:0.00} + радиус игрока 0.35)"); // Колесо.
+            Debug.Log($"[LunarVanTest] v0.50 colliders ok: hood size={hood.size} center={hood.center} z[{hMin.z:0.00}..{hMax.z:0.00}] x±{hMax.x:0.00} y[{hMin.y:0.00}..{hMax.y:0.00}] (model zmax={bodyBounds.max.z:0.00}); 4 wheel spheres r={VanRig.WheelBodyRadius} on Wheel_FL/FR/RL/RR layer WheelBody, gap from hood>0; player stopped at hood z={pHood.z:0.00}, at FL tire x={pWheel.x:0.00} radial={radial:0.00}"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки коллизий капота/колёс v0.50 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static int FindSalvageCard(CraftingPanel panel, string id)
