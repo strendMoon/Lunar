@@ -2151,3 +2151,23 @@
 
 ### Тесты и сборка
 - Новый `CrewV055_BlenderStylizedCharacter_FbxRig_EquipmentSlotsAnimator_PreviewFacingCamera_OpaquePanel`; PlayMode **50/50**; скриншоты `docs/screenshots/v055_character_preview.png`, `v055_character_styles.png`, `v055_crew_civilian_remote.png`, `v055_crew_armored_remote.png`; Windows v0.55-dev (x64, Mono2x): 188 522 048 байт, zip 66 254 978 байт (`LunarVan_Windows_x64_v0.55-dev.zip`).
+
+---
+
+## 69. Мягкая микровибрация лазерного резака · v0.56-dev
+
+### `HandItemVisualizer.cs`
+- Причина прежней тряски: тик лазерного резака каждые 0.16 с вызывал `PlayUseAnimation()` с замахом `−28°/10°/14°` и сбросом `_useTimer` в 0.36 с — рука прыгала из середины замаха в ноль каждые 0.16 с.
+- Новые константы: `MiningVibrationPosAmplitude = 0.0035f` (0.002–0.005 м), `MiningVibrationRotAmplitude = 0.85f` (0.5–1.0°), `MiningVibrationFrequency = 26f`, `LaserUsePitch = -0.9f`, `LaserUseYaw = 0.3f`, `LaserUseRoll = 0.45f` (импульс резака/сканера ~0.9° вместо 28°/10°/14°).
+- `UpdateMiningVibration(dt, active)`: плавный блендинг `_miningVibeBlend` (`MoveTowards`, 14/с), фаза `_vibeTime += dt * 26`, три канала позиции и три канала поворота из `Mathf.PerlinNoise` (−1..1, без `Random.insideUnitSphere`), вектор нормализуется при длине > 1 → `MiningVibrationOffset ≤ 0.0035 м`, `MiningVibrationEuler ≤ 0.85°`. Смещение пишется в `ThirdPersonSocket.localPosition` (сокет кисти на `RightHandSocket`), доворот прибавляется к `_armPitch/_armYaw/_armRoll` (плечо `RightArm` + лёгкий доворот локтя в `LateUpdate`). Модель резака остаётся с нулевым локальным смещением/поворотом в сокете. При нулевом блендинге сокет возвращается в `Vector3.zero`.
+- Публичное состояние: `MiningVibrationActive`, `MiningVibrationOffset`, `MiningVibrationEuler`, `SetMiningVibration(bool)`.
+- `IsLaserKey(key)` (`laser_cutter`/`reinforced_cutter`): `PlayUseAnimation()` и `ApplyUseCounter()` не сбрасывают `_useTimer`, пока импульс активен; в `UpdateLocalVisual`/`UpdateRemoteVisual` для лазеров применяются малые `LaserUse*` вместо 28°/30°. Кирка и прочие инструменты сохраняют полный замах. У напарника вибрация активна в окне 0.28 с после сетевого тика (`_lastUseNetTime`).
+- `DestroySocketModel()` и `ApplySocketItem()` сбрасывают вибрацию для не-лазерных предметов.
+
+### `PlayerRig.cs`
+- `UpdateMiningTool`: при активной лазерной добыче по жиле (ЛКМ зажата) вызывает `HandItems.SetMiningVibration(true)`; `StopMining()` — `SetMiningVibration(false)`.
+- Тряска камеры от резака не применяется (камера трясётся только от бури через `LunarStormManager.CameraShakePos/Euler`), прицел остаётся неподвижным.
+- `SetMiningHoldSimulated(bool)` — имитация зажатой ЛКМ для batchmode-тестов (`held = Mouse.leftButton.isPressed || _miningHoldSimulated`).
+
+### Тесты и сборка
+- Новый `MiningVibeV056_LaserCutter_MicroVibration_NoChaoticShake_NoCameraShake_AndRemoteSync` (амплитуды, плавность, реальная имитация удержания ЛКМ через `UpdateMiningTool`, отсутствие тряски камеры, затухание в ноль, сетевой напарник; скриншот `docs/screenshots/v056_cutter_micovibration.png`); PlayMode **51/51**; Windows v0.56-dev (x64, Mono2x): 188 526 155 байт, zip 66 256 324 байта (`LunarVan_Windows_x64_v0.56-dev.zip`).

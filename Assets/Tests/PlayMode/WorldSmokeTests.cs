@@ -3388,10 +3388,10 @@ namespace LunarVan.Tests
             Assert.Greater(Quaternion.Angle(armBeforeSway, body.RightArm.localRotation), 0.02f, "v0.40: инерция камеры применяется к плечу/руке, а не к отдельной модели"); Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "Модель при Sway остаётся с нулевым смещением в кисти"); // Sway на руке.
             SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Останавливаемся.
             // Анимация использования (резак/сканер) — v0.40: смещается плечо/рука, модель жёстко в кисти.
-            yield return null; Quaternion armBeforeUse = body.RightArm.localRotation; int useBefore = hands.UseCounter; hands.PlayUseAnimation(); yield return null; yield return null; // Запуск удара/работы (позу после LateUpdate читаем через кадр).
+            yield return null; Quaternion armBeforeUse = body.RightArm.localRotation; int useBefore = hands.UseCounter; hands.PlayUseAnimation(); yield return new WaitForSecondsRealtime(0.12f); yield return null; // Запуск использования (v0.56: микроимпульс резака ~0.9° плавно нарастает, ждём середину импульса).
             Assert.AreEqual(useBefore + 1, hands.UseCounter, "Счётчик использования увеличился"); // Счётчик.
             Assert.Greater(hands.Use01, 0.0f, "Анимация удара/работы резака запущена"); // Use01.
-            Assert.Greater(Quaternion.Angle(armBeforeUse, body.RightArm.localRotation), 0.2f, "v0.40: замах/использование двигает саму руку, а модель следует за кистью"); // Смещение руки.
+            Assert.Greater(Quaternion.Angle(armBeforeUse, body.RightArm.localRotation), 0.1f, "v0.40/v0.56: лёгкий импульс использования двигает саму руку, а модель следует за кистью"); // Смещение руки (v0.56: ~0.9° вместо 28°).
             Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "Модель при использовании остаётся жёстко в RightHandSocket (нулевое смещение)"); // Жёстко.
             yield return new WaitForSecondsRealtime(0.45f); Assert.Less(hands.Use01, 0.05f, "Анимация использования плавно завершается"); // Завершение.
             // Смена активного слота 1 → 2: фаза 1 (за спину), смена модели за спиной, фаза 3 (вынос в рабочую стойку).
@@ -7341,6 +7341,72 @@ namespace LunarVan.Tests
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки стилизованного персонажа v0.55 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
+
+        [UnityTest]
+        public IEnumerator MiningVibeV056_LaserCutter_MicroVibration_NoChaoticShake_NoCameraShake_AndRemoteSync() // v0.56: при добыче лазерным резаком (ЛКМ по кристальной жиле) рука/инструмент лишь едва заметно мягко вибрируют — смещение 0.002–0.005 м, доворот 0.5–1.0° (плавный Mathf.PerlinNoise, без Random и рывков), импульс резака ~1° вместо −28°/10°/14°, камера игрока не трясётся; у удалённого напарника та же мягкая вибрация.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            Assert.That(HandItemVisualizer.MiningVibrationPosAmplitude, Is.InRange(0.002f, 0.005f), "v0.56: амплитуда микровибрации по позиции в пределах 0.002–0.005 м"); Assert.That(HandItemVisualizer.MiningVibrationRotAmplitude, Is.InRange(0.5f, 1.0f), "v0.56: амплитуда микровибрации по углу в пределах 0.5–1.0°"); Assert.LessOrEqual(Mathf.Abs(HandItemVisualizer.LaserUsePitch), 1.0f, "v0.56: импульс резака по тангажу ≤ 1° (было −28°)"); Assert.LessOrEqual(Mathf.Abs(HandItemVisualizer.LaserUseYaw), 1.0f); Assert.LessOrEqual(Mathf.Abs(HandItemVisualizer.LaserUseRoll), 1.0f);
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; HandItemVisualizer hands = pl.HandItems; Assert.IsNotNull(hands, "HandItemVisualizer локального игрока"); // Ссылки.
+            CrystalVein vein = world.CrystalVeins[0]; // Жила.
+            Vector3 dir = pl.transform.position - vein.transform.position; dir.y = 0f; if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward; dir.Normalize(); Vector3 stand = vein.transform.position + dir * 3.1f; stand.y = world.Planet.SurfaceHeight(stand.x, stand.z) + 0.05f; // Точка игрока в 3.1 м от жилы.
+            pl.transform.position = stand; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return null; AimLook(world, vein.transform.TransformPoint(new Vector3(0f, 0.9f, 0f))); yield return null; yield return new WaitForSecondsRealtime(0.35f); // Прицел и успокоение инерции.
+            Assert.AreEqual(vein, pl.FindAimedVein(7f, out _), "Прицел на кристальной жиле");
+            Inventory inv = pl.Inventory; if (inv.FindSlot("laser_cutter") < 0) Assert.AreEqual(0, inv.Add("laser_cutter", "Ручной лазерный резак", 1, 1, false), "Резак добавлен в инвентарь"); int lcSlot = inv.FindSlot("laser_cutter"); Assert.GreaterOrEqual(lcSlot, 0, "В инвентаре есть лазерный резак"); Assert.IsTrue(inv.EquipToQuick(lcSlot, 2), "Резак экипирован в быстрый слот"); inv.SelectedQuick = 2; yield return null; yield return new WaitForSecondsRealtime(0.55f); yield return null; // Резак в руке (анимация доставания завершена).
+            Assert.AreEqual("laser_cutter", hands.CurrentItemId, "В руке именно лазерный резак"); Assert.AreEqual("laser_cutter", hands.VisualKey, "Модель лазерного резака");
+            float stormShake = world.StormManager != null ? world.StormManager.CameraShakeAmplitude : 0f; Assert.Less(stormShake, 0.001f, "Буря спокойна — камера без внешней тряски");
+            Vector3 camPos0 = pl.PlayerCamera.transform.position; Quaternion camRot0 = pl.PlayerCamera.transform.rotation; Vector3 socketBase = hands.HandSocket.position; // Базовая камера/кисть до начала резака.
+            // --- 1. Зажатие ЛКМ (имитация удержания в batchmode): UpdateMiningTool сам ведёт луч, тики 0.16 с и микровибрацию ---
+            pl.SetMiningHoldSimulated(true); yield return null; yield return null; // Зажали ЛКМ по жиле.
+            Assert.IsTrue(pl.MiningHeld, "v0.56: добыча резаком активна при зажатой ЛКМ"); Assert.IsTrue(pl.LaserBeamActive, "Луч резака направлен в жилу"); Assert.IsTrue(hands.MiningVibrationActive, "v0.56: микровибрация резака включена на время удержания ЛКМ"); int use0 = hands.UseCounter;
+            float elapsed = 0f, maxPos = 0f, maxRot = 0f, maxStepPos = 0f, maxStepRot = 0f, maxUseField = 0f, maxUseJump = 0f, maxUseRate = 0f, maxSocketMove = 0f, maxCamMove = 0f, maxCamRot = 0f; // Метрики.
+            Vector3 prevOff = hands.MiningVibrationOffset, prevEul = hands.MiningVibrationEuler; float prevUP = Field<float>(hands, "_usePitch"), prevUY = Field<float>(hands, "_useYaw"), prevUR = Field<float>(hands, "_useRoll"); bool shot = false; // Предыдущие значения.
+            while (elapsed < 0.72f) // ~0.7 с непрерывного резака (несколько тиков по 0.16 с).
+            {
+                yield return null; float dt = Mathf.Max(0.0001f, Time.unscaledDeltaTime); elapsed += dt; // Кадр.
+                Assert.IsTrue(pl.MiningHeld && hands.MiningVibrationActive, "На всё время удержания ЛКМ резак и микровибрация активны"); // Удержание.
+                Vector3 off = hands.MiningVibrationOffset, eul = hands.MiningVibrationEuler; // Текущая вибрация.
+                maxPos = Mathf.Max(maxPos, off.magnitude); maxRot = Mathf.Max(maxRot, eul.magnitude); // Пики амплитуд.
+                maxStepPos = Mathf.Max(maxStepPos, (off - prevOff).magnitude); maxStepRot = Mathf.Max(maxStepRot, (eul - prevEul).magnitude); // Плавность (шаг за кадр).
+                prevOff = off; prevEul = eul; // Запоминаем.
+                float up = Field<float>(hands, "_usePitch"), uy = Field<float>(hands, "_useYaw"), ur = Field<float>(hands, "_useRoll"); // Текущий импульс резака.
+                float jp = Mathf.Max(Mathf.Abs(up - prevUP), Mathf.Abs(uy - prevUY), Mathf.Abs(ur - prevUR)); maxUseField = Mathf.Max(maxUseField, Mathf.Abs(up), Mathf.Abs(uy), Mathf.Abs(ur)); maxUseJump = Mathf.Max(maxUseJump, jp); maxUseRate = Mathf.Max(maxUseRate, jp / dt); prevUP = up; prevUY = uy; prevUR = ur; // Плавность импульса (мпульс ~1° плавно за 0.36 с, без скачка на тике).
+                maxSocketMove = Mathf.Max(maxSocketMove, Vector3.Distance(socketBase, hands.HandSocket.position)); // Кисть/сокет реально двигается едва заметно.
+                maxCamMove = Mathf.Max(maxCamMove, Vector3.Distance(camPos0, pl.PlayerCamera.transform.position)); maxCamRot = Mathf.Max(maxCamRot, Quaternion.Angle(camRot0, pl.PlayerCamera.transform.rotation)); // Камера неподвижна.
+                Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "Модель резака жёстко в сокете кисти (нулевое локальное смещение)"); // Не плавает.
+                if (!shot && elapsed > 0.2f) { shot = true; CaptureCamera(pl.PlayerCamera, "Logs/v056_cutter_micovibration.png"); } // Скриншот резака в работе.
+            }
+            Assert.GreaterOrEqual(hands.UseCounter, use0 + 4, "За 0.7 с прошло несколько тиков резака (0.16 с)"); // Тики.
+            Assert.That(maxPos, Is.InRange(0.0008f, 0.005f), $"v0.56: микровибрация по позиции едва заметная и в пределах 0.002–0.005 м (пик {maxPos * 1000f:0.00} мм)"); // Позиция.
+            Assert.That(maxRot, Is.InRange(0.15f, 1.0f), $"v0.56: микровибрация по углу 0.5–1.0° (пик {maxRot:0.00}°)"); // Угол.
+            Assert.Less(maxStepPos, 0.003f, $"v0.56: вибрация плавная, без рывков по позиции (шаг за кадр {maxStepPos * 1000f:0.00} мм)"); Assert.Less(maxStepRot, 1.2f, $"v0.56: вибрация плавная, без рывков по углу (шаг за кадр {maxStepRot:0.00}°)"); // Плавность.
+            Assert.LessOrEqual(maxUseField, 1.0f + 0.001f, $"v0.56: импульс резака не превышает 1° вместо прежних −28°/10°/14° (пик {maxUseField:0.00}°)"); Assert.Less(maxUseRate, 10f, $"v0.56: тики каждые 0.16 с не перезапускают сильный замах с нуля (скорость импульса {maxUseRate:0.0}°/с, макс. шаг {maxUseJump:0.00}° за кадр)"); // Нет хаотичных рывков.
+            Assert.That(maxSocketMove, Is.InRange(0.0005f, 0.025f), $"Кисть с резаком мягко вибрирует в руке (смещение {maxSocketMove * 1000f:0.0} мм)"); // Реальное движение руки.
+            Assert.Less(maxCamMove, 0.0005f, $"v0.56: камера игрока не трясётся при работе резака (смещение {maxCamMove * 1000f:0.000} мм) — прицел не уводит с жилы"); Assert.Less(maxCamRot, 0.05f, $"v0.56: поворот камеры при работе резака отсутствует (Δ {maxCamRot:0.000}°)"); // Камера.
+            Debug.Log($"[LunarVanTest] v0.56 laser vibe ok: maxPos={maxPos * 1000f:0.00}mm, maxRot={maxRot:0.00}°, stepPos={maxStepPos * 1000f:0.00}mm, stepRot={maxStepRot:0.00}°, maxUse={maxUseField:0.00}°, useJump={maxUseJump:0.00}°, camMove={maxCamMove * 1000f:0.0000}mm, ticks={hands.UseCounter - use0}"); // Лог.
+            // --- 2. Отпустили ЛКМ/потеряли цель — вибрация плавно гаснет в ноль, сокет возвращается в исходную точку ---
+            pl.SetMiningHoldSimulated(false); yield return null; yield return null; Assert.IsFalse(pl.MiningHeld, "ЛКМ отпущена — добыча остановлена"); Assert.IsFalse(hands.MiningVibrationActive, "Микровибрация выключена"); Assert.IsFalse(pl.LaserBeamActive, "Луч резака погас"); yield return new WaitForSecondsRealtime(0.35f); yield return null; // Затухание.
+            Assert.Less(hands.MiningVibrationOffset.magnitude, 0.00001f, "После остановки резака смещение вибрации вернулось в ноль"); Assert.Less(hands.MiningVibrationEuler.magnitude, 0.00001f, "После остановки резака доворот вибрации вернулся в ноль"); Assert.Less(hands.ThirdPersonSocket.localPosition.magnitude, 0.00001f, "Сокет кисти вернулся в базовую точку RightHandSocket"); Assert.Less(Field<float>(hands, "_miningVibeBlend"), 0.001f, "Плавный блендинг вибрации погас"); // Ноль.
+            // --- 3. Удалённый напарник (кооп): та же мягкая вибрация резака по сетевым тикам, без сильного замаха ---
+            GameObject rr = new GameObject("VibeV056Remote"); rr.transform.SetParent(world.transform, false); rr.transform.position = pl.transform.position + pl.transform.right * 2.2f; // Рядом.
+            PlayerBody rb = PlayerBody.Create(rr.transform, "VibeV056RemoteBody", true); HandItemVisualizer rh = HandItemVisualizer.CreateRemote(rb, "laser_cutter"); yield return null; Assert.IsNotNull(rh); rh.ApplyNetworkItem("laser_cutter", rh.UseCounter + 1); // Сетевой тик резака.
+            float rMaxPos = 0f, rMaxRot = 0f, rMaxUse = 0f; float rNext = 0.16f, rElapsed = 0f; // Метрики напарника.
+            while (rElapsed < 0.5f) // 0.5 с тиков.
+            {
+                yield return null; rElapsed += Mathf.Max(0.0001f, Time.unscaledDeltaTime); // Кадр.
+                if (rElapsed >= rNext) { rNext += 0.16f; rh.ApplyNetworkItem("laser_cutter", rh.UseCounter + 1); } // Следующий сетевой тик.
+                rMaxPos = Mathf.Max(rMaxPos, rh.MiningVibrationOffset.magnitude); rMaxRot = Mathf.Max(rMaxRot, rh.MiningVibrationEuler.magnitude); rMaxUse = Mathf.Max(rMaxUse, Mathf.Abs(rField(rh, "_usePitch")), Mathf.Abs(rField(rh, "_useYaw")), Mathf.Abs(rField(rh, "_useRoll"))); // Сбор.
+                Assert.Less(rh.HeldModel.transform.localPosition.magnitude, 0.0001f, "У напарника модель резака жёстко в сокете"); // Жёстко.
+            }
+            Assert.That(rMaxPos, Is.InRange(0.0005f, 0.005f), $"v0.56: у напарника микровибрация резака по позиции ≤ 0.005 м (пик {rMaxPos * 1000f:0.00} мм)"); Assert.That(rMaxRot, Is.InRange(0.1f, 1.0f), $"v0.56: у напарника микровибрация резака по углу ≤ 1.0° (пик {rMaxRot:0.00}°)"); Assert.LessOrEqual(rMaxUse, 1.0f + 0.001f, $"v0.56: у напарника импульс резака ≤ 1° (пик {rMaxUse:0.00}°)"); Assert.Greater(rh.Use01, 0f, "У напарника анимация использования резака активна (Use01 > 0)"); // Напарник.
+            UnityEngine.Object.Destroy(rr); yield return null; // Уборка.
+            Assert.Greater(new FileInfo(Path.GetFullPath("Logs/v056_cutter_micovibration.png")).Length, 15000, "Скриншот v0.56 сохранён: Logs/v056_cutter_micovibration.png"); // Файл.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки микровибрации лазерного резака v0.56 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static float rField(HandItemVisualizer h, string name) => Field<float>(h, name); // Хелпер чтения приватного поля резака.
 
         static int FindSalvageCard(CraftingPanel panel, string id)
         {

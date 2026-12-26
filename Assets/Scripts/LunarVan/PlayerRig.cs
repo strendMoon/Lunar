@@ -58,6 +58,9 @@ namespace LunarVan // Пространство имён игры.
         public int MiningHitCount { get; private set; } // v0.23: сколько ударов/тиков нанесено по кристаллическим жилам.
         public CrystalVein LastMinedVein { get; private set; } // v0.23: последняя добытая жила.
         public bool MiningHeld { get; private set; } // v0.23: удерживается ли ЛКМ и активна ли добыча.
+        bool _miningHoldSimulated; // v0.56: программное удержание ЛКМ (автотесты в batchmode, где нет реальной мыши).
+        // v0.56: включить/выключить имитацию зажатой ЛКМ для добычи (используется PlayMode-тестом микровибрации резака).
+        public void SetMiningHoldSimulated(bool held) { _miningHoldSimulated = held; }
         public bool LaserBeamActive => _miningFx != null && _miningFx.BeamVisible; // v0.23: виден ли лазерный луч резака.
         public int MiningSparksEmitted => _miningFx != null ? _miningFx.SparksEmitted : 0; // v0.23: счётчик искр инструмента.
         public DamageCause LastDeathCause { get; private set; } // Причина последней гибели.
@@ -448,7 +451,7 @@ namespace LunarVan // Пространство имён игры.
             ItemStack sel = Inventory != null ? Inventory.SelectedQuickItem() : null; // Активный слот.
             string toolId = sel != null ? sel.Id : ""; // id предмета в руках.
             if (!MiningTools.IsHandTool(toolId)) { StopMining(); _mineTick = 0f; _miningToolId = ""; return; } // Не инструмент — добыча выключена.
-            bool held = Mouse.current != null && Mouse.current.leftButton.isPressed; // ЛКМ зажата.
+            bool held = (Mouse.current != null && Mouse.current.leftButton.isPressed) || _miningHoldSimulated; // ЛКМ зажата (или имитация в автотесте).
             if (!held) { StopMining(); _mineTick = 0f; return; } // Не держим — стоп.
             if (_miningToolId != toolId) { _miningToolId = toolId; _mineTick = 0f; } // Сменили инструмент.
             CrystalVein vein = FindAimedVein(6.5f, out Vector3 hitPoint); // Жила под прицелом (Raycast).
@@ -458,6 +461,7 @@ namespace LunarVan // Пространство имён игры.
             if (MiningTools.IsLaser(toolId)) // Лазерный резак: луч до точки попадания + искры + непрерывный звук.
             {
                 if (_miningFx != null) { _miningFx.ShowBeam(GetToolMuzzle(), hitPoint, beam); _miningFx.SetLaserLoop(true, toolId == MiningTools.ReinforcedCutter ? 1.12f : 1f); _miningFx.EmitSparks(hitPoint, 2, beam); } // Эффекты.
+                if (HandItems != null) HandItems.SetMiningVibration(true); // v0.56: мягкая микровибрация руки/резака (≤ 0.0035 м / 0.85°), камера не трясётся.
             }
             else if (_miningFx != null) { _miningFx.HideBeam(); _miningFx.SetLaserLoop(false); } // Кирка — без луча (замах в HandItemVisualizer).
             _mineTick -= dt; // Тик урона.
@@ -517,6 +521,7 @@ namespace LunarVan // Пространство имён игры.
         {
             MiningHeld = false; // Флаг.
             if (_miningFx != null) { _miningFx.HideBeam(); _miningFx.SetLaserLoop(false); } // Эффекты выкл.
+            if (HandItems != null) HandItems.SetMiningVibration(false); // v0.56: гасим микровибрацию резака при отпускании ЛКМ/потере цели.
         }
 
         // Текущая подсказка (нужна, чтобы OnFoot не потерял её между кадрами).

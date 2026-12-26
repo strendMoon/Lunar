@@ -214,6 +214,11 @@ namespace LunarVan // Пространство имён игры.
     public class HandItemVisualizer : MonoBehaviour
     {
         public const float UseDuration = 0.36f; // Длительность анимации удара/работы резака.
+        // v0.56: едва заметная микровибрация резака при добыче (вместо сильной хаотичной тряски −28°/10°/14°).
+        public const float MiningVibrationPosAmplitude = 0.0035f; // Максимум смещения кисти/сокета, м (0.002–0.005 м).
+        public const float MiningVibrationRotAmplitude = 0.85f; // Максимум доворота руки, градусы (0.5–1.0°).
+        public const float MiningVibrationFrequency = 26f; // Частота плавного шума Перлина (высокочастотная мягкая вибрация).
+        public const float LaserUsePitch = -0.9f, LaserUseYaw = 0.3f, LaserUseRoll = 0.45f; // Импульс резака/сканера: ~1° вместо −28°/10°/14° (в 10+ раз тише).
         public const float ReachSeconds = 0.22f; // Фаза 1: замах за спину к рюкзаку (0.2–0.25 с).
         public const float BringSeconds = 0.25f; // Фаза 3: вынос предмета в рабочую стойку.
         public const float ReturnSeconds = 0.20f; // Возврат пустой руки в Idle.
@@ -247,6 +252,10 @@ namespace LunarVan // Пространство имён игры.
         public float MoveBlend { get; private set; } // 0..1 — насколько выражено покачивание.
         public Vector3 FirstPersonBasePosition { get; private set; } // Совместимость: базовая позиция модели в кисти.
         public Quaternion FirstPersonBaseRotation { get; private set; } // Совместимость: базовый поворот модели в кисти.
+        // v0.56: публичное состояние микровибрации (для тестов/отладки).
+        public bool MiningVibrationActive { get; private set; } // Идёт ли непрерывная микровибрация резака при добыче (ЛКМ по жиле).
+        public Vector3 MiningVibrationOffset { get; private set; } // Текущее микросмещение сокета кисти (м, ≤ 0.005).
+        public Vector3 MiningVibrationEuler { get; private set; } // Текущий микродоворот руки (град, ≤ 1.0).
 
         static readonly int HashIdle = Animator.StringToHash("EquipIdle"); // Слой прозрачен, рука в Locomotion.
         static readonly int HashReachBack = Animator.StringToHash("EquipReachBack"); // Пустая рука → за спину.
@@ -273,6 +282,8 @@ namespace LunarVan // Пространство имён игры.
         Vector3 _lastLook; bool _hasLastLook; // Предыдущее направление взгляда для инерции.
         Vector2 _sway; // Сглаженная инерция (yaw/pitch).
         float _moveBlend; // Сглаженная интенсивность движения.
+        bool _miningVibe; // v0.56: цель микровибрации (включает PlayerRig на время лазерной добычи).
+        float _miningVibeBlend, _vibeTime, _lastUseNetTime = -99f; // v0.56: плавный вход/выход вибрации, фаза Перлина, время последнего сетевого тика.
 
         // Создаёт визуализатор локального игрока: единый сокет в правой кисти родного тела, без руки на камере.
         public void InitializeLocal(PlayerRig player, Camera cam, PlayerBody body)
@@ -310,6 +321,17 @@ namespace LunarVan // Пространство имён игры.
             ThirdPersonSocket.localRotation = Quaternion.Euler(-12f, -8f, 0f); ThirdPersonSocket.localScale = Vector3.one; // Базовая ориентация (совпадает с PlayerBody.HandSocket).
             ThirdPersonSocket.gameObject.SetActive(true); // Сокет всегда активен; видимость определяет наличие модели.
         }
+
+        // v0.56: включает/выключает мягкую микровибрацию резака (вызывается PlayerRig каждый кадр добычи ЛКМ по жиле).
+        // Смещение применяется к сокету кисти (≤ 0.0035 м), доворот — к плечу ArmR (≤ 0.85°); без Random и рывков.
+        public void SetMiningVibration(bool active)
+        {
+            _miningVibe = active; MiningVibrationActive = active; // Цель; плавность обеспечивает _miningVibeBlend.
+            if (!active) _lastUseNetTime = -99f; // Локальный стоп.
+        }
+
+        // Лазерный ли ключ модели (резак/усиленный резак) — для них используется микровибрация вместо замаха.
+        static bool IsLaserKey(string key) => key == "laser_cutter" || key == "reinforced_cutter";
 
         // Публично: сброс/принудительное обновление предмета в руке по активному быстрому слоту.
         // force = true — мгновенно (старт, расход предмета); false — с анимацией доставания при смене слота.
@@ -428,7 +450,12 @@ namespace LunarVan // Пространство имён игры.
         // Применяет счётчик использования (анимация удара/работы) без перезапуска доставания.
         void ApplyUseCounter(int useCounter)
         {
-            if (useCounter > UseCounter) { UseCounter = useCounter; _useTimer = UseDuration; } // Новая анимация использования.
+            if (useCounter > UseCounter) // Новый тик использования.
+            {
+                UseCounter = useCounter; _lastUseNetTime = Time.time; // Запоминаем время сетевого тика (для микровибрации у напарника).
+                if (IsLaserKey(VisualKey)) { if (_useTimer <= 0f) _useTimer = UseDuration; } // v0.56: резак не перезапускает замах с нуля посреди импульса.
+                else _useTimer = UseDuration; // Кирка/прочее — полный замах.
+            }
             else UseCounter = useCounter; // Синхронизируем счётчик.
         }
 
@@ -493,6 +520,7 @@ namespace LunarVan // Пространство имён игры.
             itemId = itemId ?? ""; // Нормализация.
             DestroySocketModel(); // Убираем старую модель (без дублей).
             _socketItemId = itemId; // Запоминаем фактический предмет в кисти.
+            if (!MiningTools.IsLaser(itemId)) { _miningVibe = false; MiningVibrationActive = false; } // v0.56: вибрация только у лазерных резаков.
             if (string.IsNullOrEmpty(itemId)) return; // Пустые руки — модели нет.
             if (ThirdPersonSocket == null) return; // Нет сокета.
             _socketModelRef = HandItemModels.Build(itemId, ThirdPersonSocket, "HandItem"); // Строим модель в правой кисти.
@@ -513,13 +541,42 @@ namespace LunarVan // Пространство имён игры.
         void DestroySocketModel()
         {
             if (_socketModelRef != null) { _socketModelRef.SetActive(false); Destroy(_socketModelRef); _socketModelRef = null; } // Скрываем и удаляем.
+            _miningVibe = false; MiningVibrationActive = false; MiningVibrationOffset = Vector3.zero; MiningVibrationEuler = Vector3.zero; _miningVibeBlend = 0f; // v0.56: сброс микровибрации.
+            if (ThirdPersonSocket != null) ThirdPersonSocket.localPosition = Vector3.zero; // Возвращаем сокет в исходную точку кисти.
+        }
+
+        // v0.56: мягкая высокочастотная микровибрация (Mathf.PerlinNoise — без Random.insideUnitSphere и резких рывков).
+        // Плавно входит/выходит (_miningVibeBlend), смещение ≤ 0.0035 м, доворот ≤ 0.85°.
+        void UpdateMiningVibration(float dt, bool active)
+        {
+            _miningVibeBlend = Mathf.MoveTowards(_miningVibeBlend, active ? 1f : 0f, dt * 14f); // Плавный вход/выход за ~0.07 с.
+            if (_miningVibeBlend <= 0.0001f) // Вибрация выключена.
+            {
+                _miningVibeBlend = 0f; MiningVibrationOffset = Vector3.zero; MiningVibrationEuler = Vector3.zero; // Строго ноль.
+                if (ThirdPersonSocket != null) ThirdPersonSocket.localPosition = Vector3.zero; // Сокет в базовой точке.
+                return; // Готово.
+            }
+            _vibeTime += dt * MiningVibrationFrequency; // Фаза плавного шума (высокая частота, но непрерывные производные).
+            float nx = Mathf.PerlinNoise(_vibeTime, 3.17f) * 2f - 1f; // -1..1.
+            float ny = Mathf.PerlinNoise(11.3f, _vibeTime) * 2f - 1f; // -1..1.
+            float nz = Mathf.PerlinNoise(_vibeTime * 0.7f + 5.7f, _vibeTime * 0.9f + 1.9f) * 2f - 1f; // -1..1.
+            Vector3 pos = new Vector3(nx, ny, nz * 0.4f); if (pos.sqrMagnitude > 1f) pos.Normalize(); // Ограничиваем длину вектора единицей.
+            MiningVibrationOffset = pos * (MiningVibrationPosAmplitude * _miningVibeBlend); // ≤ 3.5 мм по позиции.
+            float rx = Mathf.PerlinNoise(_vibeTime * 0.85f + 17.1f, 4.3f) * 2f - 1f; // -1..1.
+            float ry = Mathf.PerlinNoise(23.7f, _vibeTime * 0.85f + 9.2f) * 2f - 1f; // -1..1.
+            float rz = Mathf.PerlinNoise(_vibeTime * 0.7f + 31.4f, _vibeTime * 0.8f + 14.6f) * 2f - 1f; // -1..1.
+            Vector3 rot = new Vector3(rx, ry, rz); if (rot.sqrMagnitude > 1f) rot.Normalize(); // Ограничиваем длину вектора единицей.
+            MiningVibrationEuler = rot * (MiningVibrationRotAmplitude * _miningVibeBlend); // ≤ 0.85° по углу.
+            if (ThirdPersonSocket != null) ThirdPersonSocket.localPosition = MiningVibrationOffset; // Микросмещение привязано к сокету кисти (кость правой руки).
         }
 
         // Запускает анимацию удара/работы (резак/сканер/кирка/буровая) и увеличивает сетевой счётчик.
+        // v0.56: для лазерных резаков импульс плавный и не перезапускается с нуля каждый тик (0.16 с) — без хаотичных рывков.
         public void PlayUseAnimation()
         {
             UseCounter++; // Счётчик для сети.
-            _useTimer = UseDuration; // Запуск анимации.
+            if (IsLaserKey(VisualKey)) { if (_useTimer <= 0f) _useTimer = UseDuration; } // Резак: только мягкий микроимпульс, если предыдущий завершён.
+            else _useTimer = UseDuration; // Кирка/сканер/прочее — полный замах.
         }
 
         void Update()
@@ -567,36 +624,45 @@ namespace LunarVan // Пространство имён игры.
             SwayEuler = new Vector3(-_sway.y, -_sway.x, _sway.x * 0.5f); // Итоговая инерция.
             // Анимация использования (удар/работа резака/инструмента) — v0.40: смещает руку/плечо, модель жёстко в кисти.
             _usePitch = 0f; _useYaw = 0f; _useRoll = 0f; // Покой по умолчанию.
+            bool laserKey = IsLaserKey(VisualKey); // v0.56: лазерный резак — только едва заметный плавный импульс.
+            bool vibeActive = _miningVibe || (laserKey && _useTimer > 0f && _lastUseNetTime > 0f && Time.time - _lastUseNetTime < 0.28f); // Микровибрация: удержание ЛКМ (локально) или свежие сетевые тики.
+            UpdateMiningVibration(dt, vibeActive); // v0.56: мягкая высокочастотная вибрация (Перлин), плавный вход/выход.
             if (_useTimer > 0f) // Анимация активна.
             {
                 _useTimer = Mathf.Max(0f, _useTimer - dt); // Тикает.
                 float p = 1f - _useTimer / UseDuration; // 0..1.
                 float strike = Mathf.Sin(p * Mathf.PI); // Плавный удар/выпад.
-                _usePitch = -28f * strike; _useYaw = 10f * strike; _useRoll = 14f * strike; // Замах/удар (как раньше, но на плечо).
+                if (laserKey) { _usePitch = LaserUsePitch * strike; _useYaw = LaserUseYaw * strike; _useRoll = LaserUseRoll * strike; } // v0.56: резак/сканер — ~0.9° вместо 28° (в 10+ раз меньше).
+                else { _usePitch = -28f * strike; _useYaw = 10f * strike; _useRoll = 14f * strike; } // Кирка/прочее — полный замах.
                 Use01 = 1f - _useTimer / UseDuration; // Прогресс 0..1.
             }
             else Use01 = 0f; // Покой.
             // v0.40: покачивание при ходьбе/беге + инерция камеры + удар → к плечу ArmR; модель в кисти остаётся с нулевым локальным смещением.
+            // v0.56: + микровибрация резака (≤ 0.85°) и микросмещение сокета (≤ 3.5 мм) — прицел/камера не трясутся.
             float bobPitch = Mathf.Sin(_bobPhase) * 1.8f * _moveBlend; // Вертикальный мах плеча (градусы).
             float bobRoll = Mathf.Abs(Mathf.Cos(_bobPhase)) * 1.2f * _moveBlend; // Лёгкий крен при шаге.
-            _armPitch = bobPitch + SwayEuler.x + _usePitch; // Итог по X.
-            _armYaw = SwayEuler.y + _useYaw; // Итог по Y.
-            _armRoll = bobRoll + SwayEuler.z + _useRoll; // Итог по Z.
+            _armPitch = bobPitch + SwayEuler.x + _usePitch + MiningVibrationEuler.x; // Итог по X.
+            _armYaw = SwayEuler.y + _useYaw + MiningVibrationEuler.y; // Итог по Y.
+            _armRoll = bobRoll + SwayEuler.z + _useRoll + MiningVibrationEuler.z; // Итог по Z.
             if (_socketModelRef != null) { _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; } // Модель жёстко в RightHandSocket (ноль смещения).
         }
 
         void UpdateRemoteVisual(float dt)
         {
             _usePitch = 0f; _useYaw = 0f; _useRoll = 0f; // Покой.
+            bool laserKey = IsLaserKey(VisualKey); // v0.56: у напарника резак тоже вибрирует едва заметно.
+            bool vibeActive = laserKey && (Time.time - _lastUseNetTime) < 0.28f; // Свежие сетевые тики использования резака.
+            UpdateMiningVibration(dt, vibeActive); // Микровибрация (Перлин, ≤ 3.5 мм / 0.85°).
             if (_useTimer > 0f) // Анимация использования у удалённого.
             {
                 _useTimer = Mathf.Max(0f, _useTimer - dt); // Тикает.
                 float p = 1f - _useTimer / UseDuration; float strike = Mathf.Sin(p * Mathf.PI); // 0..1.
-                _usePitch = -30f * strike; _useYaw = 8f * strike; _useRoll = 10f * strike; // Виден замах/удар со стороны (на плечо).
+                if (laserKey) { _usePitch = LaserUsePitch * strike; _useYaw = LaserUseYaw * strike; _useRoll = LaserUseRoll * strike; } // v0.56: резак — едва заметный импульс.
+                else { _usePitch = -30f * strike; _useYaw = 8f * strike; _useRoll = 10f * strike; } // Кирка/прочее — виден замах/удар со стороны.
                 Use01 = 1f - _useTimer / UseDuration;
             }
             else Use01 = 0f;
-            _armPitch = _usePitch; _armYaw = _useYaw; _armRoll = _useRoll; // У удалённого нет камерного боба/sway — только удар.
+            _armPitch = _usePitch + MiningVibrationEuler.x; _armYaw = _useYaw + MiningVibrationEuler.y; _armRoll = _useRoll + MiningVibrationEuler.z; // У удалённого нет камерного боба/sway — только удар и микровибрация.
             if (_socketModelRef != null) { _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; } // Модель жёстко в кисти (позу руки ведёт Animator + LateUpdate).
         }
     }
