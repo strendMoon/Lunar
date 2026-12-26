@@ -122,7 +122,7 @@ namespace LunarVan // Пространство имён игры.
                 for (int c = 0; c < 8; c++) { Vector3 corner = new Vector3((c & 1) == 0 ? min.x : max.x, (c & 2) == 0 ? min.y : max.y, (c & 4) == 0 ? min.z : max.z); Vector3 lp = m.MultiplyPoint3x4(corner); if (!has) { localBounds = new Bounds(lp, Vector3.zero); has = true; } else localBounds.Encapsulate(lp); } // Накапливаем локальные габариты.
             }
             b.BoundMeshRenderers = count; b.ModelLocalBounds = localBounds; b.Applied = true; // Готово.
-            Debug.Log($"[LunarRover] Детализированная модель подключена: renderers={count}, bounds={localBounds.size}, wheels={b.WheelModels[0] != null}/{b.WheelModels[3] != null}, door={b.DoorModel != null}, shutters={CountBound(b.ShutterModels)}/6, steps={CountBound(b.StepModels)}/3, hiddenLegacy={b.HiddenLegacyVisuals}"); // Лог.
+            Debug.Log($"[LunarRover] Resources.Load('{ResourcePath}') -> {prefab.name} OK; детализированная модель подключена: renderers={count}, bounds={localBounds.size}, wheels={b.WheelModels[0] != null}/{b.WheelModels[3] != null}, door={b.DoorModel != null}, shutters={CountBound(b.ShutterModels)}/6, steps={CountBound(b.StepModels)}/3, hiddenLegacy={b.HiddenLegacyVisuals}"); // Лог.
             return b; // Результат.
         }
 
