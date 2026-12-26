@@ -1,4 +1,5 @@
 using UnityEngine; // MonoBehaviour, Camera, RenderTexture, Material, Transform, RenderSettings.
+using UnityEngine.Rendering; // RenderPipelineManager, ScriptableRenderContext (v0.57).
 
 namespace LunarVan // Пространство имён игры.
 {
@@ -51,12 +52,18 @@ namespace LunarVan // Пространство имён игры.
         public float LastBypassedFogDensity { get; private set; } // Плотность тумана, которую обошёл радар.
         public float LastRenderTime { get; private set; } // Время последнего рендера (unscaledTime).
         public float ActiveRenderFps { get; private set; } // Оценка фактической частоты обновления (для отладки/тестов).
+        // v0.57: туман отключается ТОЛЬКО на время рендера камеры радара (beginCameraRendering/endCameraRendering + страховка вокруг Camera.Render).
+        public bool IsBypassingFogNow => _fogBypassedForCamera; // Идёт ли сейчас рендер радара без тумана (для тестов: после кадра всегда false).
+        public int FogBypassRenderCount { get; private set; } // Сколько рендеров радара прошло с обходом тумана.
 
         float _renderTimer; // Накопление до следующего кадра 16 FPS.
         float _power01; // Плавное питание экрана 0..1.
         float _lastUnscaled; // Предыдущее время для оценки FPS.
         float _fpsSmooth; // Сглаженная частота кадров радара.
         float _grainSeed; // Случайное зерно на кадр.
+        bool _fogBypassedForCamera; // v0.57: туман сейчас сохранён и отключён для рендера камеры радара.
+        bool _savedFog; FogMode _savedFogMode; float _savedFogDensity; Color _savedFogColor; float _savedFogStart, _savedFogEnd; // Сохранённое состояние RenderSettings на время рендера радара.
+        bool _eventsHooked; // Подписаны ли мы на события URP-пайплайна.
 
         // Создаёт камеру/текстуру/материал и привязывает их к геометрии монитора (вызывается из VanRig после сборки).
         public void Setup(VanRig van, Transform monitorRoot, Transform screenTransform, Renderer screenRenderer, Transform compassArrow, TextMesh statusLabel, CockpitInteractiveButton powerButton)
@@ -83,6 +90,8 @@ namespace LunarVan // Пространство имён игры.
             cam.allowHDR = false; cam.allowMSAA = false; cam.depth = -4; cam.useOcclusionCulling = false; // Дешёвый рендер.
             cam.cullingMask = (1 << Layers.Terrain) | (1 << Layers.Prop) | (1 << 0) | (1 << Layers.Interactable); // Рельеф, дорога, вешки, кристаллы, чекпоинты; без кузова/игрока.
             RadarCamera = cam; // Запоминаем.
+            // v0.57: подписываемся на события рендера URP, чтобы густой туман бури отключался ТОЛЬКО в момент рендера этой камеры.
+            if (!_eventsHooked) { RenderPipelineManager.beginCameraRendering += OnPipelineBeginCamera; RenderPipelineManager.endCameraRendering += OnPipelineEndCamera; _eventsHooked = true; }
             // --- Материал экрана с шейдером ночного видения (fallback — URP Unlit) ---
             Shader sh = Resources.Load<Shader>("Shaders/RadarNightVision"); // Шейдер лежит в Resources/Shaders и попадает в билд.
             if (sh == null) sh = Shader.Find("LunarVan/RadarNightVision"); // По имени.
@@ -152,16 +161,51 @@ namespace LunarVan // Пространство имён игры.
             ApplyMaterial(); // Передаём параметры в шейдер (в т.ч. плавное питание/шум).
         }
 
-        // Рендерит один кадр радара: временно отключает туман бури глобально только на время Camera.Render() и восстанавливает.
+        // v0.57: URP-событие перед рендером камеры: отключаем туман ТОЛЬКО для камеры ретро-монитора радара.
+        void OnPipelineBeginCamera(ScriptableRenderContext context, Camera cam)
+        {
+            if (cam != null && cam == RadarCamera) BeginRadarFogBypass(); // Только вспомогательная камера радара; основная камера игрока всегда рендерит полную мглу.
+        }
+
+        // v0.57: URP-событие после рендера камеры: сразу возвращаем туман для основной камеры/сцены.
+        void OnPipelineEndCamera(ScriptableRenderContext context, Camera cam)
+        {
+            if (cam != null && cam == RadarCamera) EndRadarFogBypass(); // Возвращаем туман после кадра радара.
+        }
+
+        void OnDestroy() // Отписка от событий пайплайна при уничтожении монитора/сцены.
+        {
+            if (_eventsHooked) { RenderPipelineManager.beginCameraRendering -= OnPipelineBeginCamera; RenderPipelineManager.endCameraRendering -= OnPipelineEndCamera; _eventsHooked = false; } // Чистим подписки.
+            EndRadarFogBypass(); // Если рендер прервался — гарантированно возвращаем туман.
+        }
+
+        // v0.57: сохраняет глобальные настройки тумана и отключает его на время рендера камеры радара (повторный вызов безопасен).
+        void BeginRadarFogBypass()
+        {
+            if (_fogBypassedForCamera) return; // Уже отключён для этого рендера.
+            _savedFog = RenderSettings.fog; _savedFogMode = RenderSettings.fogMode; _savedFogDensity = RenderSettings.fogDensity; _savedFogColor = RenderSettings.fogColor; _savedFogStart = RenderSettings.fogStartDistance; _savedFogEnd = RenderSettings.fogEndDistance; // Запоминаем туман.
+            _fogBypassedForCamera = true; // Флаг.
+            RenderSettings.fog = false; // Камера радара игнорирует густой туман бури.
+        }
+
+        // v0.57: восстанавливает туман для основной камеры игрока и фиксирует диагностику обхода (для тестов).
+        void EndRadarFogBypass()
+        {
+            if (!_fogBypassedForCamera) return; // Нечего возвращать.
+            RenderSettings.fog = _savedFog; RenderSettings.fogMode = _savedFogMode; RenderSettings.fogDensity = _savedFogDensity; RenderSettings.fogColor = _savedFogColor; RenderSettings.fogStartDistance = _savedFogStart; RenderSettings.fogEndDistance = _savedFogEnd; // Возвращаем туман для основной камеры/бури.
+            _fogBypassedForCamera = false; // Флаг снят.
+            FogBypassedInLastRender = _savedFog && _savedFogDensity > 0.0005f; LastBypassedFogDensity = _savedFogDensity; // Диагностика (тесты).
+            if (FogBypassedInLastRender) FogBypassRenderCount++; // Счётчик обходов тумана.
+        }
+
+        // Рендерит один кадр радара: туман отключается только на время рендера камеры радара (begin/endCameraRendering + страховка вокруг Render).
         void RenderRadarFrame()
         {
             if (RadarCamera == null || RenderTexture == null) return; // Не готово.
-            bool fog = RenderSettings.fog; FogMode mode = RenderSettings.fogMode; float density = RenderSettings.fogDensity; Color color = RenderSettings.fogColor; float start = RenderSettings.fogStartDistance; float end = RenderSettings.fogEndDistance; // Запоминаем туман.
-            RenderSettings.fog = false; // Камера радара игнорирует густой туман бури.
+            BeginRadarFogBypass(); // Страховка, если события пайплайна не сработали (в URP они сработают и повторный вызов — no-op).
             RadarCamera.targetTexture = RenderTexture; // В нашу RT.
             RadarCamera.Render(); // Ручной рендер (камера выключена для экономии).
-            RenderSettings.fog = fog; RenderSettings.fogMode = mode; RenderSettings.fogDensity = density; RenderSettings.fogColor = color; RenderSettings.fogStartDistance = start; RenderSettings.fogEndDistance = end; // Возвращаем туман для основной камеры/бури.
-            FogBypassedInLastRender = fog && density > 0.0005f; LastBypassedFogDensity = density; // Диагностика (тесты).
+            EndRadarFogBypass(); // Гарантированно возвращаем туман для основной камеры (если события не сработали — вернём здесь).
             RenderCount++; // Счётчик кадров радара.
             LastRenderTime = Time.unscaledTime; // Время кадра.
             float now = Time.unscaledTime; float delta = now - _lastUnscaled; _lastUnscaled = now; // Оценка частоты.

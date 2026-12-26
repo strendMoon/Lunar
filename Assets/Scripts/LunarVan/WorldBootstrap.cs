@@ -121,6 +121,8 @@ namespace LunarVan // Пространство имён игры.
         float _baseFillIntensity = 0.06f; // Слабый контровой заполняющий свет (плоский залив убран — объём за счёт теней).
         Color _baseAmbientColor = new Color(0.10f, 0.11f, 0.20f); // Тёмный холодный ambient для контрастных теней (как в BuildSky).
         float _baseSkyExposure = 1.35f; // Базовая экспозиция скайбокса.
+        Color _baseSkyTint = Color.white; // v0.57: базовый оттенок скайбокса (в бурю приглушается к цвету мглы).
+        public StormFogDome FogDome { get; private set; } // v0.57: купол непроглядной мглы бури вокруг камеры (скрывает яркое небо/планеты/горизонт).
         internal Color BaseSunColor => _baseSunColor; // Для LunarStormManager.
         internal float BaseSunIntensity => _baseSunIntensity; // Для LunarStormManager.
         internal Color BaseAmbientColor => _baseAmbientColor; // Для LunarStormManager.
@@ -128,18 +130,29 @@ namespace LunarVan // Пространство имён игры.
         internal float BaseSkyExposure => _baseSkyExposure; // Для LunarStormManager.
 
         // Применяет освещение бури (холодный рассеянный ambient/солнце) — вызывается из LunarStormManager.
-        internal void ApplyStormLighting(Color sunColor, float sunIntensity, Color ambient, float fillIntensity, float skyExposure)
+        // v0.57: на пике дополнительно отключает резкие солнечные тени и приглушает скайбокс (экспозиция/оттенок), чтобы яркий горизонт не просвечивал.
+        internal void ApplyStormLighting(Color sunColor, float sunIntensity, Color ambient, float fillIntensity, float skyExposure, float storm01 = 0f, bool disableSunShadows = false)
         {
-            if (_sunLight != null) { _sunLight.color = sunColor; _sunLight.intensity = sunIntensity; } // Солнце/лунный свет.
-            if (_fillLight != null) _fillLight.intensity = fillIntensity; // Заполняющий свет.
-            RenderSettings.ambientLight = ambient; // Ambient никогда не чёрный: холодная сине-серая серость.
-            if (RenderSettings.skybox != null && RenderSettings.skybox.HasProperty("_Exposure")) RenderSettings.skybox.SetFloat("_Exposure", skyExposure); // Небо темнеет.
+            if (_sunLight != null) // Основной Directional Light.
+            {
+                _sunLight.color = sunColor; _sunLight.intensity = sunIntensity; // Приглушённый холодный свет (0.15–0.25 на пике).
+                _sunLight.shadows = disableSunShadows ? LightShadows.None : LightShadows.Soft; // В бурю — без резких солнечных теней.
+                _sunLight.shadowStrength = disableSunShadows ? 0f : 0.90f; // Тени полностью убираются на пике.
+            }
+            if (_fillLight != null) { _fillLight.intensity = fillIntensity; _fillLight.shadows = LightShadows.None; } // Заполняющий свет приглушён.
+            RenderSettings.ambientLight = ambient; // Ambient никогда не чёрный: тёмная холодная сине-серая серость (0.14, 0.19, 0.28).
+            Material sky = RenderSettings.skybox; // Скайбокс сцены.
+            if (sky != null) // Есть скайбокс.
+            {
+                if (sky.HasProperty("_Exposure")) sky.SetFloat("_Exposure", skyExposure); // Экспозиция звёзд/неба (в бурю ~0.02 — почти погашено).
+                if (sky.HasProperty("_Tint")) sky.SetColor("_Tint", Color.Lerp(_baseSkyTint, LunarStormManager.StormFogColorPeak, Mathf.Clamp01(storm01))); // Оттенок неба → цвет мглы.
+            }
         }
 
         // Возвращает базовое (спокойное) освещение сцены.
         internal void RestoreBaseLighting()
         {
-            ApplyStormLighting(_baseSunColor, _baseSunIntensity, _baseAmbientColor, _baseFillIntensity, _baseSkyExposure); // Исходная палитра.
+            ApplyStormLighting(_baseSunColor, _baseSunIntensity, _baseAmbientColor, _baseFillIntensity, _baseSkyExposure, 0f, false); // Исходная палитра, мягкие тени и светлое небо.
         }
 
         // Названия планет по экспедициям (первая — Луна, дальше — процедурные миры).
@@ -227,6 +240,7 @@ namespace LunarVan // Пространство имён игры.
                 sky.SetFloat("_Mapping", 1f); // 1 = Latitude Longitude (панорама 2:1).
                 sky.SetFloat("_ImageType", 0f); // 0 = 360 градусов.
                 sky.SetFloat("_Exposure", _baseSkyExposure); // Яркость звёзд (запоминаем базу для затемнения неба в бурю).
+                _baseSkyTint = sky.HasProperty("_Tint") ? sky.GetColor("_Tint") : Color.white; // v0.57: базовый оттенок неба (в бурю → цвет мглы).
                 RenderSettings.skybox = sky; // Назначаем скайбокс сцене.
             }
             // Атмосферный туман спокойной погоды: мягкая холодная сине-фиолетовая/стальная дымка, видимость 250–350 м (Exp2).
@@ -234,6 +248,7 @@ namespace LunarVan // Пространство имён игры.
             RenderSettings.fogColor = LunarStormManager.CalmFogColor; RenderSettings.fogDensity = LunarStormManager.CalmFogDensity; // ≈309 м видимости.
             RenderSettings.fogStartDistance = 0f; RenderSettings.fogEndDistance = 0f; // Для Exp2 не используются.
             BuildHorizonHaze(); // Дымка у горизонта на небе в тон туману — дальний горизонт мягко растворяется, без резкой линии на фоне космоса.
+            BuildStormFogDome(); // v0.57: купол непроглядной мглы бури (перекрывает небо/планеты/горизонт цветом тумана на пике).
             RenderSettings.ambientMode = AmbientMode.Flat; // Плоский ambient.
             _baseAmbientColor = new Color(0.10f, 0.11f, 0.20f); // Тёмный холодный ambient — тени читаются, объём рельефа не «залит».
             RenderSettings.ambientLight = _baseAmbientColor; // Контрастные тени с сине-фиолетовым оттенком.
@@ -320,6 +335,20 @@ namespace LunarVan // Пространство имён игры.
             GameObject go = RuntimeKit.Primitive(PrimitiveType.Sphere, "HorizonHaze", transform, Vector3.zero, Vector3.one * (radius * 2f), mat, 0, false); // Сфера-купол (без коллайдера).
             Renderer r = go.GetComponent<Renderer>(); if (r != null) { r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; } // Без теней.
             HorizonHaze hz = go.AddComponent<HorizonHaze>(); hz.HorizonAlpha = 0.94f; hz.FadeEnd = 0.42f; hz.Initialize(mat); // Слежение за камерой и цветом тумана.
+        }
+
+        // v0.57: купол непроглядной мглы бури вокруг основной камеры. На пике рисуется поверх неба/дальних планет и
+        // заливает фон цветом RenderSettings.fogColor — яркий горизонт/звёзды/планеты не просвечивают сквозь туман.
+        void BuildStormFogDome()
+        {
+            if (transform.Find("StormFogDome") != null) return; // Уже создан (небо строится один раз).
+            Shader sh = Shader.Find("LunarVan/StormFogDome"); if (sh == null) return; // Шейдер не найден — остаётся плотный RenderSettings.fog.
+            Material mat = new Material(sh) { name = "StormFogDomeMat", renderQueue = 2500 }; // После непрозрачных объектов, до прозрачных частиц.
+            mat.SetColor("_Color", LunarStormManager.StormFogColorPeak); mat.SetFloat("_Alpha", 0f); // Стартует невидимым (спокойная погода).
+            const float radius = 1400f; // Больше дальности видимости бури и дальности радара (22 м), меньше дальней плоскости камер (16000).
+            GameObject go = RuntimeKit.Primitive(PrimitiveType.Sphere, "StormFogDome", transform, Vector3.zero, Vector3.one * (radius * 2f), mat, 0, false); // Сфера-купол без коллайдера.
+            Renderer r = go.GetComponent<Renderer>(); if (r != null) { r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; r.enabled = false; } // Без теней; включается только в бурю.
+            FogDome = go.AddComponent<StormFogDome>(); FogDome.Radius = radius; FogDome.Initialize(this, mat); // Следит за камерой и цветом тумана.
         }
 
         // Направление стартовой точки (совпадает с BuildRoute в PlanetTerrain).

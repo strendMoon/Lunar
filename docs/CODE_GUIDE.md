@@ -2171,3 +2171,30 @@
 
 ### Тесты и сборка
 - Новый `MiningVibeV056_LaserCutter_MicroVibration_NoChaoticShake_NoCameraShake_AndRemoteSync` (амплитуды, плавность, реальная имитация удержания ЛКМ через `UpdateMiningTool`, отсутствие тряски камеры, затухание в ноль, сетевой напарник; скриншот `docs/screenshots/v056_cutter_micovibration.png`); PlayMode **51/51**; Windows v0.56-dev (x64, Mono2x): 188 526 155 байт, zip 66 256 324 байта (`LunarVan_Windows_x64_v0.56-dev.zip`).
+
+---
+
+## 70. Стена мглы лунной бури 3–5 м (в салоне и снаружи) · v0.57-dev
+
+### `LunarStormManager.cs`
+- Константы: `StormFogColorPeak = (0.11, 0.16, 0.24)`, `StormFogDensityPeak = 0.27f` (0.24–0.28), `StormAmbientColor = (0.14, 0.19, 0.28)`, `StormSunColor = (0.52, 0.62, 0.78)`, `StormSunIntensityFactor = 0.10f`, `StormSunIntensityMin/Max = 0.15/0.25`, `StormFogVisibilityOpacity = 0.80f`, `CalmFogDensity = 0.0056f`.
+- `FogDensityFor(v)`, `FogColorFor(v, flash)`, `ApplyGlobalFog(v, flash, out density, out color)` — единое глобальное применение `RenderSettings.fog=true`, `ExponentialSquared`, `fogDensity`, `fogColor` (без условий «в салоне/снаружи»). `VisibilityMetersFor(density)` — практическая видимость (80% скрытия): `sqrt(ln(1/(1-0.80)))/density` (пик ≈4.7 м, спокойно ≈227 м).
+- Публичные `StormDensity`, `StormFogColor` (текущие применённые значения), `SolarShadowsEnabled`.
+- `Tick`: sunIntensity = Lerp(base, Clamp(base * 0.10, 0.15, 0.25), v) * (1 + flash*0.05) ≈ 0.205; ambient → (0.14, 0.19, 0.28); fill → 20%; skyExposure → 0.02; `shadowsOff = v > 0.35`; вызывает `ApplyGlobalFog` и `_world.ApplyStormLighting(..., v, shadowsOff)`. `ResetStorm` возвращает спокойную дымку/свет/тени.
+
+### `WorldBootstrap.cs`, `StormFogDome.cs`, `Resources/Shaders/StormFogDome.shader`
+- `ApplyStormLighting(..., float storm01 = 0f, bool disableSunShadows = false)`: `_sunLight.shadows = None/Soft`, `shadowStrength = 0/0.90`; скайбокс: `_Exposure = skyExposure`, `_Tint = Lerp(baseTint, StormFogColorPeak, storm01)`.
+- `BuildStormFogDome()` (вызывается из `BuildSky`): сфера `StormFogDome` радиуса 1400 м, материал `LunarVan/StormFogDome` (Queue Geometry+500, ZTest LEqual, ZWrite On, Blend SrcAlpha), рендерер выключен в покое. `FogDome` — публичное свойство.
+- `StormFogDome.LateUpdate`: `Alpha = SmoothStep(InverseLerp(0.30, 0.68, StormVisual))`; цвет = `RenderSettings.fogColor`; рендерер включён при `Alpha >= 0.98`; позиция = `PlayerNicknameTag.FindFaceCamera().transform.position`.
+- Вспомогательная камера радара (farClip 22 м) купол не видит.
+
+### `EnvironmentQuality.cs`
+- Профили: `StormFogDensity = 0.27f` на всех пресетах; `StormVisibilityNow => LunarStormManager.VisibilityMetersFor(RenderSettings.fogDensity)`.
+- `UpdateStormFx`: вместо собственной формулы — `LunarStormManager.ApplyGlobalFog(visual01, flash, out _, out _)`.
+
+### `CockpitRadarScreen.cs`
+- `Setup`: подписка `RenderPipelineManager.beginCameraRendering/endCameraRendering` (отписка в `OnDestroy`). `OnPipelineBeginCamera`/`OnPipelineEndCamera` срабатывают только для `RadarCamera`: `BeginRadarFogBypass()` сохраняет и отключает туман (`RenderSettings.fog=false`), `EndRadarFogBypass()` восстанавливает и обновляет `FogBypassedInLastRender`/`LastBypassedFogDensity`/`FogBypassRenderCount`.
+- `RenderRadarFrame`: страховочные `BeginRadarFogBypass()`/`EndRadarFogBypass()` вокруг `RadarCamera.Render()`. Публичные `IsBypassingFogNow`, `FogBypassRenderCount`.
+
+### Тесты и сборка
+- Новый `StormV057_PolarStormFogWall_3to5m_InsideOutside_DarkSkySunShadowsOff_RadarOnlyBypass` (пик/салон/улица/реальный выход из броневика/пиксельный анализ верхней половины кадра/радар/сброс бури); обновлены `StormV015`, `GraphicsQuality_EnvironmentLod`, `MapV029`; PlayMode **52/52**; скриншоты `docs/screenshots/v057_storm_inside.png`, `v057_storm_outside.png`, `v057_storm_exit.png`; Windows v0.57-dev (x64, Mono2x): 188 538 335 байт, zip 66 259 621 байт (`LunarVan_Windows_x64_v0.57-dev.zip`).

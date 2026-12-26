@@ -24,14 +24,18 @@ namespace LunarVan // Пространство имён игры.
         // --- Константы фаз и палитры ---
         public const float StormWarningLead = 50f; // Фаза приближения за 50 с до пика (в диапазоне 45–60 с).
         public const float StormFadeSeconds = 10f; // Плавное стихание визуала после пика, сек.
-        public static readonly Color StormAmbientColor = new Color(0.18f, 0.24f, 0.34f, 1f); // Рассеянная холодная тёмно-синяя серость (не чёрная ночь).
-        public static readonly Color StormSunColor = new Color(0.62f, 0.72f, 0.85f, 1f); // Холодный бледно-голубой рассеянный свет.
-        public const float StormSunIntensityFactor = 0.28f; // Солнце/лунный свет на пике — 28% яркости (с вспышкой до 33%, в пределах 25–35%).
-        public const float StormFogColorR = 0.14f, StormFogColorG = 0.19f, StormFogColorB = 0.27f; // Плотная тёмно-сине-серая мгла (RenderSettings.fogColor).
-        public const float StormFogDensityPeak = 0.58f; // Exp2-плотность на пике: видимость ~3 м (sqrt(3)/0.58 ≈ 2.99 м).
-        public const float StormVisibilityMeters = 3.0f; // Целевая видимость на пике, м.
-        public const float CalmFogDensity = 0.0056f; // Exp2-плотность спокойной атмосферной дымки: видимость sqrt(3)/0.0056 ≈ 309 м (250–350 м).
-        public const float CalmFogVisibilityMeters = 309f; // Справочная видимость спокойной погоды, м.
+        // v0.57: тёмная холодная палитра пика бури (единая для салона и улицы).
+        public static readonly Color StormAmbientColor = new Color(0.14f, 0.19f, 0.28f, 1f); // Рассеянный тёмно-сине-серый ambient (RenderSettings.ambientLight).
+        public static readonly Color StormSunColor = new Color(0.52f, 0.62f, 0.78f, 1f); // Холодный приглушённый сине-серый свет.
+        public const float StormSunIntensityFactor = 0.10f; // Доля базовой яркости солнца на пике (~0.205 при базе 2.05 → в диапазоне 0.15–0.25).
+        public const float StormSunIntensityMin = 0.15f, StormSunIntensityMax = 0.25f; // Допустимый диапазон интенсивности основного Directional Light в пик бури.
+        public const float StormFogColorR = 0.11f, StormFogColorG = 0.16f, StormFogColorB = 0.24f; // Плотная тёмно-сине-серая мгла (RenderSettings.fogColor).
+        public static readonly Color StormFogColorPeak = new Color(StormFogColorR, StormFogColorG, StormFogColorB, 1f); // Эталонный цвет мглы на пике.
+        public const float StormFogDensityPeak = 0.27f; // v0.57: Exp2-плотность на пике (0.24–0.28): объекты дальше 4–5 м растворяются в мгле.
+        public const float StormVisibilityMeters = 4.0f; // Целевая практическая видимость на пике (3–5 м), м.
+        public const float StormFogVisibilityOpacity = 0.80f; // Практическая видимость: дистанция, где мгла скрывает 80% объекта (едва различимый силуэт).
+        public const float CalmFogDensity = 0.0056f; // Exp2-плотность спокойной атмосферной дымки: практическая видимость ≈227 м (дальний горизонт растворяется).
+        public const float CalmFogVisibilityMeters = 227f; // Справочная видимость спокойной погоды (80% скрытия), м.
         public static readonly Color CalmFogColor = new Color(0.24f, 0.27f, 0.42f, 1f); // Холодный сине-фиолетовый/стальной оттенок дымки (дальний горизонт растворяется).
 
         // --- Состояние расписания и фаз ---
@@ -69,6 +73,10 @@ namespace LunarVan // Пространство имён игры.
         public Color CurrentAmbient { get; private set; } // Текущий ambient (для тестов палитры).
         public Color CurrentSunColor { get; private set; } // Текущий цвет солнца.
         public float CurrentSunIntensity { get; private set; } // Текущая яркость солнца.
+        // v0.57: глобальное состояние мглы бури (одинаково для камеры в салоне и снаружи, для всех камер игроков).
+        public float StormDensity { get; private set; } = CalmFogDensity; // Текущая плотность RenderSettings.fogDensity (на пике = StormFogDensityPeak).
+        public Color StormFogColor { get; private set; } = CalmFogColor; // Текущий цвет RenderSettings.fogColor (на пике = StormFogColorPeak).
+        public bool SolarShadowsEnabled { get; private set; } = true; // Отключены ли резкие солнечные тени на пике бури.
 
         // Базовые значения света (запоминаем при инициализации).
         Color _baseSunColor, _baseAmbientColor; // Базовые цвета.
@@ -104,8 +112,34 @@ namespace LunarVan // Пространство имён игры.
             CameraShakeAmplitude = 0f; CameraShakePos = Vector3.zero; CameraShakeEuler = Vector3.zero; // Без тряски.
             LightningFlash = 0f; LightningCount = 0; _lightningTimer = UnityEngine.Random.Range(4f, 9f); _time = 0f; // Молнии.
             CurrentAmbient = _baseAmbientColor; CurrentSunColor = _baseSunColor; CurrentSunIntensity = _baseSunIntensity; // Палитра.
+            SolarShadowsEnabled = true; // Резкие солнечные тени снова включены в спокойную погоду.
+            StormDensity = CalmFogDensity; StormFogColor = CalmFogColor; // Спокойная дымка.
+            ApplyGlobalFog(0f, 0f, out _, out _); // Глобальный туман: спокойная дымка (fog=true, Exp2).
             if (_world != null) _world.RestoreBaseLighting(); // Возвращаем обычный свет.
         }
+
+        // v0.57: плотность Exp2-тумана по визуальной интенсивности бури (0 — спокойная дымка, 1 — пик 0.27).
+        public static float FogDensityFor(float visual01) => Mathf.Lerp(CalmFogDensity, StormFogDensityPeak, Mathf.Clamp01(visual01));
+        // v0.57: цвет мглы по визуальной интенсивности бури: спокойный стальной → плотный тёмно-сине-серый (0.11, 0.16, 0.24).
+        public static Color FogColorFor(float visual01, float flash = 0f)
+        {
+            float v = Mathf.Clamp01(visual01); // 0..1.
+            Color c = Color.Lerp(CalmFogColor, StormFogColorPeak, Mathf.SmoothStep(0f, 1f, v)); // Плавный переход палитры.
+            c += new Color(0.04f, 0.055f, 0.08f) * (Mathf.Clamp01(flash) * v); // Вспышка молнии чуть подсвечивает мглу.
+            c.a = 1f; return c; // Непрозрачный цвет.
+        }
+        // v0.57: единое глобальное применение тумана бури (RenderSettings) — без условий «в салоне/снаружи».
+        public static void ApplyGlobalFog(float visual01, float flash, out float density, out Color color)
+        {
+            density = FogDensityFor(visual01); color = FogColorFor(visual01, flash); // Значения на этот кадр.
+            RenderSettings.fog = true; // Туман включён всегда (и в салоне, и на улице, и для всех основных камер).
+            RenderSettings.fogMode = FogMode.ExponentialSquared; // Строго Exp2.
+            RenderSettings.fogColor = color; // Тёмно-сине-серая мгла.
+            RenderSettings.fogDensity = density; // 0.0056 (спокойно) → 0.27 (пик).
+            RenderSettings.fogStartDistance = 0f; RenderSettings.fogEndDistance = 0f; // Для Exp2 не используются.
+        }
+        // v0.57: практическая дальность видимости (м), где Exp2-туман скрывает ~80% объекта при данной плотности.
+        public static float VisibilityMetersFor(float density) => density > 0.0001f ? Mathf.Sqrt(Mathf.Log(1f / (1f - StormFogVisibilityOpacity))) / density : 999f;
 
         // Принудительный запуск пика бури (тесты/события/быстрый тест); seconds <= 0 — стандартный пик 2.5 минуты.
         public void ForceStorm(float seconds = 0f)
@@ -196,16 +230,21 @@ namespace LunarVan // Пространство имён игры.
                 if (_lightningTimer <= 0f) { TriggerLightning(); _lightningTimer = UnityEngine.Random.Range(3.2f, 8.5f); } // Редкая вспышка.
             }
             else { _lightningTimer = Mathf.Max(_lightningTimer, 2.5f); if (!lightningAllowed) LightningFlash = 0f; } // На Low/Medium — без молний.
-            // Освещение и палитра: рассеянная тёмно-синяя серость вместо чёрной ночи.
+            // Освещение и палитра (v0.57): тёмная холодная серость вместо солнечного дня — и в салоне, и снаружи.
             float v = Mathf.Clamp01(StormVisual); // Визуальная интенсивность.
             float flash = LightningFlash; // Вспышка.
-            Color sunColor = Color.Lerp(_baseSunColor, StormSunColor, v); // Холодный бледно-голубой свет.
-            float sunIntensity = Mathf.Lerp(_baseSunIntensity, _baseSunIntensity * StormSunIntensityFactor, v) * (1f + flash * 0.18f); // 30% яркости + вспышка.
-            Color ambient = Color.Lerp(_baseAmbientColor, StormAmbientColor, v) + new Color(0.08f, 0.11f, 0.15f) * flash; // Ambient не в ноль: (0.18, 0.24, 0.34).
-            float fill = Mathf.Lerp(_baseFillIntensity, _baseFillIntensity * 0.35f, v); // Заполняющий свет приглушён.
-            float skyExposure = Mathf.Lerp(_baseSkyExposure, _baseSkyExposure * 0.38f, v) + flash * 0.25f; // Небо темнеет в приближении.
+            Color sunColor = Color.Lerp(_baseSunColor, StormSunColor, v); // Холодный приглушённый сине-серый свет.
+            float peakSun = Mathf.Clamp(_baseSunIntensity * StormSunIntensityFactor, StormSunIntensityMin, StormSunIntensityMax); // 0.15–0.25 (≈0.205).
+            float sunIntensity = Mathf.Lerp(_baseSunIntensity, peakSun, v) * (1f + flash * 0.05f); // На пике ~0.205 + лёгкая вспышка.
+            Color ambient = Color.Lerp(_baseAmbientColor, StormAmbientColor, v) + new Color(0.03f, 0.04f, 0.055f) * (flash * v); // На пике (0.14, 0.19, 0.28).
+            float fill = Mathf.Lerp(_baseFillIntensity, _baseFillIntensity * 0.20f, v); // Заполняющий свет приглушён.
+            float skyExposure = Mathf.Lerp(_baseSkyExposure, 0.02f, v) + flash * 0.04f; // Небо почти погашено в бурю — яркий горизонт не просвечивает.
+            bool shadowsOff = v > 0.35f; // Резкие солнечные тени на пике бури отключаются.
+            SolarShadowsEnabled = !shadowsOff; // Публичное состояние для тестов/отладки.
             CurrentAmbient = ambient; CurrentSunColor = sunColor; CurrentSunIntensity = sunIntensity; // Состояние для тестов.
-            if (_world != null) _world.ApplyStormLighting(sunColor, sunIntensity, ambient, fill, skyExposure); // Применяем к сцене.
+            ApplyGlobalFog(v, flash, out float stormDensity, out Color stormFogColor); // v0.57: глобальная стена мглы (одинаково в салоне и снаружи).
+            StormDensity = stormDensity; StormFogColor = stormFogColor; // Текущее состояние мглы для тестов/камеры радара.
+            if (_world != null) _world.ApplyStormLighting(sunColor, sunIntensity, ambient, fill, skyExposure, v, shadowsOff); // Применяем свет/небо к сцене.
         }
 
         // Сила ветра для пешего игрока в точке (у броневика — аэродинамическая тень, в открытом поле — полная).

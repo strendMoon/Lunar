@@ -1,10 +1,17 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.56-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.56.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.56.0/LunarVan_Windows_x64_v0.56-dev.zip)
+Текущая версия: **v0.57-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.57.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.57.0/LunarVan_Windows_x64_v0.57-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.56-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.57-dev)
 
-### Мягкая микровибрация лазерного резака при добыче · v0.56-dev
+### Пик лунной (полярной) бури: непроглядная стена мглы 3–5 м в салоне и снаружи · v0.57-dev
+
+| | |
+|---|---|
+| ![Пик бури v0.57 в салоне броневика: тёмное приглушённое освещение, окна затянуты плотной тёмно-сине-серой мглой, яркое небо/горизонт не просвечивают](docs/screenshots/v057_storm_inside.png) | ![Пик бури v0.57 снаружи пешком: вся сцена и небо закрыты плотной тёмно-сине-серой мглой (Exp2 0.27, цвет 0.11/0.16/0.24), видимость 3–5 м, предметы дальше 4–5 м полностью растворяются](docs/screenshots/v057_storm_outside.png) |
+| ![Пик бури v0.57 сразу после реального выхода из броневика через боковую дверь: туман не ослабляется и не отключается — снаружи та же плотная стена мглы, купол мглы следует за камерой игрока](docs/screenshots/v057_storm_exit.png) | |
+
+### Мягкая микровибрация лазерного резака при добыче · v0.56-dev (сохранено в v0.57)
 
 | |
 |---|
@@ -184,6 +191,18 @@
 ---
 
 ## История версий
+
+### Стена мглы лунной (полярной) бури 3–5 м: одинаково в салоне и снаружи, тёмная палитра, небо закрыто куполом, туман обходит только камера радара · v0.57-dev
+
+**Сделано:**
+- **Единая глобальная стена мглы (`LunarStormManager.cs`, `EnvironmentQuality.cs`):** параметры тумана на пике: `RenderSettings.fog = true`, `RenderSettings.fogMode = FogMode.ExponentialSquared`, `RenderSettings.fogDensity = 0.27` (константа `StormFogDensityPeak = 0.27`, диапазон 0.24–0.28; одинакова на всех пресетах качества), `RenderSettings.fogColor = new Color(0.11f, 0.16f, 0.24f)` (`StormFogColorPeak`). Добавлены `LunarStormManager.FogDensityFor`, `FogColorFor`, `ApplyGlobalFog`, `VisibilityMetersFor` и публичные `StormDensity`/`StormFogColor` — туман применяется глобально ко всей сцене и ко всем основным камерам игроков без каких-либо условий «в салоне/снаружи» и не ослабляется при выходе из броневика. Практическая видимость (`StormVisibilityNow`, 80% скрытия Exp2) на пике ≈4.7 м (3–5 м), в спокойную погоду ≈227 м.
+- **Тёмная палитра и приглушение солнца (`LunarStormManager.cs`, `WorldBootstrap.ApplyStormLighting`):** на пике основной `Directional Light` (`SunLight`) получает интенсивность ≈0.205 (0.10 от базы 2.05, зажато в 0.15–0.25), холодный цвет (0.52, 0.62, 0.78); резкие солнечные тени отключаются (`LightShadows.None`, `shadowStrength = 0`), флаг `SolarShadowsEnabled = false`; `RenderSettings.ambientLight` и `CurrentAmbient` → (0.14, 0.19, 0.28); заполняющий свет приглушён. В спокойную погоду и после бури тени Soft, солнце и ambient восстанавливаются (`RestoreBaseLighting`).
+- **Небо погашено и закрыто куполом мглы (`WorldBootstrap.cs`, `StormFogDome.cs`, `Resources/Shaders/StormFogDome.shader`):** экспозиция скайбокса `Skybox/Panoramic` на пике опускается до 0.02, оттенок `_Tint` переопределяется на цвет мглы (в спокойную погоду возвращается). Добавлен `StormFogDome` — сфера радиуса 1400 м вокруг основной камеры игрока (следует за `PlayerNicknameTag.FindFaceCamera()`), шейдер `LunarVan/StormFogDome` (очередь Geometry+500, ZTest LEqual, ZWrite On, без туманных файлов шейдера): на плотной фазе бури (StormVisual ≥ ~0.68) она рисуется поверх неба, звёзд, планет, туманностей, солнца и дальнего горизонта цветом `RenderSettings.fogColor`, поэтому яркий горизонт не просвечивает сквозь туман; ближние объекты (салон, броневик в 2–5 м) остаются видны и дополнительно тонируются Exp2-туманом. В спокойную погоду и в фазе приближения рендерер купола выключен. Камера радара с farClip 22 м купол не видит.
+- **Единственное исключение — камера ретро-монитора радара (`CockpitRadarScreen.cs`):** подписка на `RenderPipelineManager.beginCameraRendering`/`endCameraRendering`; при рендере именно `RadarCamera` туман сохраняется и отключается (`BeginRadarFogBypass`), сразу после рендера восстанавливается (`EndRadarFogBypass`); страховочный вызов вокруг `RadarCamera.Render()` и отписка в `OnDestroy`. Публичные `IsBypassingFogNow`, `FogBypassRenderCount`, прежние `FogBypassedInLastRender`/`LastBypassedFogDensity`. Основная камера игрока (и камера водителя/пассажира) туман никогда не отключает.
+- **Проверка:** PlayMode **52/52** — новый `StormV057_PolarStormFogWall_3to5m_InsideOutside_DarkSkySunShadowsOff_RadarOnlyBypass`: спокойное состояние (дымка, Soft-тени, светлое небо, купол выключен); пик бури — fog=true/Exp2/плотность 0.27 (0.24–0.28), видимость 4.70 м, цвет (0.11, 0.16, 0.24), солнце 0.205 (0.15–0.25) с `LightShadows.None` и нулевой силой теней, ambient (0.14, 0.19, 0.28), экспозиция скайбокса 0.02 и сине-серый `_Tint`, купол мглы активен и следует за основной камерой; снаружи в 22 м от броневика и в салоне параметры мглы идентичны (не ослабляются), медианный цвет верхней половины кадра равен (0.11, 0.16, 0.24), доля ярких пикселей < 0.01–0.02; после реального выхода из броневика через боковую дверь туман тот же, купол следует за камерой; включённый ретро-монитор радара обходит туман (`FogBypassRenderCount` растёт, `LastBypassedFogDensity` 0.24–0.28), после рендера радара туман восстановлен, а рендер основной камеры счётчик обходов не увеличивает и рендерит полную мглу; после `ResetStorm` восстанавливаются солнце/тени/дымка/небо и купол выключается. Скриншоты `docs/screenshots/v057_storm_inside.png`, `v057_storm_outside.png`, `v057_storm_exit.png`. Обновлены ожидания в `StormV015`, `GraphicsQuality_EnvironmentLod`, `MapV029` под новые плотность/цвет/палитру/метрику видимости. Все прежние тесты (v0.01–v0.56) проходят.
+- **Windows-сборка v0.57-dev (x64, Mono2x):** 188 538 335 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.57-dev.zip` (66 259 621 байт).
+
+---
 
 ### Мягкая микровибрация лазерного резака вместо сильной хаотичной тряски руки и экрана · v0.56-dev
 

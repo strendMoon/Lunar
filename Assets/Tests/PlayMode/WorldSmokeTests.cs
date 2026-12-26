@@ -1934,13 +1934,13 @@ namespace LunarVan.Tests
             Assert.AreEqual(200f, planet.Lod1RadiusNow, 0.01f, "LOD1 рельефа на «Низком» — 200 м"); // LOD1.
             // Частицы и туман бури на «Низком»: упрощённые (мало частиц, простой линейный туман).
             world.ForceStorm(30f); world.StormIntensity = 1f; // Буря для замера эффектов.
-            yield return null; yield return new WaitForSecondsRealtime(0.25f); // Кадры обновления эффектов.
+            yield return null; yield return new WaitForSecondsRealtime(0.45f); // v0.57: даём визуалу выйти на 100% (0.15 с) + кадры обновления эффектов.
             world.StormIntensity = 1f; yield return null; // Держим интенсивность 100%.
             Assert.LessOrEqual(q.StormMaxParticles, 100, "На «Низком» максимум частиц бури минимален"); // Частицы.
             Assert.Less(q.StormRateNow, 40f, "На «Низком» упрощённая плотность частиц бури"); // Плотность.
             Assert.IsTrue(q.FogActive, "Во время бури туман включён и на «Низком» (упрощённый)"); // Туман.
             Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "На «Низком» туман тоже Exp2 — видимость 3 м одинакова на всех пресетах"); // Режим тумана.
-            Assert.That(q.StormVisibilityNow, Is.InRange(2.4f, 4.0f), $"На «Низком» видимость в пике бури должна быть около 3 м (сейчас {q.StormVisibilityNow:0.00} м)"); // Видимость 3 м.
+            Assert.That(q.StormVisibilityNow, Is.InRange(3.0f, 5.0f), $"На «Низком» видимость в пике бури должна быть 3–5 м (сейчас {q.StormVisibilityNow:0.00} м)"); // v0.57: видимость 3–5 м.
             float lowRate = q.StormRateNow; // Запоминаем плотность Low.
             Debug.Log($"[LunarVanTest] quality Low ok: visible={q.DecorVisible}, simplified={q.DecorSimplified}, culled={q.DecorCulled}, occluded={q.DecorOccluded}, flora={q.FloraVisible}/{q.FloraTotal}, lights={q.ActiveLights}/{q.TotalLights}, stormRate={lowRate:0}/s, maxParticles={q.StormMaxParticles}, fog={q.FogModeNow}, terrain={planet.Lod1RadiusNow:0}/{planet.ActiveRadiusNow:0}"); // Лог.
             // Коллайдеры и геймплей не изменились.
@@ -2311,7 +2311,7 @@ namespace LunarVan.Tests
             Assert.AreEqual(0, world.StormPhase, "На старте спокойная фаза"); // Спокойно.
             Assert.IsTrue(q.FogActive, "В спокойную погоду включён атмосферный туман (дальний горизонт растворяется в дымке)"); // Туман спокойной погоды.
             Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "Спокойный туман — экспоненциальный квадратичный (Exp2)"); // Режим.
-            Assert.That(q.StormVisibilityNow, Is.InRange(250f, 350f), $"В спокойную погоду видимость 250–350 м (сейчас {q.StormVisibilityNow:0} м)"); // Видимость.
+            Assert.That(q.StormVisibilityNow, Is.InRange(180f, 260f), $"В спокойную погоду практическая видимость 180–260 м (сейчас {q.StormVisibilityNow:0} м)"); // v0.57: видимость (80% скрытия).
             Color calmFog = q.FogColorNow; Assert.Greater(calmFog.b, calmFog.r + 0.08f, "Спокойный туман — холодный сине-фиолетовый/стальной оттенок"); Assert.Greater(calmFog.b, 0.25f, "Дымка не чёрная"); // Цвет.
             Assert.AreEqual(LunarStormManager.StormFogDensityPeak, EnvironmentQuality.Get(0).StormFogDensity, 0.001f, "Плотность тумана на пике одинакова на всех пресетах"); // Одинаковый туман.
             Assert.AreEqual(EnvironmentQuality.Get(2).StormFogDensity, EnvironmentQuality.Get(1).StormFogDensity, 0.0001f); // Среднее = Высокое.
@@ -2342,7 +2342,7 @@ namespace LunarVan.Tests
             Assert.That(sm.StormVisual, Is.InRange(0.08f, 0.55f), $"Визуал приближения нарастает плавно (сейчас {sm.StormVisual:0.00})"); // Плавный вход.
             Assert.Greater(q.StormSparkRateNow, 0f, "На Высоком в фазе приближения уже появляются первые искры статики на корпусе"); // Искры.
             Assert.AreEqual(1, Field<int>(ui, "_weatherMode"), "Датчик погоды переходит в режим предупреждения"); // HUD.
-            Assert.That(sm.CurrentSunIntensity, Is.GreaterThan(LunarStormManager.StormSunIntensityFactor * 1.95f * 1.5f), "В приближении солнце ещё не погашено до уровня пика"); // Свет.
+            Assert.Greater(sm.CurrentSunIntensity, 0.5f, "В приближении солнце ещё не погашено до уровня пика (0.15–0.25)"); // Свет.
 
             // --- 4. Пик бури: туман ~3 м, холодная рассеянная палитра (не чёрная ночь), многослойные частицы ---
             sm.ForceStorm(60f); world.StormIntensity = 1f; // Полноценный пик для замеров.
@@ -2350,20 +2350,17 @@ namespace LunarVan.Tests
             Assert.IsTrue(world.StormActive, "Пик бури активен"); Assert.AreEqual(2, world.StormPhase); // Фаза 2.
             Assert.That(sm.StormVisual, Is.InRange(0.99f, 1.0f), "Визуал пика — 100%"); // Пик.
             Assert.IsTrue(q.FogActive); Assert.AreEqual(FogMode.ExponentialSquared, q.FogModeNow, "На пике — экспоненциальный квадратичный туман"); // Туман Exp2.
-            Assert.That(q.FogDensityNow, Is.InRange(0.54f, 0.62f), $"Плотность тумана на пике должна давать видимость ~3 м (сейчас {q.FogDensityNow:0.000})"); // Плотность.
-            Assert.That(q.StormVisibilityNow, Is.InRange(2.4f, 4.0f), $"Видимость на пике должна быть около 3 м (сейчас {q.StormVisibilityNow:0.00} м)"); // Видимость.
+            Assert.That(q.FogDensityNow, Is.InRange(0.24f, 0.28f), $"v0.57: плотность тумана на пике 0.24–0.28 (сейчас {q.FogDensityNow:0.000})"); // Плотность.
+            Assert.That(q.StormVisibilityNow, Is.InRange(3.0f, 5.0f), $"v0.57: видимость на пике 3–5 м (сейчас {q.StormVisibilityNow:0.00} м)"); // Видимость.
             Color fogCol = q.FogColorNow; // Цвет тумана.
-            Assert.Greater(fogCol.b, fogCol.r + 0.07f, "Туман бури — сине-серый, а не чёрный/бурый"); // Холодный оттенок.
-            Assert.Greater(fogCol.b, 0.24f, "Синий канал тумана должен быть заметным (не чёрный экран)"); // Не чёрный.
-            Assert.Greater(fogCol.r, 0.11f, "Туман не проваливается в чёрный"); // Серость.
+            Assert.That(fogCol.r, Is.EqualTo(0.11f).Within(0.03f), "v0.57: красный канал мглы ≈ 0.11"); Assert.That(fogCol.g, Is.EqualTo(0.16f).Within(0.03f), "v0.57: зелёный канал мглы ≈ 0.16"); Assert.That(fogCol.b, Is.EqualTo(0.24f).Within(0.03f), "v0.57: синий канал мглы ≈ 0.24"); // Цвет (0.11, 0.16, 0.24).
+            Assert.Greater(fogCol.b, fogCol.r + 0.07f, "Туман бури — холодный тёмно-сине-серый, а не чёрный/бурый"); // Холодный оттенок.
             Color amb = sm.CurrentAmbient; // Ambient (рассеянный свет).
-            Assert.Greater(amb.b, 0.28f, "Ambient на пике — холодная тёмно-синяя серость, не ноль"); // Ambient.
-            Assert.Greater(amb.r, 0.13f, "Ambient не чёрный (читаемость салона/приборки/силуэтов)"); // Ambient.
-            Assert.Less(amb.r, 0.30f, "Ambient остаётся тёмным/приглушённым"); // Тёмный.
-            Assert.Greater(amb.b, amb.r + 0.08f, "Ambient холодный сине-стальной"); // Оттенок.
-            Assert.Greater(RenderSettings.ambientLight.b, 0.28f, "RenderSettings.ambientLight не выключен в ноль"); // Сцена.
-            Assert.That(sm.CurrentSunIntensity, Is.InRange(1.95f * 0.24f, 1.95f * 0.36f), $"Основной свет на пике приглушён до 25–35% (сейчас {sm.CurrentSunIntensity / 1.95f * 100f:0}%)"); // Солнце.
-            Assert.Greater(sm.CurrentSunColor.b, sm.CurrentSunColor.r, "Основной свет на пике — холодный бледно-голубой/серый"); // Оттенок солнца.
+            Assert.That(amb.r, Is.EqualTo(0.14f).Within(0.04f), "v0.57: ambient.r ≈ 0.14"); Assert.That(amb.g, Is.EqualTo(0.19f).Within(0.04f), "v0.57: ambient.g ≈ 0.19"); Assert.That(amb.b, Is.EqualTo(0.28f).Within(0.04f), "v0.57: ambient.b ≈ 0.28"); // Ambient (0.14, 0.19, 0.28).
+            Assert.Greater(amb.b, amb.r + 0.08f, "Ambient холодный тёмно-сине-серый"); // Оттенок.
+            Assert.That(RenderSettings.ambientLight.b, Is.EqualTo(0.28f).Within(0.05f), "RenderSettings.ambientLight — тёмный сине-серый тон"); // Сцена.
+            Assert.That(sm.CurrentSunIntensity, Is.InRange(0.15f, 0.25f), $"v0.57: основной Directional Light на пике приглушён до 0.15–0.25 (сейчас {sm.CurrentSunIntensity:0.000})"); // Солнце.
+            Assert.Greater(sm.CurrentSunColor.b, sm.CurrentSunColor.r, "Основной свет на пике — холодный приглушённый серо-синий"); // Оттенок солнца.
             Assert.That(van.Headlights[0].intensity, Is.GreaterThan(4.5f), "На пике фары броневика усиливаются, пробивая пыль"); // Фары.
             // Многослойные частицы.
             Assert.GreaterOrEqual(q.StormActiveLayers, 5, $"На Высоком работают все 5 слоёв частиц бури (сейчас {q.StormActiveLayers})"); // Слои.
@@ -2397,7 +2394,7 @@ namespace LunarVan.Tests
             Assert.Greater(q.PostVignetteNow, q.CurrentProfile.VignetteIntensity + 0.08f, "Виньетка на пике усиливается"); // Виньетка.
             SetField(pl.Health, "_radSmooth", 0.85f); yield return null; yield return null; // Имитируем высокий уровень радиации (игрок снаружи).
             Assert.Greater(q.PostGrainNow, 0.30f, $"Зернистость/помехи усиливаются при росте радиации (сейчас {q.PostGrainNow:0.00})"); // Grain.
-            Debug.Log($"[LunarVanTest] v0.15 storm peak ok: fogDensity={q.FogDensityNow:0.000}, visibility={q.StormVisibilityNow:0.00} m, fogColor={fogCol}, ambient={amb}, sun={sm.CurrentSunIntensity:0.00} ({sm.CurrentSunIntensity / 1.95f * 100f:0}%), layers={q.StormActiveLayers}, grain={q.PostGrainNow:0.00}"); // Лог.
+            Debug.Log($"[LunarVanTest] v0.15 storm peak ok: fogDensity={q.FogDensityNow:0.000}, visibility={q.StormVisibilityNow:0.00} m, fogColor={fogCol}, ambient={amb}, sun={sm.CurrentSunIntensity:0.000}, layers={q.StormActiveLayers}, grain={q.PostGrainNow:0.00}"); // Лог.
 
             // --- 5. Ветер снаружи заметно сносит пешего игрока (в открытом поле) ---
             pl.transform.position = testSpot; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); SetHeld(); // То же открытое место.
@@ -4369,11 +4366,11 @@ namespace LunarVan.Tests
             // --- 2. Атмосферный туман спокойной погоды: RenderSettings.fog=true, Exp2, видимость 250–350 м, холодный сине-фиолетовый/стальной оттенок ---
             Assert.IsTrue(RenderSettings.fog, "В спокойной погоде включён атмосферный туман (дальний горизонт растворяется в дымке)"); // Туман вкл.
             Assert.AreEqual(FogMode.ExponentialSquared, RenderSettings.fogMode, "Режим тумана — экспоненциальный квадратичный (ExponentialSquared)"); // Режим.
-            float calmVis = Mathf.Sqrt(3f) / Mathf.Max(0.0001f, RenderSettings.fogDensity); // Видимость 95% непрозрачности Exp2.
-            Assert.That(calmVis, Is.InRange(250f, 350f), $"Видимость в спокойную погоду 250–350 м (сейчас {calmVis:0} м, density={RenderSettings.fogDensity:0.0000})"); // Видимость.
-            Assert.That(q.StormVisibilityNow, Is.InRange(250f, 350f), "StormVisibilityNow в спокойную погоду тоже 250–350 м"); // Согласованность.
+            float calmVis = LunarStormManager.VisibilityMetersFor(RenderSettings.fogDensity); // v0.57: практическая видимость (80% скрытия Exp2-туманом).
+            Assert.That(calmVis, Is.InRange(180f, 260f), $"Видимость в спокойную погоду 180–260 м (сейчас {calmVis:0} м, density={RenderSettings.fogDensity:0.0000})"); // Видимость.
+            Assert.That(q.StormVisibilityNow, Is.InRange(180f, 260f), "StormVisibilityNow в спокойную погоду тоже 180–260 м"); // Согласованность.
             Color calmFog = RenderSettings.fogColor; Assert.Greater(calmFog.b, calmFog.r + 0.08f, "Спокойный туман — холодный сине-фиолетовый/стальной оттенок"); Assert.Greater(calmFog.b, 0.30f, "Дымка не чёрная и не бурая"); Assert.Less(calmFog.r, 0.40f, "Оттенок холодный, не тёплый"); // Цвет.
-            yield return new WaitForSecondsRealtime(0.3f); Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared && Mathf.Abs(Mathf.Sqrt(3f) / RenderSettings.fogDensity - calmVis) < 5f, "Туман спокойной погоды стабильно удерживается менеджером качества"); // Стабильность.
+            yield return new WaitForSecondsRealtime(0.3f); Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared && Mathf.Abs(LunarStormManager.VisibilityMetersFor(RenderSettings.fogDensity) - calmVis) < 5f, "Туман спокойной погоды стабильно удерживается менеджером качества"); // Стабильность.
             Debug.Log($"[LunarVanTest] v0.29 calm fog ok: density={RenderSettings.fogDensity:0.00000}, visibility={calmVis:0} m, color={calmFog}"); // Лог.
 
             // --- 3. Контрастное освещение: низкое тёплое солнце, длинные тени, убран плоский залив; лёгкий Bloom ---
@@ -7407,6 +7404,87 @@ namespace LunarVan.Tests
         }
 
         static float rField(HandItemVisualizer h, string name) => Field<float>(h, name); // Хелпер чтения приватного поля резака.
+
+        [UnityTest]
+        public IEnumerator StormV057_PolarStormFogWall_3to5m_InsideOutside_DarkSkySunShadowsOff_RadarOnlyBypass() // v0.57: на пике лунной (полярной) бури единая непроглядная тёмно-сине-серая мгла 3–5 м (Exp2 0.24–0.28, цвет 0.11/0.16/0.24) и в салоне, и снаружи пешком; солнце 0.15–0.25 без резких теней, ambient (0.14/0.19/0.28), небо погашено и закрыто куполом мглы (яркий горизонт/планеты не просвечивают); только вспомогательная камера ретро-монитора радара отключает туман на время своего рендера (begin/endCameraRendering), основная камера игрока всегда рендерит полную мглу.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; VanRig van = world.Van; LunarStormManager sm = world.StormManager; WorldQualityManager q = world.Quality; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(sm); Assert.IsNotNull(q); // Все на месте.
+            GameSettings.QualityIndex = 1; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.4f); // Среднее: без молний/постобработки — чистая палитра.
+            Light sun = Field<Light>(world, "_sunLight"); Assert.IsNotNull(sun, "Основной Directional Light SunLight существует"); Material sky = RenderSettings.skybox; Assert.IsNotNull(sky, "Скайбокс сцены существует"); // Свет/небо.
+            // --- 0. Спокойная погода: базовая дымка, тени/небо как обычно, купол мглы выключен ---
+            Assert.IsTrue(sm.SolarShadowsEnabled, "В спокойную погоду солнечные тени включены"); Assert.AreEqual(LightShadows.Soft, sun.shadows, "В спокойную погоду у солнца мягкие тени"); // Тени.
+            Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared, "Спокойная дымка: fog=true, Exp2"); Assert.That(RenderSettings.fogDensity, Is.EqualTo(LunarStormManager.CalmFogDensity).Within(0.0006f), "Спокойная плотность дымки 0.0056"); // Туман.
+            float calmExposure = sky.HasProperty("_Exposure") ? sky.GetFloat("_Exposure") : 0f; Assert.Greater(calmExposure, 0.5f, "В спокойную погоду небо не погашено (звёзды/планеты видны)"); // Небо.
+            Assert.IsNotNull(world.FogDome, "v0.57: купол мглы бури создан в мире"); Assert.IsFalse(world.FogDome.DomeVisible, "В спокойную погоду купол мглы выключен"); // Купол.
+            Assert.That(LunarStormManager.StormFogDensityPeak, Is.InRange(0.24f, 0.28f), "v0.57: пиковая плотность тумана бури в диапазоне 0.24–0.28"); Assert.That(LunarStormManager.StormFogColorPeak.r, Is.EqualTo(0.11f).Within(0.005f)); Assert.That(LunarStormManager.StormFogColorPeak.g, Is.EqualTo(0.16f).Within(0.005f)); Assert.That(LunarStormManager.StormFogColorPeak.b, Is.EqualTo(0.24f).Within(0.005f)); // Константы цвета.
+            // --- 1. Пик бури: глобальная стена мглы 3–5 м, тёмная палитра, солнце 0.15–0.25 без теней, небо погашено и закрыто куполом ---
+            sm.ForceStorm(120f); world.StormIntensity = 1f; yield return new WaitForSecondsRealtime(1.3f); world.StormIntensity = 1f; yield return null; // Пик 100%.
+            Assert.IsTrue(world.StormActive && sm.StormActive, "Пик бури активен"); Assert.That(sm.StormVisual, Is.GreaterThan(0.99f), "Визуал пика 100%"); // Пик.
+            Assert.IsTrue(RenderSettings.fog, "v0.57: на пике RenderSettings.fog принудительно включён"); Assert.AreEqual(FogMode.ExponentialSquared, RenderSettings.fogMode, "v0.57: RenderSettings.fogMode = ExponentialSquared"); // Туман.
+            Assert.That(RenderSettings.fogDensity, Is.InRange(0.24f, 0.28f), $"v0.57: плотность тумана на пике 0.24–0.28 (сейчас {RenderSettings.fogDensity:0.000})"); Assert.AreEqual(RenderSettings.fogDensity, sm.StormDensity, 0.002f, "StormDensity совпадает с RenderSettings.fogDensity"); Assert.AreEqual(RenderSettings.fogDensity, q.FogDensityNow, 0.002f, "Менеджер качества применяет ту же глобальную плотность"); // Плотность.
+            Assert.That(q.StormVisibilityNow, Is.InRange(3.0f, 5.0f), $"v0.57: практическая видимость на пике 3–5 м (сейчас {q.StormVisibilityNow:0.00} м)"); // Видимость.
+            float peakDensity = RenderSettings.fogDensity; Color fog = RenderSettings.fogColor; Assert.That(fog.r, Is.EqualTo(0.11f).Within(0.025f), "v0.57: fogColor.r ≈ 0.11"); Assert.That(fog.g, Is.EqualTo(0.16f).Within(0.025f), "v0.57: fogColor.g ≈ 0.16"); Assert.That(fog.b, Is.EqualTo(0.24f).Within(0.025f), "v0.57: fogColor.b ≈ 0.24"); Assert.Greater(fog.b, fog.r + 0.08f, "Мгла холодная тёмно-сине-серая"); Assert.That(sm.StormFogColor.b, Is.EqualTo(fog.b).Within(0.03f), "StormFogColor совпадает с RenderSettings.fogColor"); // Цвет мглы.
+            Assert.That(sun.intensity, Is.InRange(0.15f, 0.25f), $"v0.57: основной Directional Light на пике 0.15–0.25 (сейчас {sun.intensity:0.000})"); Assert.That(sm.CurrentSunIntensity, Is.InRange(0.15f, 0.25f), "Текущая яркость солнца в диапазоне 0.15–0.25"); // Солнце.
+            Assert.AreEqual(LightShadows.None, sun.shadows, "v0.57: резкие солнечные тени на пике отключены"); Assert.IsFalse(sm.SolarShadowsEnabled, "Флаг солнечных теней снят"); Assert.Less(sun.shadowStrength, 0.01f, "Сила теней обнулена"); // Тени.
+            Color amb = RenderSettings.ambientLight; Assert.That(amb.r, Is.EqualTo(0.14f).Within(0.03f), "v0.57: ambientLight.r ≈ 0.14"); Assert.That(amb.g, Is.EqualTo(0.19f).Within(0.03f), "v0.57: ambientLight.g ≈ 0.19"); Assert.That(amb.b, Is.EqualTo(0.28f).Within(0.03f), "v0.57: ambientLight.b ≈ 0.28"); Assert.That(sm.CurrentAmbient.b, Is.EqualTo(0.28f).Within(0.04f), "CurrentAmbient — тёмный сине-серый"); // Ambient.
+            Assert.Less(sky.GetFloat("_Exposure"), 0.08f, $"v0.57: яркость скайбокса приглушена в бурю (exposure {sky.GetFloat("_Exposure"):0.000}, было {calmExposure:0.00})"); Color tint = sky.HasProperty("_Tint") ? sky.GetColor("_Tint") : Color.white; Assert.That(tint.b, Is.EqualTo(0.24f).Within(0.05f), "v0.57: оттенок скайбокса переопределён на цвет мглы"); Assert.Greater(tint.b, tint.r + 0.05f, "Скайбокс в бурю холодный тёмно-сине-серый"); // Небо.
+            yield return null; yield return null; // LateUpdate купола.
+            Assert.IsTrue(world.FogDome.DomeVisible, "v0.57: купол непроглядной мглы активен на пике"); Assert.That(world.FogDome.Alpha, Is.GreaterThan(0.98f), "Купол мглы полностью проявлен на пике"); Renderer domeR = world.FogDome.GetComponent<Renderer>(); Assert.IsTrue(domeR != null && domeR.enabled, "Рендерер купола мглы включён на пике"); Assert.Less(Vector3.Distance(world.FogDome.transform.position, pl.PlayerCamera.transform.position), 0.05f, "Купол мглы следует за основной камерой игрока"); Assert.That(world.FogDome.DomeColor.b, Is.EqualTo(fog.b).Within(0.05f), "Цвет купола совпадает с цветом мглы"); Assert.Greater(domeR.bounds.extents.x, 500f, "Купол перекрывает всё небо/дальний горизонт (радиус > 500 м)"); // Купол.
+            Debug.Log($"[LunarVanTest] v0.57 storm peak ok: fogDensity={RenderSettings.fogDensity:0.000}, visibility={q.StormVisibilityNow:0.00} m, fogColor=({fog.r:0.00},{fog.g:0.00},{fog.b:0.00}), sun={sun.intensity:0.000} ({sun.shadows}), ambient=({amb.r:0.00},{amb.g:0.00},{amb.b:0.00}), skyExposure={sky.GetFloat("_Exposure"):0.000}, dome alpha={world.FogDome.Alpha:0.00}"); // Лог.
+
+            // --- 2. Снаружи пешком (выход на поверхность): стена мглы не ослабляется, небо/горизонт не просвечивают ---
+            Vector3 openPos = van.transform.position + van.transform.forward * 22f; openPos.y = world.Planet.SurfaceHeight(openPos.x, openPos.z) + 0.05f; pl.transform.position = openPos; SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Открытое поле в 22 м перед броневиком.
+            yield return null; Vector3 camPos = openPos + Vector3.up * 1.62f; Vector3 toVan = (van.transform.position + Vector3.up * 1.6f - camPos).normalized; SetField(pl, "_lookForward", LunarMath.Tangent(toVan, Vector3.up).normalized); SetField(pl, "_pitch", Mathf.Asin(Mathf.Clamp(Vector3.Dot(toVan, Vector3.up), -1f, 1f)) * Mathf.Rad2Deg); yield return new WaitForSecondsRealtime(0.45f); yield return null; // Взгляд на броневик.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок снаружи на поверхности планеты"); Assert.IsTrue(pl.PlayerCamera.enabled, "Активна основная камера игрока"); Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared, "v0.57: снаружи туман включён и Exp2"); Assert.That(RenderSettings.fogDensity, Is.InRange(0.24f, 0.28f), "v0.57: снаружи плотность мглы та же 0.24–0.28 (не ослабляется при выходе из броневика)"); Assert.AreEqual(RenderSettings.fogDensity, sm.StormDensity, 0.002f); Assert.That(RenderSettings.fogColor.r, Is.EqualTo(0.11f).Within(0.025f)); Assert.That(RenderSettings.fogColor.g, Is.EqualTo(0.16f).Within(0.025f)); Assert.That(RenderSettings.fogColor.b, Is.EqualTo(0.24f).Within(0.025f)); Assert.IsFalse(sm.SolarShadowsEnabled); Assert.AreEqual(LightShadows.None, sun.shadows); Assert.Less(RenderSettings.ambientLight.b, 0.32f, "Ambient снаружи тёмный"); // Параметры снаружи.
+            Assert.IsTrue(world.FogDome.DomeVisible, "Купол мглы активен снаружи"); Assert.Less(Vector3.Distance(world.FogDome.transform.position, pl.PlayerCamera.transform.position), 0.05f, "Купол мглы следует за камерой игрока снаружи"); // Купол снаружи.
+            StormFrameStats(pl.PlayerCamera, out Color outMed, out float outBright); // Статистика кадра снаружи.
+            Assert.That(outMed.r, Is.InRange(0.07f, 0.17f), $"v0.57: верх кадра снаружи — цвет мглы (R {outMed.r:0.00}), а не яркое небо"); Assert.That(outMed.g, Is.InRange(0.11f, 0.22f), $"v0.57: верх кадра снаружи — цвет мглы (G {outMed.g:0.00})"); Assert.That(outMed.b, Is.InRange(0.18f, 0.31f), $"v0.57: верх кадра снаружи — цвет мглы (B {outMed.b:0.00})"); Assert.Greater(outMed.b, outMed.r + 0.05f, "Верх кадра снаружи — холодная тёмно-сине-серая мгла"); Assert.Less(outBright, 0.12f, $"v0.57: ярких пикселей неба/горизонта мало (доля {outBright:0.00}) — ясный день не просвечивает"); // Пиксели снаружи.
+            CaptureCamera(pl.PlayerCamera, "Logs/v057_storm_outside.png"); // Скриншот снаружи.
+            // --- 3. В салоне броневика: та же плотная мгла (и внутри машины), затем реальный выход наружу — мгла не пропадает ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.5f); Assert.IsTrue(van.DoorOpenForEntry, "Дверь и трап раскрыты для входа в салон"); // Подходим к трапу.
+            Priv(pl, "EnterVan"); yield return null; Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок в салоне броневика"); SetField(pl, "_vanLocal", new Vector3(-0.35f, 0.95f, 0.85f)); yield return null; yield return null; AimLook(world, van.transform.position + van.transform.forward * 12f + Vector3.up * 2.2f); yield return new WaitForSecondsRealtime(0.4f); yield return null; // Смотрим из салона вперёд/наружу.
+            Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared, "v0.57: в салоне туман включён и Exp2"); Assert.That(RenderSettings.fogDensity, Is.InRange(0.24f, 0.28f), "v0.57: в салоне плотность мглы 0.24–0.28"); Assert.AreEqual(RenderSettings.fogDensity, sm.StormDensity, 0.002f); Assert.That(RenderSettings.fogColor.r, Is.EqualTo(0.11f).Within(0.025f)); Assert.That(RenderSettings.fogColor.g, Is.EqualTo(0.16f).Within(0.025f)); Assert.That(RenderSettings.fogColor.b, Is.EqualTo(0.24f).Within(0.025f)); Assert.AreEqual(LightShadows.None, sun.shadows, "В салоне резкие солнечные тени тоже отключены"); Assert.Less(sun.intensity, 0.26f); Assert.IsTrue(world.FogDome.DomeVisible, "Купол мглы виден и из салона"); Assert.Less(Vector3.Distance(world.FogDome.transform.position, pl.PlayerCamera.transform.position), 0.05f, "Купол мглы следует за камерой в салоне"); // Мгла в салоне.
+            StormFrameStats(pl.PlayerCamera, out Color inMed, out float inBright); Assert.That(inMed.b, Is.InRange(0.14f, 0.34f), $"В салоне фон за окнами — тёмная мгла (B {inMed.b:0.00})"); Assert.Less(inBright, 0.25f, $"В салоне ярких пикселей немного (доля {inBright:0.00})"); CaptureCamera(pl.PlayerCamera, "Logs/v057_storm_inside.png"); // Скриншот из салона.
+            // Реальный выход из броневика: открываем дверь изнутри и выходим на поверхность.
+            Assert.IsTrue(van.TrySetSideDoor(false), "Боковая дверь открывается из салона"); yield return new WaitForSecondsRealtime(1.15f); Assert.IsTrue(van.DoorOpenForEntry, "Дверь раскрыта для выхода"); Priv(pl, "ExitVan"); yield return null; Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "После выхода игрок снова пешком на поверхности"); yield return new WaitForSecondsRealtime(0.4f); yield return null; // Выход наружу.
+            Assert.IsTrue(RenderSettings.fog && RenderSettings.fogMode == FogMode.ExponentialSquared, "v0.57: после выхода наружу туман не отключается"); Assert.That(RenderSettings.fogDensity, Is.InRange(0.24f, 0.28f), "v0.57: после выхода наружу плотность мглы та же 0.24–0.28 (без ослабления в гермозоне/снаружи)"); Assert.AreEqual(RenderSettings.fogDensity, sm.StormDensity, 0.002f); Assert.That(RenderSettings.fogColor.r, Is.EqualTo(0.11f).Within(0.025f)); Assert.That(RenderSettings.fogColor.g, Is.EqualTo(0.16f).Within(0.025f)); Assert.That(RenderSettings.fogColor.b, Is.EqualTo(0.24f).Within(0.025f)); Assert.AreEqual(LightShadows.None, sun.shadows); Assert.Less(sun.intensity, 0.26f); Assert.IsFalse(sm.SolarShadowsEnabled); Assert.IsTrue(world.FogDome.DomeVisible, "Купол мглы активен сразу после выхода наружу"); Assert.Less(Vector3.Distance(world.FogDome.transform.position, pl.PlayerCamera.transform.position), 0.05f, "Купол мглы следует за камерой игрока после выхода"); // Мгла после выхода.
+            StormFrameStats(pl.PlayerCamera, out Color exitMed, out float exitBright); Assert.That(exitMed.b, Is.InRange(0.12f, 0.34f), $"После выхода верх кадра — тёмная мгла (B {exitMed.b:0.00})"); Assert.Greater(exitMed.b, exitMed.r + 0.04f, "После выхода верх кадра — холодный сине-серый оттенок мглы"); Assert.Less(exitBright, 0.15f, $"После выхода ярких пикселей мало (доля {exitBright:0.00}) — ясный день/горизонт не просвечивают"); CaptureCamera(pl.PlayerCamera, "Logs/v057_storm_exit.png"); // Скриншот после выхода.
+            // --- 4. Исключение: только вспомогательная камера ретро-монитора радара отключает туман на время своего рендера ---
+            CockpitRadarScreen radar = van.RadarScreen; Assert.IsNotNull(radar, "Ретро-монитор радара существует"); van.Power.chargePercent = 80f; van.Power.HeadlightsOn = false; van.Power.InteriorLightsOn = false; // Питание для радара.
+            Assert.IsTrue(radar.SetOn(true, false, false, false), "Ретро-экран радара включён"); int bypassBefore = radar.FogBypassRenderCount; float densityBefore = RenderSettings.fogDensity; Color colorBefore = RenderSettings.fogColor; // До кадров радара.
+            yield return new WaitForSecondsRealtime(0.45f); yield return null; // ~несколько кадров радара (16 FPS).
+            Assert.Greater(radar.RenderCount, 0, "Камера радара рендерила кадры"); Assert.Greater(radar.FogBypassRenderCount, bypassBefore, "v0.57: камера радара отключала туман на время своего рендера (begin/endCameraRendering)"); Assert.IsTrue(radar.FogBypassedInLastRender, "Радар обошёл густой туман бури (FogBypassedInLastRender)"); Assert.That(radar.LastBypassedFogDensity, Is.InRange(0.24f, 0.28f), $"Радар обошёл именно плотную мглу бури ({radar.LastBypassedFogDensity:0.000})"); // Обход радара.
+            Assert.IsFalse(radar.IsBypassingFogNow, "После рендера радара обход тумана снят"); Assert.IsTrue(RenderSettings.fog, "v0.57: туман для основной камеры игрока снова включён после рендера радара"); Assert.AreEqual(densityBefore, RenderSettings.fogDensity, 0.002f, "Плотность тумана восстановлена после радара"); Assert.AreEqual(colorBefore.b, RenderSettings.fogColor.b, 0.02f, "Цвет тумана восстановлен после радара"); Assert.AreEqual(FogMode.ExponentialSquared, RenderSettings.fogMode, "Режим тумана восстановлен после радара"); // Восстановление.
+            int bypassBeforeMain = radar.FogBypassRenderCount; StormFrameStats(pl.PlayerCamera, out Color mainMed, out float mainBright); // Рендер основной камеры игрока.
+            Assert.AreEqual(bypassBeforeMain, radar.FogBypassRenderCount, "v0.57: основная камера игрока не отключает туман бури (обход только у камеры радара)"); Assert.IsTrue(RenderSettings.fog && RenderSettings.fogDensity >= 0.24f && RenderSettings.fogDensity <= 0.28f, "Основная камера всегда рендерит полную мглу бури (туман не отключён)"); Assert.That(mainMed.b, Is.InRange(0.06f, 0.35f), $"Верх кадра основной камеры после радара — по-прежнему тёмная мгла/салон, без яркого неба (B {mainMed.b:0.00})"); Assert.Less(mainMed.b, 0.45f, "Небо/горизонт после рендера радара не стали яркими"); Assert.Less(mainBright, 0.15f, $"Ярких пикселей в кадре основной камеры после радара мало (доля {mainBright:0.00})"); // Основная камера.
+            radar.SetOn(false, false, false, false); yield return null; // Выключаем радар.
+            // --- 5. Конец бури: туман/свет/небо/купол плавно возвращаются к спокойной погоде ---
+            sm.ResetStorm(); yield return null; yield return new WaitForSecondsRealtime(0.25f); yield return null; // Сброс бури.
+            Assert.IsTrue(sm.SolarShadowsEnabled, "После бури солнечные тени снова включены"); Assert.AreEqual(LightShadows.Soft, sun.shadows, "После бури у солнца снова мягкие тени"); Assert.That(sun.intensity, Is.GreaterThan(1.0f), "После бури солнце снова яркое"); Assert.Greater(RenderSettings.ambientLight.b, 0.10f); Assert.That(RenderSettings.fogDensity, Is.EqualTo(LunarStormManager.CalmFogDensity).Within(0.002f), "После бури плотность тумана вернулась к спокойной дымке"); Assert.IsFalse(world.FogDome.DomeVisible, "После бури купол мглы выключен"); Assert.Greater(sky.GetFloat("_Exposure"), 0.5f, "После бури небо снова светлое"); // Восстановление.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.2f); // Возвращаем Высокое качество.
+            Debug.Log($"[LunarVanTest] v0.57 storm fog wall ok: inside/outside peak density={peakDensity:0.000} color=({fog.r:0.00},{fog.g:0.00},{fog.b:0.00}), outside top median=({outMed.r:0.00},{outMed.g:0.00},{outMed.b:0.00}) bright={outBright:0.000}, exit top median=({exitMed.r:0.00},{exitMed.g:0.00},{exitMed.b:0.00}) bright={exitBright:0.000}, radar bypass count={radar.FogBypassRenderCount}, main camera never bypasses fog"); // Лог.
+            foreach (string shot in new[] { "Logs/v057_storm_inside.png", "Logs/v057_storm_outside.png", "Logs/v057_storm_exit.png" }) Assert.Greater(new FileInfo(Path.GetFullPath(shot)).Length, 15000, "Скриншот v0.57 сохранён: " + shot); // Файлы.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки стены мглы бури v0.57 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        // v0.57: рендерит кадр основной камеры во временную RT и оценивает верхнюю половину кадра (небо/горизонт):
+        // медианный цвет и долю ярких пикселей (яркость > 0.45) — чтобы проверить, что ясный день/горизонт не просвечивают.
+        static void StormFrameStats(Camera cam, out Color medianTop, out float brightFraction)
+        {
+            const int w = 320, h = 180; RenderTexture rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32); RenderTexture prev = RenderTexture.active; // Буфер.
+            cam.targetTexture = rt; cam.Render(); RenderTexture.active = rt; // Рендерим основную камеру.
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGB24, false); tex.ReadPixels(new Rect(0, 0, w, h), 0, 0); tex.Apply(); // Читаем пиксели.
+            cam.targetTexture = null; RenderTexture.active = prev; // Возвращаем камеру.
+            Color[] px = tex.GetPixels(); System.Collections.Generic.List<Color> top = new System.Collections.Generic.List<Color>(); // Пиксели верхней половины.
+            for (int y = h / 2; y < h; y += 2) for (int x = 0; x < w; x += 2) top.Add(px[y * w + x]); // Верх кадра (небо/горизонт).
+            top.Sort((a, b) => (0.2126f * a.r + 0.7152f * a.g + 0.0722f * a.b).CompareTo(0.2126f * b.r + 0.7152f * b.g + 0.0722f * b.b)); // Сортировка по яркости.
+            medianTop = top[top.Count / 2]; int bright = 0; foreach (Color c in top) { float l = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; if (l > 0.45f) bright++; } brightFraction = bright / (float)top.Count; // Доля ярких пикселей.
+            UnityEngine.Object.Destroy(tex); rt.Release(); UnityEngine.Object.Destroy(rt); // Чистим.
+        }
 
         static int FindSalvageCard(CraftingPanel panel, string id)
         {

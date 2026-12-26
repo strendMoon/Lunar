@@ -66,7 +66,7 @@ namespace LunarVan // Пространство имён игры.
             DetailObjectDistance = 25f, DetailObjectDensity = 0.35f, TreeDistance = 75f, TreeBillboardDistance = 30f, HazeStrength = 0.35f, VolumetricFog = false,
             ShadowQuality = ShadowQuality.HardOnly, ShadowCascades = 4, ShadowResolutionLevel = 0, ShadowDistance = 150f, PixelLightCount = 0,
             SmallDecorShadows = false, SoftShadows = false, PointLightsLevel = 0,
-            StormParticlesMax = 90, StormParticleRate = 18f, StormFogDensity = 0.58f, StormFogMode = 2,
+            StormParticlesMax = 90, StormParticleRate = 18f, StormFogDensity = 0.27f, StormFogMode = 2,
             StormCloudRate = 5f, StormCloudMax = 24, StormStreakRate = 16f, StormStreakMax = 36, StormHeadlightRate = 12f, StormHeadlightMax = 20,
             StormSparkRate = 0f, StormSparkMax = 0, StormLightning = false,
             PostFx = false, BloomIntensity = 0f, VignetteIntensity = 0f,
@@ -81,7 +81,7 @@ namespace LunarVan // Пространство имён игры.
             DetailObjectDistance = 55f, DetailObjectDensity = 0.60f, TreeDistance = 140f, TreeBillboardDistance = 55f, HazeStrength = 0.62f, VolumetricFog = false,
             ShadowQuality = ShadowQuality.HardOnly, ShadowCascades = 4, ShadowResolutionLevel = 1, ShadowDistance = 185f, PixelLightCount = 2,
             SmallDecorShadows = false, SoftShadows = false, PointLightsLevel = 1,
-            StormParticlesMax = 280, StormParticleRate = 55f, StormFogDensity = 0.58f, StormFogMode = 2,
+            StormParticlesMax = 280, StormParticleRate = 55f, StormFogDensity = 0.27f, StormFogMode = 2,
             StormCloudRate = 11f, StormCloudMax = 70, StormStreakRate = 42f, StormStreakMax = 100, StormHeadlightRate = 28f, StormHeadlightMax = 55,
             StormSparkRate = 5f, StormSparkMax = 36, StormLightning = false,
             PostFx = false, BloomIntensity = 0f, VignetteIntensity = 0f,
@@ -96,7 +96,7 @@ namespace LunarVan // Пространство имён игры.
             DetailObjectDistance = 110f, DetailObjectDensity = 1.0f, TreeDistance = 280f, TreeBillboardDistance = 100f, HazeStrength = 1.0f, VolumetricFog = true,
             ShadowQuality = ShadowQuality.All, ShadowCascades = 4, ShadowResolutionLevel = 2, ShadowDistance = 220f, PixelLightCount = 4,
             SmallDecorShadows = true, SoftShadows = true, PointLightsLevel = 2,
-            StormParticlesMax = 700, StormParticleRate = 130f, StormFogDensity = 0.58f, StormFogMode = 2,
+            StormParticlesMax = 700, StormParticleRate = 130f, StormFogDensity = 0.27f, StormFogMode = 2,
             StormCloudRate = 22f, StormCloudMax = 160, StormStreakRate = 95f, StormStreakMax = 220, StormHeadlightRate = 55f, StormHeadlightMax = 120,
             StormSparkRate = 16f, StormSparkMax = 85, StormLightning = true,
             PostFx = true, BloomIntensity = 0.38f, VignetteIntensity = 0.18f,
@@ -111,7 +111,7 @@ namespace LunarVan // Пространство имён игры.
             DetailObjectDistance = 180f, DetailObjectDensity = 1.0f, TreeDistance = 460f, TreeBillboardDistance = 160f, HazeStrength = 1.15f, VolumetricFog = true,
             ShadowQuality = ShadowQuality.All, ShadowCascades = 4, ShadowResolutionLevel = 3, ShadowDistance = 260f, PixelLightCount = 8,
             SmallDecorShadows = true, SoftShadows = true, PointLightsLevel = 2,
-            StormParticlesMax = 1200, StormParticleRate = 220f, StormFogDensity = 0.58f, StormFogMode = 2,
+            StormParticlesMax = 1200, StormParticleRate = 220f, StormFogDensity = 0.27f, StormFogMode = 2,
             StormCloudRate = 30f, StormCloudMax = 230, StormStreakRate = 130f, StormStreakMax = 310, StormHeadlightRate = 75f, StormHeadlightMax = 170,
             StormSparkRate = 24f, StormSparkMax = 120, StormLightning = true,
             PostFx = true, BloomIntensity = 0.55f, VignetteIntensity = 0.24f,
@@ -230,7 +230,7 @@ namespace LunarVan // Пространство имён игры.
         public int StormActiveLayers { get; private set; } // Сколько слоёв частиц реально эмитит сейчас.
         public bool StormLightningVisible => _lightningGo != null && _lightningGo.activeSelf; // Видна ли сейчас молния.
         public bool LightningSupported => _profile.StormLightning; // Разрешены ли динамические молнии на пресете.
-        public float StormVisibilityNow => RenderSettings.fog && RenderSettings.fogDensity > 0.0001f ? Mathf.Sqrt(3f) / RenderSettings.fogDensity : 999f; // Дистанция 95% непрозрачности Exp2-тумана, м.
+        public float StormVisibilityNow => RenderSettings.fog ? LunarStormManager.VisibilityMetersFor(RenderSettings.fogDensity) : 999f; // v0.57: практическая видимость (80% скрытия Exp2-туманом), м.
         public bool FogActive => RenderSettings.fog; // Включён ли туман бури.
         public FogMode FogModeNow => RenderSettings.fogMode; // Режим тумана.
         public float FogDensityNow => RenderSettings.fog ? RenderSettings.fogDensity : 0f; // Плотность тумана (Exp2).
@@ -742,16 +742,11 @@ namespace LunarVan // Пространство имён игры.
                 if (_stormSparks != null) { _stormSparks.transform.position = van.transform.position + Vector3.up * 2.0f; _stormSparks.transform.rotation = van.transform.rotation; } // По корпусу и антеннам.
                 // Яркостью/дальностью фар управляет VanRig.UpdateVehicleSystems с учётом энергосистемы и сбоев.
             }
-            // --- Атмосферный туман: в спокойную погоду — мягкая холодная дымка (видимость ≈309 м), в бурю — густой Exp2 до ~3 м ---
+            // --- v0.57: единая глобальная стена мглы (одинаково в салоне и снаружи, для всех основных камер игрока). ---
+            // Спокойно: мягкая холодная дымка (0.0056, ≈227 м) → пик: плотный Exp2 0.27 (≈4.7 м практической видимости, 0.24–0.28 по ТЗ),
+            // цвет (0.11, 0.16, 0.24), без условий «в гермозоне/снаружи» и без ослабления при выходе из броневика.
             float visual01 = Mathf.Clamp01(visual); // 0 — спокойно, 1 — пик бури.
-            RenderSettings.fog = true; // Туман включён всегда (спокойная дымка + буря).
-            RenderSettings.fogMode = FogMode.ExponentialSquared; // Всегда Exp2 (и на Низком тоже — равные условия видимости).
-            Color calmCol = LunarStormManager.CalmFogColor; // Холодный сине-фиолетовый/стальной оттенок спокойной дымки.
-            Color stormCol = new Color(LunarStormManager.StormFogColorR, LunarStormManager.StormFogColorG, LunarStormManager.StormFogColorB, 1f); // Плотный тёмно-сине-серый, не чёрный.
-            float blend = LunarMath.Smooth(0f, 1f, visual01); // Плавный переход дымка → буря.
-            RenderSettings.fogColor = Color.Lerp(calmCol, stormCol, blend) + new Color(0.06f, 0.08f, 0.11f) * flash; // Вспышка молнии чуть подсвечивает мглу.
-            RenderSettings.fogDensity = Mathf.Lerp(LunarStormManager.CalmFogDensity, _profile.StormFogDensity, visual01); // 0.0056 (≈309 м) → 0.58 (≈3 м).
-            RenderSettings.fogStartDistance = 0f; RenderSettings.fogEndDistance = 0f; // Для Exp2 не используются.
+            LunarStormManager.ApplyGlobalFog(visual01, flash, out _, out _); // RenderSettings.fog=true, Exp2, density 0.0056→0.27, color (0.11,0.16,0.24).
             // --- Молнии и постобработка ---
             UpdateStormLightning(focus, sm); // Молнии только High/Ultra.
             if (_postGo != null && _postGo.activeSelf) // Постобработка включена (High/Ultra).
