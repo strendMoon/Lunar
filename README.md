@@ -1,10 +1,16 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.52-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.52.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.52.0/LunarVan_Windows_x64_v0.52-dev.zip)
+Текущая версия: **v0.53-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.53.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.53.0/LunarVan_Windows_x64_v0.53-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.52-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.53-dev)
 
-### Складная двухсекционная боковая дверь-гармошка · v0.52-dev
+### Меню паузы: без «Повторить обучение», с «Начать заново» и строгим вертикальным порядком · v0.53-dev
+
+| |
+|---|
+| ![Меню паузы v0.53: кнопки в VerticalLayoutGroup сверху вниз — Продолжить, Начать заново, Сохранить (строго над Главное меню), Настройки, В главное меню; кнопка «Повторить обучение» удалена](docs/screenshots/v053_pause_menu.png) |
+
+### Складная двухсекционная боковая дверь-гармошка · v0.52-dev (сохранена в v0.53)
 
 | | |
 |---|---|
@@ -159,6 +165,18 @@
 ---
 
 ## История версий
+
+### Меню паузы: удалена «Повторить обучение», добавлена «Начать заново», строгий вертикальный порядок кнопок · v0.53-dev
+
+**Сделано:**
+- **Удалена кнопка «Повторить обучение» (`PauseMenu.cs`):** поле/свойство `ReplayTutorialButton` и метод `PauseMenu.ReplayTutorial` удалены; в меню паузы больше нет кнопки «ПОВТОРИТЬ ОБУЧЕНИЕ». Сам «Бортовой инструктаж» (`TutorialManager`) и кнопка «Пропустить обучение» сохранены; текст пропуска больше не ссылается на меню паузы.
+- **Добавлена кнопка «Начать заново» (`PauseMenu.RestartExpedition`, `GameSession.RestartExpedition`, `SaveSystem.Delete`):** сбрасывает прогресс текущей сессии — `LoadOnStart = false`, `PendingSlot = DefaultSlot`, `Time.timeScale = 1`, удаляет текущий слот сохранения (`slot1.json` + `.bak/.tmp`) — и перезагружает `LunarVan_Prototype` с самого начала (новая экспедиция №1, стартовый инвентарь, игрок на старте пешком, обучение с начала, пауза закрыта). `GameSession.ResetProgressForRestart()` + `RestartExpedition()`.
+- **Мультиплеер (Radmin VPN) — только хост (`CoopNetwork.RestartExpeditionAsHost`, `CoopSessionNetwork.RestartExpeditionForAll`):** `PauseMenu.RestartAllowed => !CoopNetwork.IsCoopActive || CoopNetwork.IsHost`; `RefreshRestartAvailability()` вызывается в `Open()` и каждый кадр открытой паузы — у клиента кнопка `interactable=false` (серая), `RestartExpedition()` у клиента игнорируется. Хост рассылает `RestartExpeditionClientRpc` (клиенты через `CoopNetwork.PrepareClientForExpeditionRestart()` грузят свежую сцену `GameSession.StartCoopGame()`), деспавнит старые сетевые префабы игроков (`NetworkObject.Despawn(true)`), чистит кэши/таймеры/`_knownTaken/_knownRead` сессии, сбрасывает привязку мира (`World=null`, `_worldBound=false`) и перезагружает сцену у себя; `NetworkManager`, роль хоста и `CoopSessionNetwork` (DontDestroyOnLoad) сохраняются, новый мир заново привязывается в `WorldBootstrap.Start → CoopNetwork.BindWorld`, прокси игроков пересоздаются.
+- **Порядок кнопок (`PauseMenu.Build`):** кнопки помещены в `PauseButtons` с `VerticalLayoutGroup` (`spacing=12`, `childControlWidth/Height=true`, `childForceExpandWidth=true`, `childForceExpandHeight=false`, `childAlignment=UpperCenter`), каждая кнопка с `LayoutElement` (`preferred/minHeight=58`, `flexibleWidth=1`). Строгий порядок сверху вниз: 1) `ПРОДОЛЖИТЬ` → 2) `НАЧАТЬ ЗАНОВО` → 3) `СОХРАНИТЬ` → 4) `НАСТРОЙКИ` → 5) `В ГЛАВНОЕ МЕНЮ` (шаг 70 px: y = 0, −70, −140, −210, −280; «Сохранить» строго над «Главным меню»). Публичные свойства `ButtonsRoot`, `ContinueButton`, `RestartButton`, `SaveButton`, `SettingsButton`, `MainMenuButton`.
+- **Проверка:** PlayMode **48/48** — новый `PauseMenuV053_NoReplay_VerticalOrder_StartOverResetsSession_AndHostOnlyRestart`: отсутствие кнопки повтора, `VerticalLayoutGroup`, ровно 5 кнопок и их подписи/порядок (`y=0,-70,-140,-210,-280`), «Сохранить» над «Главным меню» по одной оси; одиночный перезапуск (старый мир выгружен, новая экспедиция №1, игрок пешком, инвентарь не 77, `IsTutorialCompleted=false`, `LoadOnStart=false`, сохранение удалено, `timeScale=1`, пауза закрыта); кооп-хост (`StartHost(7787)` + `StartGameAsHost`) — кнопка активна, после нажатия старый мир выгружен, `CoopNetwork.IsHost`, `Manager.IsListening && IsServer`, `Session.GameStarted`, `CoopNetwork.World == новый мир`, прокси хоста пересоздан, экспедиция №1, инвентарь сброшен; скриншот `docs/screenshots/v053_pause_menu.png`. В тесте `TutorialV019` проверка кнопки повтора заменена на проверку её отсутствия и прямой вызов `TutorialManager.ReplayTutorial()`. Все прежние тесты (v0.01–v0.52) проходят.
+- **Windows-сборка v0.53-dev (x64, Mono2x):** 188 894 224 байта, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.53-dev.zip` (66 055 675 байт).
+
+---
 
 ### Складная двухсекционная боковая дверь-гармошка: верхний козырёк + нижняя створка в бутерброд, без сдвига вбок · v0.52-dev
 

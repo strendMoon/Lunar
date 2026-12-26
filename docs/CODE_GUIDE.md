@@ -2083,3 +2083,30 @@
 ### Тесты и сборка
 - Новый `SideDoorV052_FoldingTwoPanel_UpperVisorLowerFold_CollidersOpenClosed_StairsSoundHermetic_AndNetwork`; в `VanV037` проверяются створки/разрезанные меши (верх 3/870 вершин, низ 6/1686), в `VanV049` `DoorArmorWindow` привязан к `UpperDoorPanel`.
 - PlayMode **47/47**; скриншоты `docs/screenshots/v052_door_folded_visor.png`, `v052_door_closed.png`; Windows v0.52-dev (x64, Mono2x): 188 891 152 байта, zip 66 054 172 байта (`LunarVan_Windows_x64_v0.52-dev.zip`).
+
+---
+
+## 66. Меню паузы: «Начать заново», удаление повтора обучения, VerticalLayoutGroup · v0.53-dev
+
+### `PauseMenu.cs`
+- Удалены поле/свойство `ReplayTutorialButton`, метод `ReplayTutorial()` и кнопка «ПОВТОРИТЬ ОБУЧЕНИЕ».
+- `PauseButtons` — контейнер `(44, −128)`, `472×346`, `VerticalLayoutGroup` (`spacing=12`, `padding=0`, `childAlignment=UpperCenter`, `childControlWidth/Height=true`, `childForceExpandWidth=true`, `childForceExpandHeight=false`); `MakePauseButton(label, action, fontSize)` добавляет `LayoutElement` (`preferredHeight=minHeight=58`, `preferredWidth=472`, `flexibleWidth=1`).
+- Порядок создания (и отображения сверху вниз): `ПРОДОЛЖИТЬ` (Close), `НАЧАТЬ ЗАНОВО` (RestartExpedition), `СОХРАНИТЬ` (SaveNow), `НАСТРОЙКИ` (OpenSettings), `В ГЛАВНОЕ МЕНЮ` (GoMainMenu). Свойства `ButtonsRoot`, `ContinueButton`, `RestartButton`, `SaveButton`, `SettingsButton`, `MainMenuButton`.
+- `RestartAllowed => !CoopNetwork.IsCoopActive || CoopNetwork.IsHost`; `RefreshRestartAvailability()` (вызывается в `Open()` и каждый кадр открытой паузы) ставит `_restartButton.interactable = allowed` и серый/обычный цвет текста.
+- `RestartExpedition()`: при клиенте в коопе — только обновляет доступность; иначе снимает паузу (`IsOpen=false`, `_settings.Close()`, `_root` off, `Time.timeScale=1`) и вызывает `CoopNetwork.RestartExpeditionAsHost()` (хост в мультиплеере) или `GameSession.RestartExpedition()` (одиночка).
+
+### `SaveSystem.cs` / `GameSession`
+- `SaveSystem.Delete(slot)`: удаляет `slot.json`, `.bak`, `.tmp`.
+- `GameSession.ResetProgressForRestart()`: `LoadOnStart=false`, `PendingSlot=DefaultSlot`, `Time.timeScale=1`, `SaveSystem.Delete(DefaultSlot)`.
+- `GameSession.RestartExpedition()`: `ResetProgressForRestart(); SceneManager.LoadScene("LunarVan_Prototype");`.
+- `TutorialManager`: комментарий и текст тоста пропуска обновлены (без упоминания кнопки в паузе); `ReplayTutorial()` остаётся для прямого вызова из кода.
+
+### Мультиплеер (`CoopNetwork.cs`, `CoopSessionNetwork.cs`)
+- `CoopNetwork.RestartExpeditionAsHost()` (только `Role==Host && Manager.IsServer`): `World=null; _worldBound=false;` → `Session.RestartExpeditionForAll()` → `GameSession.RestartExpedition()`.
+- `CoopSessionNetwork.RestartExpeditionForAll()` (сервер): `_gameStarted=true`, сброс `_last*Json`/таймеров/`_knownTaken/_knownRead`, `_clientReadySent=false`, `NetworkObject.Despawn(true)` для всех старых `CoopPlayerNetwork` (копия списка `CoopNetwork.AllProxies`), `CoopNetwork.ClearProxiesForReload()`, `RestartExpeditionClientRpc()` (`SendTo.NotServer`).
+- `CoopSessionNetwork.RestartExpeditionClientRpc()` → `CoopNetwork.PrepareClientForExpeditionRestart()`: `World=null; _worldBound=false; ClearProxies(); GameSession.StartCoopGame()` (клиент грузит свежую сцену; сессия/NetworkManager/DontDestroyOnLoad сохраняются).
+- После загрузки `WorldBootstrap.Start → CoopNetwork.BindWorld(newWorld)` заново привязывает мир к `CoopSessionNetwork.BindWorld` (новый `_world != world`), хост спавнит новый прокси, клиенты присылают `ClientReadyServerRpc`.
+
+### Тесты и сборка
+- Новый `PauseMenuV053_NoReplay_VerticalOrder_StartOverResetsSession_AndHostOnlyRestart` (порядок/координаты кнопок `0,-70,-140,-210,-280`, одиночный перезапуск, кооп-хост перезапуск `StartHost(7787)` + `StartGameAsHost`, пересоздание прокси/привязка нового мира); в `TutorialV019` — проверка отсутствия кнопки повтора и прямой `TutorialManager.ReplayTutorial()`.
+- PlayMode **48/48**; скриншот `docs/screenshots/v053_pause_menu.png`; Windows v0.53-dev (x64, Mono2x): 188 894 224 байта, zip 66 055 675 байт (`LunarVan_Windows_x64_v0.53-dev.zip`).

@@ -350,6 +350,27 @@ namespace LunarVan // Пространство имён игры.
             return true; // Успех.
         }
 
+        // v0.53: хост нажал «Начать заново» в меню паузы — сбрасываем мир/прокси и перезапускаем сцену для всей комнаты.
+        public static bool RestartExpeditionAsHost()
+        {
+            if (Role != CoopRole.Host || Manager == null || !Manager.IsServer) return false; // Только хост.
+            World = null; _worldBound = false; // Отвязываем старый мир (новый привяжется в WorldBootstrap.Start после загрузки).
+            if (Session != null) Session.RestartExpeditionForAll(); // Команда клиентам + очистка сессии/прокси на хосте.
+            else ClearProxies(); // Нет сессии — просто чистим прокси.
+            GameSession.RestartExpedition(); // Сброс прогресса сессии/сейва хоста и перезагрузка сцены LunarVan_Prototype.
+            return true; // Готово.
+        }
+
+        // v0.53: клиент получил команду хоста «Начать заново» — отвязываем старый мир и грузим свежую сцену (сессия сохраняется).
+        internal static void PrepareClientForExpeditionRestart()
+        {
+            World = null; _worldBound = false; // Новый мир привяжется в WorldBootstrap.Start.
+            ClearProxies(); // Старые сетевые префабы игроков будут пересозданы после загрузки.
+            GameSession.StartCoopGame(); // LoadOnStart=false, timeScale=1, SceneManager.LoadScene("LunarVan_Prototype").
+        }
+
+        internal static void ClearProxiesForReload() { ClearProxies(); } // Доступ для CoopSessionNetwork.
+
         // Клиент получил команду старта от хоста: грузим игровую сцену (один раз).
         internal static void OnGameStartCommand()
         {

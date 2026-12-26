@@ -92,6 +92,28 @@ namespace LunarVan // Пространство имён игры.
 
         [Rpc(SendTo.NotServer)] public void StartGameClientRpc() { CoopNetwork.OnGameStartCommand(); } // Команда клиентам.
 
+        // v0.53: хост перезапускает экспедицию для всей комнаты — сбрасывает кэши/прокси и командует клиентам перезагрузить сцену.
+        public void RestartExpeditionForAll()
+        {
+            if (!IsServer) return; // Только сервер.
+            _gameStarted.Value = true; // Игра остаётся начатой.
+            _lastWorldJson = ""; _lastStormJson = ""; _lastHostVehJson = ""; _lastClientVehJson = ""; // Сброс кэша снимков.
+            _worldTimer = _stormTimer = _vehSysTimer = _vehXformTimer = _clientActionTimer = 0f; // Таймеры.
+            _knownTaken.Clear(); _knownRead.Clear(); // Известные множества.
+            _clientReadySent = false; // Клиенты заново пришлют готовность после загрузки свежего мира.
+            List<CoopPlayerNetwork> old = new List<CoopPlayerNetwork>(); foreach (CoopPlayerNetwork p in CoopNetwork.AllProxies) if (p != null) old.Add(p); // Старые сетевые префабы игроков.
+            for (int i = 0; i < old.Count; i++) // Убираем старые прокси (после загрузки хоста они будут заспавнены заново).
+            {
+                CoopPlayerNetwork p = old[i]; if (p == null) continue; // Пропуск.
+                NetworkObject no = p.GetComponent<NetworkObject>(); // Сетевой объект.
+                if (no != null && no.IsSpawned) { try { no.Despawn(true); } catch { Destroy(p.gameObject); } } else Destroy(p.gameObject); // Despawn/уничтожение.
+            }
+            CoopNetwork.ClearProxiesForReload(); // Чистим локальный словарь прокси.
+            RestartExpeditionClientRpc(); // Команда клиентам загрузить свежую сцену.
+        }
+
+        [Rpc(SendTo.NotServer)] public void RestartExpeditionClientRpc() { if (IsServer) return; CoopNetwork.PrepareClientForExpeditionRestart(); } // Клиент: свежая сцена, сессия та же.
+
         // Привязка мира (вызывается после WorldBootstrap.Start на хосте и клиенте).
         public void BindWorld(WorldBootstrap world)
         {

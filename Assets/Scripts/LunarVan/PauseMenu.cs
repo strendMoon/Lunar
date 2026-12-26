@@ -1,10 +1,11 @@
+using System; // Action для построения кнопок.
 using UnityEngine; // Unity API.
 using UnityEngine.InputSystem; // Keyboard.
-using UnityEngine.UI; // Canvas, Text.
+using UnityEngine.UI; // Canvas, Text, VerticalLayoutGroup, LayoutElement.
 
 namespace LunarVan // Пространство имён игры.
 {
-    /// <summary>Меню паузы по Esc: Продолжить, Настройки, В главное меню, Сохранить.</summary>
+    /// <summary>Меню паузы по Esc: Продолжить, Начать заново, Сохранить, Настройки, Главное меню (VerticalLayoutGroup).</summary>
     public class PauseMenu : MonoBehaviour
     {
         public static PauseMenu Instance; // Текущее меню паузы (одно на игру).
@@ -14,8 +15,15 @@ namespace LunarVan // Пространство имён игры.
         RectTransform _root, _pausePanel; // Корень и панель кнопок.
         SettingsPanel _settings; // Панель настроек.
         Text _status; // Строка «Сохранено / ошибка».
-        Button _replayTutorialButton; // v0.19: кнопка «Повторить обучение».
-        public Button ReplayTutorialButton => _replayTutorialButton; // Доступ для тестов/отладки.
+        RectTransform _buttons; // v0.53: вертикальный контейнер кнопок (VerticalLayoutGroup).
+        Button _continueButton, _restartButton, _saveButton, _settingsButton, _mainMenuButton; // Кнопки в строгом порядке сверху вниз.
+        public RectTransform ButtonsRoot => _buttons; // Доступ для тестов/отладки.
+        public Button ContinueButton => _continueButton; // 1. Продолжить.
+        public Button RestartButton => _restartButton; // 2. Начать заново (в мультиплеере — только хост).
+        public Button SaveButton => _saveButton; // 3. Сохранить (строго над «Главное меню»).
+        public Button SettingsButton => _settingsButton; // 4. Настройки.
+        public Button MainMenuButton => _mainMenuButton; // 5. Главное меню.
+        public bool RestartAllowed => !CoopNetwork.IsCoopActive || CoopNetwork.IsHost; // v0.53: перезапуск доступен в одиночке и только хосту в мультиплеере.
         bool _vanInputBeforePause; // Включён ли был ввод фургона до паузы.
         static readonly Color Ink = new Color(0.95f, 0.93f, 0.86f); // Текст.
         static readonly Color Muted = new Color(0.70f, 0.75f, 0.82f); // Второстепенный.
@@ -46,12 +54,20 @@ namespace LunarVan // Пространство имён игры.
             _pausePanel = RuntimeKit.UiPanel("PausePanel", _root, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560f, 640f)); // Панель.
             RuntimeKit.UiText("Title", _pausePanel, "ПАУЗА", RuntimeKit.UiFont(), 36, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -72f), new Vector2(-44f, -28f)); // Заголовок.
             RuntimeKit.UiText("Sub", _pausePanel, "LUNAR BOARD · экспедиция приостановлена. Мир ждёт.", RuntimeKit.UiFont(), 17, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -106f), new Vector2(-44f, -76f)); // Подзаголовок.
-            UiWidgets.MakeButton(_pausePanel, "ПРОДОЛЖИТЬ", 44f, 128f, 472f, 58f, Close, 22); // Продолжить.
-            UiWidgets.MakeButton(_pausePanel, "НАСТРОЙКИ", 44f, 198f, 472f, 58f, OpenSettings, 22); // Настройки.
-            UiWidgets.MakeButton(_pausePanel, "В ГЛАВНОЕ МЕНЮ", 44f, 268f, 472f, 58f, GoMainMenu, 22); // В меню.
-            UiWidgets.MakeButton(_pausePanel, "СОХРАНИТЬ", 44f, 338f, 472f, 58f, SaveNow, 22); // Сохранить.
-            _replayTutorialButton = UiWidgets.MakeButton(_pausePanel, "ПОВТОРИТЬ ОБУЧЕНИЕ", 44f, 406f, 472f, 50f, ReplayTutorial, 20); // v0.19: повторить «Бортовой инструктаж».
-            _status = RuntimeKit.UiText("Status", _pausePanel, "", RuntimeKit.UiFont(), 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 44f), new Vector2(-44f, 118f)); // Статус сохранения.
+            // v0.53: кнопки паузы в вертикальном списке (VerticalLayoutGroup) в строгом порядке сверху вниз:
+            // 1) Продолжить · 2) Начать заново · 3) Сохранить · 4) Настройки · 5) Главное меню. Кнопка «Повторить обучение» удалена.
+            _buttons = RuntimeKit.UiPanel("PauseButtons", _pausePanel, new Color(0f, 0f, 0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -128f), new Vector2(472f, 346f)); // Контейнер кнопок.
+            Image buttonsBg = _buttons.GetComponent<Image>(); if (buttonsBg != null) buttonsBg.raycastTarget = false; // Прозрачный фон не ловит клики.
+            VerticalLayoutGroup vlg = _buttons.gameObject.AddComponent<VerticalLayoutGroup>(); // Вертикальная раскладка.
+            vlg.padding = new RectOffset(0, 0, 0, 0); vlg.spacing = 12f; vlg.childAlignment = TextAnchor.UpperCenter; // Отступы/выравнивание.
+            vlg.childControlWidth = true; vlg.childControlHeight = true; vlg.childForceExpandWidth = true; vlg.childForceExpandHeight = false; // Кнопки одинаковой ширины, высота из LayoutElement.
+            _continueButton = MakePauseButton("ПРОДОЛЖИТЬ", Close, 22); // 1. Продолжить.
+            _restartButton = MakePauseButton("НАЧАТЬ ЗАНОВО", RestartExpedition, 22); // 2. Начать заново.
+            _saveButton = MakePauseButton("СОХРАНИТЬ", SaveNow, 22); // 3. Сохранить (строго над «Главное меню»).
+            _settingsButton = MakePauseButton("НАСТРОЙКИ", OpenSettings, 22); // 4. Настройки (в паузе есть).
+            _mainMenuButton = MakePauseButton("В ГЛАВНОЕ МЕНЮ", GoMainMenu, 22); // 5. Главное меню.
+            LayoutRebuilder.ForceRebuildLayoutImmediate(_buttons); // Сразу раскладываем кнопки по порядку сверху вниз.
+            _status = RuntimeKit.UiText("Status", _pausePanel, "", RuntimeKit.UiFont(), 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 44f), new Vector2(-44f, 100f)); // Статус сохранения.
             RuntimeKit.UiText("Hint", _pausePanel, "Esc — продолжить · настройки применяются сразу", RuntimeKit.UiFont(), 14, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 16f), new Vector2(-44f, 42f)); // Подсказка.
 
             // Настройки (создаются последними и открываются поверх паузы).
@@ -60,6 +76,15 @@ namespace LunarVan // Пространство имён игры.
             _settings = sp.AddComponent<SettingsPanel>(); // Компонент.
             _settings.Build(canvasGo.transform, OnSettingsClosed); // Строим; при закрытии возвращаемся к панели паузы.
             _root.gameObject.SetActive(false); // Пауза скрыта.
+        }
+
+        // v0.53: создаёт кнопку паузы внутри VerticalLayoutGroup с одинаковой высотой 58 px и растяжением по ширине контейнера.
+        Button MakePauseButton(string label, Action onClick, int fontSize)
+        {
+            Button b = UiWidgets.MakeButton(_buttons, label, 0f, 0f, 472f, 58f, onClick, fontSize); // Кнопка в общем стиле.
+            LayoutElement le = b.gameObject.AddComponent<LayoutElement>(); // Параметры для VerticalLayoutGroup.
+            le.preferredHeight = 58f; le.minHeight = 58f; le.preferredWidth = 472f; le.flexibleWidth = 1f; le.flexibleHeight = 0f; // Высота/ширина.
+            return b; // Готова.
         }
 
         // Открывает паузу.
@@ -78,6 +103,16 @@ namespace LunarVan // Пространство имён игры.
             _root.gameObject.SetActive(true); // Показываем Canvas паузы.
             _settings.Close(); // Настройки закрыты (если были открыты).
             _pausePanel.gameObject.SetActive(true); // Панель кнопок.
+            RefreshRestartAvailability(); // v0.53: в мультиплеере «Начать заново» активна только у хоста.
+        }
+
+        // v0.53: включает/выключает кнопку «Начать заново» в зависимости от роли в мультиплеере (одиночка/хост — активна, клиент — нет).
+        public void RefreshRestartAvailability()
+        {
+            if (_restartButton == null) return; // Кнопки ещё нет.
+            bool allowed = RestartAllowed; // Одиночная игра или хост комнаты.
+            _restartButton.interactable = allowed; // Активность.
+            Text t = _restartButton.GetComponentInChildren<Text>(true); if (t != null) t.color = allowed ? new Color(0.96f, 0.94f, 0.87f) : new Color(0.65f, 0.68f, 0.73f); // Серый текст у клиента.
         }
 
         // Закрывает паузу и возвращает игру.
@@ -119,12 +154,18 @@ namespace LunarVan // Пространство имён игры.
             if (ok) _world.UI.Toast("Игра сохранена (хост и игроки, инвентарь, фургон, чекпоинты)", 3f); // Тост (под паузой не виден, но пригодится).
         }
 
-        // Повторно запускает вводное обучение (кнопка «Повторить обучение» в паузе) и закрывает паузу.
-        public void ReplayTutorial()
+        // v0.53: «Начать заново» — сбрасывает прогресс текущей сессии и перезагружает игровую сцену с самого начала.
+        // В мультиплеере активна только у хоста: хост рассылает клиентам команду перезагрузки через сетевую сессию (Radmin VPN).
+        public void RestartExpedition()
         {
-            if (_world == null || _world.Tutorial == null) return; // Обучение недоступно.
-            Close(); // Закрываем паузу и возвращаем управление.
-            _world.Tutorial.ReplayTutorial(); // Запускаем «Бортовой инструктаж» с шага 1.
+            if (_world == null) return; // Нет мира.
+            if (CoopNetwork.IsCoopActive && !CoopNetwork.IsHost) { RefreshRestartAvailability(); return; } // Клиент не может перезапускать.
+            IsOpen = false; // Снимаем флаг паузы.
+            if (_settings != null) _settings.Close(); // Закрываем настройки.
+            _root.gameObject.SetActive(false); // Прячем Canvas.
+            Time.timeScale = 1f; // Возвращаем время (новая сцена стартует без паузы).
+            if (CoopNetwork.IsCoopActive && CoopNetwork.IsHost) CoopNetwork.RestartExpeditionAsHost(); // Мультиплеер: хост перезапускает сцену для всей комнаты.
+            else GameSession.RestartExpedition(); // Одиночная игра: сброс сессии, удаление текущего сейва и перезагрузка сцены.
         }
 
         // Выход в главное меню.
@@ -149,6 +190,7 @@ namespace LunarVan // Пространство имён игры.
             }
             if (IsOpen) // Пауза открыта.
             {
+                RefreshRestartAvailability(); // Роль в мультиплеере могла измениться — обновляем доступность «Начать заново».
                 if (esc) Close(); // Esc закрывает паузу.
                 return; // Иначе ничего.
             }

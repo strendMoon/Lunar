@@ -2788,10 +2788,12 @@ namespace LunarVan.Tests
             Assert.IsFalse(tutorial.IsPanelVisible, "Панель скрывается после завершения"); // Скрыта.
             Assert.IsTrue(world.IsTutorialCompleted, "Флаг isTutorialCompleted должен стать true"); // Флаг.
             SaveData tutSave; Assert.IsTrue(SaveSystem.TryLoad(out tutSave), "После обучения флаг должен сохраниться в JSON"); Assert.AreEqual(3, tutSave.version); Assert.IsTrue(tutSave.isTutorialCompleted, "isTutorialCompleted должен записываться в сохранение сессии"); // Сохранение.
-            PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm) ; Assert.IsNotNull(pm.ReplayTutorialButton, "В меню паузы должна быть кнопка «Повторить обучение»"); // Пауза.
-            pm.Open(); yield return null; Assert.IsTrue(pm.IsOpen); // Открыли паузу.
-            pm.ReplayTutorialButton.onClick.Invoke(); yield return null; // Нажали «Повторить обучение».
-            Assert.IsFalse(pm.IsOpen, "После повтора обучения пауза закрывается"); Assert.IsTrue(tutorial.IsActive && tutorial.CurrentStep == 1, "Повтор запускает «Бортовой инструктаж» с шага 1"); Assert.IsFalse(world.IsTutorialCompleted); // Повтор.
+            PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm); // Пауза.
+            pm.Open(); yield return null; Assert.IsTrue(pm.IsOpen, "Пауза открыта"); // Открыли паузу.
+            Button[] pmButtons = pm.GetComponentsInChildren<Button>(true); bool replayInPause = false; foreach (Button pb in pmButtons) { if (pb == null) continue; Text plb = pb.GetComponentInChildren<Text>(true); if (plb != null && (plb.text.ToUpperInvariant().Contains("ПОВТОРИТЬ") || plb.text.ToUpperInvariant().Contains("ОБУЧЕНИЕ"))) replayInPause = true; } Assert.IsFalse(replayInPause, "v0.53: кнопка «Повторить обучение» полностью удалена из меню паузы"); // Удалена.
+            pm.Close(); yield return null; // Закрываем паузу.
+            tutorial.ReplayTutorial(); yield return null; // Прямой повтор «Бортового инструктажа» (без кнопки в паузе).
+            Assert.IsTrue(tutorial.IsActive && tutorial.CurrentStep == 1, "Повтор запускает «Бортовой инструктаж» с шага 1"); Assert.IsFalse(world.IsTutorialCompleted); // Повтор.
             tutorial.SkipButton.onClick.Invoke(); yield return null; // Пропуск кнопкой.
             Assert.IsFalse(tutorial.IsActive, "Кнопка «Пропустить обучение» мгновенно завершает обучение"); Assert.IsTrue(world.IsTutorialCompleted, "После пропуска isTutorialCompleted = true"); // Пропуск.
             SaveData skipSave; Assert.IsTrue(SaveSystem.TryLoad(out skipSave) && skipSave.isTutorialCompleted, "Пропуск обучения сохраняет флаг в сессии"); // Сохранено.
@@ -7164,6 +7166,62 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки складной двери v0.52 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator PauseMenuV053_NoReplay_VerticalOrder_StartOverResetsSession_AndHostOnlyRestart() // v0.53: меню паузы — кнопка «Повторить обучение» удалена; VerticalLayoutGroup в строгом порядке: Продолжить → Начать заново → Сохранить → Настройки → Главное меню; «Начать заново» сбрасывает прогресс сессии/сейв и перезагружает сцену с начала; в мультиплеере активна только у хоста и перезапускает экспедицию для всей комнаты через сетевую сессию.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm, "Меню паузы создано"); pm.Open(); yield return null; yield return null; Assert.IsTrue(pm.IsOpen, "Пауза открыта"); // Пауза.
+
+            // --- 1. Кнопка «Повторить обучение» полностью удалена ---
+            Button[] allButtons = pm.GetComponentsInChildren<Button>(true); Assert.IsTrue(allButtons.Length >= 5, "В меню паузы есть кнопки"); bool anyReplay = false; string labels = ""; foreach (Button b in allButtons) { if (b == null) continue; Text t = b.GetComponentInChildren<Text>(true); string lab = t != null ? t.text : ""; labels += "[" + lab + "]"; if (lab.ToUpperInvariant().Contains("ПОВТОРИТЬ") || lab.ToUpperInvariant().Contains("ОБУЧЕНИЕ")) anyReplay = true; } Assert.IsFalse(anyReplay, "Кнопка «Повторить обучение» полностью удалена из меню паузы: " + labels); // Удаление.
+
+            // --- 2. VerticalLayoutGroup и строгий порядок кнопок сверху вниз ---
+            RectTransform buttons = pm.ButtonsRoot; Assert.IsNotNull(buttons, "Контейнер кнопок PauseButtons существует"); VerticalLayoutGroup vlg = buttons.GetComponent<VerticalLayoutGroup>(); Assert.IsNotNull(vlg, "Кнопки паузы выстроены через VerticalLayoutGroup"); Assert.Greater(vlg.spacing, 0f, "Между кнопками задан вертикальный отступ"); // Layout.
+            Assert.AreEqual(5, buttons.childCount, "В контейнере ровно 5 кнопок (без «Повторить обучение»)"); // Количество.
+            string[] expected = { "ПРОДОЛЖИТЬ", "НАЧАТЬ ЗАНОВО", "СОХРАНИТЬ", "НАСТРОЙКИ", "В ГЛАВНОЕ МЕНЮ" }; // Строгий порядок сверху вниз.
+            Button[] ordered = new Button[5]; for (int i = 0; i < 5; i++) { Transform ch = buttons.GetChild(i); Assert.IsNotNull(ch, "Кнопка #" + i); ordered[i] = ch.GetComponent<Button>(); Assert.IsNotNull(ordered[i], "Дочерний элемент #" + i + " — кнопка"); Text t = ch.GetComponentInChildren<Text>(true); Assert.IsNotNull(t); Assert.AreEqual(expected[i], t.text, $"Кнопка #{i + 1} сверху вниз должна быть «{expected[i]}»"); } // Подписи/порядок.
+            Assert.AreEqual(ordered[0], pm.ContinueButton, "1. Продолжить"); Assert.AreEqual(ordered[1], pm.RestartButton, "2. Начать заново"); Assert.AreEqual(ordered[2], pm.SaveButton, "3. Сохранить"); Assert.AreEqual(ordered[3], pm.SettingsButton, "4. Настройки (есть в паузе)"); Assert.AreEqual(ordered[4], pm.MainMenuButton, "5. Главное меню"); // Свойства.
+            Canvas.ForceUpdateCanvases(); LayoutRebuilder.ForceRebuildLayoutImmediate(buttons); yield return null; // Пересчёт раскладки.
+            float[] ys = new float[5]; Vector2[] pos = new Vector2[5]; for (int i = 0; i < 5; i++) { RectTransform rt = ordered[i].GetComponent<RectTransform>(); pos[i] = rt.anchoredPosition; ys[i] = pos[i].y; } // Локальные UI-координаты внутри контейнера (без масштаба Canvas).
+            for (int i = 0; i < 4; i++) Assert.Greater(ys[i], ys[i + 1] + 20f, $"Кнопка #{i + 1} «{expected[i]}» расположена строго выше кнопки #{i + 2} «{expected[i + 1]}» (y={ys[i]:0.0} vs {ys[i + 1]:0.0})"); // Сверху вниз.
+            Assert.Greater(ys[2], ys[4] + 100f, "Кнопка «Сохранить» поднята и стоит строго над кнопкой «Главное меню»"); Assert.Less(Mathf.Abs(pos[2].x - pos[4].x), 2f, "«Сохранить» и «Главное меню» выровнены по одной вертикальной оси"); Assert.That(ys[2] - ys[3], Is.InRange(50f, 90f), "«Сохранить» непосредственно над «Настройками» (шаг 58+12=70)"); Assert.That(ys[3] - ys[4], Is.InRange(50f, 90f), "«Настройки» непосредственно над «Главным меню» (шаг 58+12=70)"); // Сохранить над меню.
+            Debug.Log($"[LunarVanTest] v0.53 pause layout ok: order={string.Join(" > ", expected)}, y=[{ys[0]:0.0},{ys[1]:0.0},{ys[2]:0.0},{ys[3]:0.0},{ys[4]:0.0}], spacing={vlg.spacing}"); // Лог.
+            CaptureCanvas(pm.transform.Find("PauseCanvas").GetComponent<Canvas>(), "Logs/v053_pause_menu.png"); // Скриншот меню паузы.
+
+            // --- 3. Одиночный режим: «Начать заново» сбрасывает прогресс сессии и перезагружает сцену с самого начала ---
+            Assert.IsTrue(pm.RestartButton.interactable, "В одиночной игре «Начать заново» активна"); Assert.IsTrue(pm.RestartAllowed, "Одиночный режим разрешает перезапуск"); // Доступность.
+            world.Player.Inventory.Slots[0].Count = 77; world.IsTutorialCompleted = true; Assert.IsTrue(SaveSystem.Save(world.CreateSaveData()), "Тестовое сохранение записано"); Assert.IsTrue(SaveSystem.HasSave(), "Сохранение существует до перезапуска"); // Имитируем прогресс сессии.
+            GameSession.LoadOnStart = true; GameSession.PendingSlot = SaveSystem.DefaultSlot; // Имитируем флаг загрузки сохранения — перезапуск обязан его сбросить.
+            WorldBootstrap oldWorld = world; pm.RestartButton.onClick.Invoke(); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Нажали «Начать заново».
+            Assert.IsTrue(oldWorld == null, "Старый мир выгружен перезагрузкой сцены"); WorldBootstrap fresh = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(fresh, "Новая экспедиция загружена"); // Новая сцена.
+            Assert.AreEqual(1, fresh.ExpeditionIndex, "Экспедиция начата с самого начала (номер 1)"); Assert.AreEqual(PlayerMode.OnFoot, fresh.Player.Mode, "Игрок снова на старте пешком"); Assert.AreNotEqual(77, fresh.Inventory.Slots[0] != null ? fresh.Inventory.Slots[0].Count : -1, "Инвентарь сброшен к стартовому (прогресс 77 не перенесён)"); Assert.IsFalse(fresh.IsTutorialCompleted, "Флаг обучения сброшен (новая сессия с начала)"); Assert.IsFalse(GameSession.LoadOnStart, "Флаг загрузки сохранения сброшен — сцена не грузила старый сейв"); Assert.IsFalse(SaveSystem.HasSave(), "Текущее сохранение сессии удалено при перезапуске"); Assert.AreEqual(1f, Time.timeScale, "Пауза снята, timeScale=1"); // Сброс.
+            PauseMenu freshPm = PauseMenu.Instance; Assert.IsNotNull(freshPm); Assert.IsFalse(freshPm.IsOpen, "После перезапуска пауза закрыта"); Assert.IsTrue(freshPm.RestartButton.interactable, "В новой сессии «Начать заново» снова активна"); // Меню.
+            Debug.Log("[LunarVanTest] v0.53 solo restart ok: new world expedition=1, on foot, inventory fresh, tutorial reset, save deleted, pause closed"); // Лог.
+
+            // --- 4. Мультиплеер: «Начать заново» активна только у хоста и перезапускает сцену для всей комнаты ---
+            GameSession.GoToMainMenu(); yield return null; yield return new WaitForSecondsRealtime(1.0f); // В главное меню для чистого старта комнаты.
+            CoopNetwork.Shutdown(); CoopNetwork.ConnectTimeoutSeconds = 6f; // Чистый кооп.
+            bool hosted = CoopNetwork.StartHost(7787); Assert.IsTrue(hosted, "Хост-комната запущена (StartHost)"); Assert.IsTrue(CoopNetwork.StartGameAsHost(), "Хост начал экспедицию для комнаты"); yield return null; yield return new WaitForSecondsRealtime(3.4f); // Загрузка игры.
+            WorldBootstrap coopWorld = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(coopWorld, "Кооп-экспедиция загружена"); Assert.IsTrue(CoopNetwork.IsHost, "Локальный игрок — хост комнаты"); // Мир.
+            CoopPlayerNetwork hostProxyBefore = CoopNetwork.FindProxy(CoopNetwork.Manager.LocalClientId); Assert.IsNotNull(hostProxyBefore, "Сетевой префаб хоста создан"); // Прокси до.
+            PauseMenu coopPm = PauseMenu.Instance; Assert.IsNotNull(coopPm); coopPm.Open(); yield return null; yield return null; // Пауза в мультиплеере.
+            Assert.IsTrue(coopPm.RestartButton.interactable, "В мультиплеере у хоста кнопка «Начать заново» активна"); Assert.IsTrue(coopPm.RestartAllowed, "Хост имеет право перезапустить экспедицию для комнаты"); Assert.IsTrue(CoopNetwork.Session != null && CoopNetwork.Session.GameStarted, "Сетевая сессия активна и игра начата"); // Доступность хоста.
+            coopWorld.Player.Inventory.Slots[0].Count = 55; // Прогресс текущей сессии.
+            coopPm.RestartButton.onClick.Invoke(); yield return null; yield return new WaitForSecondsRealtime(3.4f); // Хост перезапускает сцену для всей комнаты.
+            Assert.IsTrue(coopWorld == null, "Старый кооп-мир выгружен"); WorldBootstrap coopFresh = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(coopFresh, "Новая кооп-экспедиция загружена"); // Новый мир.
+            Assert.IsTrue(CoopNetwork.IsHost && CoopNetwork.Manager != null && CoopNetwork.Manager.IsListening && CoopNetwork.Manager.IsServer, "Хост-сессия и NetworkManager пережили перезапуск (клиенты остаются в комнате)"); Assert.IsTrue(CoopNetwork.Session != null && CoopNetwork.Session.GameStarted, "Сетевая сессия активна после перезапуска"); Assert.IsTrue(CoopNetwork.World == coopFresh, "Новый мир привязан к сетевой сессии"); // Сеть.
+            CoopPlayerNetwork hostProxyAfter = CoopNetwork.FindProxy(CoopNetwork.Manager.LocalClientId); Assert.IsNotNull(hostProxyAfter, "Сетевой префаб хоста пересоздан после перезапуска"); Assert.AreNotSame(hostProxyBefore, hostProxyAfter, "Старый прокси заменён новым в новом мире"); // Прокси.
+            Assert.AreEqual(1, coopFresh.ExpeditionIndex, "Кооп-экспедиция начата с начала"); Assert.AreNotEqual(55, coopFresh.Inventory.Slots[0] != null ? coopFresh.Inventory.Slots[0].Count : -1, "Инвентарь кооп-сессии сброшен"); Assert.IsFalse(GameSession.LoadOnStart, "В кооп-перезапуске локальный сейв не загружается"); Assert.AreEqual(1f, Time.timeScale, "Пауза снята после кооп-перезапуска"); // Сброс.
+            Debug.Log("[LunarVanTest] v0.53 coop host restart ok: host role kept, manager listening, session alive, world rebound, host proxy recreated, fresh expedition"); // Лог.
+            CoopNetwork.Shutdown(); try { PlayerPrefs.DeleteKey(CoopNetwork.LastIpPrefKey); } catch { } SaveSystem.Delete(); yield return null; // Уборка.
+            foreach (string shot in new[] { "Logs/v053_pause_menu.png" }) Assert.Greater(new FileInfo(Path.GetFullPath(shot)).Length, 15000, "Скриншот v0.53 сохранён: " + shot); // Файлы.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки меню паузы v0.53 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static int FindSalvageCard(CraftingPanel panel, string id)

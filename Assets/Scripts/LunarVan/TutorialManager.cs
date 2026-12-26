@@ -118,7 +118,7 @@ namespace LunarVan // Пространство имён игры.
             RefreshStep(); // Заполняем тексты.
         }
 
-        // Повторное прохождение по кнопке «Повторить обучение» из меню паузы.
+        // Повторное прохождение «Бортового инструктажа» (вызов из кода; в меню паузы кнопки повтора больше нет — v0.53).
         public void ReplayTutorial()
         {
             if (_world != null) _world.IsTutorialCompleted = false; // Пока идёт повтор — флаг снова false (сохранится true после завершения/пропуска).
@@ -147,7 +147,7 @@ namespace LunarVan // Пространство имён игры.
             IsActive = false; // Обучение завершено.
             if (_world != null) _world.IsTutorialCompleted = true; // Флаг сессии (попадёт в автосейв/чекпоинт и текущее сохранение).
             ApplyVisibility(false); // Прячем панель.
-            if (_world != null && _world.UI != null) _world.UI.Toast(skipped ? "Обучение пропущено. Повторить можно в меню паузы." : "Бортовой инструктаж завершён. Хорошей экспедиции!", 3.5f); // Сообщение.
+            if (_world != null && _world.UI != null) _world.UI.Toast(skipped ? "Обучение пропущено. Хорошей экспедиции!" : "Бортовой инструктаж завершён. Хорошей экспедиции!", 3.5f); // Сообщение.
             bool saved = false; // Сохранён ли флаг в файл текущей сессии.
             if (_world != null && _world.AutoSave != null) saved = _world.AutoSave.SaveNow("tutorial", false); // Сразу сохраняем флаг в JSON (без индикатора).
             if (!saved && _world != null && _world.Player != null && _world.Van != null) // v0.41: резервная запись, даже если AutoSave ещё не готов.

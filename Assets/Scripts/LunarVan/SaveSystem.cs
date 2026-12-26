@@ -106,6 +106,20 @@ namespace LunarVan // Пространство имён игры.
         // Есть ли сохранение.
         public static bool HasSave(string slot = DefaultSlot) => File.Exists(SlotPath(slot)); // Проверяем файл.
 
+        // v0.53: удаляет файл сохранения слота (используется кнопкой «Начать заново» для сброса прогресса текущей сессии).
+        public static bool Delete(string slot = DefaultSlot)
+        {
+            try
+            {
+                string path = SlotPath(slot); bool removed = false; // Путь и флаг.
+                if (File.Exists(path)) { File.Delete(path); removed = true; } // Основной файл.
+                string bak = path + ".bak"; if (File.Exists(bak)) { File.Delete(bak); removed = true; } // Резервная копия.
+                string tmp = path + ".tmp"; if (File.Exists(tmp)) { File.Delete(tmp); removed = true; } // Временный файл.
+                return removed; // Готово.
+            }
+            catch (Exception e) { Debug.LogWarning("[LunarVan] Не удалось удалить сохранение: " + e.Message); return false; } // Ошибка диска.
+        }
+
         // Сохраняет данные атомарно: сначала во временный файл, затем заменяем основной.
         public static bool Save(SaveData data, string slot = DefaultSlot)
         {
@@ -244,6 +258,22 @@ namespace LunarVan // Пространство имён игры.
             LoadOnStart = false; // Сетевую экспедицию начинаем с чистого мира, без локального сохранения.
             Time.timeScale = 1f; // Сбрасываем паузу.
             SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру.
+        }
+
+        // v0.53: «Начать заново» — сбрасывает прогресс текущей сессии (флаги загрузки, текущий сейв) и перезагружает игровую сцену с начала.
+        public static void ResetProgressForRestart()
+        {
+            LoadOnStart = false; // Новый мир, без применения сохранения.
+            PendingSlot = SaveSystem.DefaultSlot; // Основной слот.
+            Time.timeScale = 1f; // Снимаем паузу.
+            SaveSystem.Delete(SaveSystem.DefaultSlot); // Сбрасываем текущее сохранение экспедиции.
+        }
+
+        // Перезапуск одиночной экспедиции с самого начала (кнопка «Начать заново» в меню паузы).
+        public static void RestartExpedition()
+        {
+            ResetProgressForRestart(); // Сброс текущей сессии.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Перезагрузка игровой сцены с начала.
         }
 
         // Выход в главное меню.
