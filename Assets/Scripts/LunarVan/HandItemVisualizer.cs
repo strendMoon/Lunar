@@ -239,6 +239,8 @@ namespace LunarVan // Пространство имён игры.
         public bool IsEquipAnimating => _equipRoutine != null; // Идёт ли сейчас анимация доставания/убирания.
         public EquipPhase Phase { get; private set; } = EquipPhase.Idle; // Текущая фаза (для тестов).
         public bool Stowed => _stowed; // Предмет убран тем же слотом (лежит «за спиной», слот остаётся выбранным).
+        public bool HelmetSuspended => _helmetSuspended; // v0.36: предмет временно скрыт на время анимации шлема (обе руки свободны).
+        public string HelmetSuspendedItemId => _helmetSuspendedItemId; // Какой предмет был скрыт и вернётся после анимации шлема.
         public float Use01 { get; private set; } // Прогресс анимации использования 0..1.
         public Vector3 BobOffset { get; private set; } // Текущее покачивание при ходьбе/беге (применяется к модели в руке).
         public Vector3 SwayEuler { get; private set; } // Текущая инерция от поворота камеры.
@@ -261,6 +263,7 @@ namespace LunarVan // Пространство имён игры.
         string _desiredItemId = ""; // Целевой предмет (логическое состояние, синхронизируется).
         string _socketItemId = ""; // Предмет, реально созданный в кисти.
         bool _stowed; // Убран тем же слотом (рука пуста, слот активен).
+        bool _helmetSuspended; string _helmetSuspendedItemId = ""; // v0.36: предмет временно скрыт на время двухручной анимации шлема.
         int _lastSlot = -1; // Последний выбранный быстрый слот (для сброса stowed при смене слота).
         Coroutine _equipRoutine; // Текущая корутина доставания/убирания.
         bool _hasNetEquip; int _lastNetEquipCounter; // Первое сетевое состояние и последний применённый счётчик.
@@ -311,6 +314,7 @@ namespace LunarVan // Пространство имён игры.
         public void RefreshNow(bool force = false)
         {
             if (!IsLocalPlayer || _player == null || _player.Inventory == null) return; // Только локальный игрок.
+            if (_helmetSuspended) return; // v0.36: на время анимации шлема предмет временно скрыт и не пересоздаётся.
             Inventory inv = _player.Inventory; // Инвентарь.
             ItemStack sel = inv.SelectedQuickItem(); string selId = sel != null ? sel.Id : ""; // Активный предмет.
             int slot = inv.SelectedQuick; // Активный слот.
@@ -328,11 +332,51 @@ namespace LunarVan // Пространство имён игры.
         // Повторное нажатие той же цифры/слота: убрать предмет за спину или снова достать его из-за спины.
         public bool ToggleStow()
         {
-            if (!IsLocalPlayer || _player == null || _player.Inventory == null) return false; // Только локальный.
+            if (!IsLocalPlayer || _player == null || _player.Inventory == null || _helmetSuspended) return false; // Только локальный и не во время анимации шлема.
             ItemStack sel = _player.Inventory.SelectedQuickItem(); if (sel == null) return false; // Слот пуст — убирать нечего.
             if (_stowed) { _stowed = false; BeginEquip(sel.Id, true); } // Достаём тот же предмет из-за спины.
             else { _stowed = true; BeginEquip("", true); } // Убираем предмет в рюкзак.
             return true; // Действие выполнено.
+        }
+
+        // v0.36: временно скрывает активный предмет в правой руке перед анимацией шлема (обе руки свободны).
+        // Запоминает, какой предмет был в руке, чтобы вернуть его строго после завершения анимации.
+        public bool SuspendForHelmet()
+        {
+            if (!IsLocalPlayer || _player == null) return false; // Только локальный игрок.
+            string saved = !string.IsNullOrEmpty(_desiredItemId) ? _desiredItemId : _socketItemId; // Активный предмет в руке (целевой/фактический).
+            StopEquipRoutine(); // Любая незавершённая анимация доставания отменяется.
+            DestroySocketModel(); // Мгновенно скрываем/удаляем модель из кисти.
+            _socketItemId = ""; _desiredItemId = ""; VisualKey = ""; _stowed = false; // Руки свободны.
+            _helmetSuspendedItemId = saved ?? ""; _helmetSuspended = !string.IsNullOrEmpty(_helmetSuspendedItemId); // Запоминаем предмет для возврата.
+            PlayEquipState(HashIdle, 0f); // Слой правой руки выключен (вес 0) — работают обе руки шлема.
+            return _helmetSuspended; // true — предмет был и будет возвращён.
+        }
+
+        // v0.36: возвращает запомненный предмет обратно в RightHandSocket сразу после завершения анимации шлема.
+        // Счётчик EquipCounter не меняется: сеть синхронизирует возврат по смене handItemId (снапшот 20 Гц).
+        public bool RestoreAfterHelmet()
+        {
+            if (!IsLocalPlayer || _player == null) return false; // Только локальный.
+            string item = _helmetSuspendedItemId ?? ""; // Что вернуть.
+            _helmetSuspended = false; _helmetSuspendedItemId = ""; // Снимаем временное скрытие.
+            if (string.IsNullOrEmpty(item)) return false; // В руках ничего не было (пустой слот/предмет был убран) — возвращать нечего.
+            StopEquipRoutine(); // На всякий случай.
+            _desiredItemId = item; VisualKey = HandItemModels.ResolveKey(item); // Тот же предмет снова активен.
+            ApplySocketItem(item); // Модель строго в RightHandSocket (единый сокет).
+            PlayEquipState(HashHold, 0f); // Рабочая стойка с предметом (слой правой руки снова активен).
+            _lastSlot = _player.Inventory != null ? _player.Inventory.SelectedQuick : _lastSlot; // Слот не считаем «сменившимся».
+            _stowed = false; // Предмет снова в руках.
+            return true; // Возвращён.
+        }
+
+        // v0.36: у удалённого игрока при старте анимации шлема предмет временно скрывается без анимации убирания.
+        public void ApplyNetworkHelmetStart()
+        {
+            StopEquipRoutine(); // Отменяем старую анимацию руки.
+            DestroySocketModel(); // Прячем модель.
+            _socketItemId = ""; _desiredItemId = ""; VisualKey = ""; _stowed = false; // Руки свободны для шлема.
+            PlayEquipState(HashIdle, 0f); // Слой правой руки выключен.
         }
 
         // Мгновенно выставляет предмет в руке локального игрока (без анимации) — старт, расход, принудительный сброс.

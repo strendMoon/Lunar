@@ -970,6 +970,7 @@ namespace LunarVan.Tests
             SetField(pl, "_helmetOn", true); // Шлем надет.
             Priv(pl, "ToggleHelmetInVan"); // Пытаемся снять шлем при открытых шторках в бурю.
             Assert.IsTrue(Field<bool>(pl, "_helmetOn"), "Во время бури с открытыми шторками шлем снимать нельзя"); // Запрет.
+            Assert.IsFalse(pl.isHelmetAnimating, "v0.36: запрещённое снятие не запускает анимацию шлема"); // Флаг.
             yield return new WaitForSecondsRealtime(1.4f); // Буря и радиация 2/6 действуют.
             float hpOpen = Field<float>(pl, "_hp"); // Здоровье.
             Assert.Less(hpOpen, 99.0f, "Открытые шторки во время бури должны пропускать радиацию и отнимать здоровье"); // Урон есть.
@@ -981,6 +982,8 @@ namespace LunarVan.Tests
             float hpAfterClose = Field<float>(pl, "_hp"); // Здоровье.
             Assert.Greater(hpAfterClose, hpOpen + 0.5f, "После закрытия всех шторок радиация прекращается и здоровье восстанавливается"); // Реген.
             Priv(pl, "ToggleHelmetInVan"); // Теперь шлем снять можно (дверь и все шторки закрыты).
+            Assert.IsTrue(pl.isHelmetAnimating, "v0.36: снятие шлема запускает двухручную анимацию"); // Анимация.
+            yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); // Ждём полное завершение анимации шлема.
             Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "При закрытых двери и шторках шлем снимать можно"); // Разрешено.
             SetField(pl, "_helmetOn", true); // Возвращаем шлем.
             Debug.Log($"[LunarVanTest] storm/windows radiation ok: closedHP={hpClosed:0.00}, openHP={hpOpen:0.00} (2/7 shutters incl. front), afterCloseHP={hpAfterClose:0.00}, fractionClosed=0, fraction2={2f / 7f:0.000}"); // Лог.
@@ -1392,6 +1395,9 @@ namespace LunarVan.Tests
             yield return null; Assert.IsTrue(body.JacketVisualActive, "Куртка должна вернуться на тело игрока"); // Тело.
             // Снимаем шлем кликом по слоту «Голова»: в превью появляется голова без шлема, HUD пишет «БЕЗ ШЛЕМА».
             eqButtons[0].onClick.Invoke(); yield return null; // Снять шлем.
+            Assert.IsTrue(pl.isHelmetAnimating, "v0.36: клик по слоту «Голова» запускает двухручную анимацию снятия шлема"); // Анимация.
+            yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); // Ждём полное завершение анимации.
+            Assert.IsFalse(pl.isHelmetAnimating, "v0.36: после анимации флаг занятости снят"); // Разблокировано.
             Assert.IsNull(inv.Equipment[(int)EquipmentSlot.Head], "Шлем должен сняться в рюкзак"); // Снят.
             int helmetSlot = inv.FindSlot("helmet"); Assert.GreaterOrEqual(helmetSlot, 0, "Снятый шлем должен лежать в рюкзаке"); // В рюкзаке.
             Assert.IsFalse(pl.HelmetEquipped, "Шлем больше не надет"); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "Флаг _helmetOn должен стать false"); // Логика.
@@ -1403,14 +1409,15 @@ namespace LunarVan.Tests
             Assert.IsTrue(ui.InventoryOpen, "Окно инвентаря продолжает работать без шлема"); // Инвентарь доступен.
             CaptureCanvas(ui.GetComponentInChildren<Canvas>(true), "Logs/inventory_no_helmet.png"); // Скриншот: куртка и шлем сняты (виден комбинезон и голова).
             // Надеваем шлем обратно через H (ToggleHelmetInVan) — проверяем и горячую клавишу.
-            Priv(pl, "ToggleHelmetInVan"); yield return null; yield return null; // Надеть.
-            Assert.IsTrue(ui.HudVisible, "После надевания шлема HUD снова виден"); // Видимость.
+            Priv(pl, "ToggleHelmetInVan"); yield return null; Assert.IsTrue(pl.isHelmetAnimating, "v0.36: H запускает анимацию надевания шлема"); // Анимация.
+            yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); yield return null; // Полное завершение анимации.
+            Assert.IsFalse(pl.isHelmetAnimating); Assert.IsTrue(ui.HudVisible, "После надевания шлема HUD снова виден"); // Видимость.
             Assert.IsTrue(pl.HelmetEquipped && Field<bool>(pl, "_helmetOn"), "H в герметичной кабине должен надеть шлем из рюкзака"); // Надет.
             Assert.IsTrue(preview.HelmetVisualActive && !preview.BareHeadVisualActive, "Шлем должен вернуться на превью"); // Превью.
             Assert.IsTrue(inv.HasEquipped((int)EquipmentSlot.Head, "helmet")); // Шлем на месте.
             // И снимаем/надеваем шлем через H ещё раз (штатный тумблер).
-            Priv(pl, "ToggleHelmetInVan"); yield return null; Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "H должен снять шлем в герметичной кабине"); // Снят.
-            Priv(pl, "ToggleHelmetInVan"); yield return null; yield return null; Assert.IsTrue(Field<bool>(pl, "_helmetOn") && inv.HasEquipped((int)EquipmentSlot.Head, "helmet"), "Повторный H должен надеть шлем"); // Надет.
+            Priv(pl, "ToggleHelmetInVan"); yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "H должен снять шлем в герметичной кабине"); // Снят.
+            Priv(pl, "ToggleHelmetInVan"); yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); yield return null; Assert.IsTrue(Field<bool>(pl, "_helmetOn") && inv.HasEquipped((int)EquipmentSlot.Head, "helmet"), "Повторный H должен надеть шлем"); // Надет.
             Assert.IsTrue(ui.HudVisible, "HUD снова виден после повторного надевания шлема"); // Видимость.
             ui.SetInventoryOpen(false); yield return null; // Закрываем рюкзак.
             Debug.Log("[LunarVanTest] equipment removal ok: jacket/helmet unequipped in sealed cabin, preview+body+HUD updated, re-equipped via UI and H"); // Лог.
@@ -3910,7 +3917,7 @@ namespace LunarVan.Tests
             Assert.AreEqual("DashHermeticOff", van.HermeticLed.sharedMaterial.name, "При открытых лобовых шторках гермозамок красный"); // Красный.
             PulseGlow hpPulse = van.HermeticLed.GetComponent<PulseGlow>(); Assert.IsNotNull(hpPulse); Assert.Greater(hpPulse.Speed, 2f, "Красный гермозамок мигает"); Assert.Less(hpPulse.MinIntensity, 0.3f); // Мигание.
             SetField(pl, "_hp", 100f); SetField(pl, "_helmetOn", true); // Чистое состояние.
-            Priv(pl, "ToggleHelmetInVan"); Assert.IsTrue(Field<bool>(pl, "_helmetOn"), "В бурю с открытыми лобовыми шторками шлем снимать нельзя"); // Запрет.
+            Priv(pl, "ToggleHelmetInVan"); Assert.IsTrue(Field<bool>(pl, "_helmetOn"), "В бурю с открытыми лобовыми шторками шлем снимать нельзя"); Assert.IsFalse(pl.isHelmetAnimating, "Запрещённое снятие не запускает анимацию"); // Запрет.
             yield return new WaitForSecondsRealtime(0.8f); // Радиация проникает.
             Assert.IsTrue(pl.Health.StormLeak, "Открытые лобовые шторки в бурю создают утечку/разгерметизацию"); Assert.Greater(pl.Health.RadiationRaw, 0.03f, "Радиация проникает в салон через открытые лобовые шторки"); Assert.IsFalse(pl.Health.InSafeZone, "Кабина не считается безопасной зоной"); // Радиация.
             // Закрываем лобовые шторки повторным E — гермозамок зелёный, радиация прекращается, шлем снять можно.
@@ -3922,7 +3929,7 @@ namespace LunarVan.Tests
             Assert.AreEqual("DashHermeticOn", van.HermeticLed.sharedMaterial.name, "Гермозамок снова зелёный"); Assert.Greater(hpPulse.MinIntensity, 0.5f, "Зелёный гермозамок горит ровно"); // Зелёный.
             yield return new WaitForSecondsRealtime(0.8f); // Проверяем безопасную зону.
             Assert.IsTrue(pl.Health.InSafeZone, "С закрытыми лобовыми и боковыми шторками салон — безопасная зона"); Assert.Less(pl.Health.RadiationRaw, 0.001f, "Радиация в салон не проникает"); // Безопасно.
-            Priv(pl, "ToggleHelmetInVan"); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "При закрытых лобовых и боковых шторках шлем снять можно"); SetField(pl, "_helmetOn", true); // Разрешено.
+            Priv(pl, "ToggleHelmetInVan"); Assert.IsTrue(pl.isHelmetAnimating, "v0.36: снятие шлема запускает анимацию двумя руками"); yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "При закрытых лобовых и боковых шторках шлем снять можно"); SetField(pl, "_helmetOn", true); // Разрешено.
 
             // --- 5. Красная кнопка «Аварийная герметизация» (ЛКМ из-за руля) закрывает и боковые, и лобовые шторки ---
             Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.25f); // За руль.
@@ -5099,8 +5106,8 @@ namespace LunarVan.Tests
             Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // К трапу.
             pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); // В салон.
             van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.7f); Assert.IsTrue(pl.CanRemoveGearNow(), "В герметичной кабине шлем можно снять"); // Герметичная кабина.
-            Assert.IsTrue(pl.TryUnequipEquipment((int)EquipmentSlot.Head), "Шлем снят из слота «Голова»"); yield return null; yield return null; // Кадры HUD.
-            Assert.IsFalse(pl.HelmetEquipped, "Слот головы без шлема"); Assert.IsFalse(ui.HudVisible, "Весь игровой HUD полностью скрыт при снятом шлеме"); // Скрыт.
+            Assert.IsTrue(pl.TryUnequipEquipment((int)EquipmentSlot.Head), "Шлем снят из слота «Голова»"); Assert.IsTrue(pl.isHelmetAnimating, "v0.36: снятие шлема запускает анимацию двумя руками"); yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); yield return null; yield return null; // Полное завершение анимации + кадры HUD.
+            Assert.IsFalse(pl.isHelmetAnimating, "v0.36: флаг занятости снят после полной анимации"); Assert.IsFalse(pl.HelmetEquipped, "Слот головы без шлема"); Assert.IsFalse(ui.HudVisible, "Весь игровой HUD полностью скрыт при снятом шлеме"); // Скрыт.
             Assert.IsFalse(vitals.gameObject.activeInHierarchy || weather.gameObject.activeInHierarchy || ui.LeftStackRoot.gameObject.activeInHierarchy, "Датчики, погода и верхние баннеры скрыты без шлема"); // Все датчики.
             if (quick0 != null) Assert.IsFalse(quick0.gameObject.activeInHierarchy, "Быстрые слоты HUD скрыты без шлема"); // Слоты.
             ui.ShowPrompt("E — сесть за руль"); RectTransform promptPanel = Field<RectTransform>(ui, "_promptPanel"); Assert.IsTrue(promptPanel.gameObject.activeInHierarchy, "Интерактивная подсказка прицела продолжает работать без шлема"); Assert.IsTrue(Field<Text>(ui, "_prompt").text.Contains("сесть за руль")); // Подсказка (до кадра, пока PlayerRig не обновил её).
@@ -5108,13 +5115,120 @@ namespace LunarVan.Tests
             world.Crafting.Open(); yield return null; Assert.IsTrue(world.Crafting.IsOpen, "Верстак открывается без шлема"); world.Crafting.Close(); yield return null; // Верстак.
             PauseMenu pm = PauseMenu.Instance; Assert.IsNotNull(pm); pm.Open(); yield return null; Assert.IsTrue(pm.IsOpen, "Меню паузы работает без шлема"); pm.Close(); yield return null; // Пауза.
             Assert.IsFalse(ui.HudVisible, "После закрытия меню HUD всё ещё скрыт (шлема нет)"); ui.ShowPrompt(""); // Чисто.
-            int hslot = inv.FindSlot("helmet"); Assert.GreaterOrEqual(hslot, 0, "Шлем лежит в рюкзаке"); Assert.IsTrue(pl.TryEquipFromInventory(hslot, (int)EquipmentSlot.Head), "Шлем надет обратно"); yield return null; yield return null; // Кадры.
-            Assert.IsTrue(ui.HudVisible, "После надевания шлема визор-HUD возвращается"); Assert.IsTrue(vitals.gameObject.activeInHierarchy && weather.gameObject.activeInHierarchy, "Датчики снова видимы"); // Возврат.
+            int hslot = inv.FindSlot("helmet"); Assert.GreaterOrEqual(hslot, 0, "Шлем лежит в рюкзаке"); Assert.IsTrue(pl.TryEquipFromInventory(hslot, (int)EquipmentSlot.Head), "Шлем надет обратно"); Assert.IsTrue(pl.isHelmetAnimating, "v0.36: надевание шлема запускает анимацию двумя руками"); yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); yield return null; yield return null; // Полная анимация + кадры.
+            Assert.IsFalse(pl.isHelmetAnimating); Assert.IsTrue(ui.HudVisible, "После надевания шлема визор-HUD возвращается"); Assert.IsTrue(vitals.gameObject.activeInHierarchy && weather.gameObject.activeInHierarchy, "Датчики снова видимы"); // Возврат.
             Assert.IsNotNull(world.Tutorial, "TutorialManager сохранён"); Assert.IsNotNull(world.ContextHints, "ContextHintManager сохранён"); Assert.IsNotNull(ItemTooltipSystem.Instance, "ItemTooltipSystem сохранён"); Assert.AreEqual(4, TutorialManager.StepCount, "Обучение по-прежнему 4 шага"); // Сохранность.
             Debug.Log("[LunarVanTest] v0.34 visor ok: HUD hidden without helmet; inventory/crafting/pause/aim prompt work; HUD restored with helmet; tutorial/context/tooltips intact"); // Лог.
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки UI v0.34 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator PlayerV036_TwoHandHelmetAnim_BusyIgnoreSpam_And_AutoReturnItem_CoopSync() // v0.36: снятие/надевание шлема двумя руками (слой HelmetHands + AvatarMask обеих рук), жёсткий флаг isHelmetAnimating (повторные H/клики по слоту шлема полностью игнорируются до конца анимации), запоминание previousActiveSlotIndex и временное скрытие активного предмета, автовозврат предмета в RightHandSocket одновременно с разблокировкой, синхронизация анимации/возврата по сети (PlayerSyncState → CoopPlayerNetwork → прокси).
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир и игрок.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; Inventory inv = world.Inventory; GameUI ui = world.UI; VanRig van = world.Van; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(inv); Assert.IsNotNull(ui); Assert.IsNotNull(van); if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            PlayerBody body = Field<PlayerBody>(pl, "_body"); HandItemVisualizer hands = pl.HandItems; Animator anim = body.AnimatorComponent; // Тело/руки/аниматор.
+            Button[] eqButtons = Field<Button[]>(ui, "_equipButtons"); Assert.IsNotNull(eqButtons) ; Assert.GreaterOrEqual(eqButtons.Length, 5); // Кнопки слотов экипировки.
+
+            // --- 1. Animator: слой HelmetHands (индекс 2) + Avatar Mask обеих рук + клипы HelmetRemove/HelmetWear ---
+            Assert.GreaterOrEqual(anim.layerCount, 3, "В контроллере три слоя: Locomotion + RightArmEquip + HelmetHands"); Assert.AreEqual("HelmetHands", anim.GetLayerName(PlayerBody.HelmetLayerIndex), "Имя слоя анимации шлема"); // Слой.
+            AvatarMask hm = Resources.Load<AvatarMask>("Prototype/Anim/HelmetHands"); Assert.IsNotNull(hm, "Avatar Mask HelmetHands создан в Resources/Prototype/Anim"); // Маска.
+            bool hasL = false, hasLE = false, hasR = false, hasRE = false, hasRH = false; for (int i = 0; i < hm.transformCount; i++) { string tp = hm.GetTransformPath(i); if (!hm.GetTransformActive(i)) continue; if (tp == "ArmL") hasL = true; if (tp == "ArmL/ArmLElbow") hasLE = true; if (tp == "ArmR") hasR = true; if (tp == "ArmR/ArmRElbow") hasRE = true; if (tp == "ArmR/ArmRElbow/HandSocket") hasRH = true; } // Пути маски.
+            Assert.IsTrue(hasL && hasLE && hasR && hasRE && hasRH, "Avatar Mask HelmetHands включает обе руки (плечи, локти, правую кисть)"); // Маска обеих рук.
+            var clipNames = new HashSet<string>(); foreach (AnimationClip c in anim.runtimeAnimatorController.animationClips) if (c != null) clipNames.Add(c.name); // Клипы.
+            Assert.IsTrue(clipNames.Contains("HelmetRemove") && clipNames.Contains("HelmetWear") && clipNames.Contains("HelmetRemoveTP") && clipNames.Contains("HelmetWearTP"), "В контроллере есть клипы HelmetRemove/HelmetWear (1-е лицо) и HelmetRemoveTP/HelmetWearTP (3-е лицо)"); // Клипы.
+            Assert.GreaterOrEqual(PlayerRig.HelmetActionMoment, 0.5f); Assert.Greater(PlayerRig.HelmetAnimSeconds, PlayerRig.HelmetActionMoment + 0.15f, "Анимация шлема: смена состояния в середине, разблокировка только в конце"); // Тайминги.
+            Debug.Log("[LunarVanTest] v0.36 animator ok: layer 2 HelmetHands, AvatarMask both arms (5 bones), clips HelmetRemove/HelmetWear, duration 0.95s/action 0.60s"); // Лог.
+
+            // --- 2. Подготовка: кристалл в слоте 3 (не нулевой слот) и герметичная кабина ---
+            inv.Add("crystal", "Кристалл", 1, 60, true); int cslot = inv.FindSlot("crystal"); Assert.GreaterOrEqual(cslot, 0); Assert.IsTrue(inv.EquipToQuick(cslot, 2), "Кристалл в быстром слоте 3"); inv.SelectedQuick = 2; // Активный предмет для запоминания.
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // К трапу (дверь/ступени).
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); // В салон.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.7f); Assert.IsTrue(pl.CanRemoveGearNow(), "Кабина герметична — шлем можно снять"); // Герметичность.
+            yield return new WaitForSecondsRealtime(0.6f); Assert.AreEqual("crystal", hands.SocketItemId, "Кристалл в правой руке перед анимацией шлема"); Assert.IsTrue(pl.HelmetEquipped && Field<bool>(pl, "_helmetOn")); // Старт.
+            // Удалённый прокси (как напарник в коопе): получает состояния через CoopPlayerNetwork.ApplyRemoteState.
+            GameObject proxyGo = new GameObject("RemoteProxyV036"); CoopPlayerNetwork proxy = proxyGo.AddComponent<CoopPlayerNetwork>(); SetField(proxy, "_world", world); proxy.TryBuildRemote(); Assert.IsTrue(proxy.IsRemoteVisualBuilt && proxy.RemoteHands != null && proxy.RemoteBody != null); // Прокси.
+            Vector3 proxyStand = van.transform.TransformPoint(new Vector3(5.2f, 0f, 1.0f)); proxyStand.y = world.Planet.SurfaceHeight(proxyStand.x, proxyStand.z) + 0.05f; // Точка прокси снаружи у фургона.
+            PlayerSyncState baseState = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); baseState.flags &= unchecked((byte)~1); baseState.worldPos = proxyStand; baseState.worldRot = Quaternion.identity; baseState.handItemId = new FixedString64Bytes("crystal"); // Базовый снимок до анимации (снаружи, с кристаллом).
+            proxy.ApplyRemoteState(SnapshotAtProxy(baseState, proxyStand)); yield return null; yield return null; // Прокси получил исходное состояние.
+            Assert.AreEqual("crystal", proxy.RemoteHands.SocketItemId, "У прокси исходно кристалл в правой кисти"); Assert.IsTrue(proxy.RemoteBody.HelmetVisualActive, "У прокси шлем надет"); // Исходно.
+
+            // --- 3. Снятие шлема: анимация двумя руками, повторные H/клики по слоту шлема игнорируются, предмет скрыт и возвращается в конце ---
+            int eqBefore = hands.EquipCounter; int counterBefore = pl.HelmetAnimCounter; // До старта.
+            Priv(pl, "ToggleHelmetInVan"); // H в герметичной кабине — запуск снятия.
+            Assert.IsTrue(pl.isHelmetAnimating, "v0.36: isHelmetAnimating=true сразу после нажатия H"); Assert.AreEqual(counterBefore + 1, pl.HelmetAnimCounter, "Счётчик анимации шлема увеличился"); Assert.AreEqual(2, pl.previousActiveSlotIndex, "previousActiveSlotIndex запомнил активный слот 3 (кристалл)"); Assert.IsFalse(pl.HelmetTargetOn, "Цель анимации — снять шлем"); // Флаги.
+            Assert.IsTrue(hands.HelmetSuspended && hands.HelmetSuspendedItemId == "crystal", "Активный предмет (кристалл) временно скрыт и запомнен"); Assert.AreEqual("", hands.SocketItemId, "Модель предмета убрана из RightHandSocket на время анимации (обе руки свободны)"); Assert.IsFalse(hands.HeldVisible); Assert.AreEqual(0, CountActiveHandModels(body), "В руках нет моделей предмета во время анимации шлема"); Assert.AreEqual(eqBefore, hands.EquipCounter, "Скрытие предмета на время шлема не запускает анимацию доставания/убирания"); // Предмет скрыт.
+            PlayerSyncState sStart = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue(sStart.helmetAnimating && !sStart.helmetTargetOn); Assert.AreEqual(pl.HelmetAnimCounter, sStart.helmetAnimCounter); Assert.AreEqual("", sStart.handItemId.ToString()); proxy.ApplyRemoteState(SnapshotAtProxy(sStart, proxyStand)); // Стартовый снимок уходит напарнику сразу.
+            yield return null; yield return null; // Кадры Animator.
+            Assert.AreEqual(1f, proxy.RemoteBody.HelmetLayerWeight, 0.01f, "У напарника слой шлема запущен стартовым снимком"); Assert.IsTrue(proxy.RemoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetRemoveTP"), "У напарника стартовала анимация снятия (3-е лицо)");
+            Assert.AreEqual(1f, body.HelmetLayerWeight, 0.01f, "Слой HelmetHands активен (вес 1)"); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetRemove"), "Слой шлема проигрывает HelmetRemove"); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(0).IsName("Locomotion"), "Базовый слой Locomotion не изменён"); // Анимация.
+            yield return new WaitForSecondsRealtime(0.27f); // Руки поднялись к шлему/визору (пик подъёма на 0.34 с).
+            Vector3 leftHandW = Field<Transform>(body, "_elbowL").TransformPoint(new Vector3(0f, -0.38f, 0.07f)); Vector3 rightHandW = body.RightHandSocket.position; // Кисти обеих рук.
+            Vector3 lv = pl.PlayerCamera.WorldToViewportPoint(leftHandW), rv = pl.PlayerCamera.WorldToViewportPoint(rightHandW); // Проекция от 1-го лица.
+            Assert.IsTrue(lv.z > 0f && rv.z > 0f, "Обе родные кисти перед камерой первого лица во время анимации шлема"); Assert.IsTrue(lv.x > -0.15f && lv.x < 0.55f && rv.x > 0.45f && rv.x < 1.15f && lv.y > 0.25f && lv.y < 1.15f && rv.y > 0.25f && rv.y < 1.15f, $"Обе руки видны в кадре 1-го лица у шлема (L {lv.x:0.00},{lv.y:0.00}; R {rv.x:0.00},{rv.y:0.00})"); // Обе руки в кадре.
+            CaptureCamera(pl.PlayerCamera, "Logs/v036_helmet_hands_fp.png"); // Скриншот: две родные руки поднимаются к шлему от 1-го лица.
+            float ntBefore = anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).normalizedTime; // Время анимации до спама.
+            // Спам: многократные H, клики по слоту «Голова», попытки снять/надеть через API — всё полностью игнорируется.
+            for (int k = 0; k < 3; k++) { Priv(pl, "ToggleHelmetInVan"); eqButtons[0].onClick.Invoke(); } // Повторные нажатия/клики.
+            int hslotNow = inv.FindSlot("helmet"); // Где шлем (пока ещё надет — в слоте головы).
+            Assert.IsFalse(pl.TryUnequipEquipment((int)EquipmentSlot.Head), "Повторный клик-снятие во время анимации игнорируется (false)"); Assert.IsFalse(pl.TryEquipFromInventory(hslotNow >= 0 ? hslotNow : 0, (int)EquipmentSlot.Head), "Повторный клик-надевание во время анимации игнорируется (false)"); Assert.IsFalse(pl.TryInsertFilterIntoSlot((int)EquipmentSlot.Head), "Клик по слоту шлема (фильтр) во время анимации игнорируется"); // Игнор.
+            Assert.AreEqual(counterBefore + 1, pl.HelmetAnimCounter, "Повторные нажатия/клики НЕ сбрасывают и НЕ перезапускают анимацию (счётчик не изменился)"); Assert.IsTrue(pl.isHelmetAnimating, "Флаг занятости остаётся true"); Assert.IsTrue(Field<bool>(pl, "_helmetOn") && pl.HelmetEquipped, "До момента у шлема (0.60 с) шлем ещё надет"); // Состояние.
+            // Сетевое состояние в середине анимации: шлем ещё надет (equipmentMask бит 0 = 1), предмет уже скрыт без смены EquipCounter, анимация шлема активна.
+            PlayerSyncState sMid = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.AreEqual(pl.HelmetAnimCounter, sMid.helmetAnimCounter, "В сеть уходит helmetAnimCounter"); Assert.IsTrue(sMid.helmetAnimating && !sMid.helmetTargetOn, "В сеть уходит helmetAnimating=true, helmetTargetOn=false (снятие)"); Assert.AreEqual("", sMid.handItemId.ToString(), "В снимке handItemId пуст — предмет временно скрыт на время шлема"); Assert.AreEqual(eqBefore, sMid.handEquipCounter, "Счётчик доставания предмета не менялся"); Assert.IsTrue((sMid.equipmentMask & 1) != 0, "До 0.60 с шлем ещё числится надетым"); // Снимок.
+            proxy.ApplyRemoteState(SnapshotAtProxy(sMid, proxyStand)); yield return null; yield return null; // Применяем у напарника.
+            Assert.AreEqual("", proxy.RemoteHands.SocketItemId, "У напарника предмет тоже временно скрыт на время анимации шлема"); Assert.IsFalse(proxy.RemoteHands.HeldVisible); Assert.AreEqual(1f, proxy.RemoteBody.HelmetLayerWeight, 0.01f, "У напарника слой HelmetHands активен"); Assert.IsTrue(proxy.RemoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetRemoveTP"), "У напарника та же анимация снятия шлема (3-е лицо, HelmetRemoveTP)"); // Сеть: анимация и скрытие.
+            yield return new WaitForSecondsRealtime(0.10f); // Время идёт после спама.
+            Assert.IsTrue(pl.isHelmetAnimating, "После спама анимация всё ещё идёт без перезапуска"); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetRemove"), "Состояние осталось HelmetRemove"); Assert.Greater(anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).normalizedTime, ntBefore + 0.04f, "Анимация продолжилась с того же места, а не началась заново"); // Без сброса.
+            float waitAction = 0f; while (pl.HelmetEquipped && waitAction < 1.0f) { waitAction += Time.unscaledDeltaTime; yield return null; } // Ждём момент у шлема (0.60 с).
+            Assert.IsFalse(pl.HelmetEquipped, "В момент у шлема (0.60 с) шлем снят из слота «Голова»"); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "Флаг _helmetOn стал false"); Assert.IsTrue(inv.FindSlot("helmet") >= 0, "Шлем убран в рюкзак"); // Состояние сменилось.
+            Assert.IsTrue(pl.isHelmetAnimating, "После смены шлема (0.60 с) флаг ещё true — анимация рук доигрывает до 0.95 с"); // Ещё занято.
+            Assert.AreEqual("", hands.SocketItemId, "До полного завершения анимации предмет ещё НЕ возвращён в руку"); Assert.IsTrue(hands.HelmetSuspended, "Предмет всё ещё временно скрыт до конца анимации"); // Возврат строго в конце.
+            PlayerSyncState sAction = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue(sAction.helmetAnimating, "Анимация ещё идёт (снимок у шлема)"); Assert.IsTrue((sAction.equipmentMask & 1) == 0, "В сети equipmentMask уже без шлема — напарник видит снятый шлем"); Assert.AreEqual("", sAction.handItemId.ToString(), "Предмет ещё скрыт в снимке у шлема"); // Снимок.
+            proxy.ApplyRemoteState(SnapshotAtProxy(sAction, proxyStand)); yield return null; yield return null; Assert.IsFalse(proxy.RemoteBody.HelmetVisualActive, "У напарника шлем визуально снят в момент 0.60 с"); // Визуал напарника.
+            float waitEnd = 0f; while (pl.isHelmetAnimating && waitEnd < 1.2f) { waitEnd += Time.unscaledDeltaTime; yield return null; } // Ждём полное завершение 0.95 с.
+            Assert.IsFalse(pl.isHelmetAnimating, "isHelmetAnimating=false только после полного завершения анимации (0.95 с)"); Assert.AreEqual(0f, body.HelmetLayerWeight, 0.001f, "Слой шлема выключен после завершения"); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetIdle")); // Разблокировано.
+            Assert.IsFalse(hands.HelmetSuspended, "Временное скрытие снято"); Assert.AreEqual("crystal", hands.CurrentItemId, "Запомненный предмет автоматически возвращён (CurrentItemId)"); Assert.AreEqual("crystal", hands.SocketItemId, "Модель кристалла снова создана в RightHandSocket"); Assert.IsTrue(hands.HeldVisible, "Кристалл снова виден в правой руке"); Assert.IsTrue(hands.HeldModel.transform.IsChildOf(body.RightHandSocket) && hands.HeldModel.transform.parent == hands.HandSocket, "Модель строго в едином RightHandSocket"); Assert.AreEqual(1, CountActiveHandModels(body), "В руке ровно одна модель (без дублей)"); Assert.AreEqual(2, inv.SelectedQuick, "Активный слот остался прежним (3)"); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold") && anim.GetLayerWeight(PlayerBody.EquipLayerIndex) > 0.9f, "Возвращённый предмет снова в рабочей стойке EquipHold"); // Автовозврат.
+            yield return null; yield return null; Assert.IsFalse(ui.HudVisible, "Визар-HUD скрыт — шлем снят (после завершения)"); // Визар.
+            PlayerSyncState sDone = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsFalse(sDone.helmetAnimating, "В сеть уходит helmetAnimating=false после завершения"); Assert.AreEqual("crystal", sDone.handItemId.ToString(), "В сеть уходит возвращённый предмет (handItemId=crystal)"); Assert.AreEqual(eqBefore, sDone.handEquipCounter, "Возврат предмета синхронизируется сменой handItemId без лишнего счётчика доставания"); Assert.AreEqual(pl.HelmetAnimCounter, sDone.helmetAnimCounter); // Снимок завершения.
+            proxy.ApplyRemoteState(SnapshotAtProxy(sDone, proxyStand)); yield return new WaitForSecondsRealtime(0.18f); // Прокси получает возврат предмета (и его анимация шлема доигрывает).
+            Assert.AreEqual("crystal", proxy.RemoteHands.SocketItemId, "У напарника предмет возвращён в RightHandSocket после анимации шлема"); Assert.IsTrue(proxy.RemoteHands.HeldVisible && proxy.RemoteHands.HeldModel.transform.IsChildOf(proxy.RemoteBody.RightHandSocket)); Assert.AreEqual(1, CountActiveHandModels(proxy.RemoteBody), "У напарника ровно одна модель в руке"); Assert.AreEqual(0f, proxy.RemoteBody.HelmetLayerWeight, 0.001f, "У напарника слой шлема выключен"); Assert.IsFalse(proxy.RemoteBody.HelmetVisualActive, "У напарника шлем снят"); // Сеть: возврат и шлем.
+            Debug.Log($"[LunarVanTest] v0.36 helmet remove ok: busy=0.95s, H/click spam ignored (counter={pl.HelmetAnimCounter}), helm off at {PlayerRig.HelmetActionMoment:0.00}s, crystal hidden during anim and auto-returned to RightHandSocket at end, remote synced (FP hands L({lv.x:0.00},{lv.y:0.00}) R({rv.x:0.00},{rv.y:0.00}))"); // Лог.
+
+            // --- 4. Надевание шлема: те же правила — повторные H/клики игнорируются, предмет возвращается в конце, сеть синхронизирована ---
+            int wearCounter = pl.HelmetAnimCounter; Priv(pl, "ToggleHelmetInVan"); // H — надеть шлем двумя руками.
+            Assert.IsTrue(pl.isHelmetAnimating, "v0.36: надевание шлема запускает анимацию"); Assert.AreEqual(wearCounter + 1, pl.HelmetAnimCounter); Assert.IsTrue(pl.HelmetTargetOn, "Цель анимации — надеть шлем"); Assert.AreEqual(2, pl.previousActiveSlotIndex, "previousActiveSlotIndex снова запомнил слот 3"); Assert.IsTrue(hands.HelmetSuspended && hands.SocketItemId == "", "Кристалл временно скрыт на время надевания шлема"); // Старт.
+            PlayerSyncState wStart = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue(wStart.helmetAnimating && wStart.helmetTargetOn); Assert.AreEqual(pl.HelmetAnimCounter, wStart.helmetAnimCounter); Assert.AreEqual("", wStart.handItemId.ToString()); proxy.ApplyRemoteState(SnapshotAtProxy(wStart, proxyStand)); // Стартовый снимок надевания уходит напарнику сразу.
+            yield return null; yield return null; Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetWear"), "Слой шлема проигрывает HelmetWear"); Assert.AreEqual(1f, body.HelmetLayerWeight, 0.01f); Assert.AreEqual(1f, proxy.RemoteBody.HelmetLayerWeight, 0.01f, "У напарника слой шлема запущен стартовым снимком надевания"); Assert.IsTrue(proxy.RemoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetWearTP")); // Animator.
+            float wearNt = anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).normalizedTime; // Время до спама.
+            for (int k = 0; k < 4; k++) { Priv(pl, "ToggleHelmetInVan"); eqButtons[0].onClick.Invoke(); } // Спам H и кликов по слоту шлема.
+            Assert.AreEqual(wearCounter + 1, pl.HelmetAnimCounter, "Повторные нажатия при надевании не перезапускают анимацию"); Assert.IsFalse(pl.TryUnequipEquipment((int)EquipmentSlot.Head), "Попытка снять шлем во время надевания игнорируется"); Assert.IsFalse(pl.TryEquipFromInventory(Mathf.Max(0, inv.FindSlot("helmet")), (int)EquipmentSlot.Head), "Повторный клик надеть во время анимации игнорируется"); // Игнор.
+            Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "До 0.60 с шлем ещё не надет"); // Состояние.
+            PlayerSyncState wMid = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue(wMid.helmetAnimating && wMid.helmetTargetOn, "В сеть уходит helmetAnimating=true, helmetTargetOn=true (надевание)"); Assert.AreEqual("", wMid.handItemId.ToString(), "Предмет скрыт в снимке во время надевания"); Assert.IsTrue((wMid.equipmentMask & 1) == 0, "До 0.60 с шлем ещё не надет в сети"); // Снимок.
+            proxy.ApplyRemoteState(SnapshotAtProxy(wMid, proxyStand)); yield return null; yield return null; Assert.AreEqual("", proxy.RemoteHands.SocketItemId, "У напарника предмет скрыт на время надевания шлема"); Assert.IsTrue(proxy.RemoteBody.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetWearTP"), "У напарника проигрывается HelmetWearTP (3-е лицо)"); // Сеть.
+            yield return new WaitForSecondsRealtime(0.10f); Assert.IsTrue(pl.isHelmetAnimating, "После спама анимация надевания всё ещё идёт"); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).IsName("HelmetWear")); Assert.Greater(anim.GetCurrentAnimatorStateInfo(PlayerBody.HelmetLayerIndex).normalizedTime, wearNt + 0.03f, "Анимация надевания продолжилась без сброса"); // Без сброса.
+            float wearWaitAction = 0f; while (!Field<bool>(pl, "_helmetOn") && wearWaitAction < 1.0f) { wearWaitAction += Time.unscaledDeltaTime; yield return null; } // Ждём момент 0.60 с.
+            Assert.IsTrue(pl.isHelmetAnimating, "После надевания шлема (0.60 с) флаг ещё true — руки опускаются до 0.95 с"); Assert.IsTrue(pl.HelmetEquipped && Field<bool>(pl, "_helmetOn"), "В момент 0.60 с шлем надет"); Assert.AreEqual("", hands.SocketItemId, "Предмет ещё не возвращён до полного завершения анимации"); // Состояние.
+            PlayerSyncState wAction = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsTrue(wAction.helmetAnimating); Assert.IsTrue((wAction.equipmentMask & 1) != 0, "В сети equipmentMask уже со шлемом"); Assert.AreEqual("", wAction.handItemId.ToString()); // Снимок.
+            proxy.ApplyRemoteState(SnapshotAtProxy(wAction, proxyStand)); yield return null; yield return null; Assert.IsTrue(proxy.RemoteBody.HelmetVisualActive, "У напарника шлем визуально надет в момент 0.60 с"); // Визуал напарника.
+            float wearWaitEnd = 0f; while (pl.isHelmetAnimating && wearWaitEnd < 1.2f) { wearWaitEnd += Time.unscaledDeltaTime; yield return null; } // Ждём полное завершение (0.95 с).
+            Assert.IsFalse(pl.isHelmetAnimating, "isHelmetAnimating=false после полного завершения надевания"); Assert.AreEqual(0f, body.HelmetLayerWeight, 0.001f, "Слой шлема выключен"); Assert.AreEqual("crystal", hands.SocketItemId, "Запомненный кристалл возвращён в RightHandSocket после надевания шлема"); Assert.IsTrue(hands.HeldVisible && hands.HeldModel.transform.IsChildOf(body.RightHandSocket)); Assert.AreEqual(1, CountActiveHandModels(body)); Assert.AreEqual(2, inv.SelectedQuick); Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).IsName("EquipHold")); // Автовозврат.
+            yield return null; yield return null; Assert.IsTrue(ui.HudVisible, "Визар-HUD снова виден — шлем надет"); // Визар.
+            PlayerSyncState wDone = (PlayerSyncState)Priv(proxy, "CaptureLocalState", pl, world); Assert.IsFalse(wDone.helmetAnimating); Assert.AreEqual("crystal", wDone.handItemId.ToString(), "В сеть уходит возвращённый кристалл после надевания"); Assert.AreEqual(1, wDone.equipmentMask & 1); // Снимок.
+            proxy.ApplyRemoteState(SnapshotAtProxy(wDone, proxyStand)); yield return new WaitForSecondsRealtime(0.18f); Assert.AreEqual("crystal", proxy.RemoteHands.SocketItemId, "У напарника кристалл возвращён в руку после надевания шлема"); Assert.IsTrue(proxy.RemoteHands.HeldVisible && proxy.RemoteBody.HelmetVisualActive); Assert.AreEqual(1, CountActiveHandModels(proxy.RemoteBody)); Assert.AreEqual(0f, proxy.RemoteBody.HelmetLayerWeight, 0.001f); // Сеть: возврат и шлем.
+            Debug.Log($"[LunarVanTest] v0.36 helmet wear ok: busy=0.95s, spam ignored, helm on at {PlayerRig.HelmetActionMoment:0.00}s, crystal hidden during anim and auto-returned at end, remote synced (equipHold+helmetOn)"); // Лог.
+
+            UnityEngine.Object.Destroy(proxyGo); yield return null; // Уборка.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки анимации шлема v0.36 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static PlayerSyncState SnapshotAtProxy(PlayerSyncState s, Vector3 worldPos) // Переносит снимок удалённого игрока в отдельную точку (не в позицию локального игрока), чтобы прокси не стоял в камере.
+        {
+            s.flags &= unchecked((byte)~1); s.worldPos = worldPos; s.worldRot = Quaternion.identity; s.vanLocalPos = Vector3.zero; s.vanLocalRot = Quaternion.identity; return s; // Вне фургона, в своей точке.
         }
 
         static int CountActiveHandModels(PlayerBody body)

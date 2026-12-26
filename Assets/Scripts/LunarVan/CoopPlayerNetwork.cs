@@ -29,7 +29,7 @@ namespace LunarVan // Пространство имён игры.
         // Цели интерполяции удалённого игрока.
         Vector3 _targetWorldPos; Quaternion _targetWorldRot; Vector3 _targetVanLocalPos; Quaternion _targetVanLocalRot; // Цели.
         float _velX, _velZ, _speed; bool _grounded, _sprint; int _equipmentMask = -1; // Анимация/экипировка.
-        int _lastJump = -1, _lastLand = -1, _lastStep = -1, _lastHandUse = -1, _lastHandEquip = -1; bool _pendingJump, _pendingLand; // Счётчики.
+        int _lastJump = -1, _lastLand = -1, _lastStep = -1, _lastHandUse = -1, _lastHandEquip = -1, _lastHelmetAnim = -1; bool _pendingJump, _pendingLand; // Счётчики.
         string _handItem = ""; // Текущий предмет для визуала.
         FixedString64Bytes _handItemFixed; // Последний полученный id.
 
@@ -111,6 +111,7 @@ namespace LunarVan // Пространство имён игры.
             s.stepCounter = p.Footsteps != null ? p.Footsteps.StepCount : 0; s.surface = p.Footsteps != null ? (byte)p.Footsteps.LastSurface : (byte)SurfaceType.Regolith; // 3D-шаги.
             s.handUseCounter = p.HandItems != null ? p.HandItems.UseCounter : 0; string item = p.HandItems != null ? p.HandItems.CurrentItemId : ""; // Предмет в руках.
             s.handEquipCounter = p.HandItems != null ? p.HandItems.EquipCounter : 0; // v0.35: счётчик переключения/доставания из-за спины.
+            s.helmetAnimCounter = p.HelmetAnimCounter; s.helmetAnimating = p.isHelmetAnimating; s.helmetTargetOn = p.HelmetTargetOn; // v0.36: анимация шлема и возврат предмета.
             FixedString64Bytes fs = default; if (!string.IsNullOrEmpty(item)) { try { fs = new FixedString64Bytes(item); } catch { fs = default; } } s.handItemId = fs; // id предмета.
             int mask = 0; if (p.Inventory != null) for (int i = 0; i < EquipmentRules.SlotCount; i++) if (p.Inventory.EquippedId(i) != null) mask |= 1 << i; // 5 слотов экипировки.
             s.equipmentMask = mask; // Маска.
@@ -179,7 +180,16 @@ namespace LunarVan // Пространство имён игры.
                 _equipmentMask = s.equipmentMask; // Запоминаем.
                 _body.SetEquipment((_equipmentMask & 1) != 0, (_equipmentMask & 2) != 0, (_equipmentMask & 4) != 0, (_equipmentMask & 8) != 0, (_equipmentMask & 16) != 0); // Шлем/куртка/штаны/обувь/рюкзак.
             }
-            if (s.handEquipCounter != _lastHandEquip || s.handUseCounter != _lastHandUse || !s.handItemId.Equals(_handItemFixed)) // v0.35: предмет/анимация доставания из-за спины/использование.
+            if (s.helmetAnimCounter != _lastHelmetAnim) // v0.36: напарник снимает/надевает шлем двумя руками.
+            {
+                _lastHelmetAnim = s.helmetAnimCounter; // Запоминаем счётчик.
+                if (s.helmetAnimating && _body != null) // Новая анимация шлема: та же последовательность двумя руками, предмет временно скрыт.
+                {
+                    _body.PlayHelmetMotion(s.helmetTargetOn, PlayerRig.HelmetAnimSeconds); // Клип HelmetRemove/HelmetWear на время анимации.
+                    if (_hand != null) _hand.ApplyNetworkHelmetStart(); // Обе руки свободны — модель в кисти скрыта без анимации убирания.
+                }
+            }
+            if (s.handEquipCounter != _lastHandEquip || s.handUseCounter != _lastHandUse || !s.handItemId.Equals(_handItemFixed)) // v0.35: предмет/анимация доставания из-за спины/использование/возврат после шлема.
             {
                 _lastHandEquip = s.handEquipCounter; _lastHandUse = s.handUseCounter; _handItemFixed = s.handItemId; _handItem = s.handItemId.ToString(); // Запоминаем.
                 if (_hand != null) _hand.ApplyNetworkEquip(_handItem, s.handEquipCounter, s.handUseCounter); // Та же анимация руки к рюкзаку и модель в кисти.

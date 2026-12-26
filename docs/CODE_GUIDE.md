@@ -1649,3 +1649,32 @@
 
 ### Тесты
 - Новый `PlayerV035_NativeHands_BackDrawAnimation_SpamCancel_And_CoopSync` (см. раздел README v0.35). Обновлён `PlayerV022_Animator_BlendTree_HandItems_Landing_And_Network` (секция 3: без сокета на камере, единый RightHandSocket, фазы/убирание/Idle, viewport-проверка 1-го лица, скриншоты) и тайминги `PlayerV023_...` (ожидание 0.55 с после выбора слота). Итого **31/31** PlayMode.
+
+---
+
+## 49. Двухручная анимация шлема · v0.36-dev
+
+### Флаг занятости и маршруты ввода (`PlayerRig`)
+- Публично: `public const float HelmetAnimSeconds = 0.95f`, `HelmetActionMoment = 0.60f`, `public bool isHelmetAnimating { get; private set; }`, `IsHelmetAnimating`, `previousActiveSlotIndex`, `HelmetTargetOn`, `HelmetAnimCounter`.
+- `BeginHelmetTransition(bool wear, int fromSlot, string toast)`: при `isHelmetAnimating` возвращает `false` (игнор). Иначе: `previousActiveSlotIndex = Inventory.SelectedQuick`; `HandItems.SuspendForHelmet()`; `isHelmetAnimating = true`; `HelmetAnimCounter++`; `_body.SetHelmetLayerWeight(1f)`; `_body.PlayHelmetState(hash("HelmetRemove"/"HelmetWear"), 0f)`; запускает `HelmetTransitionRoutine`.
+- `HelmetTransitionRoutine`: `WaitForSeconds(0.60f)` → `ApplyHelmetStateChange(wear)` (реальное снятие/надевание: `Inventory.TryUnequip(Head)` или `TryEquipFromSlot(hi, Head)`, `_helmetOn`, фильтр при снятии шлема, тост, `RefreshEquipmentUI()` → визуал тела/превью/HUD + `equipmentMask` для сети) → `WaitForSeconds(0.35f)` → `_body.PlayHelmetState(HelmetIdle)` + `SetHelmetLayerWeight(0f)` → `isHelmetAnimating = false` → `Inventory.SelectedQuick = previousActiveSlotIndex` → `HandItems.RestoreAfterHelmet()` → `RefreshEquipmentUI()`.
+- Точки входа: `ToggleHelmetInVan` (H в салоне/за рулём; предварительные проверки двери/шторок/места), on-foot H (надеть снятый шлем на поверхности), `TryUnequipEquipment(Head)`, `TryEquipFromInventory(mainIndex, Head)`. Все они при `isHelmetAnimating` игнорируются; `TryInsertFilterIntoSlot`, `HandleQuickSlots` — тоже. `GameUI.OnEquipSlotClicked` игнорирует клики по слоту `Head`, `OnQuickSlotClicked`/`OnUseButtonClicked` игнорируются во время анимации. `RespawnRoutine` отменяет анимацию шлема (`StopCoroutine`, флаг false, `_body.StopHelmetMotion()`, `HandItems.RestoreAfterHelmet()`).
+- `UpdateBody`: на время `isHelmetAnimating` тело ставится на 0.20 м позади камеры (обычно 0.40 м), чтобы грудь была за камерой и обе руки были видны от 1-го лица; голова/шлем скрыты как обычно.
+
+### Анимация (`AnimatorAssetSetup`, `PlayerBody`)
+- `HelmetHands.mask`: 5 активных путей — `ArmL`, `ArmL/ArmLElbow`, `ArmR`, `ArmR/ArmRElbow`, `ArmR/ArmRElbow/HandSocket`.
+- Слой 2 `HelmetHands` (Override, AvatarMask = маска обеих рук), состояния `HelmetIdle` (motion=null, default), `HelmetRemove`, `HelmetWear` (FP-клипы), `HelmetRemoveTP`, `HelmetWearTP` (3-е лицо).
+- Клипы 0.95 с: ключи `0 / 0.34 / 0.52 / 0.62 / 0.95`; `HelmetRemove`: Rest → FPHead → FPUp → FPUp → Rest; `HelmetWear`: Rest → FPUp → FPHead → FPHead → Rest; TP-версии с целями у шлема на голове (`HelmetHeadTarget* = ±0.17,1.66,0.20`, `HelmetUpTarget* = ±0.19,1.77,0.27`), FP-цели в кадре 1-го лица (`±0.24,1.72,0.74` и `±0.24,1.78,0.74`). IK: `SolveHelmetArm(side, target, hint)` + `HelmetHandsPose`.
+- `PlayerBody`: `HelmetLayerIndex=2`, `HelmetLayerReady`, `PlayHelmetState`, `SetHelmetLayerWeight`, `HelmetLayerWeight`, `PlayHelmetMotion(wear, totalSeconds)` (для удалённых: TP-клипы + автосброс веса), `StopHelmetMotion`.
+
+### Предмет в руке на время шлема (`HandItemVisualizer`)
+- `SuspendForHelmet()`: сохраняет `_helmetSuspendedItemId = _desiredItemId (или _socketItemId)`, `StopEquipRoutine()`, `DestroySocketModel()`, `_desiredItemId = _socketItemId = ""`, `VisualKey=""`, `_stowed=false`, `PlayEquipState(EquipIdle)` (вес слоя 1 = 0), `_helmetSuspended = true`. Публично: `HelmetSuspended`, `HelmetSuspendedItemId`.
+- `RestoreAfterHelmet()`: снимает `_helmetSuspended`, `_desiredItemId = item`, `VisualKey`, `ApplySocketItem(item)` в `RightHandSocket`, `PlayEquipState(EquipHold)` (вес 1), `_lastSlot = SelectedQuick`, `_stowed=false`. `EquipCounter` не увеличивается (сеть видит возврат по `handItemId`).
+- `RefreshNow`/`ToggleStow` при `_helmetSuspended` — no-op. `ApplyNetworkHelmetStart()` — у удалённого: мгновенно скрывает модель в кисти и выключает слой руки без анимации убирания.
+
+### Сеть (`CoopNetwork`, `CoopPlayerNetwork`, `PlayerRig.PlayerNetworkState`)
+- `PlayerSyncState`: `int helmetAnimCounter`, `bool helmetAnimating`, `bool helmetTargetOn` (+ `NetworkSerialize`). `CoopPlayerNetwork.CaptureLocalState` заполняет их из `PlayerRig`. `ApplyRemoteState`: при изменении `helmetAnimCounter` и `helmetAnimating` → `_body.PlayHelmetMotion(s.helmetTargetOn, PlayerRig.HelmetAnimSeconds)` + `_hand.ApplyNetworkHelmetStart()`. Повторные снимки с тем же счётчиком не перезапускают анимацию.
+- Смена шлема приходит через `equipmentMask` (RefreshEquipmentUI на 0.60 с), возврат предмета — через смену `handItemId` ("" → запомненный id) при неизменном `handEquipCounter`; `ApplyNetworkEquip` в этом случае применяет предмет сразу (без анимации доставания). `PlayerNetworkState`/`CaptureNetworkState`/`ApplyNetworkState` также переносят поля шлема и запускают `_body.PlayHelmetMotion`.
+
+### Тесты
+- Новый `PlayerV036_TwoHandHelmetAnim_BusyIgnoreSpam_And_AutoReturnItem_CoopSync`. Обновлены ожидания времени анимации шлема (0.95 с) в `Survival_Equipment_...`, `Storm...` (рад. шторки/лобовые шторки), `UiV034_...`. Итого **32/32** PlayMode.

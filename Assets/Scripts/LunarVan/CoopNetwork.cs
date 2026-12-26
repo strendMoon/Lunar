@@ -469,6 +469,9 @@ namespace LunarVan // Пространство имён игры.
         public float velocityX, velocityZ, speed; // Анимация ходьбы (Blend Tree).
         public int jumpCounter, landCounter, stepCounter, handUseCounter, equipmentMask; // Счётчики/экипировка (5 бит).
         public int handEquipCounter; // v0.35: счётчик переключения слота/анимации доставания предмета из-за спины.
+        public int helmetAnimCounter; // v0.36: счётчик запусков двухручной анимации снятия/надевания шлема.
+        public bool helmetAnimating; // v0.36: идёт ли анимация шлема у владельца.
+        public bool helmetTargetOn; // v0.36: цель анимации шлема (true — надеть, false — снять).
         public byte surface; // Поверхность последнего шага (SurfaceType).
         public FixedString64Bytes handItemId; // Активный предмет в руках.
 
@@ -485,6 +488,7 @@ namespace LunarVan // Пространство имён игры.
             serializer.SerializeValue(ref velocityX); serializer.SerializeValue(ref velocityZ); serializer.SerializeValue(ref speed); // Анимация.
             serializer.SerializeValue(ref jumpCounter); serializer.SerializeValue(ref landCounter); serializer.SerializeValue(ref stepCounter); serializer.SerializeValue(ref handUseCounter); serializer.SerializeValue(ref equipmentMask); // Счётчики.
             serializer.SerializeValue(ref handEquipCounter); // v0.35: счётчик доставания/убирания предмета.
+            serializer.SerializeValue(ref helmetAnimCounter); serializer.SerializeValue(ref helmetAnimating); serializer.SerializeValue(ref helmetTargetOn); // v0.36: анимация шлема.
             serializer.SerializeValue(ref surface); serializer.SerializeValue(ref handItemId); // Поверхность/предмет.
         }
     }

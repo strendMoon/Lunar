@@ -432,6 +432,7 @@ namespace LunarVan // Пространство имён игры.
         void OnEquipSlotClicked(int slot)
         {
             if (_inventory == null || Player == null) return; // Не готово.
+            if (Player.IsHelmetAnimating && slot == (int)EquipmentSlot.Head) return; // v0.36: клики по слоту шлема во время анимации шлема полностью игнорируются.
             Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок слота экипировки.
             ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный предмет в рюкзаке.
             if (sel != null && sel.Id == "rad_filter" && (slot == (int)EquipmentSlot.Head || slot == (int)EquipmentSlot.Backpack)) // Вставка фильтра в связке со шлемом/рюкзаком.
@@ -459,6 +460,7 @@ namespace LunarVan // Пространство имён игры.
         void OnUseButtonClicked()
         {
             if (_inventory == null || Player == null || _selectedSlot < 0 || _selectedSlot >= Inventory.SlotCount) return; // Нет выбора.
+            if (Player.IsHelmetAnimating) return; // v0.36: во время анимации шлема кнопка «Использовать» игнорируется.
             Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок контекстной кнопки.
             ItemStack s = _inventory.Slots[_selectedSlot]; if (s == null) return; // Пусто.
             if (Player.UseInventoryItem(_selectedSlot, false)) _selectedSlot = -1; // Предмет использован/надет/перемещён.
@@ -544,6 +546,7 @@ namespace LunarVan // Пространство имён игры.
         void OnQuickSlotClicked(int i)
         {
             if (_inventory == null || i < 0 || i >= Inventory.QuickCount) return; // Защита.
+            if (Player != null && Player.IsHelmetAnimating) return; // v0.36: во время анимации шлема быстрые слоты не переключаются (предмет вернётся в запомненный слот).
             Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок быстрого слота.
             if (_selectedSlot >= 0 && _inventory.Slots[_selectedSlot] != null) // В рюкзаке выбран предмет — переносим его в этот быстрый слот.
             {

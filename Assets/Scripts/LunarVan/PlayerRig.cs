@@ -77,6 +77,16 @@ namespace LunarVan // Пространство имён игры.
         public float FilterCharge => _filterCharge; // Остаток ресурса фильтра 0..100.
         public bool FilterActive => _filterHost != 0 && _filterCharge > 0f; // Работает ли фильтр сейчас.
         public bool HelmetEquipped => Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Надет ли шлем-предмет.
+        // --- v0.36: двухручная анимация снятия/надевания шлема ---
+        public const float HelmetAnimSeconds = 0.95f; // Полная длительность анимации шлема (как в AnimatorAssetSetup).
+        public const float HelmetActionMoment = 0.60f; // Момент, когда руки у шлема и шлем меняет состояние (снимается/надевается).
+        public bool isHelmetAnimating { get; private set; } // Жёсткий флаг занятости: повторные нажатия/клики игнорируются до полного завершения.
+        public bool IsHelmetAnimating => isHelmetAnimating; // Алиас для C#-стиля.
+        public int previousActiveSlotIndex { get; private set; } = -1; // Запомненный активный быстрый слот перед анимацией шлема (для автовозврата предмета).
+        public bool HelmetTargetOn { get; private set; } // Цель текущей анимации: true — надеть, false — снять.
+        public int HelmetAnimCounter { get; private set; } // Счётчик запусков анимации шлема (синхронизируется по сети).
+        Coroutine _helmetRoutine; // Текущая корутина двухручной анимации шлема.
+        int _helmetWearFromSlot = -1; // Основная ячейка рюкзака, из которой надевается шлем (для UI-клика).
         public bool JacketEquipped => Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Надета ли куртка.
         public bool BackpackEquipped => Inventory != null && EquipmentRules.IsBackpack(Inventory.EquippedId((int)EquipmentSlot.Backpack)); // Надет ли рюкзак с баллоном.
         bool _respawning; // Идёт ли возрождение (ввод заблокирован).
@@ -226,6 +236,7 @@ namespace LunarVan // Пространство имён игры.
         // (слой RightArmEquip), повторное нажатие той же цифры убирает предмет обратно в рюкзак тем же движением.
         void HandleQuickSlots()
         {
+            if (isHelmetAnimating) return; // v0.36: обе руки заняты шлемом — переключение слотов игнорируется до конца анимации.
             if (Keyboard.current == null) return; // Нет клавиатуры.
             var keys = new[] { Keyboard.current.digit1Key, Keyboard.current.digit2Key, Keyboard.current.digit3Key, Keyboard.current.digit4Key, Keyboard.current.digit5Key }; // Пять клавиш.
             for (int i = 0; i < keys.Length; i++) // По слотам.
@@ -406,11 +417,12 @@ namespace LunarVan // Пространство имён игры.
             // Шлем: на открытом воздухе его можно только надеть (если снят), снять — нельзя.
             if (GameSettings.Pressed(GameAction.Helmet)) // Клавиша шлема.
             {
-                if (!_helmetOn) // Шлем снят — надеваем из рюкзака (надеть можно везде).
+                if (isHelmetAnimating) { /* v0.36: идёт анимация — нажатие полностью игнорируется (без сброса/очереди). */ }
+                else if (!_helmetOn) // Шлем снят — надеваем из рюкзака (надеть можно везде) двумя руками.
                 {
-                    if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) { _helmetOn = true; }
-                    else { int hi = Inventory != null ? Inventory.FindSlot("helmet") : -1; if (hi >= 0 && Inventory.TryEquipFromSlot(hi, (int)EquipmentSlot.Head)) { _helmetOn = true; RefreshEquipmentUI(); } else { UI.Toast("Шлема нет в рюкзаке"); _helmetOn = false; } }
-                    if (_helmetOn) UI.Toast("Шлем надет. Дышим спокойно."); // Сообщение.
+                    bool hasHelmet = Inventory != null && (Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet") || Inventory.FindSlot("helmet") >= 0); // Шлем уже на голове (флаг) или лежит в рюкзаке.
+                    if (hasHelmet) BeginHelmetTransition(true, -1, "Шлем надет. Дышим спокойно."); // v0.36: анимация надевания двумя руками.
+                    else UI.Toast("Шлема нет в рюкзаке"); // Нет шлема.
                 }
                 else UI.Toast("Снять шлем можно только в салоне фургона при закрытой боковой двери и шторках"); // Снять снаружи нельзя.
             }
@@ -780,33 +792,86 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Снять или надеть шлем внутри фургона. Снять можно только в герметичной кабине (дверь и шторки закрыты); шлем убирается в рюкзак.
+        // v0.36: запускает двухручную анимацию (флаг isHelmetAnimating блокирует повторные нажатия до полного завершения).
         void ToggleHelmetInVan()
         {
+            if (isHelmetAnimating) return; // v0.36: анимация уже идёт — полностью игнорируем повторное нажатие (не сбрасываем/не перезапускаем).
             if (_helmetOn) // Шлем надет — хотим снять.
             {
                 if (!Van.SideDoorClosed) { UI.Toast("Закройте боковую дверь, чтобы снять шлем"); return; } // Нельзя при открытой двери.
                 if (Van.OpenWindowCount > 0) { UI.Toast("Закройте все бронешторки — боковые и лобовые (E), чтобы снять шлем: открытые шторки нарушают герметичность кабины."); return; } // v0.24: герметичность только при закрытых боковых и лобовых шторках.
-                if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Шлем надет как предмет экипировки.
-                {
-                    if (!Inventory.TryUnequip((int)EquipmentSlot.Head, out _)) { UI.Toast("В рюкзаке нет места, чтобы снять шлем"); return; } // Нет места в рюкзаке.
-                }
-                _helmetOn = false; // Снимаем.
-                UI.Toast("Шлем снят и убран в рюкзак. В салоне с закрытой дверью безопасно; не выходите без шлема."); // Предупреждение.
-                RefreshEquipmentUI(); // Обновляем окно рюкзака/превью.
+                if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet") && !Inventory.HasAnySpace()) { UI.Toast("В рюкзаке нет места, чтобы снять шлем"); return; } // Нет места в рюкзаке.
+                BeginHelmetTransition(false, -1, "Шлем снят и убран в рюкзак. В салоне с закрытой дверью безопасно; не выходите без шлема."); // v0.36: анимация снятия двумя руками.
             }
             else // Шлем снят — надеваем.
             {
-                bool ok = true; // Получилось ли надеть.
-                if (Inventory != null && !Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Надеваем предмет из рюкзака.
-                {
-                    int hi = Inventory.FindSlot("helmet"); // Где лежит шлем.
-                    ok = hi >= 0 && Inventory.TryEquipFromSlot(hi, (int)EquipmentSlot.Head); // Надеваем.
-                }
-                if (!ok) { UI.Toast("Шлема нет в рюкзаке"); return; } // Нечего надевать.
-                _helmetOn = true; // Надеваем.
-                UI.Toast("Шлем надет."); // Сообщение.
-                RefreshEquipmentUI(); // Обновляем окно рюкзака/превью.
+                bool hasHelmet = Inventory != null && (Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet") || Inventory.FindSlot("helmet") >= 0); // Шлем в рюкзаке или уже в слоте головы.
+                if (!hasHelmet) { UI.Toast("Шлема нет в рюкзаке"); return; } // Нечего надевать.
+                BeginHelmetTransition(true, -1, "Шлем надет."); // v0.36: анимация надевания двумя руками.
             }
+        }
+
+        // v0.36: запускает двухручное снятие/надевание шлема. Повторный вызов во время анимации игнорируется.
+        bool BeginHelmetTransition(bool wear, int fromSlot, string toast)
+        {
+            if (isHelmetAnimating) return false; // Жёсткая блокировка повторных нажатий/кликов.
+            previousActiveSlotIndex = Inventory != null ? Inventory.SelectedQuick : -1; // Запоминаем активный слот с предметом в правой руке.
+            _helmetWearFromSlot = fromSlot; // Откуда надеть (если клик из рюкзака).
+            HelmetTargetOn = wear; // Цель анимации.
+            if (HandItems != null) HandItems.SuspendForHelmet(); // Временно скрываем активный предмет — обе руки свободны.
+            isHelmetAnimating = true; // Флаг занятости: все повторные H/клики по шлему игнорируются.
+            HelmetAnimCounter++; // Счётчик для сетевой синхронизации анимации.
+            _helmetWearToast = toast ?? (wear ? "Шлем надет." : "Шлем снят."); // Тост в момент смены состояния.
+            if (_body != null) // Запуск клипа двумя руками поверх базовой анимации.
+            {
+                _body.SetHelmetLayerWeight(1f); // Слой HelmetHands активен.
+                _body.PlayHelmetState(Animator.StringToHash(wear ? "HelmetWear" : "HelmetRemove"), 0f); // С нулевого кадра.
+            }
+            if (_helmetRoutine != null) StopCoroutine(_helmetRoutine); // На всякий случай (не должен быть активен из-за флага).
+            _helmetRoutine = StartCoroutine(HelmetTransitionRoutine(wear)); // Фазы: подъём рук → смена шлема → опускание рук.
+            return true; // Анимация запущена.
+        }
+        string _helmetWearToast = "Шлем надет."; // Текст сообщения по завершении смены шлема.
+
+        // Фазы двухручной анимации шлема: 0.60 с руки у шлема (смена состояния) → 0.35 с руки опускаются → разблокировка и возврат предмета.
+        System.Collections.IEnumerator HelmetTransitionRoutine(bool wear)
+        {
+            yield return new WaitForSeconds(HelmetActionMoment); // Руки поднялись к шлему/визору.
+            ApplyHelmetStateChange(wear); // Шлем снимается/надевается: инвентарь, _helmetOn, визуал тела, HUD, превью, тост.
+            yield return new WaitForSeconds(HelmetAnimSeconds - HelmetActionMoment); // Руки опускаются обратно (анимация доигрывает до конца).
+            if (_body != null) { _body.PlayHelmetState(Animator.StringToHash("HelmetIdle"), 0f); _body.SetHelmetLayerWeight(0f); } // Слой шлема выключен.
+            isHelmetAnimating = false; // Разблокировка только после полного завершения анимации.
+            _helmetRoutine = null; // Корутина завершена.
+            if (Inventory != null && previousActiveSlotIndex >= 0) Inventory.SelectedQuick = Mathf.Clamp(previousActiveSlotIndex, 0, Inventory.QuickCount - 1); // Возвращаем запомненный активный слот.
+            if (HandItems != null) HandItems.RestoreAfterHelmet(); // Строго после завершения: предмет возвращается обратно в RightHandSocket (и синхронизируется по сети сменой handItemId).
+            RefreshEquipmentUI(); // Обновляем HUD/рюкзак после возврата предмета/смены шлема.
+        }
+
+        // Применяет фактическую смену шлема в момент, когда руки у шлема (0.60 с от старта).
+        void ApplyHelmetStateChange(bool wear)
+        {
+            if (wear) // Надеваем шлем.
+            {
+                if (Inventory != null && !Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Надеваем предмет из рюкзака (из выбранной ячейки или ищем).
+                {
+                    int hi = -1; // Ячейка со шлемом.
+                    if (_helmetWearFromSlot >= 0 && _helmetWearFromSlot < Inventory.SlotCount && Inventory.Slots[_helmetWearFromSlot] != null && Inventory.Slots[_helmetWearFromSlot].Id == "helmet") hi = _helmetWearFromSlot; // Выбранная ячейка ещё содержит шлем.
+                    else hi = Inventory.FindSlot("helmet"); // Иначе ищем шлем в рюкзаке.
+                    if (hi >= 0) Inventory.TryEquipFromSlot(hi, (int)EquipmentSlot.Head); // Надеваем в слот «Голова».
+                }
+                _helmetOn = true; // Шлем надет.
+                _helmetWearFromSlot = -1; // Сброс.
+                if (UI != null) UI.Toast(_helmetWearToast); // Сообщение.
+            }
+            else // Снимаем шлем.
+            {
+                if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Шлем надет как предмет экипировки.
+                    Inventory.TryUnequip((int)EquipmentSlot.Head, out _); // Убираем в рюкзак (место проверено до старта).
+                _helmetOn = false; // Шлем снят.
+                if (_filterHost == 2) DiscardFilter("Фильтр отсоединён вместе со шлемом"); // Фильтр был в снятом шлеме.
+                if (UI != null) UI.Toast(_helmetWearToast); // Сообщение.
+            }
+            RefreshEquipmentUI(); // Обновляем окно рюкзака/превью/HUD и визуал шлема на теле (сеть получит equipmentMask).
         }
 
         // Обновляет окно рюкзака (если открыто) и HUD после смены экипировки/кислорода/фильтра.
@@ -850,12 +915,18 @@ namespace LunarVan // Пространство имён игры.
         public bool TryEquipFromInventory(int mainIndex, int equipSlot)
         {
             if (Inventory == null || equipSlot < 0 || equipSlot >= EquipmentRules.SlotCount) return false; // Защита.
+            if (isHelmetAnimating) return false; // v0.36: во время анимации шлема любые клики по слотам экипировки игнорируются.
             if (mainIndex < 0 || mainIndex >= Inventory.SlotCount) return false; // Неверная ячейка.
             ItemStack from = Inventory.Slots[mainIndex]; // Что надеваем.
             if (from == null) return false; // Пусто.
             if (!EquipmentRules.Accepts(equipSlot, from.Id)) { UI.Toast($"«{from.DisplayName}» не подходит для слота «{EquipmentRules.SlotName(equipSlot)}»"); return false; } // Не тот тип.
             bool swapping = Inventory.Equipment[equipSlot] != null; // Слот занят — будет обмен.
             if (swapping && !CanRemoveGearNow()) { UI.Toast("Заменить снаряжение можно только в герметичной кабине броневика (дверь и все шторки закрыты)"); return false; } // Снимать можно только в герметичной кабине.
+            if (equipSlot == (int)EquipmentSlot.Head && from.Id == "helmet") // v0.36: шлем надевается двумя руками (анимация), инвентарь меняется в момент у шлема.
+            {
+                if (_helmetOn && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) { UI.Toast("Шлем уже надет"); return false; } // Уже надет.
+                return BeginHelmetTransition(true, mainIndex, "Шлем надет."); // Запуск анимации; повторные клики игнорируются флагом isHelmetAnimating.
+            }
             if (!Inventory.TryEquipFromSlot(mainIndex, equipSlot)) return false; // Пробуем надеть (обмен местами).
             if (equipSlot == (int)EquipmentSlot.Head) _helmetOn = Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Синхронизируем шлем.
             if (equipSlot == (int)EquipmentSlot.Backpack) // Сменили рюкзак.
@@ -872,7 +943,13 @@ namespace LunarVan // Пространство имён игры.
         public bool TryUnequipEquipment(int equipSlot)
         {
             if (Inventory == null || equipSlot < 0 || equipSlot >= EquipmentRules.SlotCount) return false; // Защита.
+            if (isHelmetAnimating) return false; // v0.36: во время анимации шлема повторные клики по слотам игнорируются.
             if (!CanRemoveGearNow()) { UI.Toast("Снять снаряжение можно только в герметичной кабине броневика (закройте дверь и все шторки)"); return false; } // Нельзя в вакууме/при разгерметизации.
+            if (equipSlot == (int)EquipmentSlot.Head && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // v0.36: шлем снимается двумя руками (анимация).
+            {
+                if (!Inventory.HasAnySpace()) { UI.Toast("В рюкзаке нет свободного места, чтобы снять предмет"); return false; } // Нет места.
+                return BeginHelmetTransition(false, -1, "Шлем снят и убран в рюкзак. В салоне с закрытой дверью безопасно; не выходите без шлема."); // Анимация снятия; инвентарь изменится в момент у шлема.
+            }
             if (!Inventory.TryUnequip(equipSlot, out ItemStack removed)) { UI.Toast("В рюкзаке нет свободного места, чтобы снять предмет"); return false; } // Нет места.
             if (equipSlot == (int)EquipmentSlot.Head) _helmetOn = false; // Шлем снят.
             if ((equipSlot == (int)EquipmentSlot.Head && _filterHost == 2) || (equipSlot == (int)EquipmentSlot.Backpack && _filterHost == 3)) DiscardFilter("Фильтр отсоединён вместе со снаряжением"); // Фильтр был в снятом предмете.
@@ -884,6 +961,7 @@ namespace LunarVan // Пространство имён игры.
         // Вставляет фильтр от радиации в связке со слотом Шлема (0) или Рюкзака (4): фильтр уходит из рюкзака и активируется.
         public bool TryInsertFilterIntoSlot(int equipSlot)
         {
+            if (isHelmetAnimating) return false; // v0.36: во время анимации шлема клики по слотам игнорируются.
             if (Inventory == null || (equipSlot != (int)EquipmentSlot.Head && equipSlot != (int)EquipmentSlot.Backpack)) { if (UI != null) UI.Toast("Фильтр вставляется только в шлем или рюкзак с баллоном"); return false; } // Только голова/рюкзак.
             if (equipSlot == (int)EquipmentSlot.Backpack && !EquipmentRules.IsBackpack(Inventory.EquippedId(4))) { UI.Toast("Сначала наденьте рюкзак с баллоном кислорода"); return false; } // Нужен рюкзак.
             if (equipSlot == (int)EquipmentSlot.Head && Inventory.EquippedId(0) != "helmet") { UI.Toast("Сначала наденьте шлем"); return false; } // Нужен шлем.
@@ -1214,7 +1292,7 @@ namespace LunarVan // Пространство имён игры.
             _body.SetEquipment(_helmetOn, Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
                 Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), BackpackEquipped); // Визуал надетой экипировки (куртка/штаны/обувь/рюкзак).
             Vector3 bodyForward = flat.normalized; // Куда смотрит игрок.
-            _body.transform.position = transform.position - bodyForward * 0.40f; // Тело позади камеры: при взгляде вниз видны кисти/рукава по бокам, ноги и ботинки, а грудь не закрывает весь обзор.
+            _body.transform.position = transform.position - bodyForward * (isHelmetAnimating ? 0.20f : 0.40f); // v0.36: на время анимации шлема тело на 0.20 м позади камеры (грудь за камерой, обе руки видны у визора); обычно 0.40 м.
             _body.transform.rotation = Quaternion.LookRotation(bodyForward, up); // Корпус развёрнут туда же, куда смотрит игрок.
             // v0.22: Animator Blend Tree (VelocityX/VelocityZ), спринт, прыжок/приземление и процедурный fallback.
             float vx = 0f, vz = 0f, animSpeed; bool animGrounded = true, animSprint = false; // Параметры анимации.
@@ -1303,6 +1381,10 @@ namespace LunarVan // Пространство имён игры.
         // а если его нет — рядом с броневиком (запасной вариант — стартовая точка).
         IEnumerator RespawnRoutine(DamageCause cause)
         {
+            if (_helmetRoutine != null) { StopCoroutine(_helmetRoutine); _helmetRoutine = null; } // v0.36: прерываем анимацию шлема при гибели.
+            isHelmetAnimating = false; // Сбрасываем флаг занятости.
+            if (_body != null) _body.StopHelmetMotion(); // Слой шлема выключен.
+            if (HandItems != null) HandItems.RestoreAfterHelmet(); // Возвращаем временно скрытый предмет.
             _respawning = true; // Блокируем ввод.
             LastDeathCause = cause; // Причина гибели.
             string deathText = cause == DamageCause.Radiation ? "Вы погибли от радиации…" : (cause == DamageCause.Vacuum ? "Скафандр разгерметизирован…" : "Вы потеряли сознание от нехватки кислорода…"); // Текст по причине.
@@ -1337,7 +1419,7 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // ——— v0.22: сетевой снимок параметров Animator (VelocityX/Z, Sprint, IsGrounded, Jump/Land) и предмета в руках ———
-        int _netLastJump = -1, _netLastLand = -1; // Последние полученные счётчики прыжков/приземлений.
+        int _netLastJump = -1, _netLastLand = -1, _netLastHelmetAnim = -1; // Последние полученные счётчики прыжков/приземлений/анимации шлема.
 
         public PlayerNetworkState CaptureNetworkState()
         {
@@ -1350,6 +1432,7 @@ namespace LunarVan // Пространство имён игры.
                 handItemId = HandItems != null ? HandItems.CurrentItemId : "", // Активный/целевой предмет в руках (SyncVar/NetworkVariable).
                 handUseCounter = HandItems != null ? HandItems.UseCounter : 0, // Счётчик использования (анимация удара/работы).
                 handEquipCounter = HandItems != null ? HandItems.EquipCounter : 0, // v0.35: счётчик переключения слота/доставания из-за спины.
+                helmetAnimCounter = HelmetAnimCounter, helmetAnimating = isHelmetAnimating, helmetTargetOn = HelmetTargetOn, // v0.36: синхронизация анимации шлема.
                 profile = CharacterProfile.Current.Clone(), profileSynced = true // v0.26: никнейм, внешность и одежда (CharacterProfile).
             };
         }
@@ -1362,7 +1445,12 @@ namespace LunarVan // Пространство имён игры.
             bool land = _netLastLand >= 0 && s.landCounter > _netLastLand; // Новое приземление.
             _netLastJump = s.jumpCounter; _netLastLand = s.landCounter; // Запоминаем счётчики.
             if (_body != null) _body.AnimateLocomotion(s.velocityX, s.velocityZ, Mathf.Max(Mathf.Abs(s.velocityX), Mathf.Abs(s.velocityZ)) * 4f, s.isGrounded, s.sprint, jump, land, Time.deltaTime); // Animator.
-            if (HandItems != null) HandItems.ApplyNetworkEquip(s.handItemId, s.handEquipCounter, s.handUseCounter); // v0.35: предмет + анимация доставания из-за спины по сети.
+            if (s.helmetAnimCounter != _netLastHelmetAnim) // v0.36: анимация снятия/надевания шлема у удалённого игрока.
+            {
+                _netLastHelmetAnim = s.helmetAnimCounter; // Запоминаем счётчик.
+                if (s.helmetAnimating && _body != null) { _body.PlayHelmetMotion(s.helmetTargetOn, HelmetAnimSeconds); if (HandItems != null) HandItems.ApplyNetworkHelmetStart(); } // Двумя руками + скрываем предмет на время анимации.
+            }
+            if (HandItems != null) HandItems.ApplyNetworkEquip(s.handItemId, s.handEquipCounter, s.handUseCounter); // v0.35: предмет + анимация доставания из-за спины/возврат после шлема по сети.
             if (jump) JumpCount = Mathf.Max(JumpCount, s.jumpCounter); // Счётчики для последующих снимков.
             if (land) { LandCount = Mathf.Max(LandCount, s.landCounter); if (Footsteps != null) FootstepSystem.PlayRemoteLanding(Body != null ? Body.transform : transform, LastLandingSurface); } // Звук приземления удалённого игрока.
             if (s.profileSynced && s.profile != null && _body != null) // v0.26: профиль (никнейм, внешность, одежда) применяется к телу.
@@ -1394,6 +1482,9 @@ namespace LunarVan // Пространство имён игры.
         public string handItemId; // Активный/целевой предмет в руках (ID для HandItemVisualizer).
         public int handUseCounter; // Счётчик использования предмета (анимация удара/работы).
         public int handEquipCounter; // v0.35: счётчик переключения быстрого слота/анимации доставания из-за спины.
+        public int helmetAnimCounter; // v0.36: счётчик запусков анимации снятия/надевания шлема.
+        public bool helmetAnimating; // v0.36: идёт ли анимация шлема.
+        public bool helmetTargetOn; // v0.36: цель анимации (true — надеть, false — снять).
         public CharacterProfile profile; // v0.26: никнейм, внешность и одежда игрока (SyncVar/NetworkVariable).
         public bool profileSynced; // v0.26: заполнено ли поле profile (совместимость со старыми снимками).
     }

@@ -1,3 +1,4 @@
+using System.Collections; // IEnumerator для корутины слоя шлема.
 using System.Collections.Generic; // List для деталей экипировки.
 using UnityEngine; // Unity API: Transform, PrimitiveType, Quaternion.
 
@@ -499,6 +500,35 @@ namespace LunarVan // Пространство имён игры.
         public void PlayEquipState(int stateHash, float normalizedTime = 0f) { if (!EquipLayerReady) return; _animator.Play(stateHash, EquipLayerIndex, normalizedTime); } // Жёсткий запуск состояния слоя с нужного кадра.
         public void SetEquipLayerWeight(float weight) { if (EquipLayerReady) _animator.SetLayerWeight(EquipLayerIndex, Mathf.Clamp01(weight)); } // 0 — рука следует Locomotion, 1 — поза удержания/перехода.
         public float EquipLayerWeight => EquipLayerReady ? _animator.GetLayerWeight(EquipLayerIndex) : 0f; // Текущий вес слоя (для тестов).
+        // --- v0.36: слой анимации обеих рук для снятия/надевания шлема (Avatar Mask ArmL/ArmR) ---
+        public const int HelmetLayerIndex = 2; // Индекс слоя HelmetHands в PlayerLocomotion.
+        public bool HelmetLayerReady => AnimatorReady && _animator.layerCount > HelmetLayerIndex; // Доступен ли слой шлема.
+        public void PlayHelmetState(int stateHash, float normalizedTime = 0f) { if (!HelmetLayerReady) return; _animator.Play(stateHash, HelmetLayerIndex, normalizedTime); } // Запуск состояния слоя шлема.
+        public void SetHelmetLayerWeight(float weight) { if (HelmetLayerReady) _animator.SetLayerWeight(HelmetLayerIndex, Mathf.Clamp01(weight)); } // 0 — руки в базовой анимации, 1 — две руки заняты шлемом.
+        public float HelmetLayerWeight => HelmetLayerReady ? _animator.GetLayerWeight(HelmetLayerIndex) : 0f; // Текущий вес слоя шлема (для тестов).
+        Coroutine _helmetMotionRoutine; // Корутина визуальной анимации шлема у удалённого игрока.
+        // Проигрывает HelmetRemove/HelmetWear в течение totalSeconds и выключает слой (используется для удалённых игроков по сети).
+        public void PlayHelmetMotion(bool wear, float totalSeconds)
+        {
+            if (!HelmetLayerReady) return; // Слоя нет.
+            if (_helmetMotionRoutine != null) StopCoroutine(_helmetMotionRoutine); // Жёсткий перезапуск без наложений.
+            _helmetMotionRoutine = StartCoroutine(HelmetMotionRoutine(wear, Mathf.Max(0.05f, totalSeconds))); // Запуск.
+        }
+        IEnumerator HelmetMotionRoutine(bool wear, float totalSeconds)
+        {
+            SetHelmetLayerWeight(1f); // Активируем слой рук.
+            PlayHelmetState(Animator.StringToHash(wear ? "HelmetWearTP" : "HelmetRemoveTP"), 0f); // Клип двумя руками для 3-го лица (у напарника полная модель).
+            yield return new WaitForSeconds(totalSeconds); // Полная длительность.
+            PlayHelmetState(Animator.StringToHash("HelmetIdle"), 0f); // Возврат в покой.
+            SetHelmetLayerWeight(0f); // Слой выключен.
+            _helmetMotionRoutine = null; // Готово.
+        }
+        // Досрочно выключает слой шлема (сброс/возрождение/выход из анимации).
+        public void StopHelmetMotion()
+        {
+            if (_helmetMotionRoutine != null) { StopCoroutine(_helmetMotionRoutine); _helmetMotionRoutine = null; } // Стоп корутины.
+            if (HelmetLayerReady) { PlayHelmetState(Animator.StringToHash("HelmetIdle"), 0f); SetHelmetLayerWeight(0f); } // Слой выключен.
+        }
         public bool FirstPerson => _firstPerson; // Вид от первого лица (голова скрыта, тело и руки включены).
         public bool HeadHidden => _headRoot != null && !_headRoot.gameObject.activeSelf; // Скрыта ли голова локальной камерой.
         public bool ArmsVisible => _armR != null && _armR.gameObject.activeInHierarchy && _armL != null && _armL.gameObject.activeInHierarchy; // Включены ли родные руки тела.

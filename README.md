@@ -2,7 +2,13 @@
 
 Текущая версия: **v0.26.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.26.0](https://github.com/strendMoon/Lunar/releases/download/v0.26.0/LunarVan_Windows_x64_v0.26.0.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.35-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.36-dev)
+
+### Двухручная анимация шлема · v0.36-dev: флаг занятости isHelmetAnimating, автовозврат предмета в RightHandSocket и синхронизация по сети
+
+| | |
+|---|---|
+| ![Вид от первого лица: обе родные руки в перчатках скафандра поднимаются к шлему для снятия/надевания (слой HelmetHands)](docs/screenshots/v036_helmet_hands_fp.png) | ![v0.35: родная правая рука с лазерным резаком в правой нижней части кадра (без «фейковой» руки на камере)](docs/screenshots/v035_fp_cutter.png) |
 
 ### Родные руки и анимация доставания из-за спины · v0.35-dev: один RightHandSocket, слой RightArmEquip с Avatar Mask, отмена при спаме и сеть
 
@@ -73,6 +79,40 @@
 ---
 
 ## История версий
+
+### Двухручная анимация шлема · v0.36-dev — жёсткий флаг занятости, игнор повторных нажатий/кликов, автовозврат активного предмета в правую руку и сеть
+
+**Сделано (флаг занятости и игнорирование повторных нажатий/кликов):**
+- В `PlayerRig` добавлен жёсткий флаг **`isHelmetAnimating`** (алиас `IsHelmetAnimating`) и публичные поля состояния: `previousActiveSlotIndex`, `HelmetTargetOn`, `HelmetAnimCounter`, константы `HelmetAnimSeconds = 0.95f`, `HelmetActionMoment = 0.60f`.
+- Как только игрок нажал H (в салоне/за рулём/на поверхности при снятом шлеме) или кликнул по слоту шлема / выбрал шлем в рюкзаке (`TryUnequipEquipment(Head)`, `TryEquipFromInventory(..., Head)`), запускается двухручная анимация и `isHelmetAnimating = true`.
+- Пока `isHelmetAnimating == true`: `ToggleHelmetInVan`, on-foot H, `OnEquipSlotClicked(Head)`, `TryUnequipEquipment`, `TryEquipFromInventory`, `TryInsertFilterIntoSlot`, `OnQuickSlotClicked`, `OnUseButtonClicked` и переключение быстрых слотов **полностью игнорируются** — анимация не сбрасывается, не перезапускается и не ставится в очередь. Проверки герметичности (дверь/шторки), наличия шлема и свободного места в рюкзаке выполняются **до** старта анимации.
+- Смена состояния шлема (инвентарь, `_helmetOn`, визуал на теле, HUD-визор, превью, тост, `equipmentMask` для сети) происходит в момент, когда руки у шлема (0.60 с). Блокировка `isHelmetAnimating = false` снимается **только после полного завершения** анимации (0.95 с, руки опущены, слой `HelmetHands` выключен).
+
+**Сделано (анимация двумя руками: слой HelmetHands + AvatarMask обеих рук):**
+- `AnimatorAssetSetup` создаёт `Assets/Resources/Prototype/Anim/HelmetHands.mask` (`ArmL`, `ArmL/ArmLElbow`, `ArmR`, `ArmR/ArmRElbow`, `ArmR/ArmRElbow/HandSocket`) и третий слой **`HelmetHands`** (индекс 2, Override) с состояниями `HelmetIdle`, `HelmetRemove`, `HelmetWear` (локальный игрок, 1-е лицо) и `HelmetRemoveTP`, `HelmetWearTP` (удалённые игроки, 3-е лицо).
+- Клипы: `HelmetRemove`/`HelmetWear` (0.95 с: 0.34 с подъём рук к визору → 0.52–0.62 с снятие/надевание → 0.95 с руки опущены; кисти в кадре 1-го лица на ~0.47 м от камеры), `HelmetRemoveTP`/`HelmetWearTP` (кисти реально у шлема на голове для напарников со стороны). Позы рассчитаны двухзвенной IK для обеих рук (`HelmetHandsPose`).
+- В `PlayerBody` добавлены `HelmetLayerIndex=2`, `HelmetLayerReady`, `PlayHelmetState(hash, t)`, `SetHelmetLayerWeight(w)`, `HelmetLayerWeight`, `PlayHelmetMotion(wear, seconds)`/`StopHelmetMotion()` для удалённых игроков.
+- Локальный игрок в первом лице на время анимации шлема держит тело на 0.20 м позади камеры (обычно 0.40 м): грудь остаётся за камерой, обе родные руки с перчатками/манжетами видны поднимающимися к визору; голова/шлем по-прежнему скрыты только для локальной камеры. Это временная настройка только на 0.95 с анимации.
+
+**Сделано (запоминание активного предмета и автовозврат в RightHandSocket):**
+- Перед стартом `BeginHelmetTransition` сохраняет `previousActiveSlotIndex = Inventory.SelectedQuick` и вызывает `HandItemVisualizer.SuspendForHelmet()`: активный предмет (например, кристалл из слота 3) запоминается (`HelmetSuspendedItemId`), модель мгновенно уничтожается из `RightHandSocket`, слой правой руки переводится в `EquipIdle` (вес 0) — обе руки свободны для шлема; `EquipCounter` не меняется, анимация доставания/убирания из-за спины не запускается.
+- Во время анимации `RefreshNow`/`ToggleStow` не пересоздают предмет; переключение быстрых слотов заблокировано.
+- **Строго после полного завершения анимации** (в тот же момент, когда `isHelmetAnimating = false`) вызывается `HandItemVisualizer.RestoreAfterHelmet()`: предмет возвращается в тот же единый `RightHandSocket`, включается рабочая стойка `EquipHold` (слой `RightArmEquip` вес 1), активный слот восстанавливается по `previousActiveSlotIndex`. Если в руке ничего не было (пустой/убранный слот), возвращать нечего.
+- Расход/уборка/возврат в конец анимации: до 0.95 с предмет скрыт, после — снова в руке; модель ровно одна (без дублей).
+- При гибели во время анимации (`RespawnRoutine`) корутина шлема отменяется, флаг сбрасывается, слой шлема выключается, скрытый предмет возвращается.
+
+**Сделано (сетевая синхронизация Radmin VPN / Unity Netcode for GameObjects):**
+- В `PlayerSyncState` (`CoopNetwork.cs`, `NetworkSerialize`) добавлены `helmetAnimCounter`, `helmetAnimating`, `helmetTargetOn`; `CoopPlayerNetwork.CaptureLocalState` их заполняет.
+- При новом `helmetAnimCounter` и `helmetAnimating=true` удалённый игрок запускает `PlayerBody.PlayHelmetMotion(helmetTargetOn, 0.95f)` — ту же двухручную анимацию (`HelmetRemoveTP`/`HelmetWearTP` для 3-го лица) — и `HandItemVisualizer.ApplyNetworkHelmetStart()` (мгновенно скрывает предмет без анимации убирания). Повторные снимки с тем же счётчиком анимацию не перезапускают (игнор повторных нажатий работает и в сети).
+- Смена шлема синхронизируется существующим `equipmentMask` в момент 0.60 с (напарник видит шлем снятым/надетым). Возврат предмета синхронизируется сменой `handItemId` (пусто во время анимации → запомненный id после завершения, при том же `handEquipCounter`): `ApplyNetworkEquip` применяет возврат сразу в `RightHandSocket` и рабочую стойку. Первое состояние при входе применяется без анимации.
+- `PlayerRig.PlayerNetworkState`/`CaptureNetworkState`/`ApplyNetworkState` также расширены полями шлема.
+
+**Проверка:**
+- PlayMode: **32/32** — добавлен `PlayerV036_TwoHandHelmetAnim_BusyIgnoreSpam_And_AutoReturnItem_CoopSync` (слой `HelmetHands` + AvatarMask обеих рук + клипы `HelmetRemove/HelmetWear` и TP-версии; флаг занятости и игнор многократных H/кликов по слоту/API во время анимации без сброса (нормализованное время продолжает расти, счётчик не меняется); смена шлема на 0.60 с, разблокировка только на 0.95 с; обе руки в кадре 1-го лица; предмет скрыт всю анимацию и возвращён в `RightHandSocket` в момент разблокировки; `previousActiveSlotIndex` = слот кристалла; повтор для надевания; синхронизация через `PlayerSyncState`/`CoopPlayerNetwork` прокси: старт анимации, скрытие предмета, `equipmentMask` на 0.60 с, возврат предмета в конце; скриншот `Logs/v036_helmet_hands_fp.png`). Обновлены ожидания по времени в `Survival_Equipment...`, `Storm...` (рад/шторки), `UiV034...` (ожидание 0.95 с анимации шлема). Все прежние тесты (включая `PlayerV035`, `UiV034`, `CoopV032`) проходят.
+- `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.36-dev: `BUILD_WINDOWS_RESULT=Succeeded` (172 342 612 байт); `README_WINDOWS.txt` обновлён.
+- Скриншот: `docs/screenshots/v036_helmet_hands_fp.png`.
+
+---
 
 ### Родные руки и анимация доставания из-за спины · v0.35-dev — единый RightHandSocket, слой анимации правой руки, плавное доставание/убирание, защита от спама и сетевая синхронизация
 **Сделано (родные руки от 1-го и 3-го лица, без «фейковой» руки на камере):**
