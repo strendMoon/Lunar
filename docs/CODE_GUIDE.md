@@ -2130,3 +2130,24 @@
 ### Тесты и сборка
 - Новый `CoopPanelV054_HudRemoved_CoopInfoInsidePauseMenu_CopyIpOneClick_SoloHidden`; обновлён `CoopV032` (вместо CoopHud проверяются отсутствие HUD и кооп-блок в паузе с копированием IP).
 - PlayMode **49/49**; скриншот `docs/screenshots/v054_pause_coop.png`; Windows v0.54-dev (x64, Mono2x): 188 895 752 байта, zip 66 056 131 байт (`LunarVan_Windows_x64_v0.54-dev.zip`).
+
+---
+
+## 68. Стилизованный персонаж из Blender (StylizedCrewMember.fbx) · v0.55-dev
+
+### `Tools/Blender/generate_stylized_crew.py`
+- Запуск: `BLENDER_SYSTEM_SCRIPTS=/Applications/Blender.app/Contents/Resources/5.3/scripts BLENDER_SYSTEM_PYTHON=/Applications/Blender.app/Contents/Resources/5.3/python /Applications/Blender.app/Contents/MacOS/Blender -b -P Tools/Blender/generate_stylized_crew.py`.
+- Строит части в Unity-осях (`B(x,y,z)=(-x,-z,y)`), материалы `Char*` (20 шт.), части тела/лица/5 причёсок (`Hair0_Cap`, `Hair1_Base` ирокез, `Hair2_Bun`, `Hair3_Back`, `Hair4_Stubble`), `Beard`, `Mustache`, `TacticalVisor`, 4 гражданских комплекта (`Civ0_*` Техник, `Civ1_*` Пилот, `Civ2_*` Инженер, `Civ3_*` Исследователь), скафандр (`Helmet`, `Visor`, `JumpJacket`, `JumpArmL/R`, `JumpL_/R_Thigh/Shin`, `SuitBootL/R`, `Backpack`), пятипалые кисти (`ArmL_Hand`, `ArmR_Hand`). Всего 98 частей, 11 792 вершины, 22 856 треугольников.
+- Armature из 12 костей: `Root, Torso, HeadRoot, ArmL, ArmLElbow, ArmR, ArmRElbow, HandSocket, LegL, LegLKnee, LegR, LegRKnee`; у каждой части vertex group (вес 1.0) + Armature-модификатор. Экспорт в `Assets/Models/Character/StylizedCrewMember.fbx` (`apply_unit_scale=True`, `apply_scale_options='FBX_SCALE_ALL'`, `bake_space_transform=False`, `use_mesh_modifiers=False`, `ob.parent=rig`).
+- Торы/ремни/воротники строятся методом `torus((x_вперёд, y_вверх, z_вбок), ...)`: первый аргумент — смещение вперёд (в Unity-осях Z), второй — вверх (Y).
+
+### `Assets/Editor/StylizedCrewAssetSetup.cs`
+- `EnsureAssets()` вызывается из `PrototypeSetup` (SetupAndTest, создание сцен, BuildWindows). Импортирует FBX, для каждого рендерера запекает вершины в локальные координаты вокруг пивота (`renderer.localToWorldMatrix * v − renderer.transform.position`) с identity-поворотами, сохраняет меши в `Assets/Resources/Prototype/Character/Meshes/*.asset`, материалы `Char*` в `.../Character/Materials/*.mat`, собирает плоский префаб `Assets/Resources/Prototype/Character/StylizedCrewMember.prefab`. Лог: `STYLIZED_CREW_ASSETS_OK parts=98 remapped=141 mats=20 y=[-0.03..2.02]`.
+
+### `PlayerBody.cs` и `CharacterCustomizationPanel.cs` и `MainMenuController.cs`
+- `PlayerBody` полностью переписан под FBX-части: `UsingStylizedModel == true`, `UsingStylizedModel` заменяет старые примитивы; сохранены логические пивоты Animator (`Torso`, `ArmL/ArmLElbow/HandSocket`, `ArmR/ArmRElbow`, `LegL/LegLKnee`, `LegR/LegRKnee`, `HeadRoot/BareHead/HairRoot`, `HelmetGroup`), API, 5 слотов экипировки, `RightHandSocket`, кастомизация, сетевой профиль. `Torso` масштабируется `(0.52·f, 0.46, 0.32·f)`, `TorsoVisual` компенсирует масштаб, руки расходятся по X на `±0.35·f`. `BaseTorso/JacketTorso` → `TorsoVisual`, руки/ноги → свои пивоты, лицо/борода/визор → `BareHead`, причёски → `HairRoot`, шлем → `HelmetGroup`, `Civ*`/`Backpack` → корень с масштабом телосложения.
+- `CharacterCustomizationPanel`: `PanelBackgroundAlpha = 0.98f`, `BackgroundChild` — дочерний фон панели с `Image.color.a = 0.98f`; `PreviewBody.localRotation = Quaternion.Euler(0, 180, 0)` — превью лицом к камере, вращение мышью через `PreviewModelRoot`/`SetPreviewYaw` сохранено. `Build(..., Action onClosed)` — колбэк закрытия.
+- `MainMenuController`: `_mainPanel` и `_leftShade` сохраняются в полях; `OpenCharacter()` скрывает их, `OnCharacterClosed()` возвращает после закрытия окна персонажа.
+
+### Тесты и сборка
+- Новый `CrewV055_BlenderStylizedCharacter_FbxRig_EquipmentSlotsAnimator_PreviewFacingCamera_OpaquePanel`; PlayMode **50/50**; скриншоты `docs/screenshots/v055_character_preview.png`, `v055_character_styles.png`, `v055_crew_civilian_remote.png`, `v055_crew_armored_remote.png`; Windows v0.55-dev (x64, Mono2x): 188 522 048 байт, zip 66 254 978 байт (`LunarVan_Windows_x64_v0.55-dev.zip`).

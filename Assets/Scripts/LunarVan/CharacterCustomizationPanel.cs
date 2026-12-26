@@ -19,13 +19,14 @@ namespace LunarVan // Пространство имён игры.
         static readonly Color Ink = new Color(0.95f, 0.93f, 0.86f); // Основной текст.
         static readonly Color Muted = new Color(0.68f, 0.73f, 0.80f); // Второстепенный.
         static readonly Color Accent = new Color(0.97f, 0.68f, 0.33f); // Оранжевый акцент.
-        static readonly Color PanelBg = new Color(0.05f, 0.09f, 0.15f, 0.985f); // Фон панели.
+        static readonly Color PanelBg = new Color(0.05f, 0.09f, 0.15f, 0.98f); // v0.55: непрозрачная левая фоновая панель (Alpha = 0.98), кнопки главного меню не просвечивают.
         static readonly Color RowBg = new Color(0.10f, 0.15f, 0.23f, 0.92f); // Фон полей/подложек.
 
         // --- Публичное состояние (для тестов/отладки) ---
         public bool IsOpen { get; private set; } // Открыт ли экран.
         public CharacterProfile Profile => _profile; // Текущий рабочий профиль.
         public PlayerBody PreviewBody { get; private set; } // 3D-модель персонажа в превью.
+        public float PanelBackgroundAlpha => PanelBg.a; // v0.55: прозрачность фоновой панели (0.98).
         public Camera PreviewCamera { get; private set; } // Камера превью.
         public RenderTexture PreviewTexture { get; private set; } // Текстура превью.
         public Transform PreviewModelRoot { get; private set; } // Контейнер вращения модели.
@@ -92,6 +93,8 @@ namespace LunarVan // Пространство имён игры.
             _stage = stageGo.transform; // Запоминаем.
             PreviewModelRoot = RuntimeKit.Child("PreviewModelRoot", _stage, Vector3.zero); // Контейнер вращения модели.
             PreviewBody = PlayerBody.Create(PreviewModelRoot, "CharacterPreviewBody", true, Layers.Preview); // Полная модель на слое Preview.
+            // v0.55: разворачиваем модель лицом к камере превью (камера впереди смотрит вдоль +Z, персонаж по умолчанию смотрит +Z — поворот на 180° по Y).
+            PreviewBody.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             PreviewBody.SetWorld(null); // Явно без мира (в меню).
             PreviewBody.SetFirstPerson(false); // Полная модель с головой.
             PreviewBody.SetEquipment(false, false, false, false, false); // Без шлема и скафандра — видна гражданская одежда/причёска/лицо.

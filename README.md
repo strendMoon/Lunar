@@ -1,10 +1,17 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.54-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.54.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.54.0/LunarVan_Windows_x64_v0.54-dev.zip)
+Текущая версия: **v0.55-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.55.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.55.0/LunarVan_Windows_x64_v0.55-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.54-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.55-dev)
 
-### Кооперативная сессия внутри меню паузы (игровой HUD очищен) · v0.54-dev
+### Стилизованный персонаж из Blender в окне «Персонаж • Кастомизация экипажа» · v0.55-dev
+
+| | |
+|---|---|
+| ![Окно кастомизации v0.55: стилизованный персонаж StylizedCrewMember из Blender (округлая голова с глазами, бровями, носом, короткая причёска, гражданский комплект «Техник» с воротником, ремнём и карманами) стоит лицом к камере; левая панель непрозрачная (Alpha = 0.98), кнопки главного меню не просвечивают](docs/screenshots/v055_character_preview.png) | ![Переключение стилей v0.55: причёска «Пучок», комплект «Инженер» с жилетом, борода/усы и тактический визор на стилизованной FBX-модели; ползунок телосложения применён](docs/screenshots/v055_character_styles.png) |
+| ![Гражданский вид удалённого напарника v0.55: стилизованная модель с причёской, тактическим визором, бородой и гражданской одеждой (жилет, ремни, карманы) на открытой площадке рядом с броневиком](docs/screenshots/v055_crew_civilian_remote.png) | ![Полный скафандр v0.55 на удалённом напарнике: стилизованные шлем с визором, куртка с наплечниками и нагрудной панелью, штаны с наколенниками, ботинки и рюкзак с баллонами; причёска и гражданская одежда скрыты и не торчат](docs/screenshots/v055_crew_armored_remote.png) |
+
+### Кооперативная сессия внутри меню паузы (игровой HUD очищен) · v0.54-dev (сохранено в v0.55)
 
 | |
 |---|
@@ -171,6 +178,19 @@
 ---
 
 ## История версий
+
+### Стилизованный персонаж из Blender: StylizedCrewMember.fbx, Armature+веса, 5 причёсок, 4 комплекта, превью лицом к камере, панель Alpha=0.98 · v0.55-dev
+
+**Сделано:**
+- **Генератор в Blender (`Tools/Blender/generate_stylized_crew.py`):** в фоновом режиме Blender 5.3 собирает стилизованного low/mid-poly члена экипажа (Astroneer / Lethal Company / stylized sci-fi): округлённая голова `HeadSkin` с выразительными глазами (`EyeWhiteL/R`, `EyeL/R`), бровями (`BrowL/R`), носом (`Nose`), ушами; 5 сменных 3D-причёсок (`Hair0_Cap` — короткая, `Hair1_Base` — ирокез, `Hair2_Bun` — пучок, `Hair3_Back` — длинные, `Hair4_Stubble` — бритая щетина), борода `Beard`, усы `Mustache` и тактический визор `TacticalVisor`; плавный силуэт торса (`BaseTorso`), плеч, рук (`ArmL_Upper/Forearm/Hand`, `ArmR_...`) с пятипалыми кистями/перчатками, ног (`LegL/R_Thigh/Shin`) и ботинок; 4 гражданских комплекта (`Civ0_*` Техник — воротник, подол, молния, карманы; `Civ1_*` Пилот — лётный комбинезон, ремни, нашивка, планшет; `Civ2_*` Инженер — жилет, ремни, инструментальная петля; `Civ3_*` Исследователь — капюшон, плащ, ремни, фляга) и скафандр (`Helmet` с визором/фонарями/ушами, `Visor`, `JumpJacket`, `JumpArmL/R`, `JumpL_/R_Thigh/Shin`, `SuitBootL/R`, `Backpack` с баллонами). Итого 98 частей, 11 792 вершины, 22 856 треугольников, 20 материалов `Char*`.
+- **Риг и веса (`Armature`):** 12 костей `Root, Torso, HeadRoot, ArmL, ArmLElbow, ArmR, ArmRElbow, HandSocket, LegL, LegLKnee, LegR, LegRKnee` — имена/иерархия совпадают с существующим Animator Controller и `RightHandSocket`; каждая часть привязана к своей кости через vertex group (вес 1.0) и Armature-модификатор. Экспорт в `Assets/Models/Character/StylizedCrewMember.fbx` (`apply_unit_scale=True`, `apply_scale_options='FBX_SCALE_ALL'`, `bake_space_transform=False`, `use_mesh_modifiers=False`); обратный импорт FBX в Blender подтверждает 98 частей, 12 костей, 20 материалов и веса.
+- **Сборка ассетов в Unity (`Assets/Editor/StylizedCrewAssetSetup.cs`):** `EnsureAssets()` (вызывается из `PrototypeSetup` при `SetupAndTest`/создании сцен/`BuildWindows`) импортирует FBX, запекает вершины каждой части в локальные координаты вокруг её пивота (`renderer.localToWorldMatrix * v − renderer.transform.position`), сохраняет 98 мешей в `Assets/Resources/Prototype/Character/Meshes/`, материалы `Char*` в `.../Character/Materials/` (с ремапом цветов `CharSkin/CharHair/CharClothTop/CharClothLegs/CharCivilAccent/...`) и собирает префаб `Assets/Resources/Prototype/Character/StylizedCrewMember.prefab` (98 частей, общий Y `[-0.03..2.02]`). Лог: `STYLIZED_CREW_ASSETS_OK parts=98 remapped=141 mats=20`.
+- **Новая модель в игре и превью (`PlayerBody.cs`):** старые примитивы (куб-торс, цилиндры-конечности, шары-глаза) полностью заменены на FBX-части `StylizedCrewMember` (`UsingStylizedModel == true`), при этом сохранены все логические пивоты Animator (`Torso`, `ArmL/ArmLElbow/HandSocket`, `ArmR/ArmRElbow`, `LegL/LegLKnee`, `LegR/LegRKnee`, `HeadRoot/BareHead/HairRoot`, `HelmetGroup`), API, 5 слотов экипировки (шлем, скафандр, штаны, обувь, рюкзак), `RightHandSocket`, кастомизация и сетевой профиль. `Torso` остаётся логическим пивотом телосложения (`localScale=(0.52·f, 0.46, 0.32·f)`), `TorsoVisual` компенсирует масштаб, `ArmL/ArmR` расходятся по X на `±0.35·f`; `Civ*`/`Backpack` следуют за корнем с масштабом телосложения. Гражданская одежда и причёски скрываются под скафандром/шлемом, не торчат сквозь броню.
+- **Превью лицом к камере и непрозрачная панель (`CharacterCustomizationPanel.cs`, `MainMenuController.cs`):** `PreviewBody.transform.localRotation = Euler(0, 180, 0)` — модель при открытии стоит строго лицом к камере, вращение мышью через `PreviewModelRoot`/`SetPreviewYaw` сохранено. Левая фоновая панель `CharacterPanel` получила `Alpha = 0.98` (свойство `PanelBackgroundAlpha = 0.98f`), а `MainMenuController.OpenCharacter()` дополнительно скрывает основную колонку кнопок `_mainPanel` и левую полосу `LeftShade` до закрытия окна персонажа (колбэк `OnCharacterClosed`), чтобы кнопки главного меню не просвечивали и не перекрывали окно.
+- **Проверка:** PlayMode **50/50** — новый `CrewV055_BlenderStylizedCharacter_FbxRig_EquipmentSlotsAnimator_PreviewFacingCamera_OpaquePanel`: наличие `StylizedCrewMember.fbx` (>100 КБ) и `Tools/Blender/generate_stylized_crew.py`, префаб из 98 частей с ключевыми мешами (голова/глаза/брови/5 причёсок/борода/усы/визор/шлем/скафандр/ботинки/рюкзак/4 комплекта/конечности), в превью используется стилизованная модель, `localRotation` = 180° по Y и forward направлен к камере, `PanelBackgroundAlpha == 0.98` и фактический цвет панели, `_mainPanel`/`_leftShade` скрыты при открытом окне и возвращаются после закрытия, переключение причёски/комплекта/лица/телосложения/вращения на FBX-мешах; в игре локальный игрок и удалённый напарник используют `StylizedCrewMember`, все 5 слотов экипировки активны, под шлемом/скафандром скрыты волосы/гражданское, без них — видны, Animator двигает ногами-пивотами, `RightHandSocket` на месте, сетевой профиль применяется; скриншоты `docs/screenshots/v055_character_preview.png`, `v055_character_styles.png`, `v055_crew_civilian_remote.png`, `v055_crew_armored_remote.png`. Все прежние тесты (v0.01–v0.54) проходят.
+- **Windows-сборка v0.55-dev (x64, Mono2x):** 188 522 048 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.55-dev.zip` (66 254 978 байт).
+
+---
 
 ### Кооп-плашка убрана с игрового HUD и перенесена в меню паузы (ESC) · v0.54-dev
 

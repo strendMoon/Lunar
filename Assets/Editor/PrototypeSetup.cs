@@ -12,7 +12,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     public static class PrototypeSetup
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
-        public const string BuildVersion = "v0.54-dev"; // v0.54: версия Windows-билда (имя zip-архива и документации).
+        public const string BuildVersion = "v0.55-dev"; // v0.55: версия Windows-билда (имя zip-архива и документации).
 
         // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
         [MenuItem("Lunar Board/Создать сцену прототипа")]
@@ -29,6 +29,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.LunarCockpitAssetSetup.EnsureAssets(); // v0.43: стилизованная ретро-кабина (торпедо/руль/ЭЛТ) из FBX → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarInteriorAssetSetup.EnsureAssets(); // v0.44: 6 ретро-модулей салона из Assets/Models/Vehicle/Interior → prefab в Resources/Prototype/Interior.
             LunarVan.EditorTools.LunarEnvironmentAssetSetup.EnsureAssets(); // v0.45: 6 стилизованных ретро-sci-fi ассетов карты из Assets/Models/Environment → prefab в Resources/Prototype/Environment.
+            LunarVan.EditorTools.StylizedCrewAssetSetup.EnsureAssets(); // v0.55: стилизованный персонаж StylizedCrewMember.fbx (Blender, Armature+веса) → префаб в Resources/Prototype/Character.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Потом сцена.
             RunSelfTest(); // И быстрый самотест математики/чанков.
@@ -49,6 +50,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.LunarCockpitAssetSetup.EnsureAssets(); // v0.43: стилизованная ретро-кабина (торпедо/руль/ЭЛТ) из FBX → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarInteriorAssetSetup.EnsureAssets(); // v0.44: 6 ретро-модулей салона из Assets/Models/Vehicle/Interior → prefab в Resources/Prototype/Interior.
             LunarVan.EditorTools.LunarEnvironmentAssetSetup.EnsureAssets(); // v0.45: 6 стилизованных ретро-sci-fi ассетов карты из Assets/Models/Environment → prefab в Resources/Prototype/Environment.
+            LunarVan.EditorTools.StylizedCrewAssetSetup.EnsureAssets(); // v0.55: стилизованный персонаж StylizedCrewMember.fbx (Blender, Armature+веса) → префаб в Resources/Prototype/Character.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Создаём сцену.
             bool ok = RunSelfTest(); // Проверяем генерацию.
@@ -274,6 +276,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.LunarCockpitAssetSetup.EnsureAssets(); // v0.43: стилизованная ретро-кабина (торпедо/руль/ЭЛТ) из FBX → prefab в Resources/Prototype/Vehicle.
             LunarVan.EditorTools.LunarInteriorAssetSetup.EnsureAssets(); // v0.44: 6 ретро-модулей салона из Assets/Models/Vehicle/Interior → prefab в Resources/Prototype/Interior.
             LunarVan.EditorTools.LunarEnvironmentAssetSetup.EnsureAssets(); // v0.45: 6 стилизованных ретро-sci-fi ассетов карты из Assets/Models/Environment → prefab в Resources/Prototype/Environment.
+            LunarVan.EditorTools.StylizedCrewAssetSetup.EnsureAssets(); // v0.55: стилизованный персонаж StylizedCrewMember.fbx (Blender, Armature+веса) → префаб в Resources/Prototype/Character.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..")); // Папка /Users/user/new (родитель проекта).
             string outDir = System.IO.Path.Combine(root, "Builds", "Windows"); // Куда собираем.

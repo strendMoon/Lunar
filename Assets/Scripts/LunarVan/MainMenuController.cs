@@ -13,7 +13,7 @@ namespace LunarVan // Пространство имён игры.
     public class MainMenuController : MonoBehaviour
     {
         Canvas _canvas; // Canvas меню.
-        RectTransform _mainPanel; // Основная колонка кнопок.
+        RectTransform _mainPanel, _leftShade; // Основная колонка кнопок и левая фоновая полоса.
         RectTransform _roomPanel; // Панель «Создать игру».
         SettingsPanel _settings; // Панель настроек.
         CharacterCustomizationPanel _character; // Экран «Персонаж» (v0.26): кастомизация и 3D-превью.
@@ -115,7 +115,7 @@ namespace LunarVan // Пространство имён игры.
             CanvasScaler sc = canvasGo.GetComponent<CanvasScaler>(); // Масштабирование.
             sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; sc.referenceResolution = new Vector2(1920f, 1080f); sc.matchWidthOrHeight = 0.5f; // 1920×1080.
             // Левая полупрозрачная панель под заголовок и кнопки.
-            RuntimeKit.UiPanel("LeftShade", canvasGo.transform, new Color(0.02f, 0.04f, 0.08f, 0.78f), new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(760f, 0f)); // Полоса слева.
+            _leftShade = RuntimeKit.UiPanel("LeftShade", canvasGo.transform, new Color(0.02f, 0.04f, 0.08f, 0.78f), new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(760f, 0f)); // Полоса слева.
             _mainPanel = RuntimeKit.UiPanel("MainPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(92f, -90f), new Vector2(560f, 900f)); // Колонка меню.
             RuntimeKit.UiText("Kicker", _mainPanel, "LUNAR BOARD · КООПЕРАТИВНАЯ ЭКСПЕДИЦИЯ", RuntimeKit.UiFont(), 18, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -56f), new Vector2(620f, -20f)); // Надзаголовок.
             RuntimeKit.UiText("Title", _mainPanel, "LUNAR BOARD", RuntimeKit.UiFont(), 62, new Color(0.98f, 0.95f, 0.88f), TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -190f), new Vector2(700f, -84f), true); // v0.34: крупный стилизованный заголовок Lunar Board.
@@ -183,7 +183,7 @@ namespace LunarVan // Пространство имён игры.
             GameObject charGo = new GameObject("CharacterCustomization"); // Объект экрана.
             charGo.transform.SetParent(canvasGo.transform, false); // В Canvas.
             _character = charGo.AddComponent<CharacterCustomizationPanel>(); // Компонент.
-            _character.Build(canvasGo.transform, transform, null); // Строим UI + 3D-сцену превью.
+            _character.Build(canvasGo.transform, transform, OnCharacterClosed); // Строим UI + 3D-сцену превью (v0.55: колбэк возвращает меню).
 
             // Панель настроек (создаётся последней, чтобы быть поверх).
             GameObject sp = new GameObject("SettingsPanel"); // Объект панели.
@@ -197,7 +197,16 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_roomPanel != null) _roomPanel.gameObject.SetActive(false); // Комнату прячем.
             if (_settings != null && _settings.IsOpen) _settings.Close(); // Настройки прячем.
+            if (_mainPanel != null) _mainPanel.gameObject.SetActive(false); // v0.55: кнопки главного меню не просвечивают сквозь окно персонажа.
+            if (_leftShade != null) _leftShade.gameObject.SetActive(false); // Левая полоса меню тоже скрыта.
             if (_character != null) _character.Open(); // Показываем кастомизацию с 3D-превью.
+        }
+
+        // v0.55: окно персонажа закрылось — возвращаем основное меню.
+        void OnCharacterClosed()
+        {
+            if (_mainPanel != null) _mainPanel.gameObject.SetActive(true);
+            if (_leftShade != null) _leftShade.gameObject.SetActive(true);
         }
 
         // Открывает настройки.
