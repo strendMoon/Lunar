@@ -113,6 +113,9 @@ namespace LunarVan // Пространство имён игры.
         public bool StormWarning => StormManager != null && StormManager.StormWarning; // Идёт фаза приближения (за 45–60 с до пика).
         public int StormPhase => StormManager != null ? StormManager.StormPhase : 0; // 0 — ясно, 1 — приближение, 2 — пик.
         Light _sunLight, _fillLight; // Солнце и заполняющий свет (меняем оттенок/яркость во время бури).
+        Transform _lightingRoot; // v0.46: статичный контейнер источников света (НЕ вращается вместе с небом/камерой).
+        Quaternion _sunBaseRotation = Quaternion.identity; // Неизменный угол основного Directional Light (Stable Fit).
+        public int DuplicateDirectionalLightsRemoved { get; private set; } // v0.46: сколько лишних Directional Light удалено при старте.
         Color _baseSunColor = new Color(1f, 0.64f, 0.40f); // Тёплый низкий закатный/космический солнечный свет (контрастные длинные тени).
         float _baseSunIntensity = 2.05f; // Базовая яркость низкого солнца.
         float _baseFillIntensity = 0.06f; // Слабый контровой заполняющий свет (плоский залив убран — объём за счёт теней).
@@ -205,8 +208,14 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_skyRoot == null)
             {
-                _skyRoot = new GameObject("Sky").transform; // Контейнер неба.
+                _skyRoot = new GameObject("Sky").transform; // Контейнер неба (медленно вращается: планеты, Земля, туманности).
                 _skyRoot.SetParent(transform, false); // Дочерний мира.
+            }
+            if (_lightingRoot == null)
+            {
+                _lightingRoot = new GameObject("Lighting").transform; // v0.46: отдельный статичный контейнер света — не вращается вместе с небом.
+                _lightingRoot.SetParent(transform, false); // Дочерний мира.
+                _lightingRoot.localPosition = Vector3.zero; _lightingRoot.localRotation = Quaternion.identity; _lightingRoot.localScale = Vector3.one; // Фиксированный базис.
             }
             // --- Скайбокс со звёздами (панорама 360°) ---
             Texture2D stars = Resources.Load<Texture2D>("Prototype/starfield"); // Наша процедурная звёздная панорама.
@@ -233,8 +242,10 @@ namespace LunarVan // Пространство имён игры.
             // Низкий угол (~9° над горизонтом): от скал, кратеров и деревьев падают длинные выразительные тени.
             Vector3 sunDir = new Vector3(0.80f, 0.16f, 0.56f).normalized;
             GameObject sunGo = new GameObject("SunLight"); // Объект солнца.
-            sunGo.transform.SetParent(_skyRoot, false); // В небо.
+            sunGo.transform.SetParent(_lightingRoot, false); // v0.46: в статичный контейнер света (не вращается вместе с небом и камерой).
+            sunGo.transform.localPosition = Vector3.zero; // В начале координат.
             sunGo.transform.rotation = Quaternion.LookRotation(-sunDir, Vector3.up); // Свет светит от Солнца к планете.
+            _sunBaseRotation = sunGo.transform.rotation; // Запоминаем неизменный угол солнца.
             Light sun = sunGo.AddComponent<Light>(); // Компонент света.
             sun.type = LightType.Directional; // Направленный свет.
             sun.color = new Color(1f, 0.64f, 0.40f); // Тёплый закатный розовато-оранжевый свет.
@@ -243,7 +254,7 @@ namespace LunarVan // Пространство имён игры.
             sun.shadows = LightShadows.Soft; // Мягкие тени.
             sun.shadowStrength = 0.90f; // Глубокие тени — объём рельефа и объектов.
             Material sunMat = RuntimeKit.Lit("SunMat", new Color(1f, 0.9f, 0.65f), 0f, 0.1f, new Color(3f, 2.4f, 1.4f)); // Светящийся материал диска.
-            GameObject sunDisc = RuntimeKit.Primitive(PrimitiveType.Sphere, "SunDisc", _skyRoot, sunDir * 12500f, Vector3.one * 520f, sunMat, 0, false); // Диск Солнца (радиус ~260 м на 12,5 км).
+            GameObject sunDisc = RuntimeKit.Primitive(PrimitiveType.Sphere, "SunDisc", _lightingRoot, sunDir * 12500f, Vector3.one * 520f, sunMat, 0, false); // Диск Солнца (радиус ~260 м на 12,5 км) — синхронно со светом.
             sunDisc.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; // Солнце не должно ловить тени.
             // --- Земля: сфера с текстурой NASA Blue Marble (public domain) ---
             // Земля — слева-сверху по курсу, чтобы быть видимой в начале игры и не сливаться с Солнцем.
@@ -267,7 +278,8 @@ namespace LunarVan // Пространство имён игры.
             BuildFantasySky(); // Гигантская планета с кольцами и цветные туманности на горизонте.
             // --- Earthshine: слабая синеватая подсветка с направления Земли ---
             GameObject fillGo = new GameObject("Earthshine"); // Объект заполняющего света.
-            fillGo.transform.SetParent(_skyRoot, false); // В небо.
+            fillGo.transform.SetParent(_lightingRoot, false); // v0.46: статичный контейнер света (не вращается с небом).
+            fillGo.transform.localPosition = Vector3.zero; // В начале координат.
             fillGo.transform.rotation = Quaternion.LookRotation(-earthDir, Vector3.up); // Свет от Земли.
             Light fill = fillGo.AddComponent<Light>(); // Компонент.
             fill.type = LightType.Directional; // Направленный.
@@ -275,7 +287,26 @@ namespace LunarVan // Пространство имён игры.
             fill.intensity = 0.06f; // Плоский залив убран: только лёгкий контровой свет, объём дают длинные тени низкого солнца.
             fill.shadows = LightShadows.None; // Без теней.
             _fillLight = fill; _baseFillIntensity = fill.intensity; // Запоминаем заполняющий свет.
+            EnsureSingleMainDirectionalLight(); // v0.46: строго один основной Directional Light с тенями; дубли от старой генерации удаляются.
             // Направление взгляда игрока при старте будет вдоль дороги; Земля специально размещена в той же части неба.
+        }
+
+        // v0.46: гарантирует строго один основной Directional Light с тенями (SunLight); Earthshine остаётся без теней;
+        // любые другие активные Directional Light (от старой генерации/сцены/меню) отключаются и удаляются.
+        void EnsureSingleMainDirectionalLight()
+        {
+            if (_sunLight == null) return; // Солнце ещё не создано.
+            _sunLight.enabled = true; _sunLight.shadows = LightShadows.Soft; _sunLight.transform.rotation = _sunBaseRotation; // Основной свет активен и стабилен.
+            if (_fillLight != null) { _fillLight.shadows = LightShadows.None; _fillLight.shadowStrength = 0f; } // Контровой свет без теней.
+            Light[] all = Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None); // Все источники (включая выключенные).
+            int removed = 0; // Сколько дублей убрано.
+            for (int i = 0; i < all.Length; i++)
+            {
+                Light l = all[i]; if (l == null || l == _sunLight || l == _fillLight) continue; // Свои светила пропускаем.
+                if (l.type != LightType.Directional) continue; // Только направленные.
+                l.enabled = false; Object.Destroy(l); removed++; DuplicateDirectionalLightsRemoved++; // Лишний Directional Light удаляется.
+            }
+            Debug.Log($"[LunarVan] Directional lights: main=SunLight (shadows Soft, fixed rotation), fill={( _fillLight != null ? "Earthshine (no shadows)" : "none")}, duplicatesRemoved={removed}"); // Лог.
         }
 
         // Атмосферная дымка у горизонта: огромная сфера вокруг камеры с градиентом от цвета тумана к прозрачному звёздному небу.
@@ -2392,11 +2423,12 @@ namespace LunarVan // Пространство имён игры.
         {
             if (Planet == null || Player == null) return; // Мир не готов.
             if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) return; // Пауза — мир не обновляем.
-            if (_skyRoot != null) // Медленное движение неба.
+            if (_skyRoot != null) // Медленное движение неба (только визуал: планеты, Земля, туманности).
             {
                 _skyRoot.RotateAround(Planet.Center, Vector3.up, 0.008f * Time.deltaTime); // Планеты и Земля плывут очень медленно.
                 if (RenderSettings.skybox != null) RenderSettings.skybox.SetFloat("_Rotation", Time.time * 0.12f); // Звёзды тоже еле заметно вращаются.
             }
+            if (_sunLight != null && _sunLight.transform.rotation != _sunBaseRotation) _sunLight.transform.rotation = _sunBaseRotation; // v0.46: основное солнце не вращается вместе с небом и не зависит от поворота камеры.
             if (_launching) return; // Во время взлёта/полёта мир не обновляем (перестроится в корутине).
             UpdateStorm(Time.deltaTime); // Планетарная буря: расписание, интенсивность, тонировка света.
             Planet.UpdateStreaming(Player.transform.position); // Строим/удаляем чанки вокруг игрока.

@@ -1917,7 +1917,8 @@ namespace LunarVan.Tests
             EnvQualityProfile low = EnvironmentQuality.Get(0); // Профиль Low.
             Assert.AreEqual(0.55f, QualitySettings.lodBias, 0.001f, "Агрессивный LOD Bias на «Низком» — 0.55"); // LOD Bias.
             Assert.AreEqual(ShadowQuality.HardOnly, QualitySettings.shadows, "На «Низком» — только жёсткие тени ключевых объектов"); // Тени.
-            Assert.AreEqual(28f, QualitySettings.shadowDistance, 0.01f, "Малая дальность теней на «Низком»"); // Дистанция теней.
+            Assert.AreEqual(150f, QualitySettings.shadowDistance, 0.01f, "v0.46: дальность теней на «Низком» — 150 м (тени гор не обрезаются у игрока)"); // Дистанция теней.
+            Assert.AreEqual(4, QualitySettings.shadowCascades, "v0.46: 4 стабильных каскада теней на «Низком»"); // Каскады.
             Assert.AreEqual(0, QualitySettings.pixelLightCount, "На «Низком» точечные источники не учитываются рендером"); // Пиксельные огни.
             Assert.AreEqual(0, q.ActiveLights, "Все декоративные Point Lights должны быть выключены на «Низком»"); // Огни выкл.
             foreach (Component l in crystalField.GetComponentsInChildren<Light>(true)) Assert.IsFalse(((Light)l).enabled, "Точечный свет кристаллов должен быть выключен на «Низком»"); // Свет выкл.
@@ -1953,7 +1954,7 @@ namespace LunarVan.Tests
             EnvQualityProfile medium = EnvironmentQuality.Get(1); // Профиль Medium.
             Assert.AreEqual(1, q.CurrentTier); // Пресет.
             Assert.AreEqual(0.80f, QualitySettings.lodBias, 0.001f, "LOD Bias на «Среднем» — 0.80"); // LOD Bias.
-            Assert.AreEqual(58f, QualitySettings.shadowDistance, 0.01f, "Дальность теней на «Среднем» — 58 м"); // Тени.
+            Assert.AreEqual(185f, QualitySettings.shadowDistance, 0.01f, "v0.46: дальность теней на «Среднем» — 185 м"); // Тени.
             Assert.Greater(q.ActiveLights, 0, "На «Среднем» включены ключевые огни (кристаллы/маяки)"); // Ключевые огни.
             Assert.Less(q.ActiveLights, q.TotalLights, "На «Среднем» включены не все декоративные огни"); // Не все.
             Assert.IsFalse(q.PostFxActive, "На «Среднем» постобработка выключена"); // Постобработка.
@@ -1988,7 +1989,7 @@ namespace LunarVan.Tests
             EnvQualityProfile ultra = EnvironmentQuality.Get(3); // Профиль Ultra.
             Assert.AreEqual(3, q.CurrentTier); // Пресет.
             Assert.AreEqual(1.60f, QualitySettings.lodBias, 0.001f, "LOD Bias на «Ультра» — 1.6"); // LOD Bias.
-            Assert.AreEqual(150f, QualitySettings.shadowDistance, 0.01f, "Дальность теней на «Ультра» — 150 м"); // Тени.
+            Assert.AreEqual(260f, QualitySettings.shadowDistance, 0.01f, "v0.46: дальность теней на «Ультра» — 260 м"); // Тени.
             Assert.AreEqual(ShadowQuality.All, QualitySettings.shadows); // Тени.
             Assert.AreEqual(ShadowResolution.VeryHigh, QualitySettings.shadowResolution, "Максимальное разрешение теней на «Ультра»"); // Разрешение теней.
             Assert.AreEqual(4, QualitySettings.shadowCascades, "4 каскада теней на «Ультра»"); // Каскады.
@@ -6444,6 +6445,86 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки ассетов окружения v0.45 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator ShadowsV046_SingleSun_FixedAngle_LongShadowDistance_StableCascades_AndBias() // v0.46: один основной Directional Light (SunLight) с фиксированным углом, не вращается с небом/камерой; дальность теней 150–260 м, 4 стабильных каскада с Cascade Border, Depth/ Normal Bias, без дублей Directional Light.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlayerRig pl = world.Player; Transform gen = world.GeneratedRoot; Assert.IsNotNull(pl); Assert.IsNotNull(gen); // Ссылки.
+
+            // --- 1. Строго один основной Directional Light: SunLight с тенями; Earthshine — без теней; дублей нет ---
+            Light sun = Field<Light>(world, "_sunLight"); Light fill = Field<Light>(world, "_fillLight"); // Светила мира.
+            Assert.IsNotNull(sun, "Основное солнце SunLight создано"); Assert.IsNotNull(fill, "Контровой свет Earthshine создан"); // Есть.
+            Assert.AreEqual(LightType.Directional, sun.type, "SunLight — направленный свет"); Assert.AreEqual(LightShadows.Soft, sun.shadows, "Основное солнце отбрасывает мягкие тени"); Assert.IsTrue(sun.enabled && sun.gameObject.activeInHierarchy, "SunLight активен"); // Основной свет.
+            Assert.AreEqual(LightShadows.None, fill.shadows, "Earthshine не отбрасывает тени (не конкурирует за карту теней)"); // Контровой.
+            Assert.IsNotNull(sun.transform.parent, "У SunLight есть родитель"); Assert.AreEqual("Lighting", sun.transform.parent.name, "SunLight лежит в статичном контейнере Lighting (не в вращающемся Sky)"); // Иерархия.
+            Assert.IsFalse(sun.transform.IsChildOf(pl.PlayerCamera.transform), "Солнце не привязано к камере игрока"); // Независимость.
+            int dirTotal = 0, dirShadow = 0; foreach (Light l in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)) { if (l == null || l.type != LightType.Directional) continue; dirTotal++; if (l.shadows != LightShadows.None && l.enabled) { dirShadow++; Assert.AreEqual(sun, l, "Единственный Directional Light с тенями — SunLight"); } else Assert.AreEqual(fill, l, "Directional Light без теней — только Earthshine"); } // Подсчёт.
+            Assert.AreEqual(1, dirShadow, "В сцене ровно один основной Directional Light с тенями"); Assert.LessOrEqual(dirTotal, 2, "Нет дублей Directional Light от старой генерации"); Assert.AreEqual(0, world.DuplicateDirectionalLightsRemoved, "На старте дублей не было"); // Итог.
+
+            // --- 2. Угол солнца не меняется при повороте камеры игрока и при медленном вращении неба ---
+            Quaternion sunRot0 = sun.transform.rotation; Vector3 sunFwd0 = sun.transform.forward; Vector3 sunPos0 = sun.transform.position; // Эталон.
+            Vector3[] lookDirs = { Vector3.right, Vector3.back, Vector3.left, Vector3.forward }; // Развороты обзора.
+            for (int k = 0; k < lookDirs.Length; k++)
+            {
+                SetField(pl, "_lookForward", lookDirs[k]); SetField(pl, "_pitch", k == 1 ? 14f : (k == 2 ? -8f : 4f)); // Направление взгляда/наклон.
+                Priv(pl, "UpdateCameraTransform"); yield return null; yield return null; // Кадр обновления.
+                Assert.Less(Quaternion.Angle(sunRot0, sun.transform.rotation), 0.001f, "Поворот камеры игрока не меняет угол Directional Light"); // Угол солнца.
+                Assert.Less(Vector3.Angle(sunFwd0, sun.transform.forward), 0.001f, "Направление света стабильно при любом обзоре"); // Направление.
+                Assert.Less(Vector3.Distance(sunPos0, sun.transform.position), 0.001f, "Позиция SunLight не зависит от камеры"); // Позиция.
+            }
+            yield return new WaitForSecondsRealtime(0.6f); // Небо медленно вращается (Sky.RotateAround), но свет — в статичном Lighting.
+            Assert.Less(Quaternion.Angle(sunRot0, sun.transform.rotation), 0.001f, "Медленное вращение неба не уводит солнце/тени"); Assert.Less(Quaternion.Angle(sunRot0, Field<Quaternion>(world, "_sunBaseRotation")), 0.001f, "Базовый угол солнца сохранён"); // Стабильность.
+            Debug.Log($"[LunarVanTest] v0.46 single sun ok: directional={dirTotal}, shadowCasting={dirShadow}, elevation={Mathf.Asin(Mathf.Clamp(-sun.transform.forward.y, -1f, 1f)) * Mathf.Rad2Deg:0.0}°, parent={sun.transform.parent.name}"); // Лог.
+
+            // --- 3. Все 4 пресета: Shadow Distance 150–260 м, 4 стабильных каскада, Cascade Border, Depth/Normal Bias, Stable Fit ---
+            UnityEngine.Rendering.RenderPipelineAsset rp = GraphicsSettings.currentRenderPipeline; Assert.IsNotNull(rp, "В проекте активен URP-ассет"); // URP.
+            Type rpt = rp.GetType(); // Тип URP-ассета.
+            Func<string, object> rpGet = name => { PropertyInfo p = rpt.GetProperty(name, BindingFlags.Public | BindingFlags.Instance); if (p != null) return p.GetValue(rp); FieldInfo f = rpt.GetField(name, BindingFlags.Public | BindingFlags.Instance); return f != null ? f.GetValue(rp) : null; }; // Чтение свойств URP.
+            float[] expectedDistance = { 150f, 185f, 220f, 260f }; // Дальность теней по пресетам (минимум 150 м).
+            int prevTier = GameSettings.QualityIndex; string colliderFp = CollidersFingerprint(gen); // Эталоны.
+            for (int tier = 0; tier < 4; tier++)
+            {
+                GameSettings.QualityIndex = tier; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.25f); // Переключаем пресет.
+                EnvQualityProfile p = EnvironmentQuality.Get(tier); string tag = p.Name; // Профиль.
+                Assert.AreEqual(expectedDistance[tier], p.ShadowDistance, 0.01f, tag + ": дальность теней профиля"); Assert.GreaterOrEqual(p.ShadowDistance, 150f, tag + ": дальность теней не меньше 150 м"); // Профиль.
+                Assert.AreEqual(p.ShadowDistance, QualitySettings.shadowDistance, 0.01f, tag + ": QualitySettings.shadowDistance = " + p.ShadowDistance + " м"); // QualitySettings.
+                Assert.AreEqual(GameSettings.ShadowCascadeCount, QualitySettings.shadowCascades, tag + ": 4 каскада теней"); Assert.AreEqual(ShadowProjection.StableFit, QualitySettings.shadowProjection, tag + ": Stable Fit проекции теней"); // Каскады/проекция.
+                Assert.AreEqual(p.ShadowDistance, Convert.ToSingle(rpGet("shadowDistance")), 0.01f, tag + ": URP shadowDistance = " + p.ShadowDistance + " м"); // URP distance.
+                Assert.AreEqual(4, Convert.ToInt32(rpGet("shadowCascadeCount")), tag + ": URP shadowCascadeCount = 4"); // URP каскады.
+                Vector3 split = (Vector3)rpGet("cascade4Split"); Assert.Less((split - GameSettings.ShadowCascade4Split).magnitude, 0.001f, tag + ": стабильное распределение каскадов 10/25/50/100%"); // Сплиты.
+                float border = Convert.ToSingle(rpGet("cascadeBorder")); Assert.AreEqual(GameSettings.ShadowCascadeBorder, border, 0.001f, tag + ": Cascade Border 0.15 (плавный переход каскадов)"); Assert.That(border, Is.InRange(0.08f, 0.25f), tag + ": плавное смешивание каскадов"); // Border.
+                float depthBias = Convert.ToSingle(rpGet("shadowDepthBias")); Assert.That(depthBias, Is.InRange(1.0f, 1.5f), tag + ": Depth Bias в диапазоне 1.0–1.5 (без shadow acne)"); // Depth bias.
+                float normalBias = Convert.ToSingle(rpGet("shadowNormalBias")); Assert.AreEqual(1.0f, normalBias, 0.001f, tag + ": Normal Bias 1.0 (без полосатой ряби на Terrain)"); // Normal bias.
+                object cons = rpGet("conservativeEnclosingSphere"); Assert.IsNotNull(cons, tag + ": свойство stable fit доступно"); Assert.IsTrue(Convert.ToBoolean(cons), tag + ": conservativeEnclosingSphere = Stable Fit (границы каскадов не дёргаются)"); // Stable Fit.
+                Assert.Less(Quaternion.Angle(sunRot0, sun.transform.rotation), 0.001f, tag + ": солнце сохраняет фиксированный угол"); // Солнце.
+                Assert.AreEqual(colliderFp, CollidersFingerprint(gen), tag + ": коллайдеры мира не изменились"); // Физика.
+                Debug.Log($"[LunarVanTest] v0.46 shadows {tag} ok: distance={QualitySettings.shadowDistance:0} m, cascades={QualitySettings.shadowCascades}, split={split}, border={border:0.00}, depthBias={depthBias:0.00}, normalBias={normalBias:0.00}, stableFit={cons}"); // Лог.
+            }
+            GameSettings.QualityIndex = prevTier; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.2f); // Возвращаем пресет.
+
+            // --- 4. Защита от дублей: посторонний Directional Light с тенями удаляется санитайзером, остаётся строго один основной ---
+            GameObject stray = new GameObject("StrayDirectionalLight"); Light strayLight = stray.AddComponent<Light>(); strayLight.type = LightType.Directional; strayLight.shadows = LightShadows.Soft; strayLight.intensity = 1.5f; yield return null; // Дубль от «старой генерации».
+            Assert.AreEqual(2, CountShadowDirectionalLights(), "Перед санитайзером в сцене два Directional Light с тенями"); // Дубль есть.
+            Priv(world, "EnsureSingleMainDirectionalLight"); yield return null; yield return null; // Санитайзер.
+            Assert.AreEqual(1, CountShadowDirectionalLights(), "После санитайзера остаётся строго один основной Directional Light с тенями"); Assert.GreaterOrEqual(world.DuplicateDirectionalLightsRemoved, 1, "Лишний Directional Light удалён"); Assert.IsTrue(strayLight == null || !strayLight.enabled, "Лишний источник света отключён/удалён"); // Итог.
+            Assert.Less(Quaternion.Angle(sunRot0, sun.transform.rotation), 0.001f, "Угол основного солнца не изменился после очистки дублей"); // Солнце.
+
+            // --- 5. Скриншот длинных теней на местности (дорога/склоны/горы) ---
+            PlanetTerrain planet = world.Planet; Vector3 shotFrom = planet.RoutePointAt(1460f, -14f) + Vector3.up * 7.5f; Vector3 shotLook = planet.RoutePointAt(1580f, 6f) + Vector3.up * 2.0f; // Вид вдоль маршрута на склон.
+            CaptureTerrainShot(shotFrom, shotLook, 60f, "Logs/v046_shadows.png"); Assert.Greater(new FileInfo(Path.GetFullPath("Logs/v046_shadows.png")).Length, 15000, "Скриншот теней v0.46 сохранён"); // Снимок.
+            Debug.Log("[LunarVanTest] v0.46 shadows ok: single sun fixed, 150–260 m, 4 stable cascades, bias 1.2/1.0, duplicate cleanup verified"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки теней v0.46 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static int CountShadowDirectionalLights()
+        {
+            int n = 0; foreach (Light l in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)) if (l != null && l.enabled && l.type == LightType.Directional && l.shadows != LightShadows.None) n++; return n; // Считаем активные Directional с тенями.
         }
 
         static Transform FindDeepStatic(Transform root, string name)

@@ -32,6 +32,12 @@ namespace LunarVan // Пространство имён игры.
         public static int FpsIndex = 2; // Индекс в FpsOptions.
 
         public static readonly string[] QualityNames = { "Низкое", "Среднее", "Высокое", "Ультра" }; // Подписи качества.
+        // v0.46: стабильные каскады теней и дальность (единые для всех пресетов; ShadowDistance растёт по пресетам в EnvQualityProfile).
+        public const int ShadowCascadeCount = 4; // Всегда 4 каскада — ровные границы теней без «прыжков» при повороте камеры.
+        public const float ShadowCascadeBorder = 0.15f; // Плавное смешивание соседних каскадов (Cascade Border).
+        public const float ShadowDepthBias = 1.2f; // Depth Bias 1.0–1.5 — убирает shadow acne на склонах Terrain.
+        public const float ShadowNormalBias = 1.0f; // Normal Bias 1.0 — без полосатой ряби на рельефе.
+        public static readonly Vector3 ShadowCascade4Split = new Vector3(0.10f, 0.25f, 0.50f); // Распределение 4 каскадов (10% / 25% / 50% / 100% дальности).
         public static readonly int[] FpsOptions = { 30, 60, 90, 120, 144, 240, -1 }; // Ограничение FPS (-1 = без ограничения).
         public static readonly Vector2Int[] Resolutions = // Доступные разрешения (оконный режим).
         {
@@ -262,8 +268,9 @@ namespace LunarVan // Пространство имён игры.
             QualitySettings.maximumLODLevel = q.MaxLODLevel; // Low = 1: все LODGroup сразу показывают упрощённый LOD (лёгкая геометрия).
             QualitySettings.terrainTreeDistance = q.TreeDistance; // Глобальная дальность деревьев Terrain (Low 75 … Ultra 460 м); детальные дистанции Terrain применяет WorldQualityManager через PlanetTerrain.SetQuality.
             QualitySettings.shadows = q.ShadowQuality; // Тени: HardOnly на Low/Medium, All (мягкие) на High/Ultra.
-            QualitySettings.shadowDistance = q.ShadowDistance; // Дальность теней.
-            QualitySettings.shadowCascades = q.ShadowCascades; // Каскады теней.
+            QualitySettings.shadowDistance = q.ShadowDistance; // Дальность теней (v0.46: 150–260 м на всех пресетах, чтобы тени гор не обрезались у игрока).
+            QualitySettings.shadowCascades = ShadowCascadeCount; // v0.46: стабильные 4 каскада на всех пресетах.
+            QualitySettings.shadowProjection = ShadowProjection.StableFit; // Стабильная проекция теней (не «плывут» при повороте камеры).
             QualitySettings.shadowResolution = (ShadowResolution)Mathf.Clamp(q.ShadowResolutionLevel, 0, 3); // Разрешение теней.
             QualitySettings.pixelLightCount = q.PixelLightCount; // Сколько точечных источников учитывает рендер.
             QualitySettings.antiAliasing = QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 0); // MSAA для встроенного рендера.
@@ -274,8 +281,13 @@ namespace LunarVan // Пространство имён игры.
             {
                 Type t = rp.GetType(); // Тип ассета.
                 SetUrpProp(t, rp, "renderScale", QualityIndex == 0 ? 0.7f : (QualityIndex == 1 ? 0.85f : (QualityIndex == 2 ? 1.0f : 1.2f))); // 0.7 / 0.85 / 1.0 / 1.2.
-                SetUrpProp(t, rp, "shadowDistance", q.ShadowDistance); // Дублируем дальность теней в URP.
-                SetUrpProp(t, rp, "shadowCascadeCount", q.ShadowCascades); // Каскады URP.
+                SetUrpProp(t, rp, "shadowDistance", q.ShadowDistance); // Дублируем дальность теней в URP (основной источник для URP-каскадов).
+                SetUrpProp(t, rp, "shadowCascadeCount", ShadowCascadeCount); // v0.46: всегда 4 каскада URP.
+                SetUrpProp(t, rp, "cascade4Split", ShadowCascade4Split); // Стабильное распределение каскадов (10/25/50/100%).
+                SetUrpProp(t, rp, "cascadeBorder", ShadowCascadeBorder); // Плавный переход между каскадами (Cascade Border 0.15).
+                SetUrpProp(t, rp, "shadowDepthBias", ShadowDepthBias); // Depth Bias 1.2 — без shadow acne на склонах Terrain.
+                SetUrpProp(t, rp, "shadowNormalBias", ShadowNormalBias); // Normal Bias 1.0 — без полосатой ряби.
+                SetUrpProp(t, rp, "conservativeEnclosingSphere", true); // Stable Fit: консервативная охватывающая сфера каскадов — границы не дёргаются при повороте камеры.
                 SetUrpProp(t, rp, "mainLightShadowmapResolution", QualityIndex == 0 ? 512 : (QualityIndex == 1 ? 1024 : (QualityIndex == 2 ? 2048 : 4096))); // Карта теней основного света.
                 SetUrpProp(t, rp, "supportsHDR", QualityIndex >= 2); // HDR на High/Ultra.
                 SetUrpProp(t, rp, "msaaSampleCount", QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 1)); // MSAA URP.

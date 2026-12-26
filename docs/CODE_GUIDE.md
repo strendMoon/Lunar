@@ -1908,3 +1908,30 @@
 ### Тесты и сборка
 - `EnvV045_BlenderEnvironmentAssets_SwappedSpawners_Instancing_Quality_And_GameplayIntact`: 6 FBX/префабов/24 материала `Env*` с `enableInstancing`, ключевые узлы, статистика (`bound=572`: деревья 134, кристаллы 242, маячки 104, почтоматы 9, ящики 83), образцы каждого спавнера (новая модель активна, старые примитивы скрыты, DecorTag/LODGroup/коллайдеры/свет/PulseGlow на месте), все 4 пресета качества (коллайдеры/жилы/геймплей/Static неизменны), откол реального `Shard_3` (Rigidbody + BoxCollider + CrystalShardPickup), скриншоты `Logs/v045_*.png` → `docs/screenshots/v045_*.png`. PlayMode **40/40**.
 - Windows v0.45-dev (x64, Mono2x): 187 830 944 байт, zip 65 818 987 байт (`LunarVan_Windows_x64_v0.45-dev.zip`).
+
+---
+
+## 59. Стабильные тени: один Directional Light, дальность 150–260 м, 4 каскада Stable Fit, Bias · v0.46-dev
+
+### Причина бага
+- `SunLight` создавался дочерним `_skyRoot`, а `_skyRoot` каждый кадр медленно вращается (`RotateAround(Planet.Center, Vector3.up, 0.008f * dt)`), уводя угол солнца и тени.
+- В URP-ассетах/пресетах `ShadowDistance` был 28/58/95/150 м, каскадов на Низком/Среднем 1–2, `cascade4Split`/`cascadeBorder` не настраивались, `Depth Bias` в `PC_RPAsset` — 0.1, `Normal Bias` — 0.5. При повороте камеры каскадная карта теней перестраивалась, и граница тени от гор сдвигалась/обрезалась у игрока.
+
+### `WorldBootstrap.cs` (`BuildSky`, `EnsureSingleMainDirectionalLight`, `Update`)
+- Новый статичный контейнер `_lightingRoot` («Lighting», дочерний мира, локальный ноль/identity) — не вращается вместе с `_skyRoot`.
+- `SunLight` и `SunDisc` перенесены в `Lighting`; `Earthshine` (`_fillLight`) тоже в `Lighting`, `shadows = None`; угол солнца фиксируется в `_sunBaseRotation` и принудительно восстанавливается в `Update`, если отличается.
+- `EnsureSingleMainDirectionalLight()` (вызывается в конце `BuildSky`): `SunLight` — единственный Directional с тенями (`LightShadows.Soft`), `Earthshine` без теней; все прочие Directional Light (включая неактивные) отключаются и удаляются (`Object.Destroy`), счётчик `DuplicateDirectionalLightsRemoved`; лог `Directional lights: main=SunLight ... duplicatesRemoved=N`.
+
+### `GameSettings.cs` / `EnvironmentQuality.cs`
+- Константы: `ShadowCascadeCount = 4`, `ShadowCascade4Split = (0.10, 0.25, 0.50)`, `ShadowCascadeBorder = 0.15`, `ShadowDepthBias = 1.2`, `ShadowNormalBias = 1.0`.
+- `EnvQualityProfile.ShadowDistance`: Низкое 150, Среднее 185, Высокое 220, Ультра 260; `ShadowCascades = 4` на всех пресетах.
+- `GameSettings.ApplyQuality()`: `QualitySettings.shadowDistance`, `shadowCascades = 4`, `shadowProjection = StableFit`; URP-ассет через рефлексию: `shadowDistance`, `shadowCascadeCount = 4`, `cascade4Split`, `cascadeBorder = 0.15`, `shadowDepthBias = 1.2`, `shadowNormalBias = 1.0`, `conservativeEnclosingSphere = true`, `mainLightShadowmapResolution` (512/1024/2048/4096 как раньше).
+
+### Ассеты и ProjectSettings
+- `Assets/Settings/PC_RPAsset.asset`: `m_ShadowDistance 220`, `m_ShadowCascadeCount 4`, `m_Cascade4Split {0.1, 0.25, 0.5}`, `m_CascadeBorder 0.15`, `m_ShadowDepthBias 1.2`, `m_ShadowNormalBias 1`, `m_ConservativeEnclosingSphere 1`.
+- `Assets/Settings/Mobile_RPAsset.asset`: те же каскады/сплиты/бордер/биасы, `m_ShadowDistance 150`, `m_ConservativeEnclosingSphere 1`.
+- `ProjectSettings/QualitySettings.asset`: уровни Mobile/PC — `shadowCascades 4`, `shadowCascade4Split {0.1, 0.25, 0.5}`, `shadowDistance 150/220`, `shadowProjection 1`.
+
+### Тесты и сборка
+- Новый `ShadowsV046_SingleSun_FixedAngle_LongShadowDistance_StableCascades_AndBias`; в `GraphicsQuality_...` обновлены ожидания (150/185/220/260 м, 4 каскада). PlayMode **41/41**; скриншот `docs/screenshots/v046_shadows.png`.
+- Windows v0.46-dev (x64, Mono2x): 187 832 472 байт, zip 65 820 239 байт (`LunarVan_Windows_x64_v0.46-dev.zip`).

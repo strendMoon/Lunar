@@ -1,8 +1,14 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.45-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.45.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.45.0/LunarVan_Windows_x64_v0.45-dev.zip)
+Текущая версия: **v0.46-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.46.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.46.0/LunarVan_Windows_x64_v0.46-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.45-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.46-dev)
+
+### Стабильные тени без «прыжков» и обрезания на земле · v0.46-dev
+
+| |
+|---|
+| ![Длинные тени низкого солнца от горных хребтов и склонов ложатся на Terrain без обрезания у игрока и без ряби: дальность теней 150–260 м, 4 стабильных каскада, Depth Bias 1.2 / Normal Bias 1.0](docs/screenshots/v046_shadows.png) |
 
 ### Стилизованные ретро-sci-fi ассеты окружения из Blender · v0.45-dev
 
@@ -126,6 +132,23 @@
 ---
 
 ## История версий
+
+### Исправлены «прыгающие» и обрезающиеся тени на земле при повороте камеры · v0.46-dev
+
+**Причина:** основной `Directional Light` (`SunLight`) находился внутри медленно вращающегося контейнера `Sky` (`RotateAround` в `Update`), поэтому угол света постепенно уплывал вместе с небом; при этом в URP-ассетах и пресетах `ShadowDistance` был 28–150 м, каскадов 1–2 на Низком/Среднем, `Cascade Border` не настраивался, а `Depth Bias` в `PC_RPAsset` был 0.1. При повороте камеры каскадная карта теней перестраивалась вокруг усечённой пирамиды, и граница тени от гор резко сдвигалась/обрезалась прямо перед игроком.
+
+**Сделано (`WorldBootstrap.cs`, `GameSettings.cs`, `EnvironmentQuality.cs`, `Assets/Settings/PC_RPAsset.asset`, `Mobile_RPAsset.asset`, `ProjectSettings/QualitySettings.asset`):**
+- **Один основной Directional Light:** создан отдельный статичный контейнер `Lighting` (дочерний мира, не вращается вместе с `Sky`); `SunLight` и визуальный диск `SunDisc` перенесены в него, угол солнца зафиксирован (`_sunBaseRotation`) и удерживается каждый кадр в `Update`; `Earthshine` остаётся слабым контровым Directional Light без теней. Санитайзер `EnsureSingleMainDirectionalLight()` вызывается в конце `BuildSky()`: гарантирует `SunLight` как единственный Directional с тенями и удаляет (`Object.Destroy`) любые посторонние Directional Light (дубли от старой генерации/сцены/меню), счётчик — `DuplicateDirectionalLightsRemoved`. В сценах `LunarVan_Prototype`/`MainMenu` сериализованных Light нет, рантайм-спавнеры (`BuildSky`, `BuildExpedition`, `LunarStormManager`) других Directional не создают (`MenuSun` — только в сцене меню).
+- **Дальность теней:** `EnvQualityProfile.ShadowDistance` — Низкое **150 м**, Среднее **185 м**, Высокое **220 м**, Ультра **260 м** (было 28/58/95/150). `GameSettings.ApplyQuality()` пишет дальность и в `QualitySettings.shadowDistance`, и в URP-ассет (`shadowDistance`) через рефлексию. Значения по умолчанию в `PC_RPAsset.asset` — 220, `Mobile_RPAsset.asset` — 150, в `QualitySettings.asset` — 220 (PC) / 150 (Mobile).
+- **Стабильные каскады (Stable Fit):** константы `GameSettings.ShadowCascadeCount = 4`, `ShadowCascade4Split = (0.10, 0.25, 0.50)` (10/25/50/100% дальности), `ShadowCascadeBorder = 0.15`; `ApplyQuality()` выставляет `QualitySettings.shadowCascades = 4`, `QualitySettings.shadowProjection = StableFit`, а в URP-ассете — `shadowCascadeCount = 4`, `cascade4Split`, `cascadeBorder = 0.15`, `conservativeEnclosingSphere = true` (Stable Fit, консервативная охватывающая сфера каскадов). Те же значения прописаны в `PC_RPAsset`/`Mobile_RPAsset` (`m_Cascade4Split {0.1,0.25,0.5}`, `m_CascadeBorder 0.15`, `m_ConservativeEnclosingSphere 1`) и `QualitySettings.asset` (`shadowCascades 4`, `shadowCascade4Split`).
+- **Shadow Bias:** `GameSettings.ShadowDepthBias = 1.2` (диапазон 1.0–1.5), `ShadowNormalBias = 1.0`; применяются к URP-ассету в `ApplyQuality()` и прописаны по умолчанию в `PC_RPAsset`/`Mobile_RPAsset` (`m_ShadowDepthBias 1.2`, `m_ShadowNormalBias 1`) — убирает shadow acne и полосатую рябь на склонах Terrain.
+- **Сохранность:** физика, коллайдеры, геймплей, сеть, Terrain, маршрут, ассеты окружения v0.45 и привязка к пресетам качества не изменены.
+
+**Проверка:**
+- PlayMode: **41/41** — новый `ShadowsV046_SingleSun_FixedAngle_LongShadowDistance_StableCascades_AndBias` (ровно один Directional с тенями `SunLight` в контейнере `Lighting`, `Earthshine` без теней, угол/направление/позиция солнца неизменны при развороте камеры на 4 направления и при вращении неба, для всех 4 пресетов проверены `QualitySettings` и URP-ассет: `shadowDistance` 150/185/220/260, 4 каскада, сплиты 0.10/0.25/0.50, `cascadeBorder 0.15`, `depthBias` в 1.0–1.5, `normalBias 1.0`, `conservativeEnclosingSphere = true`, коллайдеры неизменны; проверено удаление постороннего Directional Light санитайзером; скриншот `docs/screenshots/v046_shadows.png`), обновлены ожидания `GraphicsQuality` (150/185/220/260 и 4 каскада), все прежние тесты (v0.14–v0.45) проходят.
+- Windows-сборка v0.46-dev (x64, Mono2x): 187 832 472 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.46-dev.zip` (65 820 239 байт).
+
+---
 
 ### Стилизованные ретро-sci-fi ассеты окружения из Blender: деревья, кристальные жилы, маячки, почтоматы, ящики лута · v0.45-dev
 
