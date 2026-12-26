@@ -149,6 +149,11 @@ namespace LunarVan // Пространство имён игры.
         public Transform DashboardRoot => _dashboardRoot; // Корень интерактивной приборной панели.
         public Transform CenterConsoleRoot => _centerConsoleRoot; // v0.43: корень центральной консоли с кнопками.
         public LunarCockpitBinder Cockpit { get; private set; } // v0.43: рантайм-биндер стилизованной ретро-кабины из FBX.
+        public LunarInteriorBinder InteriorModules { get; private set; } // v0.44: рантайм-биндер 6 модулей салона из FBX.
+        public Transform CassetteDeckRoot => InteriorModules != null ? InteriorModules.CassetteDeckRoot : null; // Кассетный плеер на стене.
+        public Transform DynamoCrankRoot => InteriorModules != null ? InteriorModules.DynamoCrankRoot : null; // Блок ручной динамо.
+        public Transform CrankHandle => InteriorModules != null ? InteriorModules.CrankHandle : null; // Дочерняя 3D-рукоятка динамо.
+        public int RadioStation => _radioStation; // v0.44: текущая станция радио (0 выкл, 1/2 включено).
         public Transform SteeringWheelTransform => _steeringWheel; // Пивот руля (v0.20: эргономика водительского места).
         public Transform SteeringTiltTransform => _wheelTilt; // Наклонный узел рулевой колонки.
         public const float DashboardTiltDegrees = 50f; // Наклон приборной панели по локальной X (45–60°, лицом к водителю).
@@ -252,6 +257,7 @@ namespace LunarVan // Пространство имён игры.
         AudioSource _radioSource; // Источник.
         readonly AudioClip[] _radioClips = new AudioClip[2]; // Тишина FM, Волна 666.
         int _radioStation; // 0 выкл, 1/2 станции.
+        // v0.44: см. публичное свойство RadioStation ниже (для анимации кассетного плеера).
 
         // Создаёт фургон: визуал, физику, ступени, зеркала, радио.
         public static VanRig Create(Transform parent, WorldBootstrap world, Vector3 worldPos, Vector3 up, Vector3 forward)
@@ -274,6 +280,7 @@ namespace LunarVan // Пространство имён игры.
             van.SyncStairs(); // Ступени на место.
             van.BindExteriorModel(); // v0.37: подключаем детализированную модель из FBX к существующим пивотам/коллайдерам/скриптам (ступени уже синхронизированы).
             van.BindCockpitModel(); // v0.43: стилизованная ретро-торпеда/руль/ЭЛТ-корпус из FBX поверх старых примитивов (интерактив сохранён).
+            van.BindInteriorModules(); // v0.44: 6 стилизованных модулей салона (верстак, генератор, динамо, кассета, щиток, кресла).
             van.SetParked(true); // Сразу паркуем: без водителя фургон стоит как вкопанный.
             return van; // Готово.
         }
@@ -2219,6 +2226,12 @@ namespace LunarVan // Пространство имён игры.
         void BindExteriorModel()
         {
             Exterior = LunarRoverExteriorBinder.Bind(this, _visual, _wheels, _sideDoor, _stepRoots, _armorWindows); // Привязка (при отсутствии модели — безопасный откат к примитивам).
+        }
+
+        // v0.44: подключает стилизованные модули салона из FBX, сохраняя коллайдеры/интерактив и свободный проход по центру.
+        void BindInteriorModules()
+        {
+            InteriorModules = LunarInteriorBinder.Bind(this, _visual); // Безопасный откат, если префабы не собраны.
         }
 
         // v0.43: подключает стилизованную ретро-кабину (торпеда, приборная/центральная консоль, ЭЛТ-корпус, руль) из FBX.

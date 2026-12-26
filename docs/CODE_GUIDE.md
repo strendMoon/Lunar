@@ -1849,3 +1849,28 @@
 
 ### Тесты
 - Новый `CockpitV043_BlenderCockpitFBX_SwappedVisuals_KeepsAllInteractives`; PlayMode **38/38**; Windows-сборка v0.43-dev (185 353 816 байт, zip 65 116 349 байт).
+
+---
+
+## 57. Ретро-модули салона из Blender · v0.44-dev
+
+### `Tools/Blender/generate_lunar_interior.py` → `Assets/Models/Vehicle/Interior/*.fbx`
+- Запуск установленным Blender в фоне; экспорт `apply_unit_scale=True`, `apply_scale_options="FBX_SCALE_ALL"`.
+- `Workbench.fbx` (10 мешей, локальные оси существующего корня `Workbench`, scale -1/.82/1 наследуется): металлическая тумба, 3 ящика, жёлто-чёрная окантовка, столешница, терминал с тёплым экраном `InteriorScreenWarm`, клавиатура, инструменты, тиски, шарнирная лампа, кабели.
+- `CrystalReactor.fbx` (12 мешей, оси `CrystalEnergyReceiver`, rot Y=90): цоколь, корпус, кабели, медные катушки, стеклянная капсула (`InteriorGlass`) вокруг живого `CrystalCore`, зажимы, манометр со стрелкой/янтарными рисками, мини-экран.
+- `DynamoCrank.fbx` (12 мешей): настенный блок + дочерний пивот `CrankHandle` (геометрия вокруг локального нуля, ось X): корпус, 2 шестерёнки, вольтметр, клеммы; рукоятка — ступица, рычаг, грибок.
+- `CassetteDeck.fbx` (13 мешей): корпус, тёплая шкала радио с рисками/стрелкой, динамик, кассета с катушками, 5 клавиш, ручки, дочерний пивот `CassetteDoor` (hinge local `(0.166,-0.080,-0.050)`, закрытие/открытие поворотом вокруг Z).
+- `FuseBox.fbx` (11 мешей, оси `FuseDiagnosticsPanel`, front -X): ящик, решётчатая дверца (рамка/прутья/петли/рукоятка), 4 керамических предохранителя в клипсах, тумблеры, янтарные/красные индикаторы, тёплый мини-экран.
+- `PilotSeat.fbx` (7 мешей, оси `DriverSeat`/`PassengerSeat`): рама/полозья/рычаг, подушка (верх local +0.12 = высота 1.40), ребристая обшивка спинки/подушки, валики, подголовник с направляющими, ремень, жёлтая бирка.
+- Материалы `InteriorMetalDark/MetalMid/Steel/PlasticBeige/PlasticOlive/Rubber/Copper/Glass/ScreenWarm/AmberGlow/AmberDim/HazardYellow/SeatVinyl/SeatRib/DialDark/Red` (16).
+
+### `LunarInteriorAssetSetup.cs` / `LunarInteriorBinder.cs` / `LunarInteriorAnimator.cs` / `VanRig.cs`
+- `EnsureAssets()`: импорт FBX (без анимации/камер/света), материалы `Interior*.mat`, сохранение `Assets/Resources/Prototype/Interior/{Workbench,CrystalReactor,DynamoCrank,CassetteDeck,FuseBox,PilotSeat}.prefab`; локальные трансформы узлов НЕ сбрасываются (сохраняются пивоты `CrankHandle`/`CassetteDoor`). Вызывается из `SetupAndTest`/`BuildWindows`/`CreateSceneMenu`.
+- `LunarInteriorBinder.Bind(van, _visual)` вызывается из `VanRig.BindInteriorModules()` в `Create()` после `BindCockpitModel()`. Models: Workbench/CrystalReactor/FuseBox встраиваются в существующие корни; PilotSeat — в оба кресла (имя экземпляра `PilotChairModel`, чтобы не было лишних «Seat»); CassetteDeck/DynamoCrank — новые настенные корни под Visual в `(-1.52,1.70,0.55)` и `(-1.52,1.66,1.40)`.
+- Скрываются только старые визуальные дети (108): у верстака сохраняются `WorkbenchLight` и `CraftSpark`, у генератора — `CrystalCore` и `GeneratorLight`, у щитка — `FuseLed`, у кресел — корни с коллайдерами/`VanInteriorInteractable`. Все `CockpitInteractiveButton`, E-интерактив, коллайдеры, LED/стрелки и сеть не меняются.
+- `LunarInteriorAnimator`: `CassetteDoor` плавно открывается на 68° при `Van.RadioStation != 0`; `CrankHandle` вращается вокруг X при удержании E/ЛКМ и движении мыши, когда игрок в салоне смотрит на `DynamoCrankRoot`; `SpinCrank(deg)` для тестов.
+- `VanRig`: свойства `InteriorModules`, `CassetteDeckRoot`, `DynamoCrankRoot`, `CrankHandle`, `RadioStation`.
+
+### Тесты и сборка
+- `InteriorV044_BlenderModules_SwappedVisuals_PreservesInteractions_Layout_And_CrankCassette`, PlayMode **39/39**, скриншоты `docs/screenshots/v044_workbench.png`, `v044_generator_fuse.png`, `v044_cassette_dynamo.png`, `v044_pilot_seats.png`.
+- Windows v0.44-dev (x64, Mono2x): 186 731 792 байт, zip 65 331 188 байт.

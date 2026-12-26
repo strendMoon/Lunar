@@ -1,8 +1,8 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.43-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.43.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.43.0/LunarVan_Windows_x64_v0.43-dev.zip)
+Текущая версия: **v0.44-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.44.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.44.0/LunarVan_Windows_x64_v0.44-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.43-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.44-dev)
 
 ### Панель обучения с кнопкой «ДАЛЕЕ [ENTER]» (v0.41-dev)
 
@@ -21,6 +21,13 @@
 | | |
 |---|---|
 | ![Напарник без шлема (вид со стороны): голова, лицо, борода, тактический визор и выбранная причёска «Пучок» включены и видны](docs/screenshots/v038_no_helmet_remote.png) | ![Вид от первого лица без шлема: голова не перекрывает камеру (ShadowsOnly), обзор чистый, тень головы сохраняется](docs/screenshots/v038_no_helmet_fp.png) |
+
+### Ретро-модули салона из Blender · v0.44-dev
+
+| | |
+|---|---|
+| ![Верстак у левой стены: металлическая столешница с жёлто-чёрной окантовкой, тиски, лампа, ретро-терминал с тёплым экраном](docs/screenshots/v044_workbench.png) | ![Кристальный энергоприёмник (стеклянная капсула, медные катушки, манометр, кабели) и щиток предохранителей](docs/screenshots/v044_generator_fuse.png) |
+| ![Кассетный плеер с тёплой шкалой радио и динамо-машина с рукояткой CrankHandle на левой стене](docs/screenshots/v044_cassette_dynamo.png) | ![Два передних кресла PilotSeat с ребристой обшивкой, подголовниками и свободным проходом по центру](docs/screenshots/v044_pilot_seats.png) |
 
 ### Ретро-кабина из Blender: торпеда, руль, ЭЛТ-корпус радара · v0.43-dev
 
@@ -111,6 +118,24 @@
 ---
 
 ## История версий
+
+### Ретро-модули салона из Blender: верстак, реактор, динамо, кассета, щиток, кресла · v0.44-dev
+
+**Сделано (`Tools/Blender/generate_lunar_interior.py`, `LunarInteriorAssetSetup.cs`, `LunarInteriorBinder.cs`, `LunarInteriorAnimator.cs`, `VanRig.cs`):**
+- **Blender-генерация (установленный Blender 5.3.1, `--background --python Tools/Blender/generate_lunar_interior.py`) → `Assets/Models/Vehicle/Interior/`:** `Workbench.fbx` (10 мешей), `CrystalReactor.fbx` (12), `DynamoCrank.fbx` (12 + дочерний пивот `CrankHandle`), `CassetteDeck.fbx` (13 + дочерний пивот `CassetteDoor`), `FuseBox.fbx` (11), `PilotSeat.fbx` (7). Экспорт `apply_unit_scale=True`, `apply_scale_options="FBX_SCALE_ALL"`; 16 контрастных материалов `Interior*` (матовый тёмный металл, серо-зелёный металл, сталь, потёртый бежевый/оливковый пластик, резина, медь, стекло, тёплые Emission-экраны/шкалы `InteriorScreenWarm/InteriorAmberGlow/InteriorAmberDim`, сигнальный жёлтый, обивка `InteriorSeatVinyl/InteriorSeatRib`).
+- **`Workbench`**: массивная металлическая тумба с 3 ящиками и жёлто-чёрной сигнальной окантовкой столешницы, тиски с винтом и рукоятью, шарнирная лампа с тёплым плафоном, пузатый ретро-терминал с тёплым светящимся экраном и клавиатурой, инструменты на щите, кабели, ниша с янтарной канистрой. Локальные оси/масштаб существующего корня сохранены.
+- **`CrystalReactor`**: индустриальный корпус на цоколе, стеклянная капсула с верхним/нижним зажимами и стойками (вокруг живого `CrystalCore`), медные катушки на сердечниках, толстые кабели, аналоговый стрелочный манометр с янтарными рисками, тёплый мини-экран и индикаторы.
+- **`DynamoCrank`**: настенный ретро-блок с корпусом редуктора, двумя шестерёнками (большая стальная/медная, малая), вольтметром с янтарной шкалой и стрелкой, клеммами; отдельная дочерняя 3D-рукоятка **`CrankHandle`** (ступица, рычаг, грибок) вращается вокруг локальной X при кручении мышью (E/ЛКМ + движение мыши, глядя на блок в салоне).
+- **`CassetteDeck`**: ламповый автомагнитофон 80-х — бежево-оливковый корпус, тёплая шкала радио с рисками и стрелкой, динамик, кассета с катушками в нише, отдельная дочерняя крышка **`CassetteDoor`** (плавно открывается на 68° при включённом радио и закрывается при выключении), 5 механических клавиш, ручки, индикатор.
+- **`FuseBox`**: металлический ящик на правой стене с решётчатой дверцей (рамка/прутья/петли/рукоятка), жёлтой полосой, 4 крупными керамическими предохранителями в стальных клипсах, тумблерами, янтарными/красными индикаторами и тёплым мини-экраном диагностики; функциональный `FuseLed` оставлен активным.
+- **`PilotSeat`**: винтажное кресло с рамой/полозьями/рычагом, подушкой (верх ровно на local +0.12 → мировая высота 1.40 сохранена), ребристой обшивкой подушки и спинки (наклон -8°), боковыми валиками, подголовником на направляющих, ремнём и жёлтой биркой; используется для водителя и переднего пассажира.
+- **Рантайм-биндер `LunarInteriorBinder.Bind(...)`** вызывается из `VanRig.Create()` (`BindInteriorModules` после `BindCockpitModel`): префабы собираются `LunarInteriorAssetSetup` в `Resources/Prototype/Interior/*.prefab`; модели встраиваются в существующие корни `Workbench`/`CrystalEnergyReceiver`/`FuseDiagnosticsPanel`/`DriverSeat`/`PassengerSeat` в локальный ноль, кассетный плеер и динамо размещаются на левой стене (`(-1.52,1.70,0.55)` и `(-1.52,1.66,1.40)`) вне прохода. Скрыты только старые визуальные примитивы (108 шт.), сохранены функциональные `WorkbenchLight`, `CraftSpark`, `CrystalCore`, `GeneratorLight`, `FuseLed`, коллайдеры/`VanInteriorInteractable`/`Workbench`, все LED/стрелки и логика E/ЛКМ/сети. `LunarInteriorAnimator` анимирует `CassetteDoor` (по `RadioStation`) и `CrankHandle` (по мыши/E/ЛКМ).
+
+**Проверка:**
+- `LUNAR_INTERIOR_ASSETS_OK`: 6 моделей/6 префабов, 16 материалов; PlayMode: **39/39** — новый `InteriorV044_BlenderModules_SwappedVisuals_PreservesInteractions_Layout_And_CrankCassette` (6 FBX/префабов, `models=7/7`, 72 рендерера, 108 скрытых старых примитивов, 16 материалов, скрытые старые части + активные функциональные объекты/коллайдеры, габариты кассеты/динамо у левой стены и ниже окон, свободный проход, строго 2 кресла, вращение `CrankHandle` от мыши с E и через `SpinCrank`, открытие/закрытие `CassetteDoor` по радио, скриншоты `v044_workbench/generator_fuse/cassette_dynamo/pilot_seats.png`). Все прежние тесты (v0.17–v0.43) проходят.
+- `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.44-dev (x64, Mono2x): `BUILD_WINDOWS_RESULT=Succeeded`, 186 731 792 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.44-dev.zip` (65 331 188 байт).
+
+---
 
 ### Ретро-кабина из Blender: торпеда, руль, ЭЛТ-корпус радара · v0.43-dev
 
