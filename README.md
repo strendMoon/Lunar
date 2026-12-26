@@ -1,8 +1,10 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.46-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.46.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.46.0/LunarVan_Windows_x64_v0.46-dev.zip)
+Текущая версия: **v0.47-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.47.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.47.0/LunarVan_Windows_x64_v0.47-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.46-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.47-dev)
+
+### Актуальный кадр мира (v0.46-dev): стабильные тени без «прыжков» и обрезания на земле
 
 ### Стабильные тени без «прыжков» и обрезания на земле · v0.46-dev
 
@@ -132,6 +134,21 @@
 ---
 
 ## История версий
+
+### Скорректирована скорость расхода кислорода: 8 минут на баллон, бег на Shift ×1.25 · v0.47-dev
+
+**Сделано (`HealthSystem.cs`):**
+- **Баланс на 8 минут (480 с):** `O2FullTankSeconds = 480f`, `O2DrainPerSecond = 100f / 480f ≈ 0.20833 %/с` — полного базового баллона (100%) хватает ровно на 8 минут реального времени вне герметичной кабины при стоянии и обычной ходьбе.
+- **Спринт:** `O2SprintMultiplier = 1.25f`, `O2DrainPerSecondSprint = O2DrainPerSecond × 1.25 ≈ 0.26042 %/с` — при реальном беге на Shift (`PlayerRig.IsSprinting`: OnFoot, на земле, скорость > 4.4 м/с) баллона хватает на 384 с (≈ 6.4 мин) непрерывного спринта; удержание Shift стоя/в шаге расход не повышает (строго 8 минут).
+- **Улучшенный баллон:** `O2ImprovedTankFactor = 0.75f`, `O2DrainPerSecondImproved = O2DrainPerSecond × 0.75 ≈ 0.15625 %/с` — `oxygen_tank` остаётся на 25% экономичнее базового (~10.7 мин).
+- **Без изменений:** заправка `PlayerRig.TryRefuelFromCrystal()` (+45% за лунный Кристалл, до 100%), шкала и текст HUD визора (`GameUI.SetOxygen` — «КИСЛОРОД · БАЛЛОН N% · РАСХОД»), отсутствие расхода в закрытой герметичной кабине броневика (включая разгерметизацию открытой дверью/шторками в бурю).
+- **Новые публичные свойства `HealthSystem`:** `SprintOxygenDrain` (идёт спринт-расход) и `CurrentO2DrainPerSecond` (текущая скорость, %/с; 0 в кабине/без шлема/с пустым баллоном); сбрасываются в `ResetState()`.
+
+**Проверка:**
+- PlayMode: **42/42** — новый `OxygenV047_Balance_8Minutes_SprintMultiplier_RefuelHud_AndSealedCabinIntact` (константы 100/480 %/с, ×1.25 → 384 с; детерминированная симуляция `Tick`: стоя 480 с и шагом 3.6 м/с 480 с до нуля, бег 5.6 м/с 384 с, за 0.5 с ровно 0.1042%/0.1302%; заправка кристаллом 30% → 75% и шкала/текст HUD; закрытая герметичная кабина — 80% не меняется за 1 с, без «РАСХОД»); в `Survival_Equipment_Oxygen_Filter_And_Crystals` пороги падения O₂ за 0.8/1.35 с приведены к новой скорости; все прежние тесты (v0.14–v0.46) проходят.
+- Windows-сборка v0.47-dev (x64, Mono2x): 187 833 496 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.47-dev.zip` (65 820 996 байт).
+
+---
 
 ### Исправлены «прыгающие» и обрезающиеся тени на земле при повороте камеры · v0.46-dev
 

@@ -1446,13 +1446,13 @@ namespace LunarVan.Tests
             van.ToggleDoorFromInside(); // Открываем дверь изнутри (кабина разгерметизируется).
             yield return new WaitForSecondsRealtime(1.35f); // Дверь и ступени открываются.
             Assert.IsFalse(van.SideDoorClosed, "Дверь открыта"); // Проверка.
-            Assert.Less(pl.Oxygen, o2BeforeLeak - 0.2f, "При открытой двери (вне герметичной кабины) кислород должен расходоваться"); // Расход.
+            Assert.Less(pl.Oxygen, o2BeforeLeak - 0.12f, "При открытой двери (вне герметичной кабины) кислород должен расходоваться (v0.47: ~0.208%/с)"); // Расход.
             SetField(pl, "_vanLocal", new Vector3(1.30f, 0.95f, 1.0f)); // Идём к выходу.
             yield return new WaitForSecondsRealtime(0.3f); // Выход.
             Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок должен выйти на поверхность Луны"); // Снаружи.
             float o2Outside = pl.Oxygen; // До.
             yield return new WaitForSecondsRealtime(0.8f); // На поверхности.
-            Assert.Less(pl.Oxygen, o2Outside - 0.2f, "На поверхности Луны с надетым шлемом кислород должен расходоваться"); // Расход.
+            Assert.Less(pl.Oxygen, o2Outside - 0.08f, "На поверхности Луны с надетым шлемом кислород должен расходоваться (v0.47: ~0.208%/с → ~0.17% за 0.8 с)"); // Расход.
             Text o2Text = Field<Text>(ui, "_oxygenText"); RectTransform o2Panel = Field<RectTransform>(ui, "_oxygenPanel"); // HUD кислорода.
             Assert.IsTrue(o2Panel.gameObject.activeSelf, "Панель кислорода на HUD должна быть видна"); // Видна.
             Assert.IsTrue(o2Text.text.Contains("КИСЛОРОД") && o2Text.text.Contains("РАСХОД"), "На HUD должен отображаться расход кислорода: " + o2Text.text); // Текст.
@@ -6520,6 +6520,91 @@ namespace LunarVan.Tests
 
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки теней v0.46 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator OxygenV047_Balance_8Minutes_SprintMultiplier_RefuelHud_AndSealedCabinIntact() // v0.47: базовый баллон (100%) — ровно 8 минут (480 с, 100/480 %/с) в ходьбе/стоянии вне герметичной кабины; бег на Shift ×1.25 (~6.4 мин); заправка кристаллами, шкала HUD и отсутствие расхода в закрытой кабине сохранены.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.6f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlayerRig pl = world.Player; Inventory inv = world.Inventory; GameUI ui = world.UI; VanRig van = world.Van; HealthSystem hs = pl.Health; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(inv); Assert.IsNotNull(ui); Assert.IsNotNull(van); Assert.IsNotNull(hs); // Проверка.
+            Assert.AreEqual(PlayerMode.OnFoot, pl.Mode, "Игрок на поверхности (вне герметичной кабины)"); Assert.IsTrue(pl.HelmetEquipped, "Шлем надет"); Assert.IsTrue(pl.BackpackEquipped, "Базовый баллон (рюкзак) надет"); // Условия.
+
+            // --- 1. Константы баланса: 100% / 480 с = 0.20833 %/с; спринт ×1.25 = 384 с (~6.4 мин) ---
+            Assert.AreEqual(480f, HealthSystem.O2FullTankSeconds, 0.001f, "Полного баллона хватает ровно на 480 с (8 минут)"); // Время.
+            Assert.AreEqual(100f / 480f, HealthSystem.O2DrainPerSecond, 0.0001f, "Базовая скорость расхода = 100f / 480f %/с"); // База.
+            Assert.That(HealthSystem.O2DrainPerSecond, Is.InRange(0.207f, 0.210f), "Базовая скорость ≈ 0.208% в секунду"); // Диапазон.
+            Assert.AreEqual(1.25f, HealthSystem.O2SprintMultiplier, 0.0001f, "Множитель расхода при беге на Shift — ×1.25"); // Спринт.
+            Assert.AreEqual(HealthSystem.O2DrainPerSecond * 1.25f, HealthSystem.O2DrainPerSecondSprint, 0.0001f, "Скорость в беге = базовая × 1.25"); // Спринт-скорость.
+            Assert.That(100f / HealthSystem.O2DrainPerSecondSprint, Is.InRange(380f, 390f), "Непрерывного спринта хватает примерно на 6.4 минуты (≈6.5)"); // Время спринта.
+
+            // --- 2. Детерминированная симуляция Tick(dt) без ожидания реального времени: стояние и ходьба — строго 480 с ---
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_grounded", true); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_hp", 100f); // Стоим на месте.
+            SetField(pl, "_oxygen", 100f); hs.Tick(0.5f); // Полсекунды стоя.
+            Assert.IsTrue(hs.DrainingOxygen, "Вне кабины кислород расходуется"); Assert.IsFalse(hs.SprintOxygenDrain, "Стоя — базовый режим без спринт-множителя"); // Режим.
+            Assert.AreEqual(HealthSystem.O2DrainPerSecond, hs.CurrentO2DrainPerSecond, 0.0001f, "Текущая скорость расхода стоя = 100/480 %/с"); // Скорость.
+            Assert.AreEqual(100f - HealthSystem.O2DrainPerSecond * 0.5f, pl.Oxygen, 0.001f, "За 0.5 с стоя снято ровно 0.1042%"); // Точность.
+            SetField(pl, "_oxygen", 100f); SetField(pl, "_hp", 100f); for (int i = 0; i < 479; i++) hs.Tick(1f); // 479 секунд стоя.
+            Assert.That(pl.Oxygen, Is.InRange(0.15f, 0.27f), $"Через 479 с стоя в баллоне остаётся ~1 секунда (~0.21%): {pl.Oxygen:0.000}%"); // Почти пуст.
+            SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); for (int i = 0; i < 480; i++) hs.Tick(1f); // Ровно 480 секунд стоя.
+            Assert.AreEqual(0f, pl.Oxygen, 0.001f, "Через 480 с стоя баллон пуст — ровно 8 минут"); // Ровно 8 минут.
+            Assert.AreEqual(HealthSystem.O2FullTankSeconds, 480f); // Явно.
+            // Обычная ходьба (скорость 3.6 м/с, без Shift): спринт не активен → те же ровно 480 с.
+            SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); SetField(pl, "_grounded", true); SetField(pl, "_velocity", new Vector3(3.6f, 0f, 0f)); // Идём шагом.
+            Assert.IsFalse(pl.IsSprinting, "Обычная ходьба — не спринт"); hs.Tick(1f); Assert.IsFalse(hs.SprintOxygenDrain, "В ходьбе спринт-множитель не применяется"); Assert.AreEqual(HealthSystem.O2DrainPerSecond, hs.CurrentO2DrainPerSecond, 0.0001f, "Скорость в ходьбе = базовая"); // Режим.
+            SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); for (int i = 0; i < 480; i++) hs.Tick(1f); // 480 секунд ходьбы.
+            Assert.AreEqual(0f, pl.Oxygen, 0.001f, "В обычной ходьбе баллона хватает ровно на 480 с (8 минут)"); // Ровно 8 минут.
+            // Бег на Shift (5.6 м/с на земле): ×1.25 → 384 с (≈6.4 мин).
+            SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); SetField(pl, "_grounded", true); SetField(pl, "_velocity", new Vector3(5.6f, 0f, 0f)); // Бежим.
+            Assert.IsTrue(pl.IsSprinting, "Скорость 5.6 м/с на земле — активный бег (Shift)"); hs.Tick(0.5f); // Полсекунды бега.
+            Assert.IsTrue(hs.SprintOxygenDrain, "В беге включается спринт-расход"); Assert.AreEqual(HealthSystem.O2DrainPerSecondSprint, hs.CurrentO2DrainPerSecond, 0.0001f, "Скорость в беге = базовая × 1.25"); Assert.AreEqual(100f - HealthSystem.O2DrainPerSecondSprint * 0.5f, pl.Oxygen, 0.001f, "За 0.5 с бега снято 0.1302%"); // Точность.
+            SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); for (int i = 0; i < 383; i++) hs.Tick(1f); // 383 секунды бега.
+            Assert.That(pl.Oxygen, Is.InRange(0.20f, 0.34f), $"Через 383 с бега остаётся ~1 секунда (~0.26%): {pl.Oxygen:0.000}%"); // Почти пуст.
+            SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); for (int i = 0; i < 384; i++) hs.Tick(1f); // Ровно 384 секунды бега.
+            Assert.AreEqual(0f, pl.Oxygen, 0.001f, "Непрерывный бег опустошает баллон за 384 с (≈6.4 мин)"); // Спринт.
+            // Возвращаем стояние на месте.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_grounded", true); SetField(pl, "_hp", 100f); SetField(pl, "_oxygen", 100f); hs.Tick(0.05f); // Стоим.
+            Debug.Log($"[LunarVanTest] v0.47 oxygen balance ok: base={HealthSystem.O2DrainPerSecond:0.00000} %/s → 480 s (8 min), sprint={HealthSystem.O2DrainPerSecondSprint:0.00000} %/s → 384 s (~6.4 min), standing=480 s, walking=480 s"); // Лог.
+
+            // --- 3. Заправка лунными Кристаллами и шкала HUD визора сохранены ---
+            Text o2Text = Field<Text>(ui, "_oxygenText"); Image o2Fill = Field<Image>(ui, "_oxygenFill"); RectTransform o2Panel = Field<RectTransform>(ui, "_oxygenPanel"); // Элементы HUD.
+            SetField(pl, "_oxygen", 90f); hs.Tick(0.05f); // Вне кабины, идёт расход.
+            Assert.IsTrue(o2Panel.gameObject.activeSelf && o2Panel.gameObject.activeInHierarchy, "Панель кислорода на HUD видна"); // Панель.
+            Assert.IsTrue(o2Text.text.Contains("КИСЛОРОД") && o2Text.text.Contains("90%") && o2Text.text.Contains("РАСХОД"), "HUD показывает заряд баллона и расход: " + o2Text.text); // Текст.
+            Assert.That(o2Fill.rectTransform.anchorMax.x, Is.InRange(0.89f, 0.91f), "Шкала HUD заполнена на ~90%"); // Полоса.
+            inv.Add("crystal", "Кристалл", 1, 60, true); SetField(pl, "_oxygen", 30f); // Кристалл в инвентарь, баллон 30%.
+            Assert.IsTrue(pl.TryRefuelFromCrystal(), "Заправка баллона лунным Кристаллом работает"); // Заправка.
+            Assert.AreEqual(75f, pl.Oxygen, 0.05f, "Один кристалл добавляет +45% (30% → 75%)"); // +45%.
+            hs.Tick(0.05f); // Обновляем HUD (небольшой расход вне кабины).
+            Assert.IsTrue(o2Text.text.Contains("75%") && o2Text.text.Contains("РАСХОД"), "HUD после заправки показывает ~75% и расход: " + o2Text.text); // Текст.
+            Assert.That(o2Fill.rectTransform.anchorMax.x, Is.InRange(0.74f, 0.76f), "Шкала HUD после заправки заполнена на ~75%"); // Полоса.
+            Debug.Log($"[LunarVanTest] v0.47 refuel + HUD ok: crystal 30% → {pl.Oxygen:0.0}%, hud='{o2Text.text}', bar={o2Fill.rectTransform.anchorMax.x:0.000}"); // Лог.
+
+            // --- 4. В закрытой герметичной кабине броневика кислород не расходуется (и HUD не пишет «РАСХОД») ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); // Снаружи у трапа.
+            pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); // К ступеням.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(1.35f); // Трап раскладывается.
+            Assert.IsTrue(van.DoorOpenForEntry, "Трап должен быть готов для входа"); // Проверка.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); // Проём.
+            SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); // Скорости.
+            yield return new WaitForSecondsRealtime(0.35f); // Вход.
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode, "Игрок вошёл в салон"); // В салоне.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.9f); // Дверь закрыта, кабина герметична.
+            Assert.IsTrue(van.SideDoorClosed, "Боковая дверь закрыта"); Assert.IsTrue(hs.InSafeZone, "Кабина герметична (безопасная зона)"); // Герметичность.
+            SetField(pl, "_oxygen", 80f); SetField(pl, "_velocity", Vector3.zero); yield return null; hs.Tick(0.1f); // Обновляем состояние/HUD в кабине.
+            Assert.IsFalse(hs.DrainingOxygen, "В закрытой герметичной кабине кислород не расходуется"); Assert.AreEqual(0f, hs.CurrentO2DrainPerSecond, 0.0001f, "Скорость расхода в кабине = 0"); // Флаг.
+            float o2Sealed = pl.Oxygen; // До выдержки.
+            yield return new WaitForSecondsRealtime(1.0f); // Секунда реального времени в кабине.
+            Assert.AreEqual(o2Sealed, pl.Oxygen, 0.02f, "За 1 с в герметичной кабине заряд баллона не изменился (остаётся 80%)"); // Без расхода.
+            hs.Tick(0.05f); // HUD.
+            Assert.IsTrue(o2Text.text.Contains("80%") && !o2Text.text.Contains("РАСХОД"), "HUD в герметичной кабине показывает 80% без пометки «РАСХОД»: " + o2Text.text); // HUD.
+            Debug.Log($"[LunarVanTest] v0.47 sealed cabin ok: O2={pl.Oxygen:0.00}% (no drain), draining={hs.DrainingOxygen}, hud='{o2Text.text}'"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки баланса кислорода v0.47 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static int CountShadowDirectionalLights()

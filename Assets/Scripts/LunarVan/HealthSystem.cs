@@ -23,8 +23,13 @@ namespace LunarVan // Пространство имён игры.
         public const float MaxHp = 100f; // Максимум здоровья.
         public const float CriticalRadiationThreshold = 0.25f; // Критический порог RAD (25%): выше — периодический урон.
         public const float RadiationTickInterval = 1.0f; // Период радиационного урона, сек.
-        public const float O2DrainPerSecond = 0.60f; // Расход кислорода на улице/при разгерметизации, %/с (базовый баллон).
-        public const float O2DrainPerSecondImproved = 0.45f; // Расход с улучшенным баллоном oxygen_tank, %/с.
+        // v0.47: баланс кислорода — полного базового баллона (100%) хватает ровно на 8 минут (480 с) обычной ходьбы/стояния вне герметичной кабины.
+        public const float O2FullTankSeconds = 480f; // Время расхода полного баллона 100% → 0% при базовой скорости, сек (8 минут).
+        public const float O2DrainPerSecond = 100f / O2FullTankSeconds; // Базовая скорость траты: 0.208333 %/с (100f / 480f единиц в секунду).
+        public const float O2SprintMultiplier = 1.25f; // Бег на Shift: расход ×1.25 (480 / 1.25 = 384 с ≈ 6.4 мин непрерывного спринта).
+        public const float O2ImprovedTankFactor = 0.75f; // Улучшенный баллон oxygen_tank: расход ×0.75 (как раньше экономичнее базового на 25%, ~10.7 мин).
+        public const float O2DrainPerSecondSprint = O2DrainPerSecond * O2SprintMultiplier; // Расход при беге: ~0.260417 %/с.
+        public const float O2DrainPerSecondImproved = O2DrainPerSecond * O2ImprovedTankFactor; // Расход с улучшенным баллоном при ходьбе: ~0.15625 %/с.
         public const float SuffocationDamagePerSecond = 6f; // Урон при пустом баллоне/без баллона, HP/с.
         public const float VacuumDamagePerSecond = 4f; // Урон от вакуума без шлема или без куртки, HP/с.
         public const float RegenPerSecond = 1.5f; // Медленная регенерация в безопасной зоне, HP/с.
@@ -48,6 +53,8 @@ namespace LunarVan // Пространство имён игры.
         public bool Suffocating { get; private set; } // Идёт урон от удушья/вакуума.
         public bool VacuumExposed { get; private set; } // Нет шлема/куртки вне герметичной кабины.
         public bool DrainingOxygen { get; private set; } // Кислород расходуется из баллона.
+        public bool SprintOxygenDrain { get; private set; } // v0.47: расход идёт в режиме бега (множитель ×1.25).
+        public float CurrentO2DrainPerSecond { get; private set; } // v0.47: текущая скорость расхода кислорода, %/с (0, если баллон не расходуется).
         public bool HasBackpack { get; private set; } // Надет рюкзак с баллоном.
         public bool HasJacket { get; private set; } // Надета куртка скафандра.
         public bool InVan { get; private set; } // Игрок внутри броневика.
@@ -81,6 +88,7 @@ namespace LunarVan // Пространство имён игры.
         {
             _radSmooth = 0f; RadiationLevel = 0f; RadiationRaw = 0f; _radTickTimer = 0f; _suffTickTimer = 0f; // Таймеры и радиация.
             RadiationHazard = false; FilterWorking = false; InSafeZone = false; _prevSafe = false; Suffocating = false; VacuumExposed = false; DrainingOxygen = false; // Флаги.
+            SprintOxygenDrain = false; CurrentO2DrainPerSecond = 0f; // v0.47: сброс режима расхода кислорода.
             DamageFlash = 0f; SuffocationPulse = 0f; _timeSinceDamage = 100f; // Эффекты.
             StormLeak = false; // Разгерметизация.
         }
@@ -167,12 +175,16 @@ namespace LunarVan // Пространство имён игры.
             bool cabinSealedForO2 = inVan && doorClosed && !stormLeak; // Кабина герметична для дыхания.
             bool draining = helmet && !cabinSealedForO2; // Расход кислорода из баллона.
             DrainingOxygen = draining; // Для HUD.
+            SprintOxygenDrain = false; CurrentO2DrainPerSecond = 0f; // v0.47: по умолчанию расхода нет (герметичная кабина / без шлема).
             if (draining) // Дышим из баллона.
             {
                 if (hasBackpack && _player._oxygen > 0f) // Баллон надет и не пуст.
                 {
                     bool improved = inv != null && inv.EquippedId((int)EquipmentSlot.Backpack) == "oxygen_tank"; // Улучшенный баллон.
-                    float rate = improved ? O2DrainPerSecondImproved : O2DrainPerSecond; // Экономичнее с улучшенным.
+                    bool sprinting = _player.IsSprinting; // v0.47: реальный бег на Shift (движение > 4.4 м/с на земле вне фургона); стоя/шаг — базовая скорость.
+                    float rate = sprinting ? O2DrainPerSecondSprint : O2DrainPerSecond; // v0.47: 100/480 %/с в ходьбе/стоя, ×1.25 в беге (~6.4 мин).
+                    if (improved) rate *= O2ImprovedTankFactor; // Экономичнее с улучшенным баллоном (×0.75).
+                    SprintOxygenDrain = sprinting; CurrentO2DrainPerSecond = rate; // Текущий режим расхода (для HUD/тестов/лога).
                     _player._oxygen = Mathf.Max(0f, _player._oxygen - rate * dt); // Расход.
                 }
             }
