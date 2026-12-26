@@ -11,6 +11,8 @@ using UnityEngine.InputSystem; // InputSystem, Keyboard.
 using UnityEngine.InputSystem.LowLevel; // KeyboardState.
 using UnityEngine.UI; // Image.
 using UnityEngine.Rendering; // ShadowCastingMode/FogMode в тесте качества.
+using Unity.Netcode; // Кооп-тест v0.32.
+using Unity.Collections; // FixedString64Bytes в кооп-тесте.
 using LunarVan; // Проверяемый код игры.
 
 namespace LunarVan.Tests
@@ -4783,6 +4785,117 @@ namespace LunarVan.Tests
             Assert.AreEqual(colliderFp, CollidersFingerprint(gen), "После всех переключений и скриншотов коллайдеры мира не изменились"); // Финал.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки шага 4 (оптимизация/пресеты) были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static Button FindButtonByLabel(Component root, string label)
+        {
+            foreach (Button b in root.GetComponentsInChildren<Button>(true)) { if (b == null) continue; Text t = b.GetComponentInChildren<Text>(true); if (t != null && t.text != null && t.text.Trim() == label) return b; } // По тексту.
+            return null; // Не найдена.
+        }
+
+        [UnityTest]
+        public IEnumerator CoopV032_RadminVpn_HostLobby_DirectIP_JoinUI_ParentSpaceSync_And_SinglePlayerSafe() // v0.32: кооп по Radmin VPN (IPv4:7777) — кнопки «Создать комнату»/«Присоединиться», StartHost/лобби с IP и копированием, окно клиента с сохранением IP и ошибкой «сервер не найден», Parent-Space Sync в фургоне (локальные координаты + движение платформы), удалённая модель без чужих камер/слушателей, голос в группе VoiceChat, экипировка/предмет, удалённое движение кузова, хост-автосохранение, одиночный режим не сломан.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            CoopNetwork.Shutdown(); try { PlayerPrefs.DeleteKey(CoopNetwork.LastIpPrefKey); } catch { } // Чистый старт.
+            SceneManager.LoadScene("MainMenu"); yield return null; yield return new WaitForSecondsRealtime(1.0f); // Главное меню.
+            MainMenuController menu = UnityEngine.Object.FindFirstObjectByType<MainMenuController>(); Assert.IsNotNull(menu, "Главное меню загрузилось"); // Меню.
+            Button hostBtn = FindButtonByLabel(menu, "СОЗДАТЬ КОМНАТУ"); Button joinBtn = FindButtonByLabel(menu, "ПРИСОЕДИНИТЬСЯ"); // Кнопки коопа.
+            Assert.IsNotNull(hostBtn, "В главном меню должна быть кнопка «Создать комнату»"); Assert.IsNotNull(joinBtn, "Рядом должна быть кнопка «Присоединиться»"); // Наличие.
+
+            // --- 1. Хост: «Создать комнату» → StartHost(), лобби с IPv4 Radmin VPN (26.x.x.x приоритетно), копирование IP ---
+            hostBtn.onClick.Invoke(); yield return null; yield return new WaitForSecondsRealtime(0.6f); // Нажимаем «Создать комнату».
+            Assert.AreEqual(CoopRole.Host, CoopNetwork.Role, "Кнопка «Создать комнату» переводит в роль хоста"); // Роль.
+            Assert.AreEqual(CoopConnectionState.Hosting, CoopNetwork.State, "Состояние лобби хоста"); // Состояние.
+            Assert.IsNotNull(CoopNetwork.Manager, "NetworkManager создан"); Assert.IsTrue(CoopNetwork.Manager.IsListening, "StartHost() запустил локальный сервер + клиент"); Assert.IsTrue(CoopNetwork.Manager.IsServer && CoopNetwork.Manager.IsClient, "StartHost() = сервер + клиент"); // StartHost.
+            Assert.IsNotNull(CoopNetwork.Transport, "UnityTransport создан"); Assert.AreEqual((ushort)7777, CoopNetwork.DefaultPort, "Порт по умолчанию — 7777"); Assert.AreEqual(CoopNetwork.DefaultPort, CoopNetwork.Port); // Порт.
+            Assert.IsFalse(CoopNetwork.Manager.NetworkConfig.EnableSceneManagement, "Сцены грузятся вручную (MainMenu → игра), без синхронной загрузки NGO"); // Сцены.
+            Assert.IsNotNull(CoopNetwork.Session, "Сетевая сессия CoopSession заспавнена хостом"); // Сессия.
+            string expectedIp = CoopNetwork.GetLocalRadminIPv4(); Assert.AreEqual(expectedIp, CoopNetwork.HostIp, "Автоматически определён локальный IPv4 (приоритет 26.x.x.x Radmin VPN)"); Assert.IsFalse(string.IsNullOrEmpty(CoopNetwork.HostIp), "IP хоста определён"); Assert.AreEqual(CoopNetwork.HostIp + ":7777", CoopNetwork.HostAddressText, "Адрес хоста отображается с портом 7777"); // IP.
+            Assert.IsTrue(menu.RoomPanel.gameObject.activeSelf, "Открыто лобби комнаты"); Assert.IsNotNull(menu.HostIpText); StringAssert.Contains(CoopNetwork.HostAddressText, menu.HostIpText.text, "IP хоста виден в лобби"); // Лобби.
+            Assert.AreEqual(4, menu.LobbySlotTexts.Length, "4 слота лобби"); StringAssert.Contains("ХОСТ", menu.LobbySlotTexts[0].text, "Первый слот — хост"); Assert.IsNotNull(menu.StartHostButton, "Кнопка «Начать экспедицию» в лобби"); // Слоты.
+            Assert.IsNotNull(menu.CopyIpButton, "Кнопка «Скопировать IP» в лобби"); menu.CopyIpButton.onClick.Invoke(); yield return null; // Копируем IP.
+            Assert.AreEqual(CoopNetwork.HostAddressText, CoopNetwork.LastCopiedText, "IP скопирован в буфер обмена (GUIUtility.systemCopyBuffer)"); StringAssert.Contains("скопирован", menu.RoomStatusText.text, "Лобби подтверждает копирование IP"); // Проверка копирования.
+            CaptureCanvas(menu.GetComponentInChildren<Canvas>(true), "Logs/coop_v032_host_lobby.png"); // Скриншот лобби хоста.
+            Debug.Log($"[LunarVanTest] v0.32 host lobby ok: ip={CoopNetwork.HostAddressText} (detected {expectedIp}), session={CoopNetwork.Session.name}, copy='{CoopNetwork.LastCopiedText}'"); // Лог.
+
+            // --- 2. Хост начинает экспедицию: клиенты получают команду, мир привязан к сессии, префаб игрока заспавнен ---
+            menu.StartHostButton.onClick.Invoke(); yield return null; yield return new WaitForSecondsRealtime(3.4f); // Загрузка игры.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world, "Игра загрузилась по кнопке хоста"); // Мир.
+            Assert.IsFalse(world.IsCoopClient, "Хост ведёт мир (не клиент)"); Assert.IsTrue(world.AutoSave.IsHostAuthority, "Автосохранение каждые 15 минут — на хосте"); // Хост.
+            Assert.IsTrue(CoopNetwork.Session != null && CoopNetwork.Session.GameStarted, "Сессия жива, игра помечена как начатая"); // Сессия.
+            CoopPlayerNetwork hostProxy = CoopNetwork.FindProxy(CoopNetwork.Manager.LocalClientId); Assert.IsNotNull(hostProxy, "Для каждого подключившегося (включая хоста) заспавнен отдельный префаб CoopPlayer"); // Префаб.
+            int enabledCams = 0, enabledListeners = 0; foreach (Camera c in hostProxy.GetComponentsInChildren<Camera>(true)) if (c.enabled) enabledCams++; foreach (AudioListener l in hostProxy.GetComponentsInChildren<AudioListener>(true)) if (l.enabled) enabledListeners++; Assert.AreEqual(0, enabledCams, "У локального сетевого префаба нет включённых чужих камер"); Assert.AreEqual(0, enabledListeners, "У локального сетевого префаба нет включённых чужих AudioListener"); // Камеры/слушатели.
+            yield return new WaitForSecondsRealtime(0.4f); // HUD.
+            CoopHud hud = UnityEngine.Object.FindFirstObjectByType<CoopHud>(); Assert.IsNotNull(hud, "В игре создан кооп-HUD с IP/копированием"); StringAssert.Contains(CoopNetwork.HostAddressText, hud.StatusText.text, "HUD показывает IP хоста"); // HUD.
+
+            // --- 3. Parent-Space Sync: удалённый игрок в салоне привязан к фургону в локальных координатах и не дёргается при движении кузова ---
+            GameObject proxyGo = new GameObject("RemoteProxyTest"); CoopPlayerNetwork proxy = proxyGo.AddComponent<CoopPlayerNetwork>(); SetField(proxy, "_world", world); // Тестовый удалённый игрок (не сетевой владелец).
+            proxy.TryBuildRemote(); Assert.IsTrue(proxy.IsRemoteVisualBuilt, "Удалённая 3D-модель построена"); Assert.IsNotNull(proxy.RemoteBody, "Тело удалённого игрока создано"); Assert.IsNotNull(proxy.RemoteHands, "Визуализатор предмета в руке создан"); // Модель.
+            int proxyCams = 0, proxyListeners = 0; foreach (Camera c in proxyGo.GetComponentsInChildren<Camera>(true)) if (c.enabled) proxyCams++; foreach (AudioListener l in proxyGo.GetComponentsInChildren<AudioListener>(true)) if (l.enabled) proxyListeners++; Assert.AreEqual(0, proxyCams, "Чужие камеры отключены"); Assert.AreEqual(0, proxyListeners, "Чужие AudioListener отключены"); // Чужие.
+            Assert.IsNotNull(proxy.Voice, "Голосовой компонент удалённого игрока создан"); Assert.AreEqual(AudioManager.VoiceChatGroup, proxy.Voice.OutputGroup, "Голосовой AudioSource направлен в группу VoiceChat микшера MainAudioMixer"); // VoiceChat.
+            Vector3 origVanPos = world.Van.transform.position; Quaternion origVanRot = world.Van.transform.rotation; // Исходное положение фургона.
+            PlayerSyncState inVan = new PlayerSyncState { flags = 1 | 2 | 4 | 8, vanLocalPos = new Vector3(0.85f, 0.95f, 1.72f), vanLocalRot = Quaternion.identity, velocityX = 0.2f, velocityZ = 1.1f, speed = 2.2f, equipmentMask = 31, handItemId = new FixedString64Bytes("laser_cutter"), handUseCounter = 7, stepCounter = 3, surface = (byte)SurfaceType.VanInterior, jumpCounter = 0, landCounter = 0 }; // В салоне на пассажирском кресле.
+            proxy.ApplyRemoteState(inVan); yield return null; // Применяем локальные координаты.
+            Assert.AreEqual(world.Van.transform, proxy.transform.parent, "В салоне прокси привязан к Transform фургона (Parent Space)"); Assert.Less(Vector3.Distance(new Vector3(0.85f, 0.95f, 1.72f), proxy.transform.localPosition), 0.01f, "Локальная позиция пассажира относительно фургона точная"); // Parent space.
+            Assert.IsTrue(proxy.RemoteHands.CurrentItemId == "laser_cutter", "Предмет в руках удалённого игрока синхронизирован"); // Предмет.
+            Assert.IsTrue(proxy.RemoteBody.HelmetVisualActive && proxy.RemoteBody.BackpackVisualActive && proxy.RemoteBody.JacketVisualActive && proxy.RemoteBody.PantsVisualActive && proxy.RemoteBody.ShoesVisualActive, "Экипировка (5 слотов: шлем, скафандр, штаны, обувь, рюкзак) синхронизирована"); // Экипировка.
+            world.Van.transform.position = origVanPos + new Vector3(12f, 0f, 0f); yield return null; yield return null; // Двигаем кузов (как при езде) без изменения локальных координат.
+            Vector3 worldAfterVanMove = proxy.transform.position; // Мировая позиция прокси после движения фургона.
+            Assert.Less(Vector3.Distance(world.Van.transform.TransformPoint(inVan.vanLocalPos), worldAfterVanMove), 0.05f, "При движении фургона напарник в салоне едет вместе с ним без отставания/дёрганья (Parent-Space Sync)"); // Едет вместе.
+            world.Van.transform.position = origVanPos; world.Van.transform.rotation = origVanRot; yield return null; // Возвращаем фургон.
+            PlayerSyncState onFoot = new PlayerSyncState { flags = 2 | 4, worldPos = origVanPos + new Vector3(4f, 0.2f, 3f), worldRot = Quaternion.Euler(0f, 90f, 0f), velocityX = 1.5f, velocityZ = 0.5f, speed = 4.2f, equipmentMask = 31, handItemId = default(FixedString64Bytes), stepCounter = 4, surface = (byte)SurfaceType.Regolith }; // Вышел на поверхность.
+            proxy.ApplyRemoteState(onFoot); yield return null; // Переключение на World Space.
+            Assert.IsNull(proxy.transform.parent, "На поверхности синхронизация переключена обратно на мировые координаты (World Space)"); Assert.Less(Vector3.Distance(onFoot.worldPos, proxy.transform.position), 0.01f, "Мировая позиция удалённого игрока применена"); // World space.
+            UnityEngine.Object.Destroy(proxyGo); yield return null; // Убираем тестовый прокси.
+            Debug.Log("[LunarVanTest] v0.32 parent-space sync ok: inVan parent=Van, local=(0.85,0.95,1.72), moves with van, onFoot world-space restored, equipment=5/5, hand=laser_cutter, voice=VoiceChat"); // Лог.
+
+            // --- 4. Удалённое движение броневика: плавная интерполяция у клиентов и финальная парковка ---
+            Vector3 remoteTarget = origVanPos + new Vector3(8f, 0f, 0f); world.Van.ApplyRemoteVehicleTransform(remoteTarget, origVanRot, Vector3.forward * 5f, Vector3.zero, 10f, false); // Снимок движения от водителя.
+            yield return new WaitForSecondsRealtime(0.35f); // Интерполяция.
+            Assert.IsTrue(world.Van.RemoteDriven, "Броневик у клиента ведётся удалённым снимком водителя"); Assert.IsFalse(world.Van.InputEnabled, "Локальный ввод у не-водителя выключен"); Assert.Less(Vector3.Distance(world.Van.transform.position, remoteTarget), 3f, "Кузов плавно движется к цели водителя"); Assert.IsTrue(world.Van.GetComponent<Rigidbody>().isKinematic, "У не-водителя физика кузова кинематическая (без рассинхрона)"); // Движение.
+            world.Van.ApplyRemoteVehicleTransform(remoteTarget, origVanRot, Vector3.zero, Vector3.zero, 0f, true); yield return null; // Водитель припарковался.
+            Assert.IsFalse(world.Van.RemoteDriven, "После выхода водителя удалённое движение остановлено"); Assert.Less(Vector3.Distance(world.Van.transform.position, remoteTarget), 0.05f, "Финальная позиция кузова зафиксирована"); // Парковка.
+            world.Van.Teleport(origVanPos, Vector3.up, world.Van.transform.forward); yield return null; // Возвращаем на старт.
+
+            // --- 5. Синхронизация мира/бури/автосохранения: сериализуемые снимки и хост-авторитет ---
+            MiningNetworkState mining = world.CaptureMiningNetworkState(); string miningJson = JsonUtility.ToJson(mining); Assert.IsFalse(string.IsNullOrEmpty(miningJson), "Снимок жил/буровых сериализуется для сети"); MiningNetworkState miningBack = JsonUtility.FromJson<MiningNetworkState>(miningJson); Assert.AreEqual(mining.veins.Length, miningBack.veins.Length, "Жилы восстанавливаются из сетевого JSON"); world.ApplyMiningNetworkState(miningBack); // Применение идемпотентно.
+            string stormJson = JsonUtility.ToJson(world.StormManager.CaptureNetworkState()); LunarStormManager.StormNetworkState stormBack = JsonUtility.FromJson<LunarStormManager.StormNetworkState>(stormJson); world.StormManager.ApplyNetworkState(stormBack); Assert.That(stormBack.nextStormAt, Is.GreaterThan(0f), "Единый серверный таймер 20-минутной бури передаётся снимком"); // Буря.
+            CoopWorldSnapshot snap = new CoopWorldSnapshot { takenPickups = world.CaptureTakenPickupIndices(), checkpoints = world.CaptureCheckpointFlags(), mailboxesRead = world.CaptureMailboxReadFlags(), miningJson = miningJson }; string snapJson = JsonUtility.ToJson(snap); Assert.IsFalse(string.IsNullOrEmpty(snapJson), "Снимок мира (предметы/чекпоинты/почтоматы/жилы) сериализуется"); // Мир.
+            int savedBefore = world.AutoSave.BlockedNonHostSaves; world.AutoSave.SetHostAuthority(false); bool clientSave = world.AutoSave.SaveNow("timer", false); world.AutoSave.SetHostAuthority(true); Assert.IsFalse(clientSave, "Клиент не выполняет автосохранение"); Assert.Greater(world.AutoSave.BlockedNonHostSaves, savedBefore, "Попытка автосохранения клиента отклонена (пишет только хост)"); // Автосохранение.
+            Debug.Log($"[LunarVanTest] v0.32 coop sync ok: miningJson={miningJson.Length}B, stormNext={stormBack.nextStormAt:0.0}, worldJson={snapJson.Length}B, autosaveHostOnly=True"); // Лог.
+
+            // --- 6. Выход в меню: кооп закрыт, одиночный режим и окно «Присоединиться» работают ---
+            GameSession.GoToMainMenu(); yield return null; yield return new WaitForSecondsRealtime(1.0f); // В меню (CoopNetwork.Shutdown внутри).
+            Assert.AreEqual(CoopConnectionState.Offline, CoopNetwork.State, "Кооп-сессия закрыта при выходе в меню"); Assert.AreEqual(CoopRole.None, CoopNetwork.Role); // Offline.
+            menu = UnityEngine.Object.FindFirstObjectByType<MainMenuController>(); Assert.IsNotNull(menu); joinBtn = FindButtonByLabel(menu, "ПРИСОЕДИНИТЬСЯ"); Assert.IsNotNull(joinBtn); // Меню заново.
+            joinBtn.onClick.Invoke(); yield return null; Assert.IsTrue(menu.JoinPanel.gameObject.activeSelf, "Открылось окно «Присоединиться»"); Assert.IsNotNull(menu.JoinIpInput, "Есть поле ввода IP хоста"); // Окно.
+            menu.JoinIpInput.text = "не-ip"; menu.JoinConnectButton.onClick.Invoke(); yield return null; StringAssert.Contains("неверный IP", menu.JoinStatusText.text, "Некорректный IP отклоняется с понятной ошибкой"); // Валидация.
+            float oldTimeout = CoopNetwork.ConnectTimeoutSeconds; CoopNetwork.ConnectTimeoutSeconds = 1.2f; // Ускоряем тест таймаута.
+            menu.JoinIpInput.text = "127.0.0.1:1"; menu.JoinConnectButton.onClick.Invoke(); yield return null; // Подключение к закрытому порту.
+            Assert.AreEqual("127.0.0.1:1", CoopNetwork.LoadLastAddress(), "Последний введённый IP сохранён в PlayerPrefs"); // Автосохранение IP.
+            Assert.AreEqual(CoopConnectionState.Connecting, CoopNetwork.State, "Статус «Подключение...»"); StringAssert.Contains("Подключение", menu.JoinStatusText.text); // Connecting.
+            float waitStart = Time.realtimeSinceStartup; while (CoopNetwork.State == CoopConnectionState.Connecting && Time.realtimeSinceStartup - waitStart < 3.5f) yield return null; // Ждём таймаут/отказ.
+            Assert.AreEqual(CoopConnectionState.Error, CoopNetwork.State, "Недоступный сервер переводит подключение в ошибку"); StringAssert.Contains("сервер не найден", CoopNetwork.LastError, "Текст ошибки «сервер не найден»"); // Ошибка.
+            yield return null; yield return new WaitForSecondsRealtime(0.35f); StringAssert.Contains("Ошибка", menu.JoinStatusText.text, "Ошибка видна в окне подключения"); Assert.IsTrue(menu.JoinPanel.gameObject.activeSelf, "Окно остаётся открытым с кнопкой отмены"); // UI ошибки.
+            CaptureCanvas(menu.GetComponentInChildren<Canvas>(true), "Logs/coop_v032_join_error.png"); // Скриншот ошибки подключения.
+            Assert.IsNotNull(menu.JoinCancelButton, "Кнопка «Отмена» доступна при ошибке"); menu.JoinCancelButton.onClick.Invoke(); yield return null; // Отмена.
+            Assert.AreEqual(CoopConnectionState.Offline, CoopNetwork.State, "Отмена сбрасывает попытку подключения"); Assert.IsFalse(menu.JoinPanel.gameObject.activeSelf, "Окно закрыто после отмены"); // Сброс.
+            CoopNetwork.ConnectTimeoutSeconds = oldTimeout; // Возвращаем таймаут.
+            joinBtn.onClick.Invoke(); yield return null; Assert.AreEqual("127.0.0.1:1", menu.JoinIpInput.text, "Последний IP автоматически подставлен из PlayerPrefs"); menu.JoinCancelButton.onClick.Invoke(); yield return null; // Автоподстановка.
+            Debug.Log("[LunarVanTest] v0.32 join UI ok: lastIp saved/restored, invalid IP error, server-not-found error + cancel"); // Лог.
+
+            // --- 7. Одиночный режим не сломан: запуск без коопа, физика/игрок/фургон/автосохранение как раньше ---
+            GameSession.StartNewGame(); yield return null; yield return new WaitForSecondsRealtime(3.2f); // Новая одиночная игра.
+            world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world, "Одиночная игра загружается"); // Мир.
+            Assert.AreEqual(CoopRole.None, CoopNetwork.Role, "В одиночной игре кооп не активен"); Assert.IsFalse(world.IsCoopClient); Assert.IsTrue(world.AutoSave.IsHostAuthority, "В одиночной игре автосохранение доступно"); // Одиночка.
+            Assert.IsNotNull(world.Player); Assert.IsNotNull(world.Van); Assert.AreEqual(9, Field<List<Vector3>>(world, "_checkpointPos").Count); Assert.AreEqual(9, world.Mailboxes.Count); Assert.AreEqual(0, CoopNetwork.ProxyCount, "В одиночной игре сетевые префабы игроков не спавнятся"); // Сохранность.
+            Assert.IsTrue(world.Van.GetComponent<Rigidbody>().isKinematic, "Фургон на стоянке (физика как раньше)"); // Физика.
+            Debug.Log("[LunarVanTest] v0.32 single-player preserved ok"); // Лог.
+
+            CoopNetwork.Shutdown(); try { PlayerPrefs.DeleteKey(CoopNetwork.LastIpPrefKey); } catch { } // Чистим за собой.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки коопа v0.32 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)

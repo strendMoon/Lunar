@@ -229,6 +229,8 @@ namespace LunarVan // Пространство имён игры.
             {
                 ThresholdsCrossed = 4; CrossStage(4, perStage, worldHitPoint, hitDir, false); // Финал.
             }
+            // v0.32: в коопе клиент отправляет удар хосту (сервер авторитетно применит урон, отколет осколки и разошлёт снимок мира).
+            if (World != null && World.IsCoopClient && CoopNetwork.IsConnectedClient) CoopNetwork.NotifyLocalVeinHit(this, damage, worldHitPoint, hitDir, bonusYield, toolId);
         }
 
         // Переход через порог: stage 1..3 — откалываем боковые сегменты; stage 4 — финал (остаётся каменная порода).

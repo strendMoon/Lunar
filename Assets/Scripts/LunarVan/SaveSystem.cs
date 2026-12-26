@@ -238,10 +238,19 @@ namespace LunarVan // Пространство имён игры.
             SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру.
         }
 
+        // v0.32: загрузка игровой сцены в кооперативе (хост после StartHost/кнопки «Начать экспедицию», клиент по команде хоста).
+        public static void StartCoopGame()
+        {
+            LoadOnStart = false; // Сетевую экспедицию начинаем с чистого мира, без локального сохранения.
+            Time.timeScale = 1f; // Сбрасываем паузу.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру.
+        }
+
         // Выход в главное меню.
         public static void GoToMainMenu()
         {
             Time.timeScale = 1f; // Снимаем паузу.
+            CoopNetwork.Shutdown(); // v0.32: корректно закрываем кооп-сессию (сервер/клиент/префабы).
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Показываем курсор.
             SceneManager.LoadScene("MainMenu"); // Главное меню.
         }

@@ -19,6 +19,7 @@ namespace LunarVan // Пространство имён игры.
         public bool Taken; // Подобран ли предмет.
         public bool SideLoot; // true — ресурс на боковой лут-зоне (в 50–150 м от колеи), false — вдоль основной колеи.
         public int PoiIndex = -1; // Индекс боковой лут-зоны (-1 для ресурсов у дороги).
+        public int Index = -1; // Индекс в списке _pickups (сетевая синхронизация подобранных предметов).
     }
 
     /// <summary>Почтомат с письмом: стоит на чекпоинте/ключевой стоянке, открывается по E, подсвечивается сканером.</summary>
@@ -81,6 +82,7 @@ namespace LunarVan // Пространство имён игры.
         readonly List<WorldMailbox> _mailboxes = new List<WorldMailbox>(); // Почтоматы с письмами вдоль маршрута (на чекпоинтах/стоянках).
         public IReadOnlyList<WorldMailbox> Mailboxes => _mailboxes; // Публичный доступ (тесты/подсказки).
         public WorldQualityManager Quality { get; private set; } // Менеджер качества окружения (LOD/декор/свет/частицы/туман/постобработка).
+        public bool IsCoopClient { get; set; } // true — мир ведётся хостом (клиент коопа): чекпоинты/события активирует сервер, клиент лишь отправляет запросы.
         public StormAudio Storm { get; private set; } // Звуковые слои лунной бури и акустическая изоляция кабины (группа SFX).
         // --- Сессия v0.19: автосохранение, обучение и контекстные подсказки ---
         public AutoSaveManager AutoSave { get; private set; } // Автосохранение каждые 15 минут и на чекпоинтах (на хосте/сервере).
@@ -195,6 +197,7 @@ namespace LunarVan // Пространство имён игры.
             ContextHints.Initialize(this); // Подключается к уже показанным подсказкам из сохранения.
             AutoSave = gameObject.AddComponent<AutoSaveManager>(); // Автосохранение каждые 15 минут реального времени и при активации чекпоинтов.
             AutoSave.Initialize(this); // Таймер 900 с, запись только на хосте/сервере, индикатор «Автосохранение...».
+            CoopNetwork.BindWorld(this); // v0.32: если запущены из кооп-лобби — привязываем мир к сетевой сессии (хост/клиент).
         }
 
         // Создаёт небо: скайбокс со звёздами, Землю, несколько планет, направленный свет и «earthshine».
@@ -930,6 +933,7 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Cube, "Diamond", marker, Vector3.zero, new Vector3(0.16f, 0.16f, 0.16f), markerMat, Layers.Prop, false, 0.3f, new Vector3(45f, 45f, 0f)); // Ромбик.
             marker.gameObject.SetActive(false); // Скрыт до сканера.
             WorldPickup rec = new WorldPickup { Go = visual, Id = id, Name = name, Count = count, MaxStack = maxStack, Resource = res, Pos = frame.position + frame.up * 0.6f, Marker = marker, Taken = false, SideLoot = sideLoot, PoiIndex = poiIndex }; // Запоминаем (включая признак бокового лута).
+            rec.Index = _pickups.Count; // Сетевой индекс = позиция в списке.
             _pickups.Add(rec); // В список.
             return rec; // Возвращаем запись.
         }
@@ -2037,6 +2041,7 @@ namespace LunarVan // Пространство имён игры.
                 Go = go, Id = "crystal", Name = "Кристалл", Count = Mathf.Max(1, count), MaxStack = 60, Resource = true, // Данные кристалла.
                 Pos = pos + Vector3.up * 0.22f, Marker = null, MarkerUntil = 0f, Taken = false, SideLoot = false, PoiIndex = -1 // Позиция/маркер.
             };
+            rec.Index = _pickups.Count; // Сетевой индекс (совпадает с позицией в списке).
             _pickups.Add(rec); // В общий список подбираемых предметов.
             return rec; // Готово.
         }
@@ -2054,6 +2059,7 @@ namespace LunarVan // Пространство имён игры.
             Vector3 look = LunarMath.Tangent(vein.transform.position - drillPos, up); if (look.sqrMagnitude < 0.001f) look = -away; look.Normalize(); // Смотрит на жилу.
             CrystalDrill drill = CrystalDrill.Create(_worldRoot, this, vein, drillPos, look, _drills.Count); // Создаём установку.
             _drills.Add(drill); // В список мира.
+            if (IsCoopClient && drill != null) CoopNetwork.NotifyLocalDrillPlaced(drill); // Клиент сообщает хосту об установке буровой (сервер создаст копию и разошлёт снимок).
             return drill; // Готово.
         }
 
@@ -2109,6 +2115,94 @@ namespace LunarVan // Пространство имён игры.
                     else drill.ApplyNetworkState(ds); // Обновляем существующую.
                 }
             }
+        }
+
+        // ——— v0.32: публичные помощники синхронизации мира в кооперативе (Radmin VPN / Unity Netcode) ———
+        // Список индексов подобранных предметов (включая осколки кристаллов) для снимка мира.
+        public int[] CaptureTakenPickupIndices()
+        {
+            List<int> list = new List<int>(); // Результат.
+            for (int i = 0; i < _pickups.Count; i++) if (_pickups[i] != null && _pickups[i].Taken) list.Add(i); // Подобранные.
+            return list.ToArray(); // Готово.
+        }
+
+        // Помечает предмет подобранным по сети (без начисления в локальный инвентарь клиента) и скрывает его визуал.
+        public void MarkPickupTakenNetwork(int index)
+        {
+            if (index < 0 || index >= _pickups.Count) return; // Неверный индекс.
+            WorldPickup p = _pickups[index]; if (p == null || p.Taken) return; // Уже подобран.
+            p.Taken = true; // Помечаем.
+            if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
+            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
+        }
+
+        // Применяет список подобранных предметов от хоста.
+        public void ApplyTakenPickupIndices(int[] indices)
+        {
+            if (indices == null) return; // Нет данных.
+            for (int i = 0; i < indices.Length; i++) MarkPickupTakenNetwork(indices[i]); // По индексам.
+        }
+
+        // Состояние чекпоинтов (1 — активирован) для сетевого снимка.
+        public int[] CaptureCheckpointFlags()
+        {
+            int[] flags = new int[_checkpointOn.Count]; // Массив.
+            for (int i = 0; i < flags.Length; i++) flags[i] = _checkpointOn[i] ? 1 : 0; // Заполняем.
+            return flags; // Готово.
+        }
+
+        // Применяет состояние чекпоинтов от хоста (без повторного автосохранения и тостов).
+        public void ApplyCheckpointFlags(int[] flags)
+        {
+            if (flags == null) return; // Нет данных.
+            for (int i = 0; i < flags.Length && i < _checkpointOn.Count; i++) if (flags[i] != 0 && !_checkpointOn[i]) ActivateCheckpoint(i, true); // Активируем только новые.
+        }
+
+        // Активация чекпоинта по запросу клиента на хосте (с обычным тостом и автосохранением хоста).
+        public void ActivateCheckpointFromNetwork(int index)
+        {
+            if (index < 0 || index >= _checkpointOn.Count || _checkpointOn[index]) return; // Неверный/уже активен.
+            ActivateCheckpoint(index); // Штатная активация хоста.
+        }
+
+        // Ближайший незавершённый чекпоинт к позиции игрока/фургона (клиент просит хост активировать).
+        public bool TryGetNearbyNextCheckpoint(Vector3 pos, float radius, out int nextIndex)
+        {
+            nextIndex = -1; // По умолчанию нет.
+            for (int i = 0; i < _checkpointOn.Count; i++) if (!_checkpointOn[i]) { nextIndex = i; break; } // Следующий по порядку.
+            if (nextIndex < 0) return false; // Все пройдены.
+            return iDistance(pos, _checkpointPos[nextIndex]) < radius; // Рядом?
+        }
+        static float iDistance(Vector3 a, Vector3 b) => Vector3.Distance(a, b); // Короткая дистанция.
+
+        // Состояние прочитанных почтоматов для сетевого снимка.
+        public bool[] CaptureMailboxReadFlags()
+        {
+            bool[] flags = new bool[_mailboxes.Count]; // Массив.
+            for (int i = 0; i < flags.Length; i++) flags[i] = _mailboxes[i] != null && _mailboxes[i].Read; // Заполняем.
+            return flags; // Готово.
+        }
+
+        // Помечает почтомат прочитанным по сети (без открытия письма у клиента).
+        public void MarkMailboxReadNetwork(int index)
+        {
+            if (index < 0 || index >= _mailboxes.Count) return; // Неверный индекс.
+            if (_mailboxes[index] != null) _mailboxes[index].Read = true; // Помечаем.
+        }
+
+        // Применяет состояние прочитанных почтоматов от хоста.
+        public void ApplyMailboxReadFlags(bool[] flags)
+        {
+            if (flags == null) return; // Нет данных.
+            for (int i = 0; i < flags.Length && i < _mailboxes.Count; i++) if (flags[i]) MarkMailboxReadNetwork(i); // По индексам.
+        }
+
+        // Список индексов прочитанных почтоматов (для отправки запроса клиентом).
+        public List<int> CaptureReadMailboxIndices()
+        {
+            List<int> list = new List<int>(); // Результат.
+            for (int i = 0; i < _mailboxes.Count; i++) if (_mailboxes[i] != null && _mailboxes[i].Read) list.Add(i); // Прочитанные.
+            return list; // Готово.
         }
 
         // Ищет ближайший неподобранный предмет в радиусе maxDist.
@@ -2340,6 +2434,7 @@ namespace LunarVan // Пространство имён игры.
         // Проверяет следующий по порядку чекпоинт: активирует только его, когда игрок или фургон рядом (последовательный прогресс).
         void UpdateCheckpoints()
         {
+            if (IsCoopClient) return; // В коопе чекпоинты активирует хост (сервер), клиенты получают состояние по сети.
             int next = -1; // Ближайший незавершённый чекпоинт по порядку.
             for (int i = 0; i < _checkpointOn.Count; i++) // Ищем первый неактивный.
             {

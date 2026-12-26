@@ -1,7 +1,12 @@
 {
   "name": "LunarVan.Runtime",
   "rootNamespace": "LunarVan",
-  "references": ["Unity.InputSystem", "UnityEngine.UI", "Unity.TextMeshPro"],
+  "references": [
+    "Unity.InputSystem",
+    "UnityEngine.UI",
+    "Unity.TextMeshPro",
+    "Unity.Netcode.Runtime"
+  ],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": false,

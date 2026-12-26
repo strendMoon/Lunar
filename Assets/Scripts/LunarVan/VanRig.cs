@@ -20,6 +20,8 @@ namespace LunarVan // Пространство имён игры.
         public bool FuelLoaded; // Заправлен ли орбитальный модуль.
         public bool OrbitalModuleInstalled = true; // Модуль установлен (в прототипе сразу).
         public float SpeedMps => _rb != null ? _rb.linearVelocity.magnitude : 0f; // Скорость.
+        public float SteerSmoothNow => _steerSmooth; // Сглаженный угол руля (для сетевой синхронизации водителем).
+        public bool RemoteDriven => _remoteDriven; // Управляется сетевым снимком водителя (не локальным вводом).
         public Camera CockpitCamera => _cockpitCamera; // Камера водителя.
         public Light[] Headlights => _headlights; // Две мощные фары (Spot Light) — пробиваются сквозь пыльную бурю.
         public Vector3 PlanetUp => LunarMath.Up(transform.position, World.Planet.Center); // Нормаль планеты.
@@ -68,6 +70,8 @@ namespace LunarVan // Пространство имён игры.
         bool _manualDoorOpen; // Дверь открыта кнопкой изнутри (тогда ступени выезжают и снаружи никто не нужен).
         float _manualAwayTimer; // Таймер авто-закрытия двери, открытой изнутри, если игрок отошёл.
         bool _parked; // Фургон припаркован (физика заморожена, чтобы не уезжал сам).
+        // v0.32: удалённое управление движением (клиенты-не-водители плавно интерполируют кузов от водителя).
+        bool _remoteDriven; Vector3 _remoteTargetPos; Quaternion _remoteTargetRot; Vector3 _remoteLinVel; float _remoteSteer; // Цели интерполяции.
         float _doorOpen; // 0 закрыта, 1 открыта.
         float _doorHold; // Таймер авто-закрытия.
         Transform _steeringWheel; // Пивот руля (вращается вокруг локальной Z).
@@ -2332,6 +2336,24 @@ namespace LunarVan // Пространство имён игры.
             if (active) { _manualDoorOpen = false; SideDoorClosed = true; _doorHold = 0f; ResetDriveArms(); } // За рулём дверь и ступени убираются, руки в исходном хвате.
         }
 
+        // v0.32: применение движения кузова от водителя (хост или клиент за рулём) с плавной интерполяцией у остальных.
+        public void ApplyRemoteVehicleTransform(Vector3 pos, Quaternion rot, Vector3 linVel, Vector3 angVel, float steer, bool parked)
+        {
+            if (_rb == null) return; // Физика ещё не создана.
+            _remoteTargetPos = pos; _remoteTargetRot = rot; _remoteLinVel = linVel; _remoteSteer = steer; // Цели.
+            if (parked) // Водитель вышел/припаркован — фиксируем конечную точку и останавливаем интерполяцию.
+            {
+                _remoteDriven = false; InputEnabled = false; // Локальный ввод выключен.
+                _rb.isKinematic = true; _rb.position = pos; _rb.rotation = rot; _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; // Физика.
+                transform.position = pos; transform.rotation = rot; // Визуал.
+                SetParked(true); _steer = 0f; _steerSmooth = 0f; _throttle = 0f; _handbrake = 0f; // Стоим.
+                return; // Готово.
+            }
+            _remoteDriven = true; InputEnabled = false; // Движение ведёт водитель по сети.
+            if (!_parked) SetParked(true); // Кинематический кузов (без локальной физики/гравитации).
+            if ((transform.position - pos).sqrMagnitude > 400f) { _rb.position = pos; _rb.rotation = rot; transform.position = pos; transform.rotation = rot; } // Дальний телепорт — мгновенно.
+        }
+
         // Парковка: без водителя фургон — кинематический статичный объект (не уезжает и не дрожит от гравитации/склона).
         public void SetParked(bool parked)
         {
@@ -2363,6 +2385,7 @@ namespace LunarVan // Пространство имён игры.
             Physics.SyncTransforms(); // Синхронизация коллайдеров.
             LaunchLocked = false; // Снимаем блокировку.
             InputEnabled = false; // Ввод включит PlayerRig при посадке.
+            _remoteDriven = false; // Сбрасываем удалённое управление.
             SetParked(true); // Без водителя фургон стоит на месте (isKinematic = true).
             _doorOpen = 0f; _stepsExtend = 0f; _doorHold = 0f; _manualDoorOpen = false; // Дверь и ступени убраны.
             _stairsPhase = 0f; for (int i = 0; i < 3; i++) _stepT[i] = 0f; // Трап полностью сложен (все ступени в каскаде под порожком).
@@ -2393,6 +2416,20 @@ namespace LunarVan // Пространство имён игры.
             if (World == null || _rb == null) return; // Не готово.
             if (Time.timeScale <= 0f || (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen)) return; // Пауза.
             float dt = Time.deltaTime; // Шаг.
+            // v0.32: кузов ведёт водитель (хост/клиент), остальные плавно интерполируют позицию/поворот и крутят колёса.
+            if (_remoteDriven) // Удалённое движение.
+            {
+                if (!_parked) SetParked(true); // Кинематический кузов.
+                float k = 1f - Mathf.Exp(-14f * dt); // Плавность интерполяции.
+                Vector3 np = Vector3.Lerp(transform.position, _remoteTargetPos, k); Quaternion nr = Quaternion.Slerp(transform.rotation, _remoteTargetRot, k); // Цели.
+                transform.position = np; transform.rotation = nr; _rb.position = np; _rb.rotation = nr; // Кузов и физическое тело.
+                _steer = Mathf.Lerp(_steer, _remoteSteer, k); _steerSmooth = _steer * 28f; _throttle = 0f; _handbrake = 0f; // Руль/колёса.
+                if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Визуал руля.
+                float spd = _remoteLinVel.magnitude; for (int wi = 0; wi < 4; wi++) _spin[wi] += (spd / WheelRadius) * Mathf.Rad2Deg * dt; // Вращение колёс по скорости.
+                UpdateAutoDoor(dt); UpdateStairsAnimation(dt); SyncStairs(); UpdateWorkbenchAnimation(dt); // Дверь/трап/верстак (состояния из сети).
+                UpdateVehicleSystems(dt); UpdateCockpitButtonVisuals(); // Приборка/свет/индикаторы.
+                return; // Локальный ввод/физика не участвуют.
+            }
             // Синхронизация стоянки: без активного ввода фургон заморожен, с вводом — физика включается.
             if (!LaunchLocked) { bool shouldPark = !InputEnabled; if (shouldPark != _parked) SetParked(shouldPark); } // Авто-парковка.
             UpdateAutoDoor(dt); // Автоматическая дверь и ступени.

@@ -1,3 +1,4 @@
+using System; // StringComparison.
 using System.Collections; // IEnumerator (не используется, но оставим для расширения).
 using UnityEngine; // Unity API.
 using UnityEngine.EventSystems; // EventSystem.
@@ -18,6 +19,24 @@ namespace LunarVan // Пространство имён игры.
         CharacterCustomizationPanel _character; // Экран «Персонаж» (v0.26): кастомизация и 3D-превью.
         public CharacterCustomizationPanel CharacterPanel => _character; // Публичный доступ (тесты/интеграция).
         public bool IsCharacterOpen => _character != null && _character.IsOpen; // Открыт ли экран персонажа.
+        // --- v0.32: кооперативное лобби (хост) и подключение по IPv4 (Radmin VPN / LAN) ---
+        RectTransform _joinPanel; // Всплывающее окно «Присоединиться».
+        InputField _joinIpInput; // Поле ввода IP/порта хоста.
+        Text _joinStatus; // Статус подключения/ошибка.
+        Text _roomStatus; // Статус комнаты хоста.
+        Text _hostIpText; // Отображаемый IPv4 хоста.
+        Text _roomFooter; // Подсказка внизу лобби.
+        readonly Text[] _slotTexts = new Text[4]; // Тексты 4 слотов лобби.
+        Button _joinCancelButton, _copyIpButton, _startHostButton, _joinConnectButton; // Кнопки.
+        float _lobbyUiTimer; // Таймер обновления лобби.
+        public RectTransform RoomPanel => _roomPanel; // Доступ для тестов.
+        public RectTransform JoinPanel => _joinPanel; // Доступ для тестов.
+        public InputField JoinIpInput => _joinIpInput; // Поле IP.
+        public Text JoinStatusText => _joinStatus; // Статус подключения.
+        public Text HostIpText => _hostIpText; // IP хоста.
+        public Text RoomStatusText => _roomStatus; // Статус комнаты.
+        public Text[] LobbySlotTexts => _slotTexts; // Слоты лобби.
+        public Button JoinCancelButton => _joinCancelButton; public Button CopyIpButton => _copyIpButton; public Button StartHostButton => _startHostButton; public Button JoinConnectButton => _joinConnectButton; // Кнопки для тестов.
         static readonly Color Ink = new Color(0.95f, 0.93f, 0.86f); // Светлый текст.
         static readonly Color Muted = new Color(0.72f, 0.77f, 0.84f); // Второстепенный.
         static readonly Color Accent = new Color(0.97f, 0.68f, 0.33f); // Оранжевый акцент.
@@ -110,30 +129,53 @@ namespace LunarVan // Пространство имён игры.
             }
             UiWidgets.MakeButton(_mainPanel, "ОДИНОЧНАЯ ИГРА", 0f, y, 460f, 60f, () => GameSession.StartNewGame(), 24); // Новая одиночная игра.
             y += 74f;
-            UiWidgets.MakeButton(_mainPanel, "СОЗДАТЬ ИГРУ  ·  ХОСТ", 0f, y, 460f, 60f, OpenRoom, 24); // Комната хоста (задел под мультиплеер).
+            UiWidgets.MakeButton(_mainPanel, "СОЗДАТЬ КОМНАТУ", 0f, y, 280f, 60f, OpenRoom, 19); // v0.32: хост-комната (StartHost + IP Radmin VPN + копирование).
+            UiWidgets.MakeButton(_mainPanel, "ПРИСОЕДИНИТЬСЯ", 290f, y, 170f, 60f, OpenJoinDialog, 14); // v0.32: подключение к хосту по IPv4:7777.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "ПЕРСОНАЖ", 0f, y, 460f, 60f, OpenCharacter, 24); // v0.26: кастомизация внешности, одежды и ника с 3D-превью.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "НАСТРОЙКИ", 0f, y, 460f, 60f, OpenSettings, 24); // Настройки.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "ВЫЙТИ", 0f, y, 460f, 60f, () => Application.Quit(), 24); // Выход.
-            RuntimeKit.UiText("Footer", _mainPanel, "v0.26.0 · персонаж: внешность, гражданская одежда под скафандром, 3D-превью, профиль в PlayerPrefs, сеть и 3D-ник · 8 км, 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
+            RuntimeKit.UiText("Footer", _mainPanel, "v0.32-dev · кооп по Radmin VPN (IPv4:7777, Unity Netcode) · хост/клиент, IP в один клик, синхронизация фургона, мира и бури · 8 км, 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
 
-            // Панель «Создать игру».
+            // Панель «Создать комнату» (лобби хоста, v0.32).
             _roomPanel = RuntimeKit.UiPanel("RoomPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.
-            RectTransform room = RuntimeKit.UiPanel("Room", _roomPanel, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(920f, 640f)); // Центральная панель.
-            RuntimeKit.UiText("Title", room, "СЕТЕВАЯ ИГРА · КОМНАТА ХОСТА", RuntimeKit.UiFont(), 30, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -76f), new Vector2(-44f, -28f)); // Заголовок.
-            RuntimeKit.UiText("Info", room, "Комната создана локально. Сетевой слой (Fish-Net, Radmin/Hamachi и Steam-приглашения) будет подключён на следующем этапе — сейчас слоты 2–4 зарезервированы, а запуск идёт в одиночном прототипе на вашем ПК.", RuntimeKit.UiFont(), 19, Ink, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -176f), new Vector2(-44f, -96f)); // Текст.
-            string[] slots = { "ХОСТ  ·  вы  ·  готов", "ИГРОК 2  ·  свободно  ·  ожидание сети", "ИГРОК 3  ·  свободно  ·  ожидание сети", "ИГРОК 4  ·  свободно  ·  ожидание сети" }; // Слоты.
-            for (int i = 0; i < slots.Length; i++) // Рисуем строки слотов.
+            RectTransform room = RuntimeKit.UiPanel("Room", _roomPanel, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(920f, 650f)); // Центральная панель.
+            RuntimeKit.UiText("Title", room, "КООПЕРАТИВНАЯ КОМНАТА · ХОСТ (Radmin VPN / LAN)", RuntimeKit.UiFont(), 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -72f), new Vector2(-44f, -26f)); // Заголовок.
+            RuntimeKit.UiText("Sub", room, "Сервер запущен (StartHost) и слушает все интерфейсы 0.0.0.0:7777 · клиенты подключаются по вашему IPv4", RuntimeKit.UiFont(), 15, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -102f), new Vector2(-44f, -78f)); // Подзаголовок.
+            RuntimeKit.UiPanel("IpBox", room, new Color(0.10f, 0.15f, 0.23f, 0.95f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -118f), new Vector2(832f, 92f)); // Блок IP.
+            _hostIpText = RuntimeKit.UiText("HostIp", room, "Ваш IPv4 (Radmin VPN): определяется...", RuntimeKit.UiFont(), 24, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(64f, -160f), new Vector2(680f, -112f)); // IP крупно.
+            _copyIpButton = UiWidgets.MakeButton(room, "СКОПИРОВАТЬ IP", 656f, 140f, 204f, 46f, CopyHostIp, 17); // Копирование IP в буфер обмена.
+            _roomStatus = RuntimeKit.UiText("RoomStatus", room, "Ожидание игроков...", RuntimeKit.UiFont(), 17, Accent, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -238f), new Vector2(-44f, -212f)); // Статус комнаты.
+            for (int i = 0; i < 4; i++) // Строки слотов.
             {
-                RuntimeKit.UiPanel("Slot" + i, room, new Color(0.10f, 0.15f, 0.23f, 0.95f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -226f - i * 62f), new Vector2(832f, 50f)); // Строка.
-                RuntimeKit.UiText("SlotText" + i, room, slots[i], RuntimeKit.UiFont(), 20, i == 0 ? Accent : Ink, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(62f, -236f - i * 62f), new Vector2(860f, -190f - i * 62f)); // Текст строки.
+                RuntimeKit.UiPanel("Slot" + i, room, new Color(0.10f, 0.15f, 0.23f, 0.95f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -274f - i * 54f), new Vector2(832f, 44f)); // Строка.
+                _slotTexts[i] = RuntimeKit.UiText("SlotText" + i, room, "", RuntimeKit.UiFont(), 18, i == 0 ? Accent : Ink, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(62f, -281f - i * 54f), new Vector2(860f, -241f - i * 54f)); // Текст строки.
             }
-            UiWidgets.MakeButton(room, "ЗАПУСТИТЬ ИГРУ (ЛОКАЛЬНО)", 44f, 520f, 380f, 54f, () => { _roomPanel.gameObject.SetActive(false); GameSession.StartNewGame(); }, 21); // Запуск.
-            UiWidgets.MakeButton(room, "← НАЗАД", 446f, 520f, 180f, 54f, CloseRoom, 21); // Назад.
-            RuntimeKit.UiText("RoomFooter", room, "Сетевая комната и приглашения появятся в следующем обновлении прототипа.", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 24f), new Vector2(-44f, 58f)); // Примечание.
+            _startHostButton = UiWidgets.MakeButton(room, "НАЧАТЬ ЭКСПЕДИЦИЮ", 44f, 536f, 440f, 54f, StartHostGame, 21); // Хост стартует игру для всех.
+            UiWidgets.MakeButton(room, "← НАЗАД", 700f, 536f, 176f, 54f, CloseRoom, 20); // Назад (останавливает сервер).
+            _roomFooter = RuntimeKit.UiText("RoomFooter", room, "Друзья в Radmin VPN вводят ваш IP и порт 7777 в окне «Присоединиться». Автосохранение каждые 15 минут — у хоста.", RuntimeKit.UiFont(), 14, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 16f), new Vector2(-44f, 50f)); // Подсказка.
             _roomPanel.gameObject.SetActive(false); // Скрыта.
+
+            // Всплывающее окно «Присоединиться» (клиент, v0.32).
+            _joinPanel = RuntimeKit.UiPanel("JoinPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.
+            RectTransform jp = RuntimeKit.UiPanel("Join", _joinPanel, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(720f, 430f)); // Панель.
+            RuntimeKit.UiText("Title", jp, "ПОДКЛЮЧЕНИЕ К КОМНАТЕ", RuntimeKit.UiFont(), 28, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -70f), new Vector2(-44f, -26f)); // Заголовок.
+            RuntimeKit.UiText("Hint", jp, "Введите IPv4-адрес хоста в Radmin VPN (начинается на 26.) или IP:порт (по умолчанию 7777):", RuntimeKit.UiFont(), 15, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -112f), new Vector2(-44f, -84f)); // Подсказка.
+            RectTransform ipBg = RuntimeKit.UiPanel("IpField", jp, new Color(0.10f, 0.15f, 0.23f, 0.95f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -136f), new Vector2(632f, 56f)); // Фон поля.
+            _joinIpInput = ipBg.gameObject.AddComponent<InputField>(); // InputField.
+            Text ipTxt = RuntimeKit.UiText("Text", ipBg, "", RuntimeKit.UiFont(), 22, Ink, TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(14f, 2f), new Vector2(-14f, -2f)); ipTxt.supportRichText = false; ipTxt.raycastTarget = false; // Вводимый текст.
+            Text ipPh = RuntimeKit.UiText("Placeholder", ipBg, "26.x.x.x:7777", RuntimeKit.UiFont(), 20, new Color(0.55f, 0.60f, 0.68f), TextAnchor.MiddleLeft, Vector2.zero, Vector2.one, new Vector2(14f, 2f), new Vector2(-14f, -2f)); ipPh.raycastTarget = false; // Плейсхолдер.
+            _joinIpInput.targetGraphic = ipBg.GetComponent<Image>(); _joinIpInput.textComponent = ipTxt; _joinIpInput.placeholder = ipPh; // Связи.
+            _joinIpInput.contentType = InputField.ContentType.Standard; _joinIpInput.lineType = InputField.LineType.SingleLine; _joinIpInput.characterLimit = 40; // Одна строка.
+            _joinIpInput.caretColor = Ink; _joinIpInput.selectionColor = new Color(0.97f, 0.68f, 0.33f, 0.4f); // Каретка.
+            _joinIpInput.text = CoopNetwork.LoadLastAddress(); // Автоподстановка последнего IP из PlayerPrefs.
+            _joinStatus = RuntimeKit.UiText("JoinStatus", jp, "", RuntimeKit.UiFont(), 18, Ink, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -238f), new Vector2(-44f, -200f)); // Статус подключения.
+            _joinConnectButton = UiWidgets.MakeButton(jp, "ПОДКЛЮЧИТЬСЯ", 44f, 340f, 320f, 56f, ConnectFromJoinDialog, 21); // Подключиться.
+            _joinCancelButton = UiWidgets.MakeButton(jp, "ОТМЕНА", 378f, 340f, 190f, 56f, CancelJoinDialog, 20); // Отмена/закрыть.
+            RuntimeKit.UiText("JoinFooter", jp, "Хост должен нажать «Создать комнату» и сообщить свой IPv4 из Radmin VPN. Порт по умолчанию — 7777.", RuntimeKit.UiFont(), 13, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(44f, 14f), new Vector2(-44f, 44f)); // Подсказка.
+            _joinPanel.gameObject.SetActive(false); // Скрыта.
 
             // Экран «Персонаж» (v0.26): кастомизация внешности/одежды/ника с живым 3D-превью.
             GameObject charGo = new GameObject("CharacterCustomization"); // Объект экрана.
@@ -164,30 +206,121 @@ namespace LunarVan // Пространство имён игры.
             _settings.Open(); // Настройки поверх.
         }
 
-        // Открывает панель комнаты.
-        void OpenRoom()
+        // Открывает лобби хоста: StartHost() (локальный сервер + клиент), определяет IPv4 Radmin VPN (26.x.x.x) и показывает его.
+        public void OpenRoom()
         {
             _settings.Close(); // Настройки прячем, если были открыты.
             if (_character != null && _character.IsOpen) _character.Close(); // Экран персонажа прячем.
+            if (_joinPanel != null) _joinPanel.gameObject.SetActive(false); // Окно клиента прячем.
+            if (CoopNetwork.Role != CoopRole.Host || CoopNetwork.State != CoopConnectionState.Hosting) // Ещё не хостим — запускаем сервер+клиент.
+            {
+                if (CoopNetwork.State != CoopConnectionState.Offline) CoopNetwork.Shutdown(); // Закрываем прошлую попытку.
+                bool ok = CoopNetwork.StartHost(CoopNetwork.DefaultPort); // StartHost(), слушаем 0.0.0.0:7777.
+                if (!ok) { _roomPanel.gameObject.SetActive(true); _roomPanel.SetAsLastSibling(); RefreshLobbyUi(); return; } // Покажем ошибку в лобби.
+            }
             _roomPanel.gameObject.SetActive(true); // Показываем комнату.
-            _roomPanel.SetAsLastSibling(); // Поверх меню (но под настройками, если их открыть).
+            _roomPanel.SetAsLastSibling(); // Поверх меню.
+            _lobbyUiTimer = 0f; RefreshLobbyUi(); // Сразу обновляем IP/слоты.
         }
 
-        // Закрывает панель комнаты.
-        void CloseRoom()
+        // «Скопировать IP»: адрес хоста (IPv4:7777) в системный буфер обмена.
+        public void CopyHostIp()
         {
+            string text = CoopNetwork.CopyHostAddress(); // GUIUtility.systemCopyBuffer.
+            if (_roomStatus != null) { _roomStatus.text = "IP скопирован в буфер обмена: " + text; _roomStatus.color = new Color(0.55f, 0.9f, 0.6f); } // Подтверждение.
+        }
+
+        // «Начать экспедицию»: команда клиентам загрузить сцену и локальный запуск у хоста.
+        public void StartHostGame()
+        {
+            if (CoopNetwork.Role != CoopRole.Host) return; // Только хост.
+            if (!CoopNetwork.StartGameAsHost()) { _roomStatus.text = "Не удалось начать игру: " + CoopNetwork.LastError; _roomStatus.color = new Color(1f, 0.55f, 0.45f); return; } // Ошибка.
+            _roomPanel.gameObject.SetActive(false); // Лобби скрываем (сцена загрузится).
+        }
+
+        // Закрывает панель комнаты и останавливает сервер (если игра ещё не началась).
+        public void CloseRoom()
+        {
+            if (CoopNetwork.Role == CoopRole.Host) CoopNetwork.Shutdown(); // Закрываем комнату.
             _roomPanel.gameObject.SetActive(false); // Прячем.
+        }
+
+        // Открывает окно «Присоединиться» (клиент): поле IP с автосохранением последнего адреса.
+        public void OpenJoinDialog()
+        {
+            _settings.Close(); // Настройки прячем.
+            if (_character != null && _character.IsOpen) _character.Close(); // Персонажа прячем.
+            _roomPanel.gameObject.SetActive(false); // Лобби хоста прячем.
+            if (CoopNetwork.Role == CoopRole.Host) CoopNetwork.Shutdown(); // Если были хостом — останавливаем сервер.
+            if (_joinIpInput != null) _joinIpInput.text = CoopNetwork.LoadLastAddress(); // Последний IP из PlayerPrefs.
+            if (_joinStatus != null) { _joinStatus.text = ""; _joinStatus.color = Ink; } // Сброс статуса.
+            if (_joinCancelButton != null) { _joinCancelButton.GetComponentInChildren<Text>(true).text = "ОТМЕНА"; } // Подпись.
+            _joinPanel.gameObject.SetActive(true); _joinPanel.SetAsLastSibling(); // Показываем поверх меню.
+        }
+
+        // Кнопка «Подключиться»: читаем IP, сохраняем в PlayerPrefs и вызываем StartClient().
+        public void ConnectFromJoinDialog()
+        {
+            string input = _joinIpInput != null ? _joinIpInput.text : ""; // Введённый адрес.
+            if (!CoopNetwork.ParseAddress(input, out _, out _)) { if (_joinStatus != null) { _joinStatus.text = "Ошибка: неверный IP-адрес (пример 26.12.34.56:7777)"; _joinStatus.color = new Color(1f, 0.55f, 0.45f); } return; } // Валидация.
+            CoopNetwork.SaveLastAddress(input); // Автосохранение последнего IP.
+            if (_joinStatus != null) { _joinStatus.text = "Подключение..."; _joinStatus.color = Accent; } // Статус.
+            if (!CoopNetwork.StartClient(input)) { if (_joinStatus != null) { _joinStatus.text = CoopNetwork.LastError; _joinStatus.color = new Color(1f, 0.55f, 0.45f); } } // Ошибка запуска.
+        }
+
+        // «Отмена» в окне подключения: останавливает попытку и сбрасывает статус.
+        public void CancelJoinDialog()
+        {
+            if (CoopNetwork.Role == CoopRole.Client || CoopNetwork.State == CoopConnectionState.Error) CoopNetwork.CancelConnect(); // Отменяем подключение/сбрасываем ошибку.
+            if (_joinStatus != null) { _joinStatus.text = ""; _joinStatus.color = Ink; } // Чистый статус.
+            if (_joinCancelButton != null) { _joinCancelButton.GetComponentInChildren<Text>(true).text = "ОТМЕНА"; } // Подпись.
+            _joinPanel.gameObject.SetActive(false); // Закрываем окно.
+        }
+
+        // Обновляет лобби хоста: IP, статус, слоты игроков.
+        void RefreshLobbyUi()
+        {
+            if (_roomPanel == null || !_roomPanel.gameObject.activeSelf) return; // Лобби не открыто.
+            if (_hostIpText != null) _hostIpText.text = CoopNetwork.Role == CoopRole.Host ? ("Ваш IPv4 (Radmin VPN): " + CoopNetwork.HostAddressText) : ("Ошибка запуска сервера: " + CoopNetwork.LastError); // IP/ошибка.
+            int count = CoopNetwork.ConnectedPlayerCount; if (count < 1 && CoopNetwork.Role == CoopRole.Host) count = 1; // Хост всегда в комнате.
+            if (_roomStatus != null && !_roomStatus.text.StartsWith("IP скопирован", StringComparison.Ordinal)) // Не затираем подтверждение копирования.
+            {
+                _roomStatus.text = CoopNetwork.Role == CoopRole.Host ? ($"Сервер запущен · игроков: {count}/{CoopNetwork.MaxPlayers} · ожидание подключений (порт {CoopNetwork.Port})") : ("Ошибка: " + CoopNetwork.LastError); // Статус.
+                _roomStatus.color = CoopNetwork.Role == CoopRole.Host ? Accent : new Color(1f, 0.55f, 0.45f); // Цвет.
+            }
+            for (int i = 0; i < _slotTexts.Length; i++) // Слоты.
+            {
+                if (_slotTexts[i] == null) continue; // Нет текста.
+                if (i == 0) _slotTexts[i].text = "ХОСТ · вы · готов" + (CoopNetwork.Role == CoopRole.Host ? $" · {CoopNetwork.HostAddressText}" : ""); // Хост.
+                else if (i < count && CoopNetwork.Role == CoopRole.Host) _slotTexts[i].text = $"ИГРОК {i + 1} · подключён · готов"; // Подключённый клиент.
+                else _slotTexts[i].text = $"ИГРОК {i + 1} · свободно · ожидание подключения"; // Свободный слот.
+            }
+            if (_startHostButton != null) _startHostButton.interactable = CoopNetwork.Role == CoopRole.Host; // Старт доступен хосту.
+        }
+
+        // Обновляет окно клиента по состоянию CoopNetwork (Подключение... / Ошибка / Подключено).
+        void RefreshJoinUi()
+        {
+            if (_joinPanel == null || !_joinPanel.gameObject.activeSelf || _joinStatus == null) return; // Окно не открыто.
+            if (CoopNetwork.Role == CoopRole.Client && CoopNetwork.State == CoopConnectionState.Connecting) { _joinStatus.text = "Подключение..."; _joinStatus.color = Accent; } // Ждём.
+            else if (CoopNetwork.State == CoopConnectionState.Error) { _joinStatus.text = string.IsNullOrEmpty(CoopNetwork.LastError) ? "Ошибка: сервер не найден" : CoopNetwork.LastError; _joinStatus.color = new Color(1f, 0.55f, 0.45f); } // Ошибка с кнопкой отмены.
+            else if (CoopNetwork.Role == CoopRole.Client && CoopNetwork.State == CoopConnectionState.Connected) { _joinStatus.text = $"Подключено к {CoopNetwork.JoinAddress}:{CoopNetwork.Port}! Ожидание старта экспедиции хостом..."; _joinStatus.color = new Color(0.55f, 0.9f, 0.6f); } // Успех, ждём старт.
+            if (_joinCancelButton != null) { Text ct = _joinCancelButton.GetComponentInChildren<Text>(true); if (ct != null) ct.text = CoopNetwork.State == CoopConnectionState.Error ? "ОТМЕНА" : (CoopNetwork.State == CoopConnectionState.Connected ? "ОТКЛЮЧИТЬСЯ" : "ОТМЕНА"); } // Подпись отмены.
         }
 
         // Esc закрывает настройки или комнату.
         void Update()
         {
+            // v0.32: обновление статусов лобби/подключения (IP, слоты, «Подключение...», «Ошибка: сервер не найден»).
+            _lobbyUiTimer -= Time.unscaledDeltaTime; // Таймер.
+            if (_lobbyUiTimer <= 0f) { _lobbyUiTimer = 0.25f; RefreshLobbyUi(); RefreshJoinUi(); } // Обновляем 4 раза в секунду.
             if (SettingsPanelEscapeConsumed()) return; // Esc только что отменил переназначение — не закрываем панель.
             bool esc = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame; // Нажат Esc.
             if (!esc) return; // Не нажат.
             if (_character != null && _character.IsOpen) { _character.Close(); return; } // Закрываем экран персонажа.
             if (_settings != null && _settings.IsOpen) { _settings.Close(); return; } // Закрываем настройки.
-            if (_roomPanel != null && _roomPanel.gameObject.activeSelf) { CloseRoom(); return; } // Закрываем комнату.
+            if (_joinPanel != null && _joinPanel.gameObject.activeSelf) { CancelJoinDialog(); return; } // Закрываем окно подключения/отменяем.
+            if (_roomPanel != null && _roomPanel.gameObject.activeSelf) { CloseRoom(); return; } // Закрываем комнату (и останавливаем сервер).
         }
 
         // Проверяет, что Esc был съеден панелью настроек в этом кадре.
