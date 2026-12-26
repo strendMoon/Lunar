@@ -6313,6 +6313,158 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время проверки Terrain шага 1 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        [UnityTest]
+        public IEnumerator EnvV045_BlenderEnvironmentAssets_SwappedSpawners_Instancing_Quality_And_GameplayIntact() // v0.45: 6 стилизованных ретро-sci-fi ассетов окружения из Blender (AlienTree_01/02, CrystalVein_Cluster, RoadBeacon, PostTerminal, LootCrate) подключены к спавнерам карты, старые примитивы скрыты, GPU Instancing, DecorTag/LODGroup/коллайдеры/свет/награды/сеть и пресеты качества сохранены.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир построен.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlanetTerrain planet = world.Planet; Transform gen = world.GeneratedRoot; WorldQualityManager q = world.Quality; // Ссылки.
+            Assert.IsNotNull(planet); Assert.IsNotNull(gen); Assert.IsNotNull(q); // Проверка.
+
+            // --- 1. Шесть FBX в Assets/Models/Environment, шесть префабов и 24 материала Env* в Resources с GPU Instancing ---
+            string[] models = { "AlienTree_01", "AlienTree_02", "CrystalVein_Cluster", "RoadBeacon", "PostTerminal", "LootCrate" }; // Ассеты.
+            foreach (string mn in models) // По моделям.
+            {
+                string fbxPath = Path.GetFullPath("Assets/Models/Environment/" + mn + ".fbx"); Assert.IsTrue(File.Exists(fbxPath), "FBX ассета окружения существует: " + mn); Assert.Greater(new FileInfo(fbxPath).Length, 10000, "FBX не пустой: " + mn); // Файл.
+                GameObject prefab = Resources.Load<GameObject>("Prototype/Environment/" + mn); Assert.IsNotNull(prefab, "Префаб ассета окружения собран в Resources: " + mn); // Префаб.
+                Assert.AreEqual(0, prefab.GetComponentsInChildren<MeshCollider>(true).Length, "У префаба " + mn + " нет тяжёлого MeshCollider"); // Без MeshCollider.
+                int rend = 0; foreach (Renderer r in prefab.GetComponentsInChildren<Renderer>(true)) { rend++; foreach (Material m in r.sharedMaterials) { Assert.IsNotNull(m, "Материал рендерера " + mn + " не пуст"); Assert.IsTrue(m.enableInstancing, "Материал " + m.name + " префаба " + mn + " использует GPU Instancing"); Assert.IsTrue(m.name.StartsWith("Env"), "Материал " + m.name + " относится к палитре Env*"); } } // Материалы.
+                Assert.GreaterOrEqual(rend, 6, "Модель " + mn + " состоит из нескольких мешей"); // Меши.
+            }
+            // Ключевые узлы префабов (контракт с CrystalVein/маячками/почтоматами/ящиками).
+            GameObject cvPrefab = Resources.Load<GameObject>("Prototype/Environment/CrystalVein_Cluster"); string[] cvNodes = { "RockBase", "Core", "Shard_0", "Shard_1", "Shard_2", "Shard_3" }; foreach (string n in cvNodes) Assert.IsNotNull(FindDeepStatic(cvPrefab.transform, n), "В CrystalVein_Cluster есть узел " + n); // Кристалл.
+            foreach (string n in new[] { "Lamp", "Tripod", "Body", "Antenna" }) Assert.IsNotNull(FindDeepStatic(Resources.Load<GameObject>("Prototype/Environment/RoadBeacon").transform, n), "В RoadBeacon есть узел " + n); // Маячок.
+            foreach (string n in new[] { "Display", "Slot", "Antenna", "Body" }) Assert.IsNotNull(FindDeepStatic(Resources.Load<GameObject>("Prototype/Environment/PostTerminal").transform, n), "В PostTerminal есть узел " + n); // Почтомат.
+            foreach (string n in new[] { "Body", "Lid", "Trim", "Latch", "Hazard", "Glow" }) Assert.IsNotNull(FindDeepStatic(Resources.Load<GameObject>("Prototype/Environment/LootCrate").transform, n), "В LootCrate есть узел " + n); // Ящик.
+            foreach (string tn in new[] { "AlienTree_01", "AlienTree_02" }) foreach (string n in new[] { "Trunk", "Branch_A", "Canopy_A", "Canopy_B", "Glow_A", "Glow_B" }) Assert.IsNotNull(FindDeepStatic(Resources.Load<GameObject>("Prototype/Environment/" + tn).transform, n), "В " + tn + " есть узел " + n); // Деревья.
+            string[] envMats = { "EnvTreeBark", "EnvTreeCanopyA", "EnvTreeCanopyB", "EnvTreeGlowA", "EnvTreeGlowB", "EnvCrystalCyan", "EnvCrystalViolet", "EnvCrystalMagenta", "EnvCrystalAmber", "EnvRockDark", "EnvRockMid", "EnvMetalRust", "EnvMetalDark", "EnvMetalSteel", "EnvOrangeEnamel", "EnvOrangeDark", "EnvHazardYellow", "EnvLampAmber", "EnvLampCyan", "EnvLampRed", "EnvPlasticBeige", "EnvConcrete", "EnvRubber", "EnvScreenDark" }; // Палитра.
+            foreach (string mn in envMats) { Material m = Resources.Load<Material>("Prototype/Environment/Materials/" + mn); Assert.IsNotNull(m, "Материал окружения существует: " + mn); Assert.IsTrue(m.enableInstancing, "У материала " + mn + " включён GPU Instancing"); } // Материалы.
+            Debug.Log($"[LunarVanTest] v0.45 assets ok: models={models.Length}, materials={envMats.Length}, all instanced"); // Лог.
+
+            // --- 2. Биндер подключил модели к спавнерам карты (статистика мира) ---
+            Assert.GreaterOrEqual(world.EnvModelBoundCount, 500, "Модели окружения подключены к сотням объектов карты: " + world.EnvModelBoundCount); // Всего.
+            Assert.GreaterOrEqual(world.EnvModelTreeCount, 120, "Деревья AlienTree_01/02 подключены к Flora_Tree_/ForestTree_/лендмарку"); // Деревья.
+            Assert.GreaterOrEqual(world.EnvModelCrystalCount, 200, "Кристальные жилы/друзы используют CrystalVein_Cluster"); // Кристаллы.
+            Assert.GreaterOrEqual(world.EnvModelBeaconCount, 90, "Маячки RoadBeacon_/IndustrialBeacon_/Beacon_ используют RoadBeacon"); // Маячки.
+            Assert.AreEqual(9, world.EnvModelTerminalCount, "Все 9 почтоматов используют PostTerminal"); // Почтоматы.
+            Assert.GreaterOrEqual(world.EnvModelCrateCount, 60, "Ящики бокового лута/обломков используют LootCrate"); // Ящики.
+            Assert.Greater(world.EnvModelLegacyHiddenCount, 2500, "Старые визуальные примитивы скрыты (SetActive(false)), Transform-имена сохранены"); // Скрыто.
+            Assert.Greater(world.EnvModelRendererCount, 3000, "Новые модели состоят из тысяч рендереров"); // Рендереры.
+            Debug.Log($"[LunarVanTest] v0.45 bound ok: total={world.EnvModelBoundCount} trees={world.EnvModelTreeCount} crystals={world.EnvModelCrystalCount} beacons={world.EnvModelBeaconCount} terminals={world.EnvModelTerminalCount} crates={world.EnvModelCrateCount} hidden={world.EnvModelLegacyHiddenCount}"); // Лог.
+
+            // --- 3. Выборочная проверка каждого спавнера: новая модель активна, старые примитивы скрыты, DecorTag/LODGroup/коллайдеры/свет на месте ---
+            Transform flora = null, roadBeacon = null, indBeacon = null, beaconBody = null, debris = null; // Образцы.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                if (flora == null && ch.name.StartsWith("Flora_Tree_")) flora = ch; // Дерево шага 3.
+                if (roadBeacon == null && ch.name.StartsWith("RoadBeacon_")) roadBeacon = ch; // Маячок шага 3.
+                if (indBeacon == null && ch.name.StartsWith("IndustrialBeacon_")) indBeacon = ch; // Маяк каньона.
+                if (debris == null && ch.name.StartsWith("SideDebris_")) debris = ch; // Обломки у боковой зоны.
+                if (beaconBody == null && ch.name.StartsWith("Beacon_") && ch.Find("BeaconBody") != null && ch.Find("BeaconBody").Find("Lamp") != null && ch.Find("BeaconBody").Find("Lamp").GetComponent<PulseGlow>() != null) beaconBody = ch; // Аварийный маячок.
+            }
+            Assert.IsNotNull(flora, "Найдено дерево Flora_Tree_*"); Assert.IsNotNull(roadBeacon, "Найден RoadBeacon_*"); Assert.IsNotNull(indBeacon, "Найден IndustrialBeacon_*"); Assert.IsNotNull(beaconBody, "Найден аварийный маячок Beacon_* с BeaconBody/Lamp/PulseGlow"); Assert.IsNotNull(debris, "Найден SideDebris_*"); // Все нашли.
+            // Дерево: AlienTree_01/02, скрытые старые примитивы с именами, коллайдер ствола, DecorTag→детали новой модели, LODGroup, emission-вставки.
+            Transform floraModel = flora.Find("AlienTreeModel_01"); if (floraModel == null) floraModel = flora.Find("AlienTreeModel_02"); Assert.IsNotNull(floraModel, "Под Flora_Tree_* подключена модель AlienTree_01/02"); Assert.IsTrue(floraModel.gameObject.activeInHierarchy, "Модель дерева активна"); // Модель.
+            foreach (string old in new[] { "Trunk", "CanopyA", "CanopyB", "GlowBulb" }) { Transform o = flora.Find(old); Assert.IsNotNull(o, "Старый узел дерева сохранён: " + old); Assert.IsFalse(o.gameObject.activeSelf, "Старый примитив дерева скрыт: " + old); } // Скрыто.
+            Assert.IsNotNull(flora.GetComponent<CapsuleCollider>(), "Коллайдер ствола дерева сохранён"); Assert.IsTrue(flora.gameObject.isStatic, "Корень дерева Static"); // Физика.
+            DecorTag ftag = flora.GetComponent<DecorTag>(); Assert.IsNotNull(ftag); Assert.IsNotNull(ftag.DetailChildNames); Assert.GreaterOrEqual(ftag.DetailChildNames.Length, 1, "У дерева заданы детали упрощённого LOD"); foreach (string dn in ftag.DetailChildNames) Assert.IsNotNull(FindDeepStatic(floraModel, dn), "Деталь LOD дерева существует в новой модели: " + dn); // DecorTag.
+            LODGroup flg = flora.GetComponent<LODGroup>(); AssertLodStructure(flg, "Flora_Tree"); // LOD.
+            Renderer treeGlowA = FindRendererStatic(floraModel, "Glow_A"); Assert.IsNotNull(treeGlowA); Material tgm = treeGlowA.sharedMaterial; Assert.IsTrue(tgm.enableInstancing && tgm.IsKeywordEnabled("_EMISSION"), "Биолюминесцентные вставки дерева — emission-материал с GPU Instancing"); // Свечение.
+            Renderer[] floraNewRs = floraModel.GetComponentsInChildren<Renderer>(true); foreach (Renderer r in floraNewRs) foreach (Material m in r.sharedMaterials) Assert.IsTrue(m != null && m.enableInstancing, "Материалы дерева инстансируемые"); // Инстансинг.
+            // Кристальная жила CrystalField_1: части CrystalVein_Cluster совместимы с отколом; старые CrystalCore/Shard0 скрыты, но имена сохранены.
+            Transform cf = gen.Find("CrystalField_1"); Assert.IsNotNull(cf, "Найдена жила CrystalField_1"); CrystalVein vein = cf.GetComponent<CrystalVein>(); Assert.IsNotNull(vein); // Жила.
+            Assert.IsNotNull(vein.CorePart, "У жилы есть CorePart"); Assert.IsNotNull(vein.RockBase, "У жилы есть RockBase"); Assert.AreEqual("Core", vein.CorePart.name, "CorePart — узел Core модели CrystalVein_Cluster"); Assert.AreEqual("RockBase", vein.RockBase.name, "RockBase — узел RockBase модели"); Assert.AreEqual("CrystalVeinClusterModel", vein.CorePart.parent.name, "Части жилы принадлежат модели CrystalVein_Cluster"); // Контракт.
+            Assert.IsTrue(vein.CorePart.gameObject.activeInHierarchy && vein.RockBase.gameObject.activeInHierarchy, "Ядро и порода жилы активны"); Assert.AreEqual(4, vein.ActiveSegmentsCount, "У жилы 4 дочерних осколка Shard_0..3"); // Части.
+            Assert.IsNotNull(cf.Find("CrystalCore"), "Старое имя CrystalCore сохранено"); Assert.IsFalse(cf.Find("CrystalCore").gameObject.activeSelf, "Старый примитив CrystalCore скрыт"); Assert.IsNotNull(cf.Find("Shard0"), "Старое имя Shard0 сохранено"); Assert.IsFalse(cf.Find("Shard0").gameObject.activeSelf, "Старый примитив Shard0 скрыт"); Assert.IsNotNull(cf.Find("Mound"), "Старое имя Mound сохранено"); Assert.IsFalse(cf.Find("Mound").gameObject.activeSelf, "Старый холм Mound скрыт"); // Совместимость.
+            Assert.IsNotNull(cf.GetComponent<Collider>(), "Коллайдер жилы для резака/бура сохранён"); Assert.IsNotNull(cf.GetComponent<DecorTag>()); AssertLodStructure(cf.GetComponent<LODGroup>(), "CrystalField_1"); // Физика/качество.
+            Material coreMat = vein.CorePart.GetComponent<Renderer>().sharedMaterial; Assert.IsNotNull(coreMat); Assert.IsTrue(coreMat.enableInstancing, "Материал ядра жилы клонирован с GPU Instancing"); Assert.IsTrue(coreMat.IsKeywordEnabled("_EMISSION"), "Ядро жилы светится (Emission)"); // Материал ядра.
+            // Маячок шага 3: RoadBeaconModel, WarmBeaconLight жив, старые части скрыты, LODGroup/коллайдер/DecorTag.
+            Transform rbModel = roadBeacon.Find("RoadBeaconModel"); Assert.IsNotNull(rbModel); Assert.IsTrue(rbModel.gameObject.activeInHierarchy, "Модель RoadBeacon активна"); Assert.IsFalse(roadBeacon.Find("Post").gameObject.activeSelf, "Старый столб маячка скрыт"); Assert.IsFalse(roadBeacon.Find("Lamp").gameObject.activeSelf, "Старая лампа маячка скрыта"); // Модель.
+            Assert.IsNotNull(roadBeacon.GetComponent<BoxCollider>(), "Коллайдер маячка сохранён"); Assert.IsNotNull(roadBeacon.GetComponent<DecorTag>()); AssertLodStructure(roadBeacon.GetComponent<LODGroup>(), "RoadBeacon"); // Физика/качество.
+            Renderer beaconLamp = FindRendererStatic(rbModel, "Lamp"); Assert.IsNotNull(beaconLamp); Assert.IsTrue(beaconLamp.sharedMaterial.enableInstancing && beaconLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"), "Фонарь RoadBeacon — emission-материал с инстансингом"); // Фонарь.
+            // Аварийный маячок Beacon_*: новый BeaconBody/Lamp с PulseGlow, старый корпус переименован и скрыт, DustMound на месте.
+            Transform bb = beaconBody.Find("BeaconBody"); Transform newLamp = bb.Find("Lamp"); Assert.IsNotNull(newLamp, "У нового BeaconBody есть прямой дочерний Lamp"); PulseGlow bp = newLamp.GetComponent<PulseGlow>(); Assert.IsNotNull(bp, "Лампа нового маячка мигает (PulseGlow)"); Assert.AreEqual(newLamp.GetComponent<Renderer>(), bp.Target, "PulseGlow управляет рендерером новой лампы"); // Мигание.
+            Assert.IsNotNull(beaconBody.Find("LegacyBeaconBody"), "Старый BeaconBody переименован"); Assert.IsFalse(beaconBody.Find("LegacyBeaconBody").gameObject.activeSelf, "Старый корпус аварийного маячка скрыт"); Assert.IsNotNull(beaconBody.Find("DustMound"), "Пыльный сугроб у основания сохранён"); // Совместимость.
+            // Маяк индустриального каньона: модель + перенесённое мигание + BeaconLight.
+            Transform ibModel = indBeacon.Find("RoadBeaconModel"); Assert.IsNotNull(ibModel, "IndustrialBeacon_* использует RoadBeaconModel"); Transform ibLamp = ibModel.Find("Lamp"); Assert.IsNotNull(ibLamp); Assert.IsNotNull(ibLamp.GetComponent<PulseGlow>(), "Мигание IndustrialBeacon_* перенесено на новую лампу"); Assert.IsFalse(indBeacon.Find("Pole").gameObject.activeSelf, "Старая стойка маяка скрыта"); // Модель.
+            // Почтомат Mailbox_0: PostTerminalModel под Postbox (лицом к дороге), старые части скрыты, маркер/запись/позиция не тронуты.
+            Transform mb0 = gen.Find("Mailbox_0"); Assert.IsNotNull(mb0, "Найден Mailbox_0"); Transform postbox = mb0.Find("Postbox"); Assert.IsNotNull(postbox); Transform ptModel = postbox.Find("PostTerminalModel"); Assert.IsNotNull(ptModel, "Под Postbox подключён PostTerminalModel"); Assert.IsTrue(ptModel.gameObject.activeInHierarchy, "Модель почтомата активна"); // Модель.
+            foreach (string old in new[] { "Base", "Pedestal", "Body", "Roof", "FrontPanel", "Slot", "Display", "Stamp", "Antenna", "AntennaTip", "Bolt0" }) { Transform o = postbox.Find(old); Assert.IsNotNull(o, "Старый узел почтомата сохранён: " + old); Assert.IsFalse(o.gameObject.activeSelf, "Старый примитив почтомата скрыт: " + old); } // Скрыто.
+            Renderer disp = FindRendererStatic(ptModel, "Display"); Assert.IsNotNull(disp); Assert.IsTrue(disp.sharedMaterial.enableInstancing && disp.sharedMaterial.IsKeywordEnabled("_EMISSION"), "Экран PostTerminal — emission-материал с инстансингом"); // Экран.
+            Assert.AreEqual(9, world.Mailboxes.Count, "Сеть почтоматов (9 писем) сохранена"); Assert.IsNotNull(mb0.Find("MailboxMarker"), "Маркер сканера почтомата сохранён"); // Геймплей.
+            // Обломки SideDebris_*: ящик LootCrateModel вместо бетонного блока Crate.
+            Transform debrisCrate = debris.Find("LootCrateModel"); Assert.IsNotNull(debrisCrate, "В SideDebris_* подключён LootCrateModel"); Assert.IsTrue(debrisCrate.gameObject.activeInHierarchy); Assert.IsFalse(debris.Find("Crate").gameObject.activeSelf, "Старый блок Crate скрыт"); Assert.IsNotNull(debris.GetComponent<BoxCollider>()); Assert.IsNotNull(debris.GetComponent<DecorTag>()); AssertLodStructure(debris.GetComponent<LODGroup>(), "SideDebris"); // Обломки.
+            foreach (Renderer r in debrisCrate.GetComponentsInChildren<Renderer>(true)) foreach (Material m in r.sharedMaterials) Assert.IsTrue(m != null && m.enableInstancing, "Материалы ящика в обломках инстансируемые"); // Инстансинг.
+            // Боковой лут: Visual → LootCrateModel, старые примитивы ресурса скрыты, маркер/запись/позиция не тронуты.
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); WorldPickup cratePickup = null; int sideCrates = 0; // Образец.
+            for (int i = 0; i < pickups.Count; i++) { WorldPickup p = pickups[i]; if (!p.SideLoot || p.Id == "crystal") continue; if (p.Go != null && p.Go.transform.Find("LootCrateModel") != null) { sideCrates++; if (cratePickup == null) cratePickup = p; } } // Считаем.
+            Assert.IsNotNull(cratePickup, "Хотя бы один боковой ресурс визуализирован ящиком LootCrate"); int sideLootTotal = 0; for (int i = 0; i < pickups.Count; i++) if (pickups[i].SideLoot && pickups[i].Id != "crystal") sideLootTotal++; Assert.AreEqual(sideLootTotal, sideCrates, "Все боковые ресурсы (кроме кристаллов-друз) используют LootCrate"); // Все.
+            Transform pcModel = cratePickup.Go.transform.Find("LootCrateModel"); Assert.IsTrue(pcModel.gameObject.activeInHierarchy); Assert.IsNotNull(pcModel.GetComponentInChildren<Renderer>()); Assert.IsTrue(pcModel.GetComponentInChildren<Renderer>().sharedMaterial.enableInstancing, "Материал ящика лута инстансируемый"); Assert.IsNotNull(cratePickup.Marker, "Маркер сканера ресурса сохранён"); // Модель.
+            Debug.Log($"[LunarVanTest] v0.45 spawners ok: flora={flora.name}/{floraModel.name}, vein={cf.name}/{(vein.CorePart != null ? vein.CorePart.name : "-")}, roadBeacon={roadBeacon.name}, beacon={beaconBody.name}, industrial={indBeacon.name}, terminal={mb0.name}, crates={sideCrates}"); // Лог.
+
+            // --- 4. Все материалы мира (включая новые модели) — с GPU Instancing; пресеты качества не ломают коллайдеры/геймплей/жилы ---
+            Assert.AreEqual(world.OptMaterialCount, world.OptInstancedMaterialCount, "Все уникальные материалы мира (включая Env* и клоны жил) инстансируемые"); // Инстансинг.
+            string colliderFp = CollidersFingerprint(gen); string veinFp = VeinFingerprint(world); int veinCount = world.CrystalVeins.Count; List<Vector3> cpPos = Field<List<Vector3>>(world, "_checkpointPos"); IReadOnlyList<WorldMailbox> mailboxes = world.Mailboxes; // Эталоны.
+            int prevTier = GameSettings.QualityIndex; int[] visibleAt = new int[4], culledAt = new int[4], floraAt = new int[4]; // Метрики.
+            for (int tier = 0; tier < 4; tier++) // Все четыре пресета: Низкое/Среднее/Высокое/Ультра.
+            {
+                GameSettings.QualityIndex = tier; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.45f); // Переключаем как в меню настроек.
+                EnvQualityProfile p = EnvironmentQuality.Get(tier); Assert.AreEqual(tier, q.CurrentTier, "Пресет " + p.Name + " применён в реальном времени"); // Тир.
+                Assert.AreEqual(colliderFp, CollidersFingerprint(gen), p.Name + ": коллайдеры мира идентичны — физика не зависит от графики"); // Коллайдеры.
+                Assert.AreEqual(veinFp, VeinFingerprint(world), p.Name + ": состояние/прочность жил не изменились"); Assert.AreEqual(veinCount, world.CrystalVeins.Count, p.Name + ": число жил не изменилось"); // Жилы.
+                AssertGameplayIntact(world, pickups, cpPos, mailboxes, p.Name); // Ресурсы/чекпоинты/почтоматы на месте.
+                Assert.IsTrue(flora.gameObject.isStatic && cf.gameObject.isStatic && roadBeacon.gameObject.isStatic, p.Name + ": Static-флаги декора сохранены"); // Static.
+                Assert.IsFalse(vein.CorePart.gameObject.isStatic, p.Name + ": части жилы остаются динамическими"); // Динамика жил.
+                visibleAt[tier] = q.DecorVisible; culledAt[tier] = q.DecorCulled; floraAt[tier] = q.FloraVisible; // Метрики.
+                if (tier == 0) Assert.AreEqual(0, q.ActiveLights, "Низкое: декоративные Point Lights выключены (свет только emission материалов)"); // Low.
+                else if (tier >= 2) Assert.AreEqual(q.TotalLights, q.ActiveLights, p.Name + ": включены все декоративные огни"); // High/Ultra.
+            }
+            Assert.Less(floraAt[0], floraAt[2], "Плотность флоры на «Низком» ниже, чем на «Высоком»"); Assert.Greater(culledAt[0], culledAt[2], "На «Низком» отсечено больше декора, чем на «Высоком»"); // Качество.
+            Assert.GreaterOrEqual(visibleAt[3], visibleAt[2], "На «Ультра» видно не меньше декора, чем на «Высоком»"); // Дальность.
+            GameSettings.QualityIndex = prevTier; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.3f); // Возвращаем пресет.
+            Debug.Log($"[LunarVanTest] v0.45 quality ok: visible={string.Join("/", visibleAt)}, culled={string.Join("/", culledAt)}, flora={string.Join("/", floraAt)}, collidersIntact=true"); // Лог.
+
+            // --- 5. Откол осколка от жилы CrystalField_1: отцепляется реальный дочерний Shard_* модели (Rigidbody + BoxCollider + CrystalShardPickup) ---
+            float dur0 = vein.Durability; int segs0 = vein.ActiveSegmentsCount; vein.ApplyHit(25f, vein.AimPoint, Vector3.down, false, "laser_cutter"); yield return null; // Удар резаком (25% прочности).
+            Assert.Less(vein.Durability, dur0, "Резак наносит урон жиле с моделью CrystalVein_Cluster"); Assert.AreEqual(1, vein.DroppedShardCount, "На 75% прочности откололся один осколок"); Assert.AreEqual(segs0 - 1, vein.ActiveSegmentsCount, "Отколотый Shard_* больше не числится в активных сегментах"); // Откол.
+            Assert.IsTrue(vein.CorePart.gameObject.activeInHierarchy && vein.RockBase.gameObject.activeInHierarchy, "Ядро и каменное основание остаются на месте после первого откола"); // Остаток.
+            Assert.AreEqual(1, vein.SpawnedShards.Count, "Физический осколок создан"); CrystalShardPickup shard = vein.SpawnedShards[0]; Assert.IsNotNull(shard); Assert.IsNotNull(shard.GetComponent<Rigidbody>(), "У отколотого осколка есть Rigidbody"); Assert.IsNotNull(shard.GetComponent<BoxCollider>(), "У отколотого осколка есть BoxCollider"); Assert.IsFalse(shard.gameObject.isStatic, "Осколок динамический (не Static)"); Renderer shardR = shard.GetComponent<Renderer>(); Assert.IsNotNull(shardR, "У отколотого осколка есть рендерер кристалла"); Assert.IsTrue(shardR.sharedMaterial != null && shardR.sharedMaterial.enableInstancing, "Материал осколка инстансируемый"); Assert.IsTrue(shard.gameObject.name.StartsWith("Shard_"), "Отколот реальный узел Shard_* модели: " + shard.gameObject.name); // Осколок.
+            yield return new WaitForSecondsRealtime(0.25f); // Падение осколка.
+            Debug.Log($"[LunarVanTest] v0.45 vein detach ok: shard={shard.gameObject.name}, dropped={vein.DroppedShardCount}, activeSegments={vein.ActiveSegmentsCount}, rockBase={(vein.RockBase != null ? vein.RockBase.name : "-")}"); // Лог.
+
+            // --- 6. Скриншоты v0.45: дерево, кристальная жила, маячок, почтомат, ящик лута ---
+            Vector3 fp = flora.position; Vector3 fcam = fp + flora.right * 5.0f - flora.forward * 8.5f + Vector3.up * 3.2f; world.Player.transform.position = planet.PointOnSurface(fcam.x, fcam.z) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(fcam, fp + Vector3.up * 3.2f, 55f, "Logs/v045_tree.png"); // Дерево.
+            Vector3 cp = cf.position; Vector3 ccam = cp + cf.right * 5.5f - cf.forward * 8.0f + Vector3.up * 3.0f; world.Player.transform.position = planet.PointOnSurface(ccam.x, ccam.z) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(ccam, cp + Vector3.up * 1.8f, 55f, "Logs/v045_crystal_vein.png"); // Жила.
+            Vector3 bp0 = roadBeacon.position; Vector3 bcam = bp0 + roadBeacon.right * 3.4f - roadBeacon.forward * 5.4f + Vector3.up * 2.5f; world.Player.transform.position = planet.PointOnSurface(bcam.x, bcam.z) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(bcam, bp0 + Vector3.up * 2.0f, 52f, "Logs/v045_road_beacon.png"); // Маячок.
+            Vector3 mp = mb0.position; Vector3 mcam = mp - mb0.right * 3.8f - mb0.forward * 4.2f + Vector3.up * 2.0f; world.Player.transform.position = planet.PointOnSurface(mcam.x, mcam.z) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(mcam, mp + Vector3.up * 1.25f, 50f, "Logs/v045_post_terminal.png"); // Почтомат (вид со стороны дороги на экран/щель).
+            Transform pframe = cratePickup.Go.transform.parent; Vector3 lp = pframe.position; Vector3 lcam = lp + pframe.right * 1.9f - pframe.forward * 2.7f + Vector3.up * 1.45f; world.Player.transform.position = planet.PointOnSurface(lcam.x, lcam.z) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(lcam, lp + Vector3.up * 0.45f, 48f, "Logs/v045_loot_crate.png"); // Ящик лута.
+            foreach (string shot in new[] { "Logs/v045_tree.png", "Logs/v045_crystal_vein.png", "Logs/v045_road_beacon.png", "Logs/v045_post_terminal.png", "Logs/v045_loot_crate.png" }) Assert.Greater(new FileInfo(Path.GetFullPath(shot)).Length, 15000, "Скриншот v0.45 сохранён: " + shot); // Файлы.
+            Debug.Log("[LunarVanTest] v0.45 screenshots saved: Logs/v045_*.png"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки ассетов окружения v0.45 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static Transform FindDeepStatic(Transform root, string name)
+        {
+            if (root == null) return null; if (root.name == name) return root; // Совпадение/защита.
+            for (int i = 0; i < root.childCount; i++) { Transform r = FindDeepStatic(root.GetChild(i), name); if (r != null) return r; } // Рекурсивно.
+            return null; // Не найдено.
+        }
+
+        static Renderer FindRendererStatic(Transform root, string name)
+        {
+            Transform t = FindDeepStatic(root, name); if (t == null) return null; Renderer r = t.GetComponent<Renderer>(); if (r == null) r = t.GetComponentInChildren<Renderer>(true); return r; // Рендерер узла.
+        }
+
+        static void AssertLodStructure(LODGroup lg, string label)
+        {
+            Assert.IsNotNull(lg, label + ": есть LODGroup"); LOD[] lods = lg.GetLODs(); Assert.IsNotNull(lods); Assert.GreaterOrEqual(lods.Length, 2, label + ": ≥2 уровня LOD"); // Уровни.
+            int n0 = lods[0].renderers != null ? lods[0].renderers.Length : 0, n1 = lods[lods.Length - 1].renderers != null ? lods[lods.Length - 1].renderers.Length : 0; // Состав.
+            Assert.Greater(n0, 0, label + ": LOD0 не пуст"); Assert.Greater(n1, 0, label + ": упрощённый LOD не пуст"); Assert.Less(n1, n0, label + ": упрощённый LOD легче полного"); Assert.LessOrEqual(lods[lods.Length - 1].screenRelativeTransitionHeight, 0.05f, label + ": дальний порог отсечения ≤0.05"); // Структура.
+        }
+
         static void CaptureCamera(Camera cam, string relativePath)
         {
             try

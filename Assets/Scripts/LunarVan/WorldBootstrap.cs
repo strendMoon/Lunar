@@ -423,6 +423,7 @@ namespace LunarVan // Пространство имён игры.
             _pickups.Clear(); // Чистим список предметов.
             _veins.Clear(); _drills.Clear(); // v0.23: чистим жилы и буровые установки (старый мир будет уничтожен).
             _mailboxes.Clear(); // Чистим почтоматы.
+            ResetEnvironmentModelStats(); // v0.45: сброс статистики моделей окружения (деревья/жилы/маячки/почтоматы/ящики).
             _checkpointArc.Clear(); _checkpointPos.Clear(); _checkpointTops.Clear(); _checkpointOn.Clear(); // Чистим чекпоинты.
             _lastCheckpoint = 0; // Сбрасываем прогресс.
             // --- Дорога, площадки, разметка, вехи ---
@@ -439,6 +440,7 @@ namespace LunarVan // Пространство имён игры.
             BuildBiomeEnvironment(); // Четыре биома (лес, руины, разломы, гейзеры) и лендмарки на переходах; LODGroup/instancing/Static.
             AttachPendingGrottos(); // Кристальные гроты боковых лут-зон становятся добываемыми жилами (в конце списка, после полей и кластеров).
             BuildWorldDressing(); // Шаг 3: сотни 3D-объектов по всей карте (скалы, деревья, кристаллы, кусты, индустриальные опоры/трубы/маячки, обломки) с GPU Instancing и LODGroup.
+            BuildEnvironmentModels(); // v0.45: точечная подмена визуала деревьев/друз/маячков/почтоматов/ящиков на стилизованные FBX-модели (коллайдеры/свет/DecorTag/имя сохраняются).
             BuildWorldOptimizations(); // Шаг 4: GPU Instancing на всех материалах мира, LODGroup для всего крупного декора/конструкций, Static, Occlusion Area и простые коллайдеры.
             // --- Ставим фургон и игрока ---
             int finalIdx = Planet.RoutePoints.Length - 1; // Индекс финальной точки.
@@ -1738,6 +1740,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (frame == null || core == null) return null; // Нет основы.
             frame.gameObject.layer = Layers.Prop; // Слой жилы/декора для Raycast инструмента и столкновений.
+            SwapCrystalVeinModel(frame, ref core, ref rockBase, segments); // v0.45: визуал жилы — CrystalVein_Cluster (RockBase/Core/Shard_0..3), старые примитивы скрыты; контракт откола сохранён.
             CrystalVein vein = frame.gameObject.GetComponent<CrystalVein>(); if (vein == null) vein = frame.gameObject.AddComponent<CrystalVein>(); // Компонент жилы.
             vein.Initialize(this, _veins.Count, rockBase, core, segments, maxDurability); // Инициализация (прочность, материалы, искры).
             _veins.Add(vein); // В список мира.

@@ -1,8 +1,16 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.44-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.44.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.44.0/LunarVan_Windows_x64_v0.44-dev.zip)
+Текущая версия: **v0.45-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.45.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.45.0/LunarVan_Windows_x64_v0.45-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.44-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.45-dev)
+
+### Стилизованные ретро-sci-fi ассеты окружения из Blender · v0.45-dev
+
+| | |
+|---|---|
+| ![Инопланетное дерево AlienTree_02: изогнутый гранёный ствол с комлем, фасетчатые бирюзовые кроны и светящиеся почки-вставки](docs/screenshots/v045_tree.png) | ![Кристальная жила CrystalField_1 с моделью CrystalVein_Cluster: каменное основание RockBase, центральный кристалл Core и дочерние осколки Shard_0..3](docs/screenshots/v045_crystal_vein.png) |
+| ![Ретро-индустриальный дорожный маячок RoadBeacon: металлическая тренога, оранжевый корпус, антенна и светящийся фонарь под клеткой](docs/screenshots/v045_road_beacon.png) | ![Почтомат PostTerminal на чекпоинте: янтарный корпус, бирюзовый экран, щель для писем и антенна с огоньком](docs/screenshots/v045_post_terminal.png) |
+| ![Ретро-контейнер LootCrate в боковой точке лута: оранжевый корпус, бежевая крышка, тёмный каркас, замки и жёлтая маркировка](docs/screenshots/v045_loot_crate.png) | ![Ретро-модули салона v0.44: верстак, генератор, щиток, кассета, динамо и кресла](docs/screenshots/v044_workbench.png) |
 
 ### Панель обучения с кнопкой «ДАЛЕЕ [ENTER]» (v0.41-dev)
 
@@ -118,6 +126,26 @@
 ---
 
 ## История версий
+
+### Стилизованные ретро-sci-fi ассеты окружения из Blender: деревья, кристальные жилы, маячки, почтоматы, ящики лута · v0.45-dev
+
+**Сделано (`Tools/Blender/generate_lunar_environment.py`, `LunarEnvironmentAssetSetup.cs`, `WorldBootstrap.EnvironmentModels.cs`):**
+- **Blender-генерация (установленный Blender 5.3.1, `--background --python Tools/Blender/generate_lunar_environment.py`) → `Assets/Models/Environment/`:** `AlienTree_01.fbx` (7 мешей: изогнутый S-образный гранёный ствол с комлем/корнями и ветвями, 4+3 фасетчатых «кристалла-облака» крон, 6 emission-вставок-октаэдров и полоса светящейся коры, h ≈ 5.6 м), `AlienTree_02.fbx` (7 мешей: скрученный двойным изгибом ствол, зонтичные плоские кроны-парасоли, свисающие светящиеся почки, h ≈ 4.9 м), `CrystalVein_Cluster.fbx` (6 мешей: каменное основание `RockBase` из сросшихся гранёных валунов, центральный гексагональный кристалл `Core` с остриём, 4 дочерних осколка `Shard_0..3` с собственными пивотами в центре и утопленными в породу основаниями), `RoadBeacon.fbx` (13 мешей: бетонная подушка, металлическая тренога с раскосами и башмаками, оранжевый корпус-бак с жёлтым поясом, панель с экраном-индикатором, фонарь `Lamp` под защитной клеткой, антенна с красным огоньком), `PostTerminal.fbx` (16 мешей, лицо — локальная -X: основание с болтами, тумба, янтарный корпус с фасками и угловыми накладками, козырёк, бежевая передняя панель, экран `Display` с рамкой и строками, щель `Slot` с индикатором, 3 кнопки, эмблема-конверт, антенна с огоньком, вент. рёбра), `LootCrate.fbx` (7 мешей, лицо — -Z: оранжевый корпус, бежевая крышка, тёмный каркас/салазки/углы/ручки, стальные замки, жёлтая маркировка, янтарный индикатор).
+- **Единая ретро-sci-fi палитра:** 24 материала `Env*` (тёмная кора, бирюзовые/фиолетовые кроны и почки, 4 цвета кристаллов, порода, ржавый/тёмный/стальной металл, оранжевая эмаль, жёлтая маркировка, бежевый пластик, бетон, резина, тёмный экран, янтарный/бирюзовый/красный Emission) — `enableInstancing = true` у всех.
+- **`LunarEnvironmentAssetSetup.EnsureAssets()`** (вызывается в `SetupAndTest`/`BuildWindows`/`CreateSceneMenu`): импорт FBX без анимации/камер/света, создание материалов в `Assets/Resources/Prototype/Environment/Materials/Env*.mat` (доступны в рантайме), сохранение 6 префабов `Assets/Resources/Prototype/Environment/*.prefab` (без MeshCollider, с сохранёнными пивотами `RockBase`/`Core`/`Shard_*`/`Lamp`).
+- **`WorldBootstrap.EnvironmentModels.cs` (partial `WorldBootstrap`)**: `BuildEnvironmentModels()` вызывается в `BuildExpedition` после `BuildWorldDressing()` и до `BuildWorldOptimizations()`; подмена визуала идёт через общие материалы-ассеты и/или существующие общие материалы шага 3 (на `Dress*`-объектах не растёт число уникальных материалов), масштаб модели подгоняется под габариты старого визуала (`FitModelToBounds`), старые примитивы скрываются `SetActive(false)` с сохранением имён, `DecorTag.DetailChildNames` переводятся на узлы новых моделей, `LODGroup` пересобирается (`SetEnvironmentLod`: LOD0 — все рендереры модели, LOD1 — 2–3 основных, порог 0.025).
+- **Деревья:** `Flora_Tree_*` (74 шт., шаг 3) и `ForestTree_*` (кристальный лес) — попеременно `AlienTree_01`/`AlienTree_02`, `Landmark_GiantTree_*` — `AlienTree_02`; палитра ствола/кроны/свечения берётся из старых материалов (бирюза/фиолет/розовый), поэтому цвета леса и шага 3 сохранены.
+- **Кристальные жилы:** `SwapCrystalVeinModel()` вызывается из `AttachVein()` ДО `CrystalVein.Initialize`: `CrystalField_*` (95 жил, 100 hp), `BigCrystal_*`/`RiftCrystal_*` (50 кластеров, 120 hp) и кристальные гроты получают части `Core`/`RockBase`/`Shard_0..3` модели `CrystalVein_Cluster` (цвет кристалла выбирается по материалу старой жилы). `CrystalVein` по-прежнему клонирует материал ядра/осколков с GPU Instancing, плавно уменьшает масштаб и гасит Emission, при порогах 25% отцепляет реальные `Shard_*` (Rigidbody + BoxCollider + CrystalShardPickup) и после выработки оставляет `RockBase`. Декоративные друзы `DressCrystal_*` (94 шт.) получили модель кластера без компонента жилы (материалы — из палитры шага 3).
+- **Маячки:** `RoadBeacon_*` (51 шт.) — `RoadBeaconModel` (оранжевый корпус — Env*-ассет, стальные/тёмные/жёлтые детали — общие материалы шага 3; `WarmBeaconLight` и коллайдер сохранены); `IndustrialBeacon_*` — модель с перенесённым `PulseGlow` на новую лампу (цвет/скорость/фаза старые) и сохранённым `BeaconLight`; аварийные `Beacon_*` (каждый третий ориентир) — новая модель занимает имя `BeaconBody` (прямой дочерний `Lamp` с `PulseGlow`), старый корпус переименован в `LegacyBeaconBody` и скрыт, `DustMound`/`BeaconLight` сохранены, вешки-столбики `Post` не тронуты.
+- **Почтоматы:** все 9 `Mailbox_i/Postbox` получили `PostTerminalModel` (янтарный корпус/бирюзовый экран — старые материалы), старые части скрыты; `MailboxMarker`, `WorldMailbox.Pos`, письма и интерактив не изменены.
+- **Ящики лута:** все 42 боковых ресурса (`SideLoot`, кроме кристаллов-друз, включая `polymer` без старого меша) визуализированы `LootCrateModel`; блок `Crate` в `SideDebris_*` (41 шт.) заменён моделью контейнера с материалами палитры шага 3.
+- **Сохранность:** коллайдеры, свет, `DecorTag`/`LODGroup`, `Static`-флаги (корни декора статичны, части жил динамические), Terrain, маршрут, награды, сеть и привязка к пресетам графики (Ультра/Высокие/Средние/Низкие) не изменены; `BuildWorldOptimizations` включает GPU Instancing на всех материалах мира (877/877) и видит LODGroup новых моделей.
+
+**Проверка:**
+- `LUNAR_ENV_ASSETS_OK`: 6 моделей/6 префабов, 24 материала; PlayMode: **40/40** — новый `EnvV045_BlenderEnvironmentAssets_SwappedSpawners_Instancing_Quality_And_GameplayIntact` (6 FBX/префабов и 24 инстансируемых материала, `bound=572`: деревья 134, кристаллы 242, маячки 104, почтоматы 9, ящики 83, скрыто 3182 старых примитива; проверены образцы каждого спавнера, откол реального `Shard_3` с Rigidbody/BoxCollider, все 4 пресета качества с неизменными коллайдерами/жилами/геймплеем, скриншоты `v045_tree/crystal_vein/road_beacon/post_terminal/loot_crate.png`). Все прежние тесты (v0.14–v0.44) проходят.
+- `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.45-dev (x64, Mono2x): `BUILD_WINDOWS_RESULT=Succeeded`, 187 830 944 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.45-dev.zip` (65 818 987 байт).
+
+---
 
 ### Ретро-модули салона из Blender: верстак, реактор, динамо, кассета, щиток, кресла · v0.44-dev
 
