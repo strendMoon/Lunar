@@ -28,7 +28,7 @@
 
 | | |
 |---|---|
-| ![LUNAR BOARD: крупный заголовок главного меню, кнопки «Создать комнату»/«Присоединиться», чистый футер](docs/screenshots/v034_mainmenu_lunar_board.png) | ![Чистое окно «Полевой рюкзак»: 5 центрированных слотов экипировки с увеличенными иконками и без названий/лишних подсказок](docs/screenshots/v034_inventory_clean.png) |
+| ![LUNAR BOARD: крупный заголовок главного меню, кнопки «Создать комнату»/«Присоединиться», чистый футер](docs/screenshots/mainmenu_lunar_board.png) | ![Чистое окно «Полевой рюкзак»: 5 центрированных слотов экипировки с увеличенными иконками и без названий/лишних подсказок](docs/screenshots/inventory_clean_v034.png) |
 
 ### Броневик · v0.33-dev: колёса без клиппинга (колея +0,25 м, руль 25°, приподнятые расширенные арки)
 
@@ -40,22 +40,22 @@
 
 | | |
 |---|---|
-| ![Лобби хоста: StartHost, автоматически определённый IPv4, кнопка «Скопировать IP» и 4 слота игроков](docs/screenshots/map_v032_host_lobby.png) | ![Окно «Присоединиться»: поле IP с автосохранением, статус «Ошибка: сервер не найден» и кнопка отмены](docs/screenshots/map_v032_join_error.png) |
+| ![Лобби хоста: StartHost, автоматически определённый IPv4, кнопка «Скопировать IP» и 4 слота игроков](docs/screenshots/coop_v032_host_lobby.png) | ![Окно «Присоединиться»: поле IP с автосохранением, статус «Ошибка: сервер не найден» и кнопка отмены](docs/screenshots/coop_v032_join_error.png) |
 
 ### Оптимизация · Шаг 4 (v0.31-dev): один и тот же вид на «Низком», «Высоком» и «Ультра»
 
 | | |
 |---|---|
-| ![Низкое: минимальные дистанции декора, без флоры и огней декора, упрощённый LOD, только Emission кристаллов](docs/screenshots/map_v031_quality_low.png) | ![Высокое (по умолчанию): полная плотность флоры, мягкие тени, все огни и объёмная дымка](docs/screenshots/map_v031_quality_high.png) |
-| ![Ультра: максимальные дистанции декора и лендмарков, полная плотность и плотная объёмная дымка](docs/screenshots/map_v031_quality_ultra.png) | |
+| ![Низкое: минимальные дистанции декора, без флоры и огней декора, упрощённый LOD, только Emission кристаллов](docs/screenshots/step4_quality_low.png) | ![Высокое (по умолчанию): полная плотность флоры, мягкие тени, все огни и объёмная дымка](docs/screenshots/step4_quality_high.png) |
+| ![Ультра: максимальные дистанции декора и лендмарков, полная плотность и плотная объёмная дымка](docs/screenshots/step4_quality_ultra.png) | |
 
 ### Наполнение мира · Шаг 3 (v0.30-dev): биомы, лендмарки и боковые точки лута
 
 | | |
 |---|---|
-| ![Кристальный инопланетный лес: изогнутое биолюминесцентное дерево, гигантские грибы и кораллы у дороги](docs/screenshots/map_v030_forest.png) | ![Индустриальный каньон и руины: полуразрушенная эстакада, трубы, контейнеры и маяки](docs/screenshots/map_v030_industrial.png) |
-| ![Гейзерное плато: дымящиеся расщелины, парящие камни и крупные светящиеся кристаллы](docs/screenshots/map_v030_geyser_plateau.png) | ![Дальний лендмарк на границе биомов: каменная арка с рунами, развёрнутая проёмом к дороге](docs/screenshots/map_v030_landmark.png) |
-| ![Боковая точка лута в 50–150 м от колеи: кристальный грот с добываемой жилой и повышенным лутом](docs/screenshots/map_v030_side_poi.png) | |
+| ![Кристальный инопланетный лес: изогнутое биолюминесцентное дерево, гигантские грибы и кораллы у дороги](docs/screenshots/step3_v030_forest.png) | ![Индустриальный каньон и руины: полуразрушенная эстакада, трубы, контейнеры и маяки](docs/screenshots/step3_v030_industrial.png) |
+| ![Гейзерное плато: дымящиеся расщелины, парящие камни и крупные светящиеся кристаллы](docs/screenshots/step3_v030_geyser_plateau.png) | ![Дальний лендмарк на границе биомов: каменная арка с рунами, развёрнутая проёмом к дороге](docs/screenshots/step3_v030_landmark.png) |
+| ![Боковая точка лута в 50–150 м от колеи: кристальный грот с добываемой жилой и повышенным лутом](docs/screenshots/step3_v030_side_poi.png) | |
 
 ### Визуал и наполнение карты (v0.28–v0.29-dev)
 
@@ -66,7 +66,7 @@
 | ![Горный хребет периметра без тумана: многослойные скалы и пики вместо обрубленного края карты](docs/screenshots/map_v029_perimeter_ridge.png) | ![Тот же хребет в спокойном Exp2-тумане: горизонт мягко растворяется в сине-фиолетовой дымке](docs/screenshots/map_v029_perimeter_fog.png) |
 | ![Широкий 3D-мост (настил 8,8 м, BoxCollider 9 м) через глубокий разлом](docs/screenshots/route_v028_bridge.png) | ![Безопасная площадка чекпоинта и почтомата с ровным покрытием и длинными тенями](docs/screenshots/route_v028_checkpoint_pad.png) |
 | ![Ударный кратер с валом и 3D-объектами вокруг](docs/screenshots/map_v029_crater_dressing.png) | ![Индустриальный маячок с тёплой янтарной лампой (Emission + Bloom)](docs/screenshots/map_v029_amber_beacon.png) |
-| ![Экран «Персонаж» v0.26: никнейм, ползунки телосложения/кожи/цвета волос/ткани, причёска, лицо и гражданская одежда, живое 3D-превью без шлема и скафандра](docs/screenshots/mainmenu_character_v026.png) | ![Фон главного меню](docs/screenshots/mainmenu_backdrop.png) |
+| ![Экран «Персонаж» v0.26: никнейм, ползунки телосложения/кожи/цвета волос/ткани, причёска, лицо и гражданская одежда, живое 3D-превью без шлема и скафандра](docs/screenshots/mainmenu_character.png) | ![Фон главного меню](docs/screenshots/mainmenu_view.png) |
 | ![HUD жизнеобеспечения: HP, кислород, RAD, фильтр, датчик бури](docs/screenshots/hud_calm.png) | ![HUD: предупреждение о буре](docs/screenshots/hud_storm_warning.png) |
 | ![HUD: буря, радиация и активный фильтр](docs/screenshots/hud_storm_filter.png) | ![HUD: низкое здоровье и виньетка](docs/screenshots/hud_low_hp.png) |
 | ![Рюкзак: 5 слотов экипировки и превью персонажа](docs/screenshots/inventory_equipment.png) | ![Рюкзак: снятый шлем в герметичной кабине](docs/screenshots/inventory_no_helmet.png) |
@@ -74,8 +74,8 @@
 | ![Добыча кристаллической жилы ручным лазерным резаком v0.23: луч, искры и уменьшение жилы](docs/screenshots/van_v023_mining.png) | ![Переносная мини-буровая установка v0.23 сама стачивает кристаллическую жилу](docs/screenshots/van_v023_drill.png) |
 | ![Кабина v0.24: закрытые лобовые бронешторки и ретро-экран «Радар / Ночное видение» в бурю](docs/screenshots/van_v024_radar_storm.png) | ![Открытые лобовые бронешторки v0.24 уехали под козырёк крыши, обзор свободен](docs/screenshots/van_v024_front_shutter_open.png) |
 | ![Кабина v0.25: предупреждение низкого заряда 20% — мигает индикатор и сегмент батареи](docs/screenshots/van_v025_low_battery.png) | ![Кабина v0.25: 0% заряда — фары и свет погасли, осталась тусклая аварийная подсветка приборки](docs/screenshots/van_v025_zero_battery.png) |
-| ![Сборка предмета на верстаке](docs/screenshots/crafting_progress.png) | ![Салон v0.17: приборка, тумблеры и индикаторы](docs/screenshots/van_dashboard.png) |
-| ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_generator.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
+| ![Сборка предмета на верстаке](docs/screenshots/crafting_progress.png) | ![Салон v0.17: приборка, тумблеры и индикаторы](docs/screenshots/van_v017_dashboard.png) |
+| ![Салон v0.17: кристальный энергоприёмник и щиток](docs/screenshots/van_v017_generator.png) | ![Вид водителя v0.20: наклонная приборка и низкий руль](docs/screenshots/van_cockpit.png) |
 | ![Руки на руле v0.20: поворот и перехват, приборы читаются](docs/screenshots/van_cockpit_steer.png) | ![Открытая боковая дверь и выдвижные ступени](docs/screenshots/van_door_open.png) |
 | ![Трап в сложенном виде](docs/screenshots/stairs_folded.png) | ![Бронешторка окна и стекло](docs/screenshots/armor_window_open.png) |
 | ![Персонаж в превью рюкзака](docs/screenshots/player_preview.png) | ![Взгляд вниз: анимированное тело, ноги и руки](docs/screenshots/body_look_down.png) |
@@ -209,7 +209,7 @@
 **Проверка:**
 - PlayMode: **30/30** — добавлен `UiV034_LunarBoard_Rename_CleanCraftInventory_DynamicObjectiveStack_And_VisorHud` (productName и заголовок Lunar Board, чистота верстака, «Полевой рюкзак»/«Персонаж», 5 слотов с центрированием/отступом/увеличенной иконкой/скрытым названием/тултипами, 5-секундный баннер с авто-высотой и стеком ассистента, визор-HUD и сохранность обучения/подсказок/тултипов) + все прежние 29 (в `Survival` обновлены проверки скрытых названий слотов и скрытия HUD без шлема). Логика крафта, 5 слотов экипировки, тултипы, обучение, чекпоинты, почтоматы, броневик, буря и сеть не изменялись.
 - `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.34-dev: `BUILD_WINDOWS_RESULT=Succeeded`; `README_WINDOWS.txt` обновлён.
-- Скриншоты: `docs/screenshots/v034_mainmenu_lunar_board.png`, `v034_inventory_clean.png`; обновлены `inventory_equipment.png`, `inventory_no_helmet.png`, `assistant_hint.png`, `tutorial_step1.png`, `mainmenu_backdrop.png`.
+- Скриншоты: `docs/screenshots/mainmenu_lunar_board.png`, `v034_inventory_clean.png`; обновлены `inventory_equipment.png`, `inventory_no_helmet.png`, `assistant_hint.png`, `tutorial_step1.png`, `mainmenu_backdrop.png`.
 
 ---
 
@@ -248,7 +248,7 @@
 **Проверка:**
 - PlayMode: **28/28** — добавлен `CoopV032_RadminVpn_HostLobby_DirectIP_JoinUI_ParentSpaceSync_And_SinglePlayerSafe` (кнопки меню, `StartHost()` и лобби с IPv4/копированием, спавн префаба игрока и HUD, Parent-Space Sync с движением фургона и возвратом в World Space, экипировка/предмет/голос в группе VoiceChat, удалённое движение и парковка кузова, сериализация снимков мира/бури, хост-авторитет автосохранения, окно «Присоединиться» с сохранением IP, ошибкой «сервер не найден» и отменой, сохранность одиночного режима) + все прежние 27 тестов.
 - `SetupAndTest`: `SETUP_AND_SELFTEST_OK`; Windows-сборка v0.32-dev: `BUILD_WINDOWS_RESULT=Succeeded`.
-- Скриншоты: `docs/screenshots/map_v032_host_lobby.png`, `docs/screenshots/map_v032_join_error.png`.
+- Скриншоты: `docs/screenshots/coop_v032_host_lobby.png`, `docs/screenshots/coop_v032_join_error.png`.
 
 ---
 
