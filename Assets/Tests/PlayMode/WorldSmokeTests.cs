@@ -4405,6 +4405,207 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время проверки шага 3 (визуал карты) были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        // Ближайшая дуга маршрута (в метрах от старта) для мировой точки — для проверки распределения декора по биом-секциям.
+        static float NearestRouteArc(PlanetTerrain planet, Vector3 pos)
+        {
+            Vector3[] pts = planet.RoutePoints; int best = 0; float bd = float.MaxValue; // Лучший индекс.
+            for (int i = 0; i < pts.Length; i++) { float dx = pos.x - pts[i].x, dz = pos.z - pts[i].z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = i; } } // Ближайшая точка.
+            return best * 4f; // Шаг трассы 4 м.
+        }
+
+        // Точка съёмки с противоположной от объекта стороны дороги: вид через полотно на биомный объект/лендмарк/лут-зону.
+        static Vector3 SideViewPosition(PlanetTerrain planet, Vector3 target, float back, float height)
+        {
+            float arc = NearestRouteArc(planet, target); Vector3 rp = planet.RoutePointAt(arc, 0f); Vector3 d = target - rp; d.y = 0f; if (d.sqrMagnitude < 0.01f) d = Vector3.forward; d.Normalize(); // Направление от дороги к объекту.
+            float roadY = planet.RouteRadiusAt(Mathf.Clamp(arc, 0f, planet.RouteActualLength - 1f)); // Высота дороги в этой точке.
+            return new Vector3(rp.x, roadY, rp.z) - d * back + Vector3.up * height; // Камера на дороге/противоположной обочине, чуть выше полотна.
+        }
+
+        // Точка съёмки со стороны дороги по локальной оси объекта (frame.right): надёжно для наклонных эстакад и гейзеров на склонах.
+        static Vector3 RoadSideOfObject(PlanetTerrain planet, Transform obj, float towardRoad, float height)
+        {
+            Vector3 p = obj.position; float arc = NearestRouteArc(planet, p); Vector3 rp = planet.RoutePointAt(arc, 0f); Vector3 toRoad = rp - p; toRoad.y = 0f; // Направление к ближайшей точке маршрута.
+            Vector3 dir = obj.right * Mathf.Sign(Vector3.Dot(toRoad, obj.right)); if (dir.sqrMagnitude < 0.01f) dir = toRoad.normalized; // Сторона дороги в локальных осях объекта.
+            Vector3 cam = p + dir * towardRoad; cam.y = planet.SurfaceHeight(cam.x, cam.z) + height; return cam; // Над грунтом у дороги.
+        }
+
+        static void AimPlayerAtRoad(WorldBootstrap world, PlanetTerrain planet, Vector3 target)
+        {
+            float arc = NearestRouteArc(planet, target); Vector3 rp = planet.RoutePointAt(arc, 0f); world.Player.transform.position = planet.PointOnSurface(rp.x, rp.z) + Vector3.up * 0.2f; // Ставим игрока на дорогу рядом с объектом, чтобы EvaluateDecor включил декор вокруг.
+        }
+
+        [UnityTest]
+        public IEnumerator WorldV030_Step3_BiomeZones_Scenery_Landmarks_SidePOIs_And_CrystalVeins() // Шаг 3 сборки карты: 8 биом-зон по 1000 м (≈56 с хода) с плавным перетеканием декора, наполнение 4 биомов, дальние лендмарки на границах, освещённые чекпоинты с почтоматами, 14 боковых POI с лутом и добываемыми кристальными жилами, ресурсы вдоль колеи, чистый проезд.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            PlanetTerrain planet = world.Planet; Transform gen = world.GeneratedRoot; WorldQualityManager q = world.Quality; // Ссылки.
+            GameSettings.QualityIndex = 2; GameSettings.ApplyQuality(); yield return null; yield return new WaitForSecondsRealtime(0.4f); // «Высокое» — полная плотность.
+
+            // --- 1. Крупные биом-зоны: 8 секций по 1000 м (≈40–60 с непрерывной езды), 4 биома, плавные переходы ---
+            float L = planet.RouteActualLength; Assert.That(L, Is.InRange(7900f, 8100f), "Маршрут ~8 км"); // Длина.
+            Assert.AreEqual(1000f, PlanetTerrain.SectionLength, 0.001f, "Длина одной биом-секции — 1000 м"); // Секция.
+            float zoneSeconds = PlanetTerrain.SectionLength / 18f; // Время прохождения секции на максимальной скорости броневика (~18 м/с).
+            Assert.That(zoneSeconds, Is.InRange(40f, 60f), $"Смена пейзажа каждые ~40–60 с непрерывной езды (сейчас {zoneSeconds:0.0} с)"); // Ритм.
+            PlanetTerrain.BiomeType[] expected = { PlanetTerrain.BiomeType.CrystalForest, PlanetTerrain.BiomeType.IndustrialCanyon, PlanetTerrain.BiomeType.RiftBridges, PlanetTerrain.BiomeType.GeyserPlateau, PlanetTerrain.BiomeType.CrystalForest, PlanetTerrain.BiomeType.IndustrialCanyon, PlanetTerrain.BiomeType.RiftBridges, PlanetTerrain.BiomeType.GeyserPlateau }; // Ритм биомов.
+            int sectionCount = Mathf.CeilToInt(L / PlanetTerrain.SectionLength); Assert.AreEqual(8, sectionCount, "8 биом-секций на 8 км"); // Секций 8.
+            for (int sec = 0; sec < 8; sec++) Assert.AreEqual(expected[sec], planet.BiomeTypeAt(sec * 1000f + 500f), $"Секция {sec + 1}: ожидается биом {expected[sec]}"); // Порядок.
+            for (int b = 1; b <= 7; b++) // Плавные цветовые переходы на границах: оттенок и акцент непрерывны.
+            {
+                float bs = b * 1000f; Color tA = planet.BiomeTintAt(bs - 80f), tB = planet.BiomeTintAt(bs + 80f), tM = planet.BiomeTintAt(bs); // До/после/на границе.
+                Assert.Less(ColorDiff(tM, Color.Lerp(tA, tB, 0.5f)), 0.05f, $"Граница {b}: оттенок биома плавно смешивается 50/50"); // Плавность цвета.
+            }
+            Debug.Log($"[LunarVanTest] v0.30 zones ok: sections=8 × 1000 m, order=CF/IC/RB/GP ×2, zoneTime={zoneSeconds:0.0} s at 18 m/s"); // Лог.
+
+            // --- 2. Наполнение каждого биома и плавное перетекание декора у границ ---
+            int forestTrees = 0, mushrooms = 0, corals = 0, overpasses = 0, pipes = 0, derricks = 0, containers = 0, indBeacons = 0, riftCrystals = 0, riftPylons = 0, riftMists = 0, geysers = 0, floatingStones = 0, bigCrystals = 0, fringeCount = 0; // Счётчики по типам.
+            int[] secTrees = new int[8], secMush = new int[8], secCorals = new int[8], secOver = new int[8], secPipes = new int[8], secDerrick = new int[8], secCont = new int[8], secIndBeacon = new int[8], secRiftCry = new int[8], secRiftPylon = new int[8], secRiftMist = new int[8], secGeyser = new int[8], secFloat = new int[8], secBigCry = new int[8]; // По секциям.
+            float minSceneryLat = 999f; string minSceneryName = ""; int sceneryRoots = 0; // Контроль чистоты проезда.
+            foreach (Transform ch in gen) // По объектам мира.
+            {
+                string nm = ch.name; int kind = -1; string[] pref = { "ForestTree_", "GiantMushroom_", "AlienCoral_", "IndustrialOverpass_", "IndustrialPipes_", "IndustrialDerrick_", "IndustrialContainer_", "IndustrialBeacon_", "RiftCrystal_", "RiftPylon_", "RiftMist_", "Geyser_", "FloatingStone_", "BigCrystal_" }; // Префиксы биомного декора.
+                for (int k = 0; k < pref.Length; k++) if (nm.StartsWith(pref[k])) { kind = k; break; } // Тип найден.
+                if (kind < 0) continue; // Не биомный декор.
+                Vector3 p = ch.position; float lat = planet.DistanceToRoute(p); float sArc = NearestRouteArc(planet, p); int sec = Mathf.Clamp(Mathf.FloorToInt(sArc / PlanetTerrain.SectionLength), 0, 7); // Позиция/секция.
+                sceneryRoots++; // Объект биомного декора учтён.
+                float deckY = planet.RouteRadiusAt(Mathf.Clamp(sArc, 0f, planet.RouteActualLength - 1f)); bool underBridge = kind == 10 && p.y < deckY - 3f; // Свечение на дне разлома под настилом моста — не на проезжей части.
+                if (!underBridge && lat < minSceneryLat) { minSceneryLat = lat; minSceneryName = nm; } // Минимальное удаление от оси (для объектов на уровне/выше полотна).
+                switch (kind) // Учёт по типу и секции.
+                {
+                    case 0: forestTrees++; secTrees[sec]++; break; case 1: mushrooms++; secMush[sec]++; break; case 2: corals++; secCorals[sec]++; break;
+                    case 3: overpasses++; secOver[sec]++; break; case 4: pipes++; secPipes[sec]++; break; case 5: derricks++; secDerrick[sec]++; break; case 6: containers++; secCont[sec]++; break; case 7: indBeacons++; secIndBeacon[sec]++; break;
+                    case 8: riftCrystals++; secRiftCry[sec]++; break; case 9: riftPylons++; secRiftPylon[sec]++; break; case 10: riftMists++; secRiftMist[sec]++; break;
+                    case 11: geysers++; secGeyser[sec]++; break; case 12: floatingStones++; secFloat[sec]++; break; case 13: bigCrystals++; secBigCry[sec]++; break;
+                }
+                // Плавное перетекание: объект биома, находящийся в чужой секции в пограничной полосе 85 м от границы.
+                bool own = false; PlanetTerrain.BiomeType bt = expected[sec]; // Биом секции, где стоит объект.
+                if (kind <= 2) own = bt == PlanetTerrain.BiomeType.CrystalForest; else if (kind >= 3 && kind <= 7) own = bt == PlanetTerrain.BiomeType.IndustrialCanyon; else if (kind >= 8 && kind <= 10) own = bt == PlanetTerrain.BiomeType.RiftBridges; else if (kind >= 11 && kind <= 12) own = bt == PlanetTerrain.BiomeType.GeyserPlateau; else own = bt == PlanetTerrain.BiomeType.GeyserPlateau || bt == PlanetTerrain.BiomeType.CrystalForest; // BigCrystal — GP и CF.
+                if (!own) { float local = sArc - sec * PlanetTerrain.SectionLength; float edge = Mathf.Min(local, PlanetTerrain.SectionLength - local); if (edge <= 85f) fringeCount++; else Assert.Fail($"Объект {nm} биома {kind} попал в чужую секцию {sec} вдали от границы (s={sArc:0}, edge={edge:0})"); } // Пограничная полоса.
+            }
+            // Кристальный лес (секции 1 и 5): изогнутые деревья, гигантские грибы/кораллы.
+            Assert.GreaterOrEqual(forestTrees, 20, "Кристальный лес: разреженные биолюминесцентные деревья с изогнутыми стволами"); Assert.GreaterOrEqual(mushrooms, 10, "Кристальный лес: гигантские светящиеся грибы"); Assert.GreaterOrEqual(corals, 10, "Кристальный лес: инопланетные кораллы"); // Всего.
+            for (int k = 0; k < 2; k++) { int sec = k * 4; Assert.GreaterOrEqual(secTrees[sec], 5, $"Лесная секция {sec + 1}: деревья"); Assert.GreaterOrEqual(secMush[sec], 2, $"Лесная секция {sec + 1}: грибы"); Assert.GreaterOrEqual(secCorals[sec], 2, $"Лесная секция {sec + 1}: кораллы"); } // По секциям.
+            // Индустриальный каньон (секции 2 и 6): эстакады, трубы, вышки, контейнеры, редкие маяки.
+            Assert.GreaterOrEqual(overpasses, 5); Assert.GreaterOrEqual(pipes, 8); Assert.GreaterOrEqual(derricks, 4); Assert.GreaterOrEqual(containers, 10); Assert.GreaterOrEqual(indBeacons, 6); // Всего.
+            for (int k = 0; k < 2; k++) { int sec = 1 + k * 4; Assert.GreaterOrEqual(secOver[sec], 2, $"Индустриальная секция {sec + 1}: эстакады"); Assert.GreaterOrEqual(secPipes[sec], 2, $"Индустриальная секция {sec + 1}: трубы"); Assert.GreaterOrEqual(secDerrick[sec], 1, $"Индустриальная секция {sec + 1}: вышки"); Assert.GreaterOrEqual(secCont[sec], 2, $"Индустриальная секция {sec + 1}: контейнеры"); Assert.GreaterOrEqual(secIndBeacon[sec], 1, $"Индустриальная секция {sec + 1}: маяки"); } // По секциям.
+            // Разломы (секции 3 и 7): кристаллы, огни у мостов, свечение на дне; мосты в этих секциях.
+            Assert.GreaterOrEqual(riftCrystals, 10); Assert.GreaterOrEqual(riftPylons, 8); Assert.GreaterOrEqual(riftMists, 10); // Всего.
+            for (int k = 0; k < 2; k++) { int sec = 2 + k * 4; Assert.GreaterOrEqual(secRiftCry[sec], 2, $"Секция разломов {sec + 1}: кристаллы"); Assert.GreaterOrEqual(secRiftPylon[sec], 4, $"Секция разломов {sec + 1}: огни у мостов"); Assert.GreaterOrEqual(secRiftMist[sec], 5, $"Секция разломов {sec + 1}: свечение на дне"); } // По секциям.
+            float[] bc = { 2320f, 2720f, 6320f, 6720f }; int bridgesInRiftSections = 0; for (int i = 0; i < bc.Length; i++) { if (planet.IsBridgeAt(bc[i]) && (bc[i] > 2000f && bc[i] < 3000f || bc[i] > 6000f && bc[i] < 7000f)) bridgesInRiftSections++; } Assert.AreEqual(4, bridgesInRiftSections, "Все 4 моста расположены в секциях разломов"); // Мосты сохранены.
+            // Гейзерное/споровое плато (секции 4 и 8): дымящиеся гейзеры, парящие камни, крупные кристаллы.
+            Assert.GreaterOrEqual(geysers, 12); Assert.GreaterOrEqual(floatingStones, 16); Assert.GreaterOrEqual(bigCrystals, 12); // Всего.
+            for (int k = 0; k < 2; k++) { int sec = 3 + k * 4; Assert.GreaterOrEqual(secGeyser[sec], 4, $"Гейзерная секция {sec + 1}: гейзеры"); Assert.GreaterOrEqual(secFloat[sec], 5, $"Гейзерная секция {sec + 1}: парящие камни"); Assert.GreaterOrEqual(secBigCry[sec], 1, $"Гейзерная секция {sec + 1}: крупные светящиеся кристаллы"); } // По секциям.
+            Assert.GreaterOrEqual(fringeCount, 6, "Пейзаж плавно перетекает: у границ биомов есть объекты соседних зон (пограничная полоса 75 м)"); // Перетекание.
+            Assert.IsTrue(world.Quality.GeyserCount >= 12, "Паровые системы гейзеров зарегистрированы менеджером качества (пар над расщелинами)"); // Гейзеры.
+            // Парящие камни действительно висят в воздухе (FloatBob + высота > 1,2 м).
+            int floatingChecked = 0; foreach (Transform ch in gen) { if (!ch.name.StartsWith("FloatingStone_")) continue; if (floatingChecked++ >= 5) break; Assert.IsNotNull(ch.GetComponentInChildren<FloatBob>(), "Парящий камень должен плавно парить (FloatBob)"); Assert.Greater(ch.position.y - planet.SurfaceHeight(ch.position.x, ch.position.z), 1.2f, "Парящий камень висит над грунтом"); } // Парение.
+            // Чистота проезда: биомный декор не заходит на полотно (минимум ≥ 7 м от оси, полотно ±9 м + откосы).
+            Assert.GreaterOrEqual(minSceneryLat, 7.0f, $"Проезд чистый и читаемый: ближайший объект биомного декора «{minSceneryName}» в {minSceneryLat:0.0} м от оси (не на полотне)"); // Чистота.
+            Debug.Log($"[LunarVanTest] v0.30 biome content ok: trees={forestTrees}, mushrooms={mushrooms}, corals={corals}, overpasses={overpasses}, pipes={pipes}, derricks={derricks}, containers={containers}, indBeacons={indBeacons}, riftCrystals={riftCrystals}, pylons={riftPylons}, mists={riftMists}, geysers={geysers}, floating={floatingStones}, bigCrystals={bigCrystals}, fringe={fringeCount}, minLateral={minSceneryLat:0.0} m ({minSceneryName}), sceneryRoots={sceneryRoots}"); // Лог.
+
+            // --- 3. Дальние лендмарки на границах биомов + освещённые площадки чекпоинтов с почтоматами ---
+            int giantTrees = 0, tiltedTowers = 0, stoneArches = 0, landmarkCount = 0; float minLandmarkLat = 999f, maxLandmarkLat = 0f, maxBoundaryOffset = 0f; List<float> landmarkArcs = new List<float>(); // Метрики.
+            foreach (Transform ch in gen) // По лендмаркам.
+            {
+                if (!ch.name.StartsWith("Landmark_")) continue; landmarkCount++; // Лендмарк.
+                if (ch.name.StartsWith("Landmark_GiantTree_")) giantTrees++; else if (ch.name.StartsWith("Landmark_TiltedTower_")) tiltedTowers++; else if (ch.name.StartsWith("Landmark_StoneArch_")) stoneArches++; // Тип.
+                Assert.IsNotNull(ch.GetComponent<DecorTag>(), "У лендмарка DecorTag"); Assert.IsTrue(ch.gameObject.isStatic, "Лендмарк Static"); LODGroup lg = ch.GetComponent<LODGroup>(); Assert.IsNotNull(lg); Assert.GreaterOrEqual(lg.GetLODs().Length, 2, "У лендмарка LODGroup"); // Качество.
+                Assert.AreEqual(0, ch.GetComponentsInChildren<MeshCollider>(true).Length, "Только примитивные коллайдеры"); Assert.Greater(ch.GetComponentsInChildren<Light>(true).Length, 0, "Лендмарк подсвечен (виден издалека)"); // Свет/коллайдеры.
+                float lat = planet.DistanceToRoute(ch.position); minLandmarkLat = Mathf.Min(minLandmarkLat, lat); maxLandmarkLat = Mathf.Max(maxLandmarkLat, lat); // Удаление от оси.
+                float sArc = NearestRouteArc(planet, ch.position); landmarkArcs.Add(sArc); float edge = Mathf.Min(sArc - Mathf.Floor(sArc / 1000f) * 1000f, 1000f - (sArc - Mathf.Floor(sArc / 1000f) * 1000f)); maxBoundaryOffset = Mathf.Max(maxBoundaryOffset, edge); // Близость к границе биома.
+            }
+            Assert.AreEqual(7, landmarkCount, "7 лендмарков на границах 8 биом-секций"); Assert.GreaterOrEqual(giantTrees, 2); Assert.GreaterOrEqual(tiltedTowers, 2); Assert.GreaterOrEqual(stoneArches, 2); // Типы.
+            Assert.GreaterOrEqual(minLandmarkLat, 35f, $"Лендмарки стоят вдалеке от колеи (мин. {minLandmarkLat:0} м), но в пределах видимости с дороги"); // Вдалеке.
+            Assert.LessOrEqual(maxLandmarkLat, 90f, "Лендмарки не теряются за пределами видимости (≤90 м от колеи)"); Assert.LessOrEqual(maxBoundaryOffset, 60f, "Лендмарки привязаны к границам биомов (±60 м вдоль трассы)"); // У границ.
+            // Чекпоинты и почтоматы на границах: 9 площадок, все освещены, у каждой почтомат в пределах 12 м.
+            List<float> cpArc = Field<List<float>>(world, "_checkpointArc"); List<Vector3> cpPos = Field<List<Vector3>>(world, "_checkpointPos"); IReadOnlyList<WorldMailbox> mailboxes = world.Mailboxes; // Данные.
+            Assert.AreEqual(9, cpArc.Count, "9 чекпоинтов на границах биом-секций (старт, 7 переходов, финиш)"); Assert.AreEqual(9, mailboxes.Count, "На каждом чекпоинте — почтомат с письмом"); // Чекпоинты/почтоматы.
+            int litCheckpoints = 0; foreach (Transform ch in gen) if (ch.name.StartsWith("Checkpoint_") && ch.GetComponentsInChildren<Light>(true).Length > 0) litCheckpoints++; Assert.AreEqual(9, litCheckpoints, "Все 9 площадок чекпоинтов освещены"); // Свет.
+            for (int i = 0; i < cpArc.Count; i++) // По чекпоинтам.
+            {
+                float boundary = i == 8 ? L : (i / 8f) * L; Assert.Less(Mathf.Abs(cpArc[i] - (i == 8 ? L - 1f : (i / 8f) * (L - 2f))), 2f, $"Чекпоинт {i + 1} стоит на границе секции"); // На границе.
+                float dMb = Vector3.Distance(cpPos[i], mailboxes[i].Pos); Assert.Less(dMb, 14f, $"Почтомат {i + 1} стоит рядом со своим чекпоинтом"); // Почтомат рядом.
+                float roadY = planet.RouteRadiusAt(Mathf.Clamp(cpArc[i], 0f, L - 1f)); float underMb = planet.SurfaceHeight(mailboxes[i].Pos.x, mailboxes[i].Pos.z); Assert.Less(Mathf.Abs(underMb - roadY), 0.5f, $"Площадка чекпоинта {i + 1} ровная (почтомат на высоте дороги)"); // Ровная площадка.
+            }
+            Debug.Log($"[LunarVanTest] v0.30 landmarks ok: count={landmarkCount} (trees={giantTrees}, towers={tiltedTowers}, arches={stoneArches}), lateral={minLandmarkLat:0}..{maxLandmarkLat:0} m, boundaryOffset≤{maxBoundaryOffset:0} m, litCheckpoints={litCheckpoints}, mailboxes={mailboxes.Count}"); // Лог.
+
+            // --- 4. Боковые точки лута в 50–150 м от колеи: 4 типа, обломки/контейнеры/гроты, повышенный лут и добываемые жилы ---
+            IReadOnlyList<PlanetTerrain.SidePoi> pois = planet.SidePois; Assert.GreaterOrEqual(pois.Count, 12, "Периодические боковые точки интереса вдоль маршрута"); // Количество.
+            bool[] kindSeen = new bool[4]; int sidePoiRoots = 0, sideLoot = 0, grottos = 0, grottoVeins = 0; float prevS = -999f, minPoiGap = 999f, maxPoiGap = 0f; // Статистика.
+            List<WorldPickup> pickups = Field<List<WorldPickup>>(world, "_pickups"); // Все предметы.
+            for (int i = 0; i < pois.Count; i++) // По зонам.
+            {
+                PlanetTerrain.SidePoi poi = pois[i]; kindSeen[Mathf.Clamp(poi.Kind, 0, 3)] = true; // Тип.
+                float dc = planet.DistanceToRoute(new Vector3(poi.XZ.x, 0f, poi.XZ.y)); Assert.That(dc, Is.InRange(50f, 150f), $"Лут-зона {i} в 50–150 м от колеи (сейчас {dc:0.0} м)"); // Коридор.
+                if (prevS > 0f) { float gap = poi.S - prevS; minPoiGap = Mathf.Min(minPoiGap, gap); maxPoiGap = Mathf.Max(maxPoiGap, gap); Assert.That(gap, Is.InRange(340f, 760f), $"Лут-зоны периодичны (~540 м; сдвиг 130–170 м в обход чекпоинтов и мостов, сейчас {gap:0} м)"); } prevS = poi.S; // Периодичность.
+                Transform frame = null; foreach (Transform ch in gen) if (ch.name.StartsWith($"SidePoi_{i}_")) { frame = ch; break; } Assert.IsNotNull(frame, $"Нет объекта лут-зоны SidePoi_{i}"); sidePoiRoots++; // Объект.
+                Assert.IsNotNull(frame.GetComponent<DecorTag>(), "DecorTag лут-зоны"); Assert.IsTrue(frame.gameObject.isStatic, "Лут-зона Static"); Assert.IsNotNull(frame.GetComponent<LODGroup>(), "LODGroup лут-зоны"); Assert.AreEqual(0, frame.GetComponentsInChildren<MeshCollider>(true).Length, "Без MeshCollider"); Assert.Greater(frame.GetComponentsInChildren<BoxCollider>(true).Length + frame.GetComponentsInChildren<SphereCollider>(true).Length + frame.GetComponentsInChildren<CapsuleCollider>(true).Length, 0, "Простые коллайдеры у лут-зоны"); // Качество.
+                int lootHere = 0; for (int k = 0; k < pickups.Count; k++) { WorldPickup p = pickups[k]; if (!p.SideLoot || p.PoiIndex != i) continue; lootHere++; sideLoot++; float d = planet.DistanceToRoute(p.Pos); Assert.That(d, Is.InRange(50f, 150f), "Боковой лут в 50–150 м от колеи"); Assert.Less(Vector2.Distance(new Vector2(p.Pos.x, p.Pos.z), poi.XZ), 12f, "Лут внутри своей зоны"); Assert.Greater(Mathf.Abs(p.Pos.y - planet.SurfaceHeight(p.Pos.x, p.Pos.z)), -1f); } Assert.GreaterOrEqual(lootHere, 3, $"В лут-зоне {i} должно быть несколько предметов повышенного лута"); // Лут зоны.
+                if (poi.Kind == 2) // Кристальный грот — добываемая жила.
+                {
+                    grottos++; CrystalVein gv = frame.GetComponent<CrystalVein>(); Assert.IsNotNull(gv, $"Кристальный грот {i} должен быть добываемой жилой"); Assert.GreaterOrEqual(gv.MaxDurability, 100f); Assert.Greater(gv.ActiveSegmentsCount, 0); Assert.IsNotNull(gv.CorePart); Assert.IsNotNull(gv.RockBase); Assert.Greater(gv.Durability, 0f); // Жила.
+                    float dBefore = gv.Durability; gv.ApplyHit(5f, gv.AimPoint, Vector3.down, false, "laser_cutter"); Assert.Less(gv.Durability, dBefore, "Жилу грота можно добывать инструментом"); grottoVeins++; // Проверка добычи.
+                }
+            }
+            Assert.AreEqual(pois.Count, sidePoiRoots, "Каждая лут-зона имеет объект в мире"); Assert.IsTrue(kindSeen[0] && kindSeen[1] && kindSeen[2] && kindSeen[3], "Все 4 типа лут-зон: обломки зонда, буровая, кристальный грот, разбитые контейнеры"); // Типы.
+            Assert.GreaterOrEqual(sideLoot, 24, "На боковых зонах много повышенного лута"); Assert.GreaterOrEqual(grottos, 3, "Кристальные гроты встречаются периодически"); Assert.AreEqual(grottos, grottoVeins, "В каждом гроте — добываемая кристальная жила"); // Гроты/жилы.
+            bool sideElectronics = false, sideCrystal = false, sideMetal = false, sidePolymer = false; for (int k = 0; k < pickups.Count; k++) { WorldPickup p = pickups[k]; if (!p.SideLoot) continue; if (p.Id == "electronics") sideElectronics = true; if (p.Id == "crystal") sideCrystal = true; if (p.Id == "metal_scrap") sideMetal = true; if (p.Id == "polymer") sidePolymer = true; } Assert.IsTrue(sideElectronics && sideCrystal && sideMetal && sidePolymer, "В боковом луте есть электроника, кристаллы, металлолом и полимеры"); // Состав.
+            Assert.GreaterOrEqual(world.CrystalVeins.Count, 140, "Кристальные жилы (включая гроты) зарегистрированы в мире и сети"); // Жилы.
+            // Базовые ресурсы и кристаллы вдоль основного маршрута.
+            int roadPickups = 0, roadCrystals = 0, roadFar = 0, roadEdge = 0; int[] roadBySection = new int[8]; // По маршруту.
+            for (int k = 0; k < pickups.Count; k++) // По предметам.
+            {
+                WorldPickup p = pickups[k]; if (p.SideLoot) continue; roadPickups++; float d = planet.DistanceToRoute(p.Pos); if (d > 15f) roadFar++; if (d <= 2.6f) roadEdge++; if (p.Id == "crystal") roadCrystals++; int sec = Mathf.Clamp(Mathf.FloorToInt(NearestRouteArc(planet, p.Pos) / 1000f), 0, 7); roadBySection[sec]++; // Учёт.
+            }
+            Assert.GreaterOrEqual(roadPickups, 40, "Базовые ресурсы расставлены вдоль всего маршрута"); Assert.GreaterOrEqual(roadCrystals, 20, "Кристаллы-друзы вдоль колеи сохранены"); Assert.AreEqual(0, roadFar, "Базовые ресурсы не дальше 15 м от оси колеи"); Assert.Greater(roadEdge, 3, "Часть ресурсов лежит на кромке колеи"); // Ресурсы.
+            for (int sec = 0; sec < 8; sec++) Assert.GreaterOrEqual(roadBySection[sec], 10, $"В биом-секции {sec + 1} есть ресурсы вдоль колеи"); // По секциям.
+            Debug.Log($"[LunarVanTest] v0.30 side POIs ok: count={pois.Count}, kinds=4, gap={minPoiGap:0}..{maxPoiGap:0} m, sideLoot={sideLoot}, grottos={grottos}, grottoVeins={grottoVeins}, totalVeins={world.CrystalVeins.Count}; roadPickups={roadPickups}, roadCrystals={roadCrystals}, roadEdge={roadEdge}"); // Лог.
+
+            // --- 5. Скриншоты шага 3 по биомам, лендмарку и боковой точке (с туманом и фокусом декора у игрока) ---
+            Transform pickOver = null, pickGeyser = null, pickLand = null, pickPoi = null; // Образцы для кадров.
+            List<Transform> forestDecor = new List<Transform>(); // Весь лесной декор для выбора самого выразительного «пятна».
+            Vector3 sunXZ = new Vector3(0.80f, 0f, 0.56f).normalized; float bestOverSun = -9f, bestGeyserSun = -9f; Transform firstOver = null, firstGeyser = null; // Солнце и запасные кандидаты.
+            foreach (Transform ch in gen) // Ищем характерные объекты.
+            {
+                if (ch.name.StartsWith("ForestTree_") || ch.name.StartsWith("GiantMushroom_") || ch.name.StartsWith("AlienCoral_")) forestDecor.Add(ch);
+                if (ch.name.StartsWith("IndustrialOverpass_") || ch.name.StartsWith("Geyser_")) // Эстакады и гейзеры: берём видимые с дороги (без перекрытия рельефом) и обращённые к ней солнечной стороной.
+                {
+                    float arc = NearestRouteArc(planet, ch.position); bool isOver = ch.name.StartsWith("IndustrialOverpass_");
+                    if (!isOver && (arc < 3200f || arc > 3900f)) continue; // Гейзер — с гейзерного плато (секция 4).
+                    if (isOver) { if (firstOver == null) firstOver = ch; } else if (firstGeyser == null) firstGeyser = ch; // Запасной вариант.
+                    Vector3 rp = planet.RoutePointAt(arc, 0f); Vector3 toRoad = rp - ch.position; toRoad.y = 0f; float sunDot = Vector3.Dot(toRoad.normalized, sunXZ); // Освещённость видимой с дороги стороны.
+                    Vector3 eye = rp + Vector3.up * 1.7f; bool visible = !Physics.Linecast(eye, ch.position + Vector3.up * (isOver ? 3.5f : 1.5f), 1 << Layers.Terrain, QueryTriggerInteraction.Ignore); // Рельеф не перекрывает объект с дороги (та же проверка, что в EvaluateDecor).
+                    if (!visible) continue; // Скрыт за уступом/гребнем — не подходит для кадра.
+                    if (isOver) { if (sunDot > bestOverSun) { bestOverSun = sunDot; pickOver = ch; } } else if (sunDot > bestGeyserSun) { bestGeyserSun = sunDot; pickGeyser = ch; } // Лучший видимый кандидат.
+                }
+                if (pickLand == null && ch.name.StartsWith("Landmark_StoneArch_")) pickLand = ch;
+                if (pickPoi == null && ch.name.StartsWith("SidePoi_2_CrystalGrotto")) pickPoi = ch;
+            }
+            if (pickOver == null) pickOver = firstOver; if (pickGeyser == null) pickGeyser = firstGeyser; // Запасные, если видимых не нашлось.
+            Transform pickTree = null; Vector3 treeFocus = Vector3.zero; int bestTreeScore = -1; // Дерево в самом плотном лесном пятне.
+            foreach (Transform ch in forestDecor) // По деревьям.
+            {
+                if (!ch.name.StartsWith("ForestTree_")) continue; float arc = NearestRouteArc(planet, ch.position); if (arc < 150f || arc > L - 150f) continue; // В пределах маршрута.
+                Vector3 sum = Vector3.zero; int cnt = 0; // Центр и число объектов рядом.
+                for (int k = 0; k < forestDecor.Count; k++) { Transform o = forestDecor[k]; if (Mathf.Abs(o.position.y - ch.position.y) > 9f || (o.position - ch.position).sqrMagnitude > 45f * 45f) continue; sum += o.position; cnt++; } // Соседи в радиусе 45 м.
+                if (cnt > bestTreeScore) { bestTreeScore = cnt; pickTree = ch; treeFocus = cnt > 0 ? sum / cnt : ch.position; } // Лучшее пятно.
+            }
+            if (pickTree != null) { AimPlayerAtRoad(world, planet, treeFocus); Vector3 cam = SideViewPosition(planet, treeFocus, 8.5f, 5.2f); yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(cam, treeFocus + new Vector3(0f, 3.2f, 0f), 60f, "Logs/step3_v030_forest.png", false); } // Кристальный лес: самое плотное пятно из изогнутых светящихся деревьев, грибов и кораллов с дороги.
+            if (pickOver != null) { Vector3 p = pickOver.position; AimPlayerAtRoad(world, planet, p); Vector3 cam = SideViewPosition(planet, p, 4f, 9.5f); yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(cam, p + new Vector3(0f, 3.4f, 0f), 52f, "Logs/step3_v030_industrial.png", false); } // Индустриальный каньон: полуразрушенная эстакада с янтарным фонарём, трубы и контейнеры с дороги. // Индустриальный каньон: полуразрушенная эстакада с янтарным фонарём, трубы и контейнеры с дороги.
+            if (pickGeyser != null) { Vector3 p = pickGeyser.position; AimPlayerAtRoad(world, planet, p); Vector3 cam = RoadSideOfObject(planet, pickGeyser, 15f, 4.2f); yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(cam, p + new Vector3(0f, 1.6f, 0f), 52f, "Logs/step3_v030_geyser_plateau.png", false); } // Гейзерное плато: дымящийся гейзер, парящие камни и крупные кристаллы.
+            if (pickLand != null) { Vector3 p = pickLand.position; AimPlayerAtRoad(world, planet, p); Vector3 cam = SideViewPosition(planet, p, 2f, 5.0f); yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(cam, p + new Vector3(0f, 5.0f, 0f), 46f, "Logs/step3_v030_landmark.png", false); } // Дальний лендмарк на границе биомов — каменная арка проёмом к дороге.
+            if (pickPoi != null) // Кристальный грот — боковая точка лута в 50–150 м от колеи: подходим ближе со стороны дороги, чтобы грот был хорошо виден.
+            {
+                Vector3 p = pickPoi.position; float arc = NearestRouteArc(planet, p); Vector3 rp = planet.RoutePointAt(arc, 0f); Vector3 d = p - rp; d.y = 0f; d.Normalize(); Vector3 right = Vector3.Cross(Vector3.up, d).normalized; // Направление от дороги к гроту и вбок.
+                Vector3 cam = p - d * 14f + right * 8f + Vector3.up * 4.2f; world.Player.transform.position = planet.PointOnSurface(cam.x, cam.z) + Vector3.up * 0.2f; yield return null; Priv(q, "EvaluateDecor", true); yield return null; CaptureTerrainShot(cam, p + new Vector3(0f, 2.8f, 0f), 52f, "Logs/step3_v030_side_poi.png", false);
+            }
+            Debug.Log("[LunarVanTest] v0.30 screenshots saved: Logs/step3_v030_*.png"); // Лог.
+
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки шага 3 (биомы/лендмарки/POI) были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
         static void CaptureTerrainShot(Vector3 pos, Vector3 lookAt, float fov, string relativePath, bool hideFog = true)
         {
             bool oldFog = RenderSettings.fog; float oldDensity = RenderSettings.fogDensity; // Запоминаем туман.

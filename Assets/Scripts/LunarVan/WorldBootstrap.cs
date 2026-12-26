@@ -91,6 +91,9 @@ namespace LunarVan // Пространство имён игры.
         public Transform GeneratedRoot => _worldRoot; // Корень сгенерированного мира (для менеджера качества/тестов).
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
         readonly List<CrystalVein> _veins = new List<CrystalVein>(); // v0.23: все кристаллические жилы мира.
+        struct PendingGrotto { public Transform Frame, Core, Rock; public List<Transform> Shards; } // Отложенная регистрация гротов-жил (добавляются в конец списка после полей/кластеров).
+        readonly List<PendingGrotto> _pendingGrottos = new List<PendingGrotto>(); // Гроты, ожидающие AttachVein.
+        void AttachPendingGrottos() { for (int i = 0; i < _pendingGrottos.Count; i++) { PendingGrotto g = _pendingGrottos[i]; AttachVein(g.Frame, g.Core, g.Rock, g.Shards, 120f); } _pendingGrottos.Clear(); } // Регистрируем гроты-жилы в конце списка (индексы обычных жил 0..144 не сдвигаются).
         readonly List<CrystalDrill> _drills = new List<CrystalDrill>(); // v0.23: установленные мини-буровые установки.
         public IReadOnlyList<CrystalVein> CrystalVeins => _veins; // Публичный доступ к жилам (тесты/сеть).
         public IReadOnlyList<CrystalDrill> CrystalDrills => _drills; // Публичный доступ к буровым установкам (тесты/сеть).
@@ -431,6 +434,7 @@ namespace LunarVan // Пространство имён игры.
             BuildFantasyProps(); // Светящиеся кристаллы, необычные скалы-шпили и монолиты вдоль трассы.
             BuildAlienFlora(); // Инопланетная флора вдоль обочин (чистый визуал: плотность/дальность зависят от качества, коллайдеров нет).
             BuildBiomeEnvironment(); // Четыре биома (лес, руины, разломы, гейзеры) и лендмарки на переходах; LODGroup/instancing/Static.
+            AttachPendingGrottos(); // Кристальные гроты боковых лут-зон становятся добываемыми жилами (в конце списка, после полей и кластеров).
             BuildWorldDressing(); // Шаг 3: сотни 3D-объектов по всей карте (скалы, деревья, кристаллы, кусты, индустриальные опоры/трубы/маячки, обломки) с GPU Instancing и LODGroup.
             // --- Ставим фургон и игрока ---
             int finalIdx = Planet.RoutePoints.Length - 1; // Индекс финальной точки.
@@ -984,9 +988,9 @@ namespace LunarVan // Пространство имён игры.
                 ci++; // Следующее поле.
                 if (NearCheckpointArc(s, 15f)) continue; // Не мешаем стоянкам и безопасным площадкам.
                 float side = (ci % 2 == 0) ? 1f : -1f; // Сторона.
-                // Ищем ровное место: сначала дальше от оси (16–23 м), а на склонах/у каньонов — на широкой плоской полке у края дороги (7,6–8,3 м).
-                float[] cand = { 20f, 23f, 16f, 8.3f, 7.6f }; // Кандидаты бокового смещения.
-                float lat = side * 8.2f; // Запасной вариант — плоская полка.
+                // Ищем ровное место: сначала дальше от оси (16–23 м), а на склонах/у каньонов — на широкой плоской полке у края дороги (10–10,8 м, вне полосы движения).
+                float[] cand = { 20f, 23f, 16f, 10.8f, 10.0f }; // Кандидаты бокового смещения.
+                float lat = side * 10.4f; // Запасной вариант — край широкой плоской полки (жила не мешает проезду и доступна для добычи).
                 for (int c = 0; c < cand.Length; c++) // По кандидатам.
                 {
                     Vector3 gp = RouteOffsetDir(s, side * cand[c]); const float e = 2.2f; // Точка и шаг градиента.
@@ -1161,8 +1165,9 @@ namespace LunarVan // Пространство имён игры.
                     }
                     case 2: // Кристальный грот.
                     {
-                        RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.35f, 0f), new Vector3(7.2f, 1.5f, 6.4f), rock, Layers.Prop, false, 0.25f, new Vector3(0f, i * 47f, 0f)); // Каменное основание грота.
-                        RuntimeKit.Primitive(PrimitiveType.Cube, "Core", frame, new Vector3(0f, 2.6f, 0f), new Vector3(0.85f, 5.0f, 0.85f), cryA, Layers.Prop, false, 0.55f, new Vector3(4f, 20f, 5f)); // Центральный кристалл.
+                        GameObject moundGo = RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, 0.35f, 0f), new Vector3(7.2f, 1.5f, 6.4f), rock, Layers.Prop, false, 0.25f, new Vector3(0f, i * 47f, 0f)); // Каменное основание грота.
+                        GameObject coreGo = RuntimeKit.Primitive(PrimitiveType.Cube, "Core", frame, new Vector3(0f, 2.6f, 0f), new Vector3(0.85f, 5.0f, 0.85f), cryA, Layers.Prop, false, 0.55f, new Vector3(4f, 20f, 5f)); // Центральный кристалл.
+                        List<Transform> grottoShards = new List<Transform>(); // Сегменты будущей добываемой жилы грота.
                         for (int k = 0; k < 7; k++) // Кольцо светящихся шардов вокруг.
                         {
                             float ang = k * Mathf.PI * 2f / 7f + 0.4f; // Угол.
@@ -1171,11 +1176,13 @@ namespace LunarVan // Пространство имён игры.
                             float w = Mathf.Lerp(0.32f, 0.62f, LunarMath.Next01(ref st)); // Толщина.
                             Vector3 p = new Vector3(Mathf.Cos(ang) * rad, h * 0.42f, Mathf.Sin(ang) * rad); // Позиция.
                             Vector3 eul = new Vector3(Mathf.Lerp(-20f, 20f, LunarMath.Next01(ref st)), LunarMath.Next01(ref st) * 360f, Mathf.Lerp(-20f, 20f, LunarMath.Next01(ref st))); // Наклон.
-                            RuntimeKit.Primitive(PrimitiveType.Cube, "GrottoShard", frame, p, new Vector3(w, h, w), (k % 2 == 0) ? cryA : cryB, Layers.Prop, false, 0.55f, eul); // Светящийся шард.
+                            GameObject grottoShard = RuntimeKit.Primitive(PrimitiveType.Cube, "GrottoShard", frame, p, new Vector3(w, h, w), (k % 2 == 0) ? cryA : cryB, Layers.Prop, false, 0.55f, eul); // Светящийся шард.
+                            grottoShards.Add(grottoShard.transform); // В сегменты жилы.
                         }
                         AddSolidSphere(frame, new Vector3(0f, 1.2f, 0f), 2.4f); // Примитивный сферический коллайдер грота.
                         AddDecorLight(frame, "CrystalLight", new Vector3(0f, 2.8f, 0f), new Color(0.36f, 0.9f, 1f), 1.7f, 10.5f); // Основная подсветка.
                         AddDecorLight(frame, "CrystalLightMinor", new Vector3(2.2f, 1.4f, 1.5f), new Color(0.65f, 0.45f, 1f), 1.0f, 7f); // Второстепенная подсветка.
+                        _pendingGrottos.Add(new PendingGrotto { Frame = frame, Core = coreGo.transform, Rock = moundGo.transform, Shards = grottoShards }); // Кристальный грот — добываемая жила; регистрируем после полей/кластеров (AttachPendingGrottos).
                         lootOffsets = new[] { new Vector3(4.8f, 0f, 1.4f), new Vector3(-4.2f, 0f, 2.2f), new Vector3(0.6f, 0f, 5.0f), new Vector3(-2.8f, 0f, -4.2f) };
                         loot = new[] { ("crystal", "Кристалл", 2, 60), ("crystal", "Кристалл", 1, 60), ("ice", "Лёд", 3, 60), ("electronics", "Электроника", 1, 60) };
                         break;
@@ -1218,6 +1225,21 @@ namespace LunarVan // Пространство имён игры.
         // 2) индустриальный каньон: полуразрушенные эстакады, трубы, буровые вышки, контейнеры, редкие маяки;
         // 3) кратерный разлом: парящее свечение на дне, гигантские кристаллы, предупреждающие огни у мостов;
         // 4) гейзерное плато: дымящиеся расщелины, парящие камни, крупные светящиеся кристаллы.
+        // Плавное «перетекание» пейзажа у границ биом-секций: в пограничной полосе (75 м) с затухающей вероятностью
+        // (до 55% у самой границы) появляются объекты соседнего биома — переход не выглядит резким обрывом декора.
+        bool BiomeSceneryAllowed(float s, PlanetTerrain.BiomeType type, ref uint st)
+        {
+            if (Planet.BiomeTypeAt(s) == type) return true; // Внутри своей секции — всегда.
+            float local = s - Mathf.Floor(s / PlanetTerrain.SectionLength) * PlanetTerrain.SectionLength; // 0..1000 внутри секции.
+            const float fringe = 75f; // Ширина полосы перетекания у границы.
+            bool prev = local < fringe && Planet.BiomeTypeAt(Mathf.Max(1f, s - local - 1f)) == type; // Соседняя секция слева.
+            bool next = local > PlanetTerrain.SectionLength - fringe && Planet.BiomeTypeAt(s - local + PlanetTerrain.SectionLength + 1f) == type; // Соседняя секция справа.
+            if (!prev && !next) return false; // Это не соседний биом.
+            float edgeDist = prev ? local : PlanetTerrain.SectionLength - local; // Расстояние до границы (0 — на границе).
+            float chance = 0.55f * (1f - Mathf.SmoothStep(0f, 1f, edgeDist / fringe)); // Затухающая вероятность к краю полосы (0.55 у границы → 0 на краю 75 м).
+            return LunarMath.Next01(ref st) < chance; // Решаем детерминированно.
+        }
+
         void BuildBiomeEnvironment()
         {
             Material trunk = RuntimeKit.Lit("BiomeTrunk", new Color(0.16f, 0.18f, 0.24f), 0.15f, 0.28f); // Изогнутые стволы.
@@ -1270,31 +1292,45 @@ namespace LunarVan // Пространство имён игры.
             {
                 float s = b * PlanetTerrain.SectionLength + (b % 2 == 0 ? 36f : -36f); // Чуть в стороне от чекпоинта/почтомата на границе.
                 float side = (b % 2 == 1) ? 1f : -1f; // Чередуем стороны.
-                float lat = side * 23f; // В 23 м от колеи.
-                if (Planet.IsBridgeAt(s) || Planet.NearBridgeCenter(s, 80f)) { s = b * PlanetTerrain.SectionLength; lat = -side * 23f; } // Не на пролёте моста.
+                if (Planet.IsBridgeAt(s) || Planet.NearBridgeCenter(s, 80f)) { s = b * PlanetTerrain.SectionLength; side = -side; } // Не на пролёте моста.
+                // Крупный дальний ориентир: ищем заметное ровное место в 40–74 м от колеи (в пределах видимости с дороги), но не на площадке лут-зоны.
+                float latMag = 40f; float[] markCand = { 62f, 74f, 52f, 40f }; // Кандидаты удаления от оси (все — вдалеке, ≥40 м; запасной — 40 м).
+                for (int c = 0; c < markCand.Length; c++) // По кандидатам.
+                {
+                    Vector3 gp = RouteOffsetDir(s, side * markCand[c]); const float e = 3.2f; // Точка и шаг градиента.
+                    float sx = (Planet.SurfaceHeight(gp.x + e, gp.z) - Planet.SurfaceHeight(gp.x - e, gp.z)) / (2f * e), sz = (Planet.SurfaceHeight(gp.x, gp.z + e) - Planet.SurfaceHeight(gp.x, gp.z - e)) / (2f * e); // Уклон.
+                    if (Mathf.Sqrt(sx * sx + sz * sz) > 0.95f) continue; // Слишком крутой склон для монумента.
+                    bool nearPoi = false; IReadOnlyList<PlanetTerrain.SidePoi> markPois = Planet.SidePois; for (int pi = 0; pi < markPois.Count; pi++) if (Vector2.Distance(new Vector2(gp.x, gp.z), markPois[pi].XZ) < 18f) { nearPoi = true; break; } // Не на лут-зоне.
+                    if (nearPoi) continue; // Пробуем следующее место.
+                    latMag = markCand[c]; break; // Нашли дальний ровный ориентир.
+                }
+                float lat = side * latMag; // Итоговое смещение (вдалеке, 40–74 м от колеи).
                 Vector3 dir = RouteOffsetDir(s, lat); // Точка на грунте.
                 int kind = b % 3; // 1 — гигантское дерево, 2 — наклонённая вышка, 0 — каменная арка.
                 string kindName = kind == 1 ? "GiantTree" : (kind == 2 ? "TiltedTower" : "StoneArch"); // Имя лендмарка.
                 Transform frame = MakeSurfaceFrame($"Landmark_{kindName}_{b}", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм лендмарка.
-                if (kind == 1) // Гигантское биолюминесцентное дерево (высота ~15 м).
+                if (kind == 1) // Гигантское биолюминесцентное дерево (высота ~17–20 м).
                 {
-                    BuildAlienTree(frame, ref st, trunk, canopies, 14f, 16f, true); // Гигантский изогнутый ствол с кроной.
-                    AddSolidCapsule(frame, new Vector3(0f, 4.2f, 0f), 1.35f, 8.4f); // Примитивный коллайдер ствола.
-                    AddDecorLight(frame, "CrystalLight", new Vector3(0f, 10.5f, 2f), new Color(0.35f, 0.92f, 0.9f), 1.8f, 13f); // Подсветка кроны.
-                    AddDecorLight(frame, "CrystalLightMinor", new Vector3(1.8f, 7.5f, -1.5f), new Color(0.65f, 0.42f, 1f), 1.1f, 9f); // Второй огонь.
+                    BuildAlienTree(frame, ref st, trunk, canopies, 16f, 19f, true); // Гигантский изогнутый ствол с кроной.
+                    AddSolidCapsule(frame, new Vector3(0f, 4.8f, 0f), 1.45f, 9.6f); // Примитивный коллайдер ствола.
+                    AddDecorLight(frame, "CrystalLight", new Vector3(0f, 12.5f, 2f), new Color(0.35f, 0.92f, 0.9f), 2.1f, 16f); // Подсветка кроны (видна издалека).
+                    AddDecorLight(frame, "CrystalLightMinor", new Vector3(1.8f, 8.5f, -1.5f), new Color(0.65f, 0.42f, 1f), 1.2f, 10f); // Второй огонь.
                 }
                 else if (kind == 2) // Наклонённая буровая/ретрансляционная вышка.
                 {
-                    BuildTiltedTower(frame, ref st, industrial, indRust, indDark, lampAmber, 13f); // Вышка с креном.
-                    AddSolidBox(frame, new Vector3(0f, 4.5f, 0f), new Vector3(5.2f, 9f, 5.2f)); // Примитивный коллайдер.
-                    AddDecorLight(frame, "BeaconLight", new Vector3(0f, 11f, 0f), new Color(1f, 0.52f, 0.24f), 1.3f, 11f); // Аварийный огонь.
+                    BuildTiltedTower(frame, ref st, industrial, indRust, indDark, lampAmber, 16f); // Высокая вышка с креном (видна издалека).
+                    AddSolidBox(frame, new Vector3(0f, 5.4f, 0f), new Vector3(5.6f, 10.8f, 5.6f)); // Примитивный коллайдер.
+                    AddDecorLight(frame, "BeaconLight", new Vector3(0f, 13.5f, 0f), new Color(1f, 0.52f, 0.24f), 1.6f, 14f); // Аварийный янтарный огонь.
                 }
                 else // Каменная арка.
                 {
+                    Vector3 fwd = RoadForwardAt(s); Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized; // Ось «вправо» от маршрута.
+                    frame.rotation = Quaternion.LookRotation(-right * side, Vector3.up); // Разворачиваем арку проёмом и рунами к дороге (раньше стояла ребром).
+                    frame.localScale = Vector3.one * 1.3f; // Крупнее и заметнее с дороги.
                     BuildStoneArch(frame, ref st, stone, stoneDark, runeCyan); // Арка из тёсаных глыб.
                     AddSolidCapsule(frame, new Vector3(-2.8f, 2.6f, 0f), 1.25f, 5.2f); // Коллайдер левой опоры.
                     AddSolidCapsule(frame, new Vector3(2.8f, 2.6f, 0f), 1.25f, 5.2f); // Коллайдер правой опоры.
-                    AddDecorLight(frame, "CrystalLight", new Vector3(0f, 5.2f, 1.2f), new Color(0.35f, 0.9f, 1f), 1.3f, 10f); // Подсветка рун.
+                    AddDecorLight(frame, "CrystalLight", new Vector3(0f, 5.2f, 1.2f), new Color(0.35f, 0.9f, 1f), 1.6f, 12f); // Подсветка рун.
                 }
                 AddDecorTag(frame.gameObject, 1, 1.5f, 1f, new[] { "Detail" }); // Лендмарк — крупный декор с увеличенной дальностью.
                 AddLodGroup(frame, 16f); // LODGroup для лендмарка.
@@ -1303,7 +1339,7 @@ namespace LunarVan // Пространство имён игры.
             int treeIdx = 0, mushIdx = 0, coralIdx = 0; // Счётчики.
             for (float s = 42f; s < L - 32f; s += 34f) // Деревья каждые ~34 м в лесных секциях.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.CrystalForest) continue; // Только лес.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.CrystalForest, ref st)) continue; // Лес (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 20f) || Planet.IsBridgeAt(s)) continue; // Не мешаем стоянкам и мостам.
                 treeIdx++; // Следующее дерево.
                 float side = (treeIdx % 2 == 0) ? 1f : -1f; // Сторона.
@@ -1318,12 +1354,12 @@ namespace LunarVan // Пространство имён игры.
             }
             for (float s = 70f; s < L - 40f; s += 68f) // Гигантские светящиеся грибы.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.CrystalForest) continue; // Только лес.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.CrystalForest, ref st)) continue; // Лес (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 18f) || Planet.IsBridgeAt(s)) continue; // Не мешаем стоянкам.
                 mushIdx++; // Следующий гриб.
                 float side = (mushIdx % 2 == 0) ? 1f : -1f; // Сторона.
                 float ss = s + (LunarMath.Next01(ref st) - 0.5f) * 10f; // Разброс.
-                float lat = side * Mathf.Lerp(10f, 24f, LunarMath.Next01(ref st)); // 10–24 м от колеи.
+                float lat = side * Mathf.Lerp(11f, 24f, LunarMath.Next01(ref st)); // 11–24 м от колеи.
                 Vector3 dir = RouteOffsetDir(ss, lat); // Точка.
                 Transform frame = MakeSurfaceFrame($"GiantMushroom_{mushIdx}", dir, RoadForwardAt(ss), _worldRoot, 0.02f); // Фрейм.
                 Material cap = (mushIdx % 2 == 0) ? capA : capB; // Цвет шляпки.
@@ -1334,11 +1370,11 @@ namespace LunarVan // Пространство имён игры.
             }
             for (float s = 95f; s < L - 40f; s += 92f) // Инопланетные кораллы у обочин.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.CrystalForest) continue; // Только лес.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.CrystalForest, ref st)) continue; // Лес (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 14f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 coralIdx++; // Следующий коралл.
                 float side = (coralIdx % 2 == 0) ? 1f : -1f; // Сторона.
-                float lat = side * Mathf.Lerp(7.5f, 19f, LunarMath.Next01(ref st)); // 7,5–19 м от колеи.
+                float lat = side * Mathf.Lerp(10f, 22f, LunarMath.Next01(ref st)); // 10–22 м от колеи (полотно и обочина свободны).
                 Vector3 dir = RouteOffsetDir(s + (LunarMath.Next01(ref st) - 0.5f) * 12f, lat); // Точка.
                 Transform frame = MakeSurfaceFrame($"AlienCoral_{coralIdx}", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм.
                 BuildCoral(frame, ref st, coral, (coralIdx % 2 == 0) ? canopyA : canopyB); // Коралл.
@@ -1348,7 +1384,7 @@ namespace LunarVan // Пространство имён игры.
             int overIdx = 0, pipeIdx = 0, derrickIdx = 0, contIdx = 0, indBeaconIdx = 0; // Счётчики.
             for (float s = 85f; s < L - 60f; s += 185f) // Полуразрушенные эстакады.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.IndustrialCanyon) continue; // Только индустриальный биом.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.IndustrialCanyon, ref st)) continue; // Индустриальный каньон (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 26f) || Planet.IsBridgeAt(s)) continue; // Не мешаем стоянкам.
                 overIdx++; // Следующая эстакада.
                 float side = (overIdx % 2 == 0) ? -1f : 1f; // Сторона.
@@ -1360,12 +1396,15 @@ namespace LunarVan // Пространство имён игры.
                 AddSolidBox(frame, new Vector3(0f, 4.6f, 0f), new Vector3(5.0f, 0.8f, 11f)); // Коллайдер пролёта.
                 AddSolidBox(frame, new Vector3(-1.8f, 2.2f, -3.6f), new Vector3(1.4f, 4.4f, 1.4f)); // Коллайдер опоры.
                 AddSolidBox(frame, new Vector3(1.8f, 2.2f, 3.6f), new Vector3(1.4f, 4.4f, 1.4f)); // Коллайдер опоры.
+                GameObject opLamp = RuntimeKit.Primitive(PrimitiveType.Sphere, "WarningLamp", frame, new Vector3(1.9f, 4.85f, 2.6f), new Vector3(0.27f, 0.27f, 0.27f), lampAmber, Layers.Prop, false); // Тусклый янтарный фонарь на уцелевшей опоре (виден издалека).
+                PulseGlow opPulse = opLamp.AddComponent<PulseGlow>(); opPulse.Target = opLamp.GetComponent<Renderer>(); opPulse.Color = new Color(1f, 0.52f, 0.24f); opPulse.MinIntensity = 0.1f; opPulse.MaxIntensity = 0.75f; opPulse.Speed = 0.95f; opPulse.Phase = overIdx * 1.3f; // Медленное мигание.
+                AddDecorLight(frame, "BeaconLight", new Vector3(1.9f, 5.05f, 2.6f), new Color(1f, 0.52f, 0.24f), 1.15f, 10f); // Тёплая подсветка руин (High/Ultra).
                 AddDecorTag(frame.gameObject, 1, 1.25f, 1f, new[] { "Detail", "Rubble" }); // Крупный декор.
                 AddLodGroup(frame, 8f); // LODGroup эстакады.
             }
             for (float s = 110f; s < L - 60f; s += 104f) // Трубопроводы.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.IndustrialCanyon) continue; // Только индустриальный биом.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.IndustrialCanyon, ref st)) continue; // Индустриальный каньон (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 22f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 pipeIdx++; // Следующий трубопровод.
                 float side = (pipeIdx % 2 == 0) ? 1f : -1f; // Сторона.
@@ -1380,7 +1419,7 @@ namespace LunarVan // Пространство имён игры.
             }
             for (float s = 135f; s < L - 70f; s += 228f) // Заброшенные буровые вышки.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.IndustrialCanyon) continue; // Только индустриальный биом.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.IndustrialCanyon, ref st)) continue; // Индустриальный каньон (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 30f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 derrickIdx++; // Следующая вышка.
                 float side = (derrickIdx % 2 == 0) ? 1f : -1f; // Сторона.
@@ -1395,11 +1434,11 @@ namespace LunarVan // Пространство имён игры.
             }
             for (float s = 95f; s < L - 55f; s += 96f) // Грузовые контейнеры у дороги.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.IndustrialCanyon) continue; // Только индустриальный биом.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.IndustrialCanyon, ref st)) continue; // Индустриальный каньон (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 18f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 contIdx++; // Следующий контейнер.
                 float side = (contIdx % 2 == 0) ? -1f : 1f; // Сторона.
-                float lat = side * Mathf.Lerp(10f, 17f, LunarMath.Next01(ref st)); // 10–17 м от колеи.
+                float lat = side * Mathf.Lerp(11f, 18f, LunarMath.Next01(ref st)); // 11–18 м от колеи.
                 Vector3 dir = RouteOffsetDir(s + (LunarMath.Next01(ref st) - 0.5f) * 12f, lat); // Точка.
                 Transform frame = MakeSurfaceFrame($"IndustrialContainer_{contIdx}", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм.
                 BuildCargoContainer(frame, ref st, containers[contIdx % 3], indDark, contIdx % 2 == 0); // Контейнер (иногда с открытой дверью).
@@ -1409,11 +1448,11 @@ namespace LunarVan // Пространство имён игры.
             }
             for (float s = 120f; s < L - 60f; s += 142f) // Редкие старые маяки.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.IndustrialCanyon) continue; // Только индустриальный биом.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.IndustrialCanyon, ref st)) continue; // Индустриальный каньон (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 14f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 indBeaconIdx++; // Следующий маяк.
                 float side = (indBeaconIdx % 2 == 0) ? 1f : -1f; // Сторона.
-                float lat = side * Mathf.Lerp(6.5f, 10f, LunarMath.Next01(ref st)); // 6,5–10 м от колеи.
+                float lat = side * Mathf.Lerp(10f, 14f, LunarMath.Next01(ref st)); // 10–14 м от колеи (маяк не мешает проезду).
                 Vector3 dir = RouteOffsetDir(s + (LunarMath.Next01(ref st) - 0.5f) * 10f, lat); // Точка.
                 Transform frame = MakeSurfaceFrame($"IndustrialBeacon_{indBeaconIdx}", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм.
                 RuntimeKit.Primitive(PrimitiveType.Cylinder, "Pole", frame, new Vector3(0f, 1.6f, 0f), new Vector3(0.16f, 1.6f, 0.16f), indDark, Layers.Prop, false, 0.3f, new Vector3(4f, 0f, -5f)); // Наклонённая стойка.
@@ -1427,7 +1466,7 @@ namespace LunarVan // Пространство имён игры.
             int riftCrystalIdx = 0; // Счётчик кристаллов разлома.
             for (float s = 70f; s < L - 60f; s += 82f) // Гигантские кристаллы и каменные шпили по краям разломов.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.RiftBridges) continue; // Только биом разломов.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.RiftBridges, ref st)) continue; // Разломы (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 18f) || Planet.NearBridgeCenter(s, 52f)) continue; // Вне пролётов и стоянок.
                 riftCrystalIdx++; // Следующий.
                 float side = (riftCrystalIdx % 2 == 0) ? -1f : 1f; // Сторона.
@@ -1446,7 +1485,7 @@ namespace LunarVan // Пространство имён игры.
                 for (int sideI = -1; sideI <= 1; sideI += 2) // С двух сторон дороги.
                 {
                     float s = (sideI < 0 ? -1f : 1f) * 34f + riftCenters[b]; // За 34 м до моста.
-                    Vector3 dir = RouteOffsetDir(s, sideI * 4.6f); // На обочине.
+                    Vector3 dir = RouteOffsetDir(s, sideI * 8.4f); // На краю плоской полки, вне полосы движения броневика.
                     Transform frame = MakeSurfaceFrame($"RiftPylon_{b}_{(sideI > 0 ? "R" : "L")}", dir, RoadForwardAt(s), _worldRoot, 0.01f); // Фрейм.
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Base", frame, new Vector3(0f, 0.3f, 0f), new Vector3(0.34f, 0.6f, 0.34f), indDark, Layers.Prop, false, 0.3f); // Основание.
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Post", frame, new Vector3(0f, 1.05f, 0f), new Vector3(0.12f, 1.0f, 0.12f), indHazard, Layers.Prop, false, 0.3f); // Стойка.
@@ -1460,7 +1499,7 @@ namespace LunarVan // Пространство имён игры.
             int geyserIdx = 0, floatIdx = 0, bigCrystalIdx = 0; // Счётчики.
             for (float s = 65f; s < L - 55f; s += 74f) // Дымящиеся гейзеры.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.GeyserPlateau) continue; // Только гейзерное плато.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.GeyserPlateau, ref st)) continue; // Гейзерное плато (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 18f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 geyserIdx++; // Следующий гейзер.
                 float side = (geyserIdx % 2 == 0) ? -1f : 1f; // Сторона.
@@ -1474,7 +1513,7 @@ namespace LunarVan // Пространство имён игры.
             }
             for (float s = 90f; s < L - 50f; s += 58f) // Парящие аномальные камни.
             {
-                if (Planet.BiomeTypeAt(s) != PlanetTerrain.BiomeType.GeyserPlateau) continue; // Только гейзерное плато.
+                if (!BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.GeyserPlateau, ref st)) continue; // Гейзерное плато (с плавным перетеканием у границ).
                 if (NearCheckpointArc(s, 16f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 floatIdx++; // Следующий камень.
                 float side = (floatIdx % 2 == 0) ? 1f : -1f; // Сторона.
@@ -1490,7 +1529,9 @@ namespace LunarVan // Пространство имён игры.
             for (float s = 115f; s < L - 65f; s += 132f) // Крупные светящиеся кристаллы (гейзерное плато и лес).
             {
                 PlanetTerrain.BiomeType bt = Planet.BiomeTypeAt(s); // Биом.
-                if (bt != PlanetTerrain.BiomeType.GeyserPlateau && bt != PlanetTerrain.BiomeType.CrystalForest) continue; // В двух биомах.
+                bool inGp = bt == PlanetTerrain.BiomeType.GeyserPlateau || BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.GeyserPlateau, ref st); // Гейзерное плато (или его пограничная полоса).
+                bool inCf = bt == PlanetTerrain.BiomeType.CrystalForest || BiomeSceneryAllowed(s, PlanetTerrain.BiomeType.CrystalForest, ref st); // Кристальный лес (или его пограничная полоса).
+                if (!inGp && !inCf) continue; // Только эти два биома (и плавные переходы).
                 if (NearCheckpointArc(s, 20f) || Planet.IsBridgeAt(s)) continue; // Не мешаем.
                 bigCrystalIdx++; // Следующий кристалл.
                 float side = (bigCrystalIdx % 2 == 0) ? -1f : 1f; // Сторона.
