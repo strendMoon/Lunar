@@ -1712,3 +1712,17 @@
 
 ### Тест
 - `VanV037_BlenderExteriorFBX_SwappedMeshes_PreservesPhysicsDoorStairsShuttersInterior_AndNetwork`: проверяет FBX-файл и Resources-prefab, габариты/рендереры/скрытые примитивы, 4 колеса в исходных пивотах, дверь/3 ступени/6 шторок в исходных узлах с коллайдерами-триггерами, `Rigidbody`/5 коллайдеров/`VanInteriorTrigger`/интерьер/28 элементов подвески/12 материалов, реальное открытие двери и трапа, подъём шторки и лобовых шторок, герметичность/сетевой снимок. Итого **33/33** PlayMode.
+
+---
+
+## 51. Голова и причёска без шлема · v0.38-dev
+
+### `PlayerBody.cs`
+- `_headRoot` и `_bareHeadRoot` больше никогда не выключаются: `Build` → `_headRoot.gameObject.SetActive(true)`; `ApplyEquipment` → `_headRoot.SetActive(true)`, `_bareHeadRoot.SetActive(true)`, `_helmetRoot.SetActive(_eqHelmet)`.
+- `RefreshCustomizationVisual`: причёска `on = !_eqHelmet && i == hs` (под шлемом все `_hairVariants` выключены — скрывается только причёска); борода/тактический визор `beard = (fs == 1 || fs == 3)`, `visor = (fs == 2 || fs == 3)` — активны по профилю всегда (включая шлем; внутри непрозрачного шлема не видны). Гражданская одежда по-прежнему только без куртки.
+- `ApplyHeadRendererMode()`: проходит по `_headRoot.GetComponentsInChildren<Renderer>(true)` и ставит `shadowCastingMode = _firstPerson ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On`, `receiveShadows = true`. Вызывается из `ApplyEquipment` и `SetFirstPerson`. `SetFirstPerson(true)` (локальный игрок, 1-е лицо) → голова не перекрывает камеру, но её тень остаётся; `SetFirstPerson(false)` (удалённые игроки, превью, свободный обзор) → рендереры `On` и голова видна.
+- Свойства: `HeadRootActive`, `HeadVisibleToOthers` (`HeadRootActive && !_firstPerson`), `HeadRenderersShadowsOnly`, `HeadRenderersVisibleOn`, `HeadHidden` (`_firstPerson && HeadRootActive`), `BareHeadVisualActive` (голова/лицо включены, в т.ч. под шлемом), `HairVisualActive` (выбранная причёска активна; под шлемом false).
+- Все прежние вызовы `SetFirstPerson` (PlayerRig локальный, CoopPlayerNetwork удалённый, CharacterCustomizationPanel превью) работают без изменений сигнатуры.
+
+### Тесты
+- Новый `CharacterV038_HeadAndHairAlwaysActiveWithoutHelmet_LocalFirstPersonUsesShadowsOnly`. Обновлены ожидания: `Inventory_Cursor_Preview_Stairs_Body_Mirrors_And_SteeringArms` (HeadRoot активен, `HeadRenderersShadowsOnly`, `HeadHidden`), `Survival_Equipment_Oxygen_Filter_And_Crystals` (превью: под шлемом `BareHeadVisualActive && !HairVisualActive`, без шлема `BareHeadVisualActive && HairVisualActive`), `CharacterV026_...` (под шлемом голова/лицо/визор включены, скрыта только причёска). Итого **34/34** PlayMode.

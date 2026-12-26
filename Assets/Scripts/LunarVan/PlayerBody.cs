@@ -1,6 +1,7 @@
 using System.Collections; // IEnumerator для корутины слоя шлема.
 using System.Collections.Generic; // List для деталей экипировки.
 using UnityEngine; // Unity API: Transform, PrimitiveType, Quaternion.
+using UnityEngine.Rendering; // ShadowCastingMode (голова локального игрока в режиме ShadowsOnly).
 
 namespace LunarVan // Пространство имён игры.
 {
@@ -134,7 +135,7 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Primitive(PrimitiveType.Sphere, "EarL", _bareHeadRoot, new Vector3(-0.13f, 0.19f, 0.0f), new Vector3(0.055f, 0.08f, 0.06f), skin, layer, false); // Ухо слева.
             RuntimeKit.Primitive(PrimitiveType.Sphere, "EarR", _bareHeadRoot, new Vector3(0.13f, 0.19f, 0.0f), new Vector3(0.055f, 0.08f, 0.06f), skin, layer, false); // Ухо справа.
             _firstPerson = false; // По умолчанию полная модель (превью); PlayerRig включит первый вид.
-            _headRoot.gameObject.SetActive(preview); // В рюкзаке модель полная; в мире PlayerRig скроет голову для вида от первого лица.
+            _headRoot.gameObject.SetActive(true); // v0.38: голова всегда включена (для локального 1-го лица renderers переводятся в ShadowsOnly, а не SetActive(false)).
 
             // --- Руки: плечевой пивот, верхняя часть, локтевой пивот, предплечье с манжетой и перчаткой ---
             (_armL, _elbowL) = BuildArm("ArmL", -1f, suit, suitDark, glove, accent, layer); // Левая рука.
@@ -346,8 +347,8 @@ namespace LunarVan // Пространство имён игры.
                 bool on = !_eqHelmet && i == hs; // Выбранная и без шлема.
                 for (int k = 0; k < _hairVariants[i].Count; k++) if (_hairVariants[i][k] != null) _hairVariants[i][k].SetActive(on); // Вкл/выкл.
             }
-            // --- Лицо/детали: борода и/или тактический визор; только без шлема ---
-            bool beard = !_eqHelmet && (fs == 1 || fs == 3); bool visor = !_eqHelmet && (fs == 2 || fs == 3); // Состав лица.
+            // --- Лицо/детали: борода и/или тактический визор всегда включены по профилю (v0.38: под шлемом ничего не выключаем, кроме причёски) ---
+            bool beard = (fs == 1 || fs == 3); bool visor = (fs == 2 || fs == 3); // Состав лица.
             SetParts(_beardParts, beard); SetParts(_visorParts, visor); // Переключаем группы.
             // --- Гражданская одежда (детали) видна только когда снят скафандр (jacket) ---
             for (int s = 0; s < _outfitDetails.Length; s++) // По комплектам.
@@ -405,12 +406,13 @@ namespace LunarVan // Пространство имён игры.
             return (pivot, knee); // Возвращаем пивоты.
         }
 
-        // Переключает вид «от первого лица»: в нём прячем голову, чтобы камера не оказалась внутри шлема.
+        // Переключает вид «от первого лица» (локальный игрок): голова НЕ выключается — её рендереры переводятся в ShadowsOnly,
+        // чтобы камера не видела голову изнутри, но тень сохранялась. Для остальных (false) рендереры головы обычные On.
         public void SetFirstPerson(bool firstPerson)
         {
-            if (_firstPerson == firstPerson && _headRoot != null) return; // Уже в нужном режиме.
+            if (_firstPerson == firstPerson && _headRoot != null) { if (_headRoot.gameObject.activeSelf && _eqInit) ApplyHeadRendererMode(); return; } // Уже в нужном режиме — гарантируем режим рендереров.
             _firstPerson = firstPerson; // Запоминаем.
-            ApplyEquipment(); // Обновляем видимость головы и групп экипировки.
+            ApplyEquipment(); // Обновляем видимость групп экипировки и режим рендереров головы.
         }
 
         // Задаёт, какие части экипировки визуально надеты (шлем, куртка, штаны, обувь, рюкзак с баллонами).
@@ -424,15 +426,53 @@ namespace LunarVan // Пространство имён игры.
         // Применяет текущее состояние экипировки к видимости групп и деталей.
         void ApplyEquipment()
         {
-            if (_headRoot != null) _headRoot.gameObject.SetActive(!_firstPerson); // Голова видна только не в первом лице.
+            if (_headRoot != null) _headRoot.gameObject.SetActive(true); // v0.38: голова/лицо всегда включены (никогда не выключаем объект головы).
             if (_helmetRoot != null) _helmetRoot.gameObject.SetActive(_eqHelmet); // Шлем.
-            if (_bareHeadRoot != null) _bareHeadRoot.gameObject.SetActive(!_eqHelmet); // Голова без шлема (в превью).
+            if (_bareHeadRoot != null) _bareHeadRoot.gameObject.SetActive(true); // v0.38: голова и лицо всегда включены; причёска скрывается отдельно в RefreshCustomizationVisual.
             SetParts(_jacketParts, _eqJacket); // Куртка.
             SetParts(_pantsParts, _eqPants); // Штаны.
             SetParts(_shoesParts, _eqShoes); // Обувь.
             SetParts(_backpackParts, _eqBackpack); // Рюкзак с баллонами.
             RefreshCustomizationVisual(); // v0.26: гражданская одежда/причёска/лицо/цвета/телосложение под текущую экипировку.
+            ApplyHeadRendererMode(); // v0.38: для локального 1-го лица renderers головы/шлема/причёски → ShadowsOnly (тень остаётся), для остальных — On.
             if (NicknameTag != null && _firstPerson) NicknameTag.gameObject.SetActive(false); // В первом лице ник над головой не нужен.
+        }
+
+        // v0.38: голова локального игрока не выключается: её рендереры (MeshRenderer/SkinnedMeshRenderer) переводятся в ShadowsOnly,
+        // чтобы камера 1-го лица не видела голову изнутри, но тень от головы сохранялась; у удалённых игроков и в превью — обычный On.
+        void ApplyHeadRendererMode()
+        {
+            if (_headRoot == null) return; // Нет головы.
+            Renderer[] rs = _headRoot.GetComponentsInChildren<Renderer>(true); // Все рендереры головы/шлема/лица/причёски (включая временно скрытую причёску).
+            for (int i = 0; i < rs.Length; i++) // По рендерерам.
+            {
+                if (rs[i] == null) continue; // Пропуск.
+                rs[i].shadowCastingMode = _firstPerson ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; // Локальный 1-й вид — только тень; остальные видят голову.
+                rs[i].receiveShadows = true; // Тень на голове (для других камер).
+            }
+        }
+
+        // Публично: все ли рендереры головы сейчас в режиме ShadowsOnly (для тестов локального 1-го лица).
+        public bool HeadRenderersShadowsOnly
+        {
+            get
+            {
+                if (_headRoot == null) return false; // Нет головы.
+                Renderer[] rs = _headRoot.GetComponentsInChildren<Renderer>(true); bool any = false; // Проверка.
+                for (int i = 0; i < rs.Length; i++) { if (rs[i] == null) continue; any = true; if (rs[i].shadowCastingMode != ShadowCastingMode.ShadowsOnly) return false; } // Все должны быть ShadowsOnly.
+                return any; // Хотя бы один рендерер.
+            }
+        }
+        // Публично: все ли рендереры головы в обычном режиме On (видны камерам/друзьям/превью).
+        public bool HeadRenderersVisibleOn
+        {
+            get
+            {
+                if (_headRoot == null) return false; // Нет головы.
+                Renderer[] rs = _headRoot.GetComponentsInChildren<Renderer>(true); bool any = false; // Проверка.
+                for (int i = 0; i < rs.Length; i++) { if (rs[i] == null) continue; any = true; if (rs[i].shadowCastingMode != ShadowCastingMode.On) return false; } // Все должны быть On.
+                return any; // Хотя бы один рендерер.
+            }
         }
 
         // Включает/выключает список деталей экипировки.
@@ -485,7 +525,9 @@ namespace LunarVan // Пространство имён игры.
 
         // Публичные ссылки для тестов/диагностики визуала экипировки.
         public bool HelmetVisualActive => _helmetRoot != null && _helmetRoot.gameObject.activeSelf; // Виден ли шлем.
-        public bool BareHeadVisualActive => _bareHeadRoot != null && _bareHeadRoot.gameObject.activeSelf && _headRoot != null && _headRoot.gameObject.activeSelf; // Видна ли голова без шлема.
+        public bool BareHeadVisualActive => _bareHeadRoot != null && _bareHeadRoot.gameObject.activeSelf && _headRoot != null && _headRoot.gameObject.activeInHierarchy; // v0.38: голова/лицо всегда включены (и под шлемом тоже, причёска скрывается отдельно).
+        public bool HeadRootActive => _headRoot != null && _headRoot.gameObject.activeInHierarchy; // v0.38: объект головы всегда активен.
+        public bool HeadVisibleToOthers => HeadRootActive && !_firstPerson; // Видна ли голова другим камерам/игрокам/превью (не ShadowsOnly).
         public bool JacketVisualActive => _jacketParts.Count > 0 && _jacketParts[0] != null && _jacketParts[0].activeSelf; // Видна ли куртка.
         public bool PantsVisualActive => _pantsParts.Count > 0 && _pantsParts[0] != null && _pantsParts[0].activeSelf; // Видны ли штаны.
         public bool ShoesVisualActive => _shoesParts.Count > 0 && _shoesParts[0] != null && _shoesParts[0].activeSelf; // Видна ли обувь.
@@ -530,7 +572,7 @@ namespace LunarVan // Пространство имён игры.
             if (HelmetLayerReady) { PlayHelmetState(Animator.StringToHash("HelmetIdle"), 0f); SetHelmetLayerWeight(0f); } // Слой выключен.
         }
         public bool FirstPerson => _firstPerson; // Вид от первого лица (голова скрыта, тело и руки включены).
-        public bool HeadHidden => _headRoot != null && !_headRoot.gameObject.activeSelf; // Скрыта ли голова локальной камерой.
+        public bool HeadHidden => _firstPerson && _headRoot != null && _headRoot.gameObject.activeInHierarchy; // v0.38: скрыта ли голова от локальной камеры 1-го лица (через ShadowsOnly, объект головы активен).
         public bool ArmsVisible => _armR != null && _armR.gameObject.activeInHierarchy && _armL != null && _armL.gameObject.activeInHierarchy; // Включены ли родные руки тела.
         public Transform RightArm => _armR; public Transform RightElbow => _elbowR; // Кости правой руки (для тестов анимации).
         public int JumpAnimCount { get; private set; } // Сколько раз отправлен триггер Jump.

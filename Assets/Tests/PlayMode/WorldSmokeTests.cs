@@ -531,14 +531,14 @@ namespace LunarVan.Tests
             Assert.IsNotNull(body, "У игрока нет видимого тела"); // Баг 4.
             Assert.IsTrue(body.gameObject.activeSelf, "Тело игрока должно быть активно пешком"); // Баг 4.
             Transform bodyHead = Field<Transform>(body, "_headRoot"); // Голова.
-            Assert.IsFalse(bodyHead.gameObject.activeSelf, "В виде от первого лица голова не должна перекрывать камеру"); // Баг 4.
+            Assert.IsTrue(bodyHead.gameObject.activeSelf, "v0.38: объект головы остаётся активным (не SetActive(false))"); Assert.IsTrue(body.HeadRenderersShadowsOnly, "v0.38: в виде от 1-го лица рендереры головы переведены в ShadowCastingMode.ShadowsOnly, поэтому голова не перекрывает камеру, но тень сохраняется"); Assert.IsTrue(body.HeadHidden, "Голова скрыта от локальной камеры 1-го лица"); // Баг 4.
             SetField(pl, "_pitch", -82f); // Смотрим вниз.
             Priv(pl, "UpdateCameraTransform"); // Применяем камеру.
             yield return null; // Кадр.
             CaptureCamera(pl.PlayerCamera, "Logs/body_look_down.png"); // Скриншот взгляда вниз (тело/ноги/руки).
             SetField(pl, "_pitch", 0f); // Возвращаем горизонт.
             Priv(pl, "UpdateCameraTransform"); // Применяем камеру.
-            Debug.Log($"[LunarVanTest] player body ok: active={body.gameObject.activeSelf}, headHidden={!bodyHead.gameObject.activeSelf}"); // Лог.
+            Debug.Log($"[LunarVanTest] player body ok: active={body.gameObject.activeSelf}, headRootActive={bodyHead.gameObject.activeSelf}, headShadowsOnly={body.HeadRenderersShadowsOnly}"); // Лог.
 
             // --- Баг 6: прыжок стал ниже и «привычнее» (высота ~1 м, не 2,4 м) ---
             Vector3 jumpBase = pl.transform.position; // Старт.
@@ -1340,7 +1340,7 @@ namespace LunarVan.Tests
             for (int e = 0; e < 5; e++) { Assert.IsNotNull(eqButtons[e]); Assert.IsTrue(eqIcons[e].enabled && eqIcons[e].sprite != null, "В слоте экипировки " + e + " нет иконки"); Assert.IsFalse(eqNames[e].gameObject.activeSelf, "v0.34: текст названия надетого предмета внутри ячейки скрыт (только тултип)"); Assert.IsTrue(string.IsNullOrEmpty(eqNames[e].text), "Скрытый текст названия пуст"); Assert.IsTrue(eqButtons[e].GetComponent<UiTooltipTrigger>() != null, "Тултип слота экипировки сохранён"); } // Заполнены.
             Assert.IsTrue(eqExtras[4].text.Contains("O₂") && eqExtras[4].text.Contains("%"), "На слоте рюкзака должен отображаться процент кислорода: " + eqExtras[4].text); // Шкала O₂ на слоте.
             Image o2Bar = Field<Image>(ui, "_o2BarFill"); Assert.IsNotNull(o2Bar); Assert.IsTrue(o2Bar.enabled && o2Bar.rectTransform.anchorMax.x > 0.9f, "Шкала кислорода на слоте рюкзака должна быть заполнена почти на 100%"); // Полоса.
-            Assert.IsTrue(preview.HelmetVisualActive && !preview.BareHeadVisualActive, "В превью должен быть шлем"); // Шлем.
+            Assert.IsTrue(preview.HelmetVisualActive && preview.BareHeadVisualActive && !preview.HairVisualActive, "v0.38: в превью шлем надет — голова/лицо включены, причёска скрыта под шлемом"); // Шлем.
             Assert.IsTrue(preview.JacketVisualActive, "В превью должна быть куртка"); Assert.IsTrue(preview.PantsVisualActive && preview.ShoesVisualActive && preview.BackpackVisualActive, "В превью должны быть штаны, обувь и рюкзак"); // Остальное.
             // Расположение: слоты экипировки — вертикальная колонка слева от рамки превью.
             RectTransform equip0 = eqButtons[0].GetComponent<RectTransform>(); RectTransform equip4 = eqButtons[4].GetComponent<RectTransform>(); // Первый и последний слоты.
@@ -1401,7 +1401,7 @@ namespace LunarVan.Tests
             Assert.IsNull(inv.Equipment[(int)EquipmentSlot.Head], "Шлем должен сняться в рюкзак"); // Снят.
             int helmetSlot = inv.FindSlot("helmet"); Assert.GreaterOrEqual(helmetSlot, 0, "Снятый шлем должен лежать в рюкзаке"); // В рюкзаке.
             Assert.IsFalse(pl.HelmetEquipped, "Шлем больше не надет"); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "Флаг _helmetOn должен стать false"); // Логика.
-            Assert.IsFalse(preview.HelmetVisualActive, "Шлем должен исчезнуть с превью"); Assert.IsTrue(preview.BareHeadVisualActive, "В превью должна появиться голова без шлема"); // Визуал превью.
+            Assert.IsFalse(preview.HelmetVisualActive, "Шлем должен исчезнуть с превью"); Assert.IsTrue(preview.BareHeadVisualActive && preview.HairVisualActive, "v0.38: в превью голова и выбранная причёска включены без шлема"); // Визуал превью.
             yield return null; yield return null; // Кадр HUD (визор скрывается при снятом шлеме).
             Assert.IsTrue(statusText.text.Contains("БЕЗ ШЛЕМА"), "Статус скафандра обновляется: «БЕЗ ШЛЕМА»"); // Текст статуса.
             Assert.IsFalse(ui.HudVisible, "v0.34: при снятом шлеме весь игровой HUD скрыт (визор-режим)"); // Видимость.
@@ -1413,7 +1413,7 @@ namespace LunarVan.Tests
             yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); yield return null; // Полное завершение анимации.
             Assert.IsFalse(pl.isHelmetAnimating); Assert.IsTrue(ui.HudVisible, "После надевания шлема HUD снова виден"); // Видимость.
             Assert.IsTrue(pl.HelmetEquipped && Field<bool>(pl, "_helmetOn"), "H в герметичной кабине должен надеть шлем из рюкзака"); // Надет.
-            Assert.IsTrue(preview.HelmetVisualActive && !preview.BareHeadVisualActive, "Шлем должен вернуться на превью"); // Превью.
+            Assert.IsTrue(preview.HelmetVisualActive && preview.BareHeadVisualActive && !preview.HairVisualActive, "v0.38: шлем вернулся на превью — голова включена, причёска скрыта"); // Превью.
             Assert.IsTrue(inv.HasEquipped((int)EquipmentSlot.Head, "helmet")); // Шлем на месте.
             // И снимаем/надеваем шлем через H ещё раз (штатный тумблер).
             Priv(pl, "ToggleHelmetInVan"); yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.15f); Assert.IsFalse(Field<bool>(pl, "_helmetOn"), "H должен снять шлем в герметичной кабине"); // Снят.
@@ -4258,7 +4258,7 @@ namespace LunarVan.Tests
             Assert.AreEqual(5, inv.Equipment.Length, "5 слотов экипировки сохранены"); Assert.AreEqual("helmet", inv.EquippedId(0), "Шлем остаётся в слоте экипировки"); Assert.AreEqual("jacket", inv.EquippedId(1), "Скафандр остаётся в слоте экипировки"); // Слоты.
             PlayerBody cb = PlayerBody.Create(world.transform, "CharCouplingBody", true); cb.SetWorld(world); cb.ApplyProfile(CharacterProfile.Current, false); // Полная тестовая модель.
             cb.SetEquipment(true, true, true, true, true); yield return null; // Надет весь скафандр и шлем.
-            Assert.IsTrue(cb.HelmetVisualActive, "Шлем надет"); Assert.IsFalse(cb.BareHeadVisualActive, "Голова под шлемом скрыта"); Assert.IsFalse(cb.HairVisualActive, "Причёска скрыта под шлемом"); Assert.IsFalse(cb.VisorVisualActive, "Детали лица скрыты под шлемом"); Assert.IsFalse(cb.CivilianOutfitActive, "Скафандр перекрывает гражданскую одежду"); // Скафандр.
+            Assert.IsTrue(cb.HelmetVisualActive, "Шлем надет"); Assert.IsTrue(cb.BareHeadVisualActive, "v0.38: голова/лицо остаются включёнными (под шлемом скрывается только причёска)"); Assert.IsFalse(cb.HairVisualActive, "Причёска скрыта под шлемом"); Assert.IsTrue(cb.VisorVisualActive, "v0.38: детали лица остаются включёнными по профилю (скрывается только причёска)"); Assert.IsFalse(cb.CivilianOutfitActive, "Скафандр перекрывает гражданскую одежду"); // Скафандр.
             cb.SetEquipment(false, true, true, false, true); yield return null; // Шлем снят, скафандр ещё надет.
             Assert.IsTrue(cb.BareHeadVisualActive && cb.HairVisualActive, "Без шлема появляется причёска"); Assert.IsTrue(cb.VisorVisualActive, "Без шлема видны детали лица"); Assert.IsFalse(cb.CivilianOutfitActive, "Куртка скафандра всё ещё перекрывает гражданскую одежду"); // Шлем снят.
             cb.SetEquipment(false, false, false, false, false); yield return null; // Снят весь скафандр (герметичная кабина).
@@ -5310,6 +5310,61 @@ namespace LunarVan.Tests
             aw0.SetOpen(false); van.SetFrontShutterOpen(false); yield return new WaitForSecondsRealtime(0.8f); Assert.IsTrue(van.CabinHermetic && van.OpenWindowCount == 0, "После закрытия шторок кабина снова герметична"); // Закрыто.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки модели броневика v0.37 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator CharacterV038_HeadAndHairAlwaysActiveWithoutHelmet_LocalFirstPersonUsesShadowsOnly() // v0.38: голова/лицо/выбранная причёска всегда включены без шлема (у других игроков, в превью и при свободном обзоре); под шлемом скрывается только причёска; локальному игроку в 1-м лице голова не выключается, а переводится в ShadowCastingMode.ShadowsOnly (тень сохраняется).
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир и локальный игрок.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; VanRig van = world.Van; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); PlayerBody body = pl.Body; Assert.IsNotNull(body, "У локального игрока есть PlayerBody"); // Тело.
+            CharacterProfile profile = (CharacterProfile.Current != null ? CharacterProfile.Current.Clone() : new CharacterProfile()); profile.hairstyle = 2; profile.faceStyle = 3; profile.outfitStyle = 0; profile.build = 1f; profile.Sanitize(); // Профиль с выбранной причёской «Пучок» и лицом «борода+визор».
+            body.ApplyProfile(profile, false); yield return null; yield return new WaitForSecondsRealtime(0.1f); // Применяем профиль локальному телу.
+            Renderer[] headRs = body.transform.Find("HeadRoot").GetComponentsInChildren<Renderer>(true); Assert.Greater(headRs.Length, 20, "В голове/лице/причёске есть рендереры"); // Рендереры головы.
+
+            // --- 1. Локальный игрок, шлем надет, вид от первого лица: объект головы ВКЛЮЧЁН, но renderers → ShadowsOnly ---
+            Assert.IsTrue(body.FirstPerson, "Локальное тело в режиме 1-го лица"); Assert.IsTrue(body.HeadRootActive, "v0.38: HeadRoot НЕ выключен (SetActive(false) больше не используется)"); Assert.IsTrue(body.HeadHidden, "Голова скрыта от локальной камеры 1-го лица через ShadowsOnly"); Assert.IsFalse(body.HeadVisibleToOthers, "Локальный 1-й вид не считается обычным видимым для других камер"); // Флаги.
+            Assert.IsTrue(body.HeadRenderersShadowsOnly && !body.HeadRenderersVisibleOn, "Все рендереры головы/шлема/лица/причёски локального игрока в ShadowCastingMode.ShadowsOnly (тень сохраняется)"); // ShadowsOnly.
+            Assert.IsTrue(body.HelmetVisualActive, "Шлем надет (визуал включён)"); Assert.IsTrue(body.BareHeadVisualActive, "v0.38: голова/лицо включены (объект не выключается)"); Assert.IsFalse(body.HairVisualActive, "Причёска скрыта, когда шлем надет (не торчит сквозь шлем)"); Assert.IsTrue(body.BeardVisualActive && body.VisorVisualActive, "Детали лица по профилю остаются включёнными (скрыта только причёска)"); // Активность.
+            Transform headRoot = body.transform.Find("HeadRoot"); Assert.IsTrue(headRoot.gameObject.activeInHierarchy, "HeadRoot активен в иерархии"); Assert.IsTrue(headRoot.Find("HelmetGroup/Helmet").gameObject.activeInHierarchy, "Меш шлема активен"); Assert.IsTrue(headRoot.Find("BareHead/HeadSkin").gameObject.activeInHierarchy, "Меш головы/лица активен"); Assert.IsTrue(headRoot.Find("BareHead/EyeL") != null && headRoot.Find("BareHead/EyeL").gameObject.activeInHierarchy, "Глаза активны"); // Меши.
+            GameObject hair2 = headRoot.Find("BareHead/HairRoot/Hair2_Bun") != null ? headRoot.Find("BareHead/HairRoot/Hair2_Bun").gameObject : null; Assert.IsNotNull(hair2, "Причёска «Пучок» (hairstyle=2) существует в модели"); Assert.IsFalse(hair2.activeSelf, "Под шлемом выбранная причёска скрыта (только её меши)"); // Причёска под шлемом.
+            // Свободный/третье-лицевой обзор локального тела: те же объекты становятся обычными On, голова/лицо/шлем видны.
+            body.SetFirstPerson(false); Assert.IsTrue(body.HeadRootActive && body.BareHeadVisualActive && body.HelmetVisualActive, "При свободном обзоре голова/лицо/шлем включены"); Assert.IsTrue(body.HeadRenderersVisibleOn && !body.HeadRenderersShadowsOnly, "При свободном обзоре рендереры головы возвращаются в ShadowCastingMode.On"); Assert.IsTrue(body.HeadVisibleToOthers && !body.HeadHidden, "Голова видна другим камерам"); // On (проверяем сразу: UpdateBody локального игрока каждый кадр возвращает 1-е лицо).
+            body.SetFirstPerson(true); yield return null; Assert.IsTrue(body.HeadRootActive && body.HeadRenderersShadowsOnly, "Возврат к 1-му лицу снова переводит голову в ShadowsOnly без выключения объекта"); // Обратно.
+
+            // --- 2. Снятие шлема локальным игроком в герметичной кабине: голова, лицо и причёска включены, но от собственной камеры скрыты через ShadowsOnly ---
+            Vector3 nearSteps = van.transform.TransformPoint(new Vector3(4.6f, 0f, 1.0f)); pl.transform.position = new Vector3(nearSteps.x, world.Planet.SurfaceHeight(nearSteps.x, nearSteps.z) + 0.04f, nearSteps.z); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(1.35f); // К трапу.
+            pl.transform.position = van.transform.TransformPoint(new Vector3(1.30f, 1.0f, 1.0f)); SetField(pl, "_velocity", Vector3.zero); SetField(pl, "_verticalSpeed", 0f); SetField(pl, "_grounded", true); yield return new WaitForSecondsRealtime(0.35f); // В салон.
+            van.TrySetSideDoor(true); yield return new WaitForSecondsRealtime(0.7f); Assert.IsTrue(pl.CanRemoveGearNow(), "Кабина герметична — шлем можно снять"); // Герметичность.
+            Assert.IsTrue(pl.TryUnequipEquipment((int)EquipmentSlot.Head), "Запущено снятие шлема (двумя руками)"); yield return new WaitForSecondsRealtime(PlayerRig.HelmetAnimSeconds + 0.2f); yield return null; yield return null; // Полная анимация.
+            Assert.IsFalse(pl.HelmetEquipped, "Шлем снят"); Assert.IsFalse(body.HelmetVisualActive, "Меш шлема выключен"); Assert.IsTrue(body.HeadRootActive, "v0.38: после снятия шлема HeadRoot остаётся активным (персонаж не безголовый)"); Assert.IsTrue(body.BareHeadVisualActive, "Голова и лицо включены без шлема"); Assert.IsTrue(headRoot.gameObject.activeInHierarchy && headRoot.Find("BareHead/HeadSkin").gameObject.activeInHierarchy, "3D-меш головы/лица активен"); // Голова без шлема.
+            Assert.IsTrue(body.HairVisualActive, "Выбранная причёска включена без шлема"); Assert.IsTrue(hair2.activeInHierarchy, "Меш выбранной причёски Hair2_Bun активен"); // Причёска.
+            Assert.IsTrue(body.BeardVisualActive && body.VisorVisualActive, "Борода и тактический визор активны по профилю без шлема"); // Лицо.
+            Assert.IsTrue(body.FirstPerson && body.HeadHidden && body.HeadRenderersShadowsOnly, "Для собственной камеры 1-го лица голова/лицо/причёска в ShadowsOnly (обзор не перекрыт, тень сохранена)"); // 1-е лицо.
+            Renderer[] postRs = headRoot.GetComponentsInChildren<Renderer>(true); int shadowOnly = 0; for (int i = 0; i < postRs.Length; i++) if (postRs[i].shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly) shadowOnly++; Assert.AreEqual(postRs.Length, shadowOnly, "Все рендереры головы/лица/причёски локального игрока в ShadowsOnly"); // Все.
+            CaptureCamera(pl.PlayerCamera, "Logs/v038_no_helmet_fp.png"); // Скриншот вида от 1-го лица без шлема: голова не перекрывает обзор.
+            // Временно показываем локальное тело для внешней камеры (свободный обзор) — голова/причёска уже включены.
+            body.SetFirstPerson(false); Assert.IsTrue(body.HeadVisibleToOthers && body.HeadRenderersVisibleOn && body.HairVisualActive, "При свободном обзоре без шлема видны голова, лицо и причёска"); CaptureCamera(pl.PlayerCamera, "Logs/v038_no_helmet_free_camera.png"); body.SetFirstPerson(true); yield return null; // Обратно в 1-е лицо (без yield до проверки, т.к. UpdateBody возвращает 1-е лицо).
+
+            // --- 3. Другой игрок (удалённая модель, 3-е лицо) без шлема: видит нормальную голову и причёску, рендереры обычные On ---
+            GameObject remoteRoot = new GameObject("RemotePlayerV038"); remoteRoot.transform.SetParent(world.transform, false); Vector3 rp = van.transform.TransformPoint(new Vector3(4.2f, 0f, 3.6f)); rp.y = world.Planet.SurfaceHeight(rp.x, rp.z) + 0.04f; remoteRoot.transform.position = rp; remoteRoot.transform.rotation = Quaternion.LookRotation((-van.transform.forward + van.transform.right * 0.4f).normalized, Vector3.up); // Отдельная точка снаружи.
+            PlayerBody remoteBody = PlayerBody.Create(remoteRoot.transform, "RemoteBodyV038", false); remoteBody.SetWorld(world); remoteBody.SetFirstPerson(false); remoteBody.SetEquipment(false, true, true, true, true); remoteBody.ApplyProfile(profile, true); yield return null; // Напарник без шлема.
+            Assert.IsFalse(remoteBody.HelmetVisualActive, "У напарника шлем снят"); Assert.IsTrue(remoteBody.HeadRootActive, "У напарника HeadRoot активен"); Assert.IsTrue(remoteBody.BareHeadVisualActive, "У напарника голова/лицо включены"); Assert.IsTrue(remoteBody.HairVisualActive, "У напарника видна выбранная причёска"); Assert.IsTrue(remoteBody.BeardVisualActive && remoteBody.VisorVisualActive, "У напарника видны борода/визор по профилю"); // Внешний вид.
+            Assert.IsTrue(!remoteBody.HeadHidden && remoteBody.HeadVisibleToOthers && remoteBody.HeadRenderersVisibleOn && !remoteBody.HeadRenderersShadowsOnly, "Рендереры головы напарника в обычном ShadowCastingMode.On (видны всем)"); // On.
+            Transform rHead = remoteBody.transform.Find("HeadRoot"); Assert.IsTrue(rHead.gameObject.activeInHierarchy && rHead.Find("BareHead/HeadSkin").gameObject.activeInHierarchy && rHead.Find("BareHead/HairRoot/Hair2_Bun").gameObject.activeInHierarchy, "Голова, лицо и причёска напарника активны в иерархии"); // Активность.
+            Vector3 rLook = remoteBody.transform.position + Vector3.up * 1.72f; Vector3 rCam = remoteBody.transform.position + remoteBody.transform.forward * 1.9f + remoteBody.transform.right * 0.9f + Vector3.up * 1.65f; CaptureTerrainShot(rCam, rLook, 40f, "Logs/v038_no_helmet_remote.png"); // Скриншот головы/причёски напарника без шлема.
+            // Надеваем шлем напарнику — скрывается ТОЛЬКО причёска, голова/лицо остаются включёнными.
+            remoteBody.SetEquipment(true, true, true, true, true); yield return null; Assert.IsTrue(remoteBody.HelmetVisualActive && remoteBody.BareHeadVisualActive && remoteBody.HeadRootActive, "Со шлемом у напарника голова/лицо/шлем включены"); Assert.IsFalse(remoteBody.HairVisualActive, "Со шлемом скрывается только причёска"); // Шлем.
+
+            // --- 4. Превью в инвентаре/кастомизации (полная модель): голова и причёска без шлема видны, рендереры On ---
+            GameObject prevRoot = new GameObject("PreviewV038"); prevRoot.transform.SetParent(world.transform, false); PlayerBody prevBody = PlayerBody.Create(prevRoot.transform, "PreviewBodyV038", true); prevBody.SetFirstPerson(false); prevBody.SetEquipment(false, true, true, true, true); prevBody.ApplyProfile(profile, false); yield return null; // Превью без шлема.
+            Assert.IsTrue(prevBody.HeadRootActive && prevBody.BareHeadVisualActive && prevBody.HairVisualActive, "В превью без шлема голова, лицо и причёска включены"); Assert.IsTrue(prevBody.HeadVisibleToOthers && prevBody.HeadRenderersVisibleOn && !prevBody.HeadRenderersShadowsOnly, "В превью рендереры головы обычные On (видны камере превью)"); Assert.IsTrue(prevBody.BeardVisualActive && prevBody.VisorVisualActive, "В превью видны детали лица"); // Превью.
+            prevBody.SetEquipment(true, true, true, true, true); yield return null; Assert.IsTrue(prevBody.HelmetVisualActive && prevBody.BareHeadVisualActive && !prevBody.HairVisualActive, "В превью со шлемом голова включена, причёска скрыта"); // Шлем в превью.
+            UnityEngine.Object.Destroy(prevRoot); UnityEngine.Object.Destroy(remoteRoot); yield return null; // Уборка.
+            Debug.Log($"[LunarVanTest] v0.38 head ok: localFP headRootActive={body.HeadRootActive} shadowsOnly={body.HeadRenderersShadowsOnly} (renderers={postRs.Length}); withoutHelmet hair={body.HairVisualActive} head={body.BareHeadVisualActive}; freeCam headOn={body.HeadRenderersVisibleOn}; remote/prev hair+head visible On; helmet hides only hair"); // Лог.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки головы/причёски v0.38 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static PlayerSyncState SnapshotAtProxy(PlayerSyncState s, Vector3 worldPos) // Переносит снимок удалённого игрока в отдельную точку (не в позицию локального игрока), чтобы прокси не стоял в камере.
