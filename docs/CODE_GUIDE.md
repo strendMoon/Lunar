@@ -2059,3 +2059,27 @@
 ### Тесты и сборка
 - Новый `PassengerSeatV051_AnchorMirror_CameraForward_NoSeatNearClip_MouseLookReachesConsoleAndFrontShutters`: зеркальные анкоры и центр кресла (`center.x=0.680`), посадка по F, камера в анкоре (<0.002 м), `localRotation = identity` (0.000°), `localForward=(0,0,1)`, зазор кресла `0.397 м`, наведение мышью (SimMouseDelta, с расчётом знака под `InvertMouse=false/true`) на 5 кнопок центральной консоли и лобовые шторки (`x=-0.8/0/+0.8`), E-клаксон и E-переключение шторок с кресла, скриншоты `v051_passenger_seat_view.png`, `v051_passenger_console_aim.png`. В `VanV017`/`InteriorV044` анкоры исключены из проверки «лишних кресел», в `VanV039` взгляд «мимо кнопок» — вверх-назад.
 - PlayMode **46/46**; Windows v0.51-dev (x64, Mono2x): 187 910 448 байт, zip 65 844 265 байт (`LunarVan_Windows_x64_v0.51-dev.zip`).
+
+---
+
+## 65. Складная двухсекционная боковая дверь-гармошка · v0.52-dev
+
+### Геометрия и иерархия (`VanRig.cs`)
+- `SideDoor` — неподвижный корень проёма `(1.595, 2.03, 1.0)`; старый сдвиг по Z удалён (`_sideDoor.localPosition` больше не меняется).
+- `UpperDoorPanel` — дочерняя `SideDoor`, `localPosition = (0, VanRig.DoorTopHingeLocalY, 0) = (0, 1.05, 0)` (верхняя петля у потолка).
+- `LowerDoorPanel` — дочерняя `UpperDoorPanel`, `localPosition = (0, -DoorPanelHeight, 0) = (0, -1.04, 0)` (центральная петля).
+- Константы: `DoorPanelHeight = 1.04`, `DoorPanelWidth = 1.66`, `DoorPanelThickness = 0.16`, `DoorSplitLocalY = 0.01`, `DoorTopHingeLocalY = 1.05`, `UpperDoorOpenAngle = 88`, `LowerDoorFoldAngle = -170`, `DoorFoldSeconds = 0.95`. Свойства `UpperDoorPanel`, `LowerDoorPanel`, `UpperDoorCollider`, `LowerDoorCollider`, `DoorOpenAmount`, `UpperDoorOpenAngle`, `LowerDoorFoldAngle`.
+- `BuildDoorArmorWindow(upper, ...)`: `DoorArmorWindow` — дочерний `UpperDoorPanel` с local `(0.058, 0.13 - 1.05, 0) = (0.058, -0.92, 0)` (в закрытой двери мировая local y = 2.16, как раньше).
+
+### Разрез FBX-двери (`LunarRoverExteriorBinder.cs`)
+- `SplitDoorIntoPanels(doorNode, upper, lower)`: для каждого `MeshFilter` узла `SideDoor` вызывается `SplitDoorMesh` — треугольники клиппируются по плоскости `y = VanRig.DoorSplitLocalY` (Сазерленд–Ходжман, сохраняются позиции/нормали/UV/цвета и сабмеши/материалы); верхние куски (`DoorUpper_*`) смещаются на `-DoorTopHingeLocalY`, нижние (`DoorLower_*`) — на `-DoorSplitLocalY`; создаются дочерние меши на слое Van, исходный цельный узел `SideDoor` скрывается. `bind.DoorModel = upper` (нижняя створка — дочерняя, её рендереры входят в обход). Fallback-заглушки `DoorFallbackUpper/Lower` скрываются. `LunarRoverAssetSetup.EnsureAssets`: `mi.isReadable = true` (и `.fbx.meta` `isReadable: 1`) для доступа к вершинам.
+
+### Анимация и коллайдеры
+- `VanRig.Update`: `_doorOpen = Mathf.MoveTowards(_doorOpen, SideDoorClosed ? 0 : 1, dt / DoorFoldSeconds); ApplySideDoorFold();`
+- `ApplySideDoorFold()`: `k = SmoothStep(0,1,_doorOpen)`; `UpperDoorPanel.localRotation = Quaternion.Euler(0,0,UpperDoorOpenAngle*k)` (+88° наружу/вверх — козырёк); `LowerDoorPanel.localRotation = Quaternion.Euler(0,0,LowerDoorFoldAngle*k)` (−170° относительно верхней, итог −82° — бутерброд в верхней части проёма). Коллайдеры: `BoxCollider` на каждой створке (`center (0.02,-0.52,0)`, `size (0.16,1.04,1.66)`, `isTrigger=false`), в закрытом состоянии смыкаются в плоскости `y=0.01` без щели; `enabled = _doorOpen < 0.8` (открыто — отключены, свободный проход).
+- `Teleport`: сброс `_doorOpen=0`, `_sideDoor.localPosition=(1.595,2.03,1.0)`, `ApplySideDoorFold()`.
+- Сохранены: `DoorOpenForEntry`, `UpdateStairsAnimation/SyncStairs` (3 ступени), `ToggleDoorFromInside`/кнопка `CockpitButtonId.SideDoor`, `StairsSource` в `AudioChannel.Sfx`, `HealthSystem.DoorClosed` по `SideDoorClosed`, `VehicleNetworkState.sideDoorClosed` (`Capture/Apply` → `TrySetSideDoor`).
+
+### Тесты и сборка
+- Новый `SideDoorV052_FoldingTwoPanel_UpperVisorLowerFold_CollidersOpenClosed_StairsSoundHermetic_AndNetwork`; в `VanV037` проверяются створки/разрезанные меши (верх 3/870 вершин, низ 6/1686), в `VanV049` `DoorArmorWindow` привязан к `UpperDoorPanel`.
+- PlayMode **47/47**; скриншоты `docs/screenshots/v052_door_folded_visor.png`, `v052_door_closed.png`; Windows v0.52-dev (x64, Mono2x): 188 891 152 байта, zip 66 054 172 байта (`LunarVan_Windows_x64_v0.52-dev.zip`).

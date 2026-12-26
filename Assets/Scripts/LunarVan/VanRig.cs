@@ -77,7 +77,9 @@ namespace LunarVan // Пространство имён игры.
         const float Gravity = 2.45f; // Гравитация Луны.
 
         // --- Дверь, ступени, камера, зеркала ---
-        Transform _sideDoor; // Сдвижная дверь.
+        Transform _sideDoor; // Неподвижный корень дверного проёма (v0.52: больше не сдвигается вбок).
+        Transform _upperDoorPanel, _lowerDoorPanel; // v0.52: верхняя/нижняя шарнирные створки складной двери.
+        BoxCollider _upperDoorCollider, _lowerDoorCollider; // v0.52: коллайдеры створок (твёрдые в закрытом состоянии).
         Transform _stairsRoot; // Отдельный корень ступеней (не под Rigidbody, чтобы коллайдеры были статичными).
         readonly System.Collections.Generic.List<Collider> _stepColliders = new System.Collections.Generic.List<Collider>(); // Коллайдеры ступеней (включаются только когда ступени выдвинуты).
         float _stepsExtend; // 0 — ступени убраны под фургон, 1 — выдвинуты.
@@ -114,6 +116,20 @@ namespace LunarVan // Пространство имён игры.
         public IReadOnlyList<ArmorWindow> ArmorWindows => _armorWindows; // Публичный доступ к боковым окнам (тесты/радиация).
         public ArmorWindow DoorWindow => _doorWindow; // v0.49: окно-шторка входной двери.
         public bool DoorWindowOpen => _doorWindow != null && _doorWindow.IsOpen; // Открыта ли шторка окна двери.
+        // v0.52: складная двухсекционная боковая дверь-гармошка (UpperDoorPanel на верхней петле + LowerDoorPanel на центральной).
+        public const float DoorPanelHeight = 1.04f; // Высота каждой створки (половина двери 2.08 м).
+        public const float DoorPanelWidth = 1.66f; // Ширина двери по Z (проём 1.66 м).
+        public const float DoorPanelThickness = 0.16f; // Толщина блокирующего коллайдера створки по X.
+        public const float DoorSplitLocalY = 0.01f; // Горизонтальная линия раздела ровно пополам (центр FBX-двери по Y, local -1.03…1.05).
+        public const float DoorTopHingeLocalY = DoorSplitLocalY + DoorPanelHeight; // Верхняя петля у потолка проёма (local +1.05).
+        public const float UpperDoorOpenAngle = 88f; // Поворот верхней створки наружу/вверх (козырёк ~85–90°).
+        public const float LowerDoorFoldAngle = -170f; // Складывание нижней створки на центральной петле в обратную сторону.
+        public const float DoorFoldSeconds = 0.95f; // Длительность открытия двери — синхронно с раскладыванием 3 ступеней (0.95 с).
+        public Transform UpperDoorPanel => _upperDoorPanel; // Верхняя створка (шарнир у потолка дверного проёма).
+        public Transform LowerDoorPanel => _lowerDoorPanel; // Нижняя створка (шарнир по центру с нижним краем верхней).
+        public BoxCollider UpperDoorCollider => _upperDoorCollider; // Твёрдый коллайдер верхней створки (отключается при открытии).
+        public BoxCollider LowerDoorCollider => _lowerDoorCollider; // Твёрдый коллайдер нижней створки (отключается при открытии).
+        public float DoorOpenAmount => _doorOpen; // 0 — закрыта (единая плоскость), 1 — сложена в верхний козырёк.
         public RearViewMonitor RearView => _rearViewMonitor; // v0.49: монитор камеры заднего вида.
         public bool RearViewMonitorOn => _rearViewMonitor != null && _rearViewMonitor.IsOn; // Работает ли монитор (есть питание).
         public Camera RearViewCamera => _rearViewMonitor != null ? _rearViewMonitor.Camera : null; // Камера на корме.
@@ -570,20 +586,22 @@ namespace LunarVan // Пространство имён игры.
             _wheelTilt = wheelTilt; // Наклонный узел для хвата.
             BuildDriveArms(visual, seatMat, hullLight, yellow, armor); // Руки водителя на руле (IK + перехват).
 
-            // --- Единственная боковая сдвижная дверь: геометрия и логика без изменений (как в v0.5.x) ---
-            Transform door = RuntimeKit.Child("SideDoor", visual, new Vector3(1.595f, 2.03f, 1.0f)); // Центр дверного проёма (расширен на +0.25 м).
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorLower", door, new Vector3(0f, -0.72f, 0f), new Vector3(0.08f, 0.60f, 1.66f), hull, Layers.Van, false); // Нижняя часть.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorArmor", door, new Vector3(0.052f, -0.84f, 0f), new Vector3(0.025f, 0.26f, 1.64f), armor, Layers.Van, false); // Графитовая броня двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorAccent", door, new Vector3(0.058f, -0.69f, 0f), new Vector3(0.024f, 0.075f, 1.60f), accent, Layers.Van, false); // Синяя полоса двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTrim", door, new Vector3(0.058f, -0.58f, 0f), new Vector3(0.020f, 0.028f, 1.50f), hullLight, Layers.Van, false); // Светлая жилка двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorGlass", door, new Vector3(0f, 0.10f, 0f), new Vector3(0.05f, 0.92f, 1.32f), glass, Layers.Van, false); // Большое окно.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorGlassSill", door, new Vector3(0.045f, -0.37f, 0f), new Vector3(0.022f, 0.02f, 1.34f), cyanGlow, Layers.Van, false); // Синяя подсветка под окном.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTop", door, new Vector3(0f, 0.93f, 0f), new Vector3(0.08f, 0.24f, 1.66f), hull, Layers.Van, false); // Верх.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorTopAccent", door, new Vector3(0.052f, 0.86f, 0f), new Vector3(0.024f, 0.05f, 1.58f), accent, Layers.Van, false); // Синяя полоса над окном.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHandle", door, new Vector3(0.075f, -0.22f, -0.58f), new Vector3(0.05f, 0.07f, 0.26f), yellow, Layers.Van, false); // Жёлтая ручка двери.
-            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorHazard", door, new Vector3(0.06f, -0.56f, 0.64f), new Vector3(0.03f, 0.10f, 0.18f), yellow, Layers.Van, false); // Жёлтый маркер у кромки.
-            _sideDoor = door; // Запоминаем дверь.
-            BuildDoorArmorWindow(door, armor, plate, hull, yellow, bolt, lampClosed, lampOpen); // v0.49: подвижная бронешторка на окне входной двери (движется вместе с дверью).
+            // --- v0.52: складная двухсекционная боковая дверь-гармошка (UpperDoorPanel + LowerDoorPanel) ---
+            // SideDoor — неподвижный корень проёма (старый сдвиг вбок по Z удалён). Верхняя створка висит на верхней петле у потолка
+            // проёма, нижняя — дочерняя ей на центральной петле (ровно середина двери). FBX-меш двери режется пополам в binder'е.
+            Transform door = RuntimeKit.Child("SideDoor", visual, new Vector3(1.595f, 2.03f, 1.0f)); // Неподвижный центр дверного проёма.
+            _sideDoor = door; // Запоминаем корень проёма (позиция больше не меняется).
+            Transform upper = RuntimeKit.Child("UpperDoorPanel", door, new Vector3(0f, DoorTopHingeLocalY, 0f)); // Верхняя створка: шарнир у потолка (local y=+1.05).
+            _upperDoorPanel = upper; // Верхняя створка.
+            Transform lower = RuntimeKit.Child("LowerDoorPanel", upper, new Vector3(0f, -DoorPanelHeight, 0f)); // Нижняя створка: центральная петля (local y=SideDoor 0.01).
+            _lowerDoorPanel = lower; // Нижняя створка.
+            // Fallback-заглушки створок (скрываются при подключении FBX-модели, если модель недоступна — дверь остаётся видимой).
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorFallbackUpper", upper, new Vector3(0.02f, -DoorPanelHeight * 0.5f, 0f), new Vector3(0.06f, DoorPanelHeight, DoorPanelWidth), hull, Layers.Van, false); // Заглушка верхней створки.
+            RuntimeKit.Primitive(PrimitiveType.Cube, "DoorFallbackLower", lower, new Vector3(0.02f, -DoorPanelHeight * 0.5f, 0f), new Vector3(0.06f, DoorPanelHeight, DoorPanelWidth), armor, Layers.Van, false); // Заглушка нижней створки.
+            // Отдельные твёрдые BoxCollider на обеих створках (закрытая дверь — единая плоскость без щелей; при открытии отключаются).
+            BoxCollider upperCol = upper.gameObject.AddComponent<BoxCollider>(); upperCol.center = new Vector3(0.02f, -DoorPanelHeight * 0.5f, 0f); upperCol.size = new Vector3(DoorPanelThickness, DoorPanelHeight, DoorPanelWidth); upperCol.isTrigger = false; _upperDoorCollider = upperCol; // Верхняя половина прохода.
+            BoxCollider lowerCol = lower.gameObject.AddComponent<BoxCollider>(); lowerCol.center = new Vector3(0.02f, -DoorPanelHeight * 0.5f, 0f); lowerCol.size = new Vector3(DoorPanelThickness, DoorPanelHeight, DoorPanelWidth); lowerCol.isTrigger = false; _lowerDoorCollider = lowerCol; // Нижняя половина прохода.
+            BuildDoorArmorWindow(upper, armor, plate, hull, yellow, bolt, lampClosed, lampOpen); // v0.49: бронешторка окна двери (теперь дочерняя верхней створке и складывается вместе с ней; в закрытой двери — на прежнем месте).
 
             // --- Крупные боковые зеркала заднего вида на мощных кронштейнах к передним стойкам (v0.49: салонное зеркало заменено ретро-монитором камеры заднего вида) ---
             MirrorHousing(visual, "MirrorLeftHousing", new Vector3(-2.07f, 2.62f, 3.44f), new Vector3(0.50f, 0.32f, 0.07f)); // Крупное левое зеркало.
@@ -845,11 +863,11 @@ namespace LunarVan // Пространство имён игры.
         // Корень DoorArmorWindow — дочерний SideDoor (едет вместе с дверью), слой Window (Raycast + E), отдельные коллайдеры-триггеры,
         // индикатор состояния и ArmorWindow (индекс 6). Учитывается в WindowCount/OpenWindowCount/WindowRadiationFraction,
         // закрывается кнопкой «Аварийная герметизация» и синхронизируется по сети (VehicleNetworkState.doorWindowOpen).
-        void BuildDoorArmorWindow(Transform door, Material armor, Material plate, Material hull, Material yellow, Material bolt, Material lampClosed, Material lampOpen)
+        void BuildDoorArmorWindow(Transform upperPanel, Material armor, Material plate, Material hull, Material yellow, Material bolt, Material lampClosed, Material lampOpen)
         {
             GameObject rootGo = new GameObject("DoorArmorWindow"); // Корень окна двери (с коллайдером и скриптом ArmorWindow).
-            rootGo.transform.SetParent(door, false); // Дочерний SideDoor: движется вместе с открытием/закрытием двери.
-            rootGo.transform.localPosition = new Vector3(0.058f, 0.13f, 0f); // Центр окна двери (стекло FBX: local x≈0.026, y 0.13, z 0, 0.88×1.42 м).
+            rootGo.transform.SetParent(upperPanel, false); // v0.52: дочерний UpperDoorPanel — складывается/поднимается вместе с верхней створкой.
+            rootGo.transform.localPosition = new Vector3(0.058f, 0.13f - DoorTopHingeLocalY, 0f); // В закрытой двери мировая local-позиция прежняя: y=2.03+0.13=2.16.
             ArmorWindow aw = rootGo.AddComponent<ArmorWindow>(); // Независимый скрипт окна (открытие/закрытие по E, анимация, индикатор).
             // Бронекороб-укрытие над окном двери (в него поднимается и складывается шторка при открытии).
             RuntimeKit.Primitive(PrimitiveType.Cube, "DoorShutterHousing", rootGo.transform, new Vector3(0.017f, 0.63f, 0f), new Vector3(0.10f, 0.22f, 1.54f), armor, Layers.Van, false, 0.3f); // Короб-укрытие.
@@ -2300,6 +2318,19 @@ namespace LunarVan // Пространство имён игры.
             if (c != null && c.enabled != on) c.enabled = on; // Меняем только при необходимости.
         }
 
+        // v0.52: применяет складную анимацию двери-гармошки. Верхняя створка вращается вокруг верхней петли у потолка наружу/вверх
+        // на ~88° (защитный козырёк), нижняя на центральной петле складывается в обратную сторону на ~-170° относительно верхней
+        // и уходит вместе с ней вверх «бутербродом» в верхнюю часть проёма. Закрытие плавно раскладывает обе створки в единую плоскость.
+        void ApplySideDoorFold()
+        {
+            float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_doorOpen)); // Плавная кривая раскрытия/складывания.
+            if (_upperDoorPanel != null) _upperDoorPanel.localRotation = Quaternion.Euler(0f, 0f, UpperDoorOpenAngle * k); // Верхняя створка: +88° вокруг Z (наружу +X и вверх).
+            if (_lowerDoorPanel != null) _lowerDoorPanel.localRotation = Quaternion.Euler(0f, 0f, LowerDoorFoldAngle * k); // Нижняя: -170° относительно верхней (итог −82°, складывается к верхней).
+            bool solid = _doorOpen < 0.8f; // Пока дверь не сложена — проём перекрыт; при полном открытии коллайдеры отключены (свободный проход).
+            if (_upperDoorCollider != null) _upperDoorCollider.enabled = solid; // Верхняя половина.
+            if (_lowerDoorCollider != null) _lowerDoorCollider.enabled = solid; // Нижняя половина.
+        }
+
         // --- Дверь и ступени: снаружи открываются сами при подходе; изнутри — только по кнопке E; закрываются автоматически, ступени едут вместе с дверью ---
         void UpdateAutoDoor(float dt)
         {
@@ -2640,6 +2671,8 @@ namespace LunarVan // Пространство имён игры.
             _doorOpen = 0f; _stepsExtend = 0f; _doorHold = 0f; _manualDoorOpen = false; // Дверь и ступени убраны.
             _stairsPhase = 0f; for (int i = 0; i < 3; i++) _stepT[i] = 0f; // Трап полностью сложен (все ступени в каскаде под порожком).
             SideDoorClosed = true; // Дверь закрыта.
+            if (_sideDoor != null) { _sideDoor.localPosition = new Vector3(1.595f, 2.03f, 1.0f); _sideDoor.localRotation = Quaternion.identity; } // v0.52: корень проёма неподвижен.
+            ApplySideDoorFold(); // Складная дверь мгновенно в закрытой плоскости, коллайдеры створок включены.
             SyncStairs(); // Ступени следуют за фургоном.
         }
 
@@ -2703,9 +2736,9 @@ namespace LunarVan // Пространство имён игры.
             _steer = LunarMath.Damp(_steer, targetSteer, 8f, dt); // Сглаживание руля.
             _handbrake = handbrake; // Ручник.
 
-            // Дверь плавно едет по направляющей (открыта — сдвинута назад на 1.55 м), ступени выезжают/убираются синхронно с ней.
-            _doorOpen = LunarMath.Damp(_doorOpen, SideDoorClosed ? 0f : 1f, 9f, dt); // Плавно.
-            if (_sideDoor != null) _sideDoor.localPosition = new Vector3(1.595f, 2.03f, 1.0f - 1.55f * _doorOpen); // Позиция двери (расширенный борт).
+            // v0.52: дверь-гармошка плавно складывается/раскладывается синхронно со ступенями (0.95 с); старый сдвиг вбок удалён.
+            _doorOpen = Mathf.MoveTowards(_doorOpen, SideDoorClosed ? 0f : 1f, dt / DoorFoldSeconds); // 0 — плоскость, 1 — сложена в козырёк.
+            ApplySideDoorFold(); // Повороты створок вокруг петель + коллайдеры (твёрдые закрыто / отключены открыто).
             UpdateStairsAnimation(dt); // Последовательное раскладывание/складывание ступеней (Step1→Step2→Step3 / обратно).
             SyncStairs(); // Применяем позиции ступеней/направляющих и коллайдеры секций.
             UpdateWorkbenchAnimation(dt); // Анимация сборки на верстаке (искра и пульсация света).

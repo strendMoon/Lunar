@@ -41,6 +41,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
                 if (mi.importCameras) { mi.importCameras = false; dirty = true; } // Без камер.
                 if (mi.importLights) { mi.importLights = false; dirty = true; } // Без источников света.
                 if (mi.materialImportMode != ModelImporterMaterialImportMode.ImportStandard) { mi.materialImportMode = ModelImporterMaterialImportMode.ImportStandard; dirty = true; } // Материалы из FBX.
+                if (!mi.isReadable) { mi.isReadable = true; dirty = true; } // v0.52: доступ к вершинам/треугольникам для разрезания FBX-двери на створки в рантайме.
                 if (dirty) { mi.SaveAndReimport(); AssetDatabase.Refresh(); } // Переимпортируем.
             }
             Dictionary<string, Material> mats = EnsureMaterials(); // Материалы по цветам.

@@ -62,17 +62,20 @@ namespace LunarVan // Пространство имён игры.
                     b.WheelModels[i] = node; // Запоминаем.
                 }
             }
-            // --- Единственная боковая дверь: встраиваем в существующий _sideDoor (его двигает логика _doorOpen) ---
+            // --- v0.52: единственная боковая дверь — складная двухсекционная (гармошка). FBX-узел SideDoor режется по горизонтали
+            // ровно пополам: верхняя половина встраивается в UpperDoorPanel (шарнир у потолка), нижняя — в LowerDoorPanel (дочерняя
+            // верхней на центральной петле). Старый сдвиг двери вбок удалён; в закрытом состоянии створки образуют единую плоскость. ---
             if (sideDoor != null)
             {
-                Transform door = FindDeep(inst.transform, "SideDoor"); // Узел двери из FBX.
-                if (door != null)
+                Transform door = FindDeep(inst.transform, "SideDoor"); // Единый FBX-узел двери (6 мешей материалов).
+                Transform upper = van.UpperDoorPanel; Transform lower = van.LowerDoorPanel; // Створки, созданные в VanRig.BuildVisuals.
+                if (door != null && upper != null && lower != null)
                 {
-                    // Скрываем старые примитивы двери (DoorLower, DoorArmor, DoorGlass...), но сохраняем v0.49 шторку окна двери DoorArmorWindow.
-                    for (int ci = sideDoor.childCount - 1; ci >= 0; ci--) { Transform c = sideDoor.GetChild(ci); if (c == null || c == door || c.name == "DoorArmorWindow") continue; if (c.gameObject.activeSelf) { c.gameObject.SetActive(false); b.HiddenLegacyVisuals++; } } // Скрытие старых детей двери.
-                    door.SetParent(sideDoor, false); door.localPosition = Vector3.zero; door.localRotation = Quaternion.identity; door.localScale = Vector3.one; door.gameObject.SetActive(true); // В локальных осях двери.
-                    RuntimeKit.SetLayer(door.gameObject, Layers.Van); // Слой броневика.
-                    b.DoorModel = door; // Запоминаем.
+                    int pieces = b.SplitDoorIntoPanels(door, upper, lower); // Разрезаем меши по Y = VanRig.DoorSplitLocalY на две равные половины.
+                    b.DoorModel = upper; // Корень визуала складной двери (нижняя створка — дочерняя верхней, её рендереры входят в обход).
+                    foreach (Transform t in sideDoor.GetComponentsInChildren<Transform>(true)) // Прячем fallback-заглушки створок.
+                        if (t != null && t.name.StartsWith("DoorFallback") && t.gameObject.activeSelf) { t.gameObject.SetActive(false); b.HiddenLegacyVisuals++; } // Заглушки скрыты.
+                    Debug.Log($"[LunarRover] v0.52 складная дверь-гармошка: FBX-мешей={pieces}, splitY={VanRig.DoorSplitLocalY}, створки UpperDoorPanel/LowerDoorPanel (верхний шарнир +{VanRig.DoorTopHingeLocalY}, ход +{VanRig.UpperDoorOpenAngle}°/{VanRig.LowerDoorFoldAngle}°)"); // Лог.
                 }
             }
             // --- 6 индивидуальных боковых бронешторок: встраиваем в ArmorWindow.Shutter (его двигает ArmorWindow.Update) ---
@@ -136,6 +139,126 @@ namespace LunarVan // Пространство имён игры.
         }
 
         static int CountBound(Transform[] arr) { int n = 0; for (int i = 0; i < arr.Length; i++) if (arr[i] != null) n++; return n; } // Сколько узлов привязано.
+
+        // v0.52: режет FBX-дверь по горизонтальной плоскости Y = VanRig.DoorSplitLocalY на две половины и создаёт визуальные
+        // меши под UpperDoorPanel (вершины смещены к верхнему шарниру) и LowerDoorPanel (к центральной петле).
+        int SplitDoorIntoPanels(Transform doorNode, Transform upper, Transform lower)
+        {
+            int pieces = 0; // Сколько исходных мешей разрезано.
+            foreach (MeshFilter mf in doorNode.GetComponentsInChildren<MeshFilter>(true)) // Все 6 мешей материалов двери.
+            {
+                if (mf == null || mf.sharedMesh == null) continue; // Нет меша.
+                MeshRenderer mr = mf.GetComponent<MeshRenderer>(); if (mr == null) continue; // Нет рендерера.
+                SplitDoorMesh(mf.sharedMesh, VanRig.DoorSplitLocalY, VanRig.DoorTopHingeLocalY, out Mesh upMesh, out Mesh loMesh); // Режем треугольники по плоскости.
+                Material[] mats = mr.sharedMaterials; // Материалы исходного меша (по сабмешам).
+                if (upMesh != null) CreateDoorPiece(upper, "DoorUpper_" + mf.name, upMesh, mats); // Верхняя половина → к верхнему шарниру.
+                if (loMesh != null) CreateDoorPiece(lower, "DoorLower_" + mf.name, loMesh, mats); // Нижняя половина → к центральной петле.
+                pieces++; // Учтён.
+            }
+            doorNode.gameObject.SetActive(false); // Исходный цельный FBX-меш двери скрыт (его заменили две створки).
+            return pieces; // Готово.
+        }
+
+        // Создаёт дочерний визуальный меш створки с исходными материалами на слое броневика.
+        static void CreateDoorPiece(Transform parent, string name, Mesh mesh, Material[] mats)
+        {
+            GameObject go = new GameObject(name); go.transform.SetParent(parent, false); go.transform.localPosition = Vector3.zero; go.transform.localRotation = Quaternion.identity; go.transform.localScale = Vector3.one; // Локальный ноль створки.
+            go.AddComponent<MeshFilter>().sharedMesh = mesh; // Меш.
+            MeshRenderer mr = go.AddComponent<MeshRenderer>(); if (mats != null && mats.Length > 0) mr.sharedMaterials = mats; // Материалы.
+            RuntimeKit.SetLayer(go, Layers.Van); // Слой броневика.
+        }
+
+        // Вспомогательная вершина разрезаемого треугольника (позиция/нормаль/UV/цвет).
+        struct DoorVert { public Vector3 p; public Vector3 n; public Vector2 uv; public Color c; }
+
+        // Буфер одной половины (верхней или нижней) с несколькими сабмешами.
+        class DoorSideBuilder
+        {
+            public readonly List<Vector3> pos = new List<Vector3>(); public readonly List<Vector3> nrm = new List<Vector3>(); // Позиции/нормали.
+            public readonly List<Vector2> uv = new List<Vector2>(); public readonly List<Color> col = new List<Color>(); // UV/цвета.
+            public readonly List<int>[] tris; // Треугольники по сабмешам.
+            public DoorSideBuilder(int subCount) { tris = new List<int>[subCount]; for (int i = 0; i < subCount; i++) tris[i] = new List<int>(); } // Инициализация.
+            // Добавляет выпуклый полигон (3–4 вершины) в сабмеш sub со смещением по Y к пивоту створки (offsetY).
+            public void AddPoly(List<DoorVert> poly, float offsetY, int sub)
+            {
+                if (poly == null || poly.Count < 3) return; // Пусто.
+                int baseIdx = pos.Count; // Начало вершин полигона.
+                for (int i = 0; i < poly.Count; i++) // Переносим вершины.
+                {
+                    DoorVert v = poly[i]; pos.Add(new Vector3(v.p.x, v.p.y - offsetY, v.p.z)); nrm.Add(v.n); uv.Add(v.uv); col.Add(v.c); // Со смещением к шарниру.
+                }
+                for (int i = 1; i < poly.Count - 1; i++) { tris[sub].Add(baseIdx); tris[sub].Add(baseIdx + i); tris[sub].Add(baseIdx + i + 1); } // Веер треугольников.
+            }
+        }
+
+        // Отсечение треугольного полигона плоскостью Y=plane (keepAbove — оставить y>=plane, иначе y<=plane).
+        static List<DoorVert> ClipDoorPoly(List<DoorVert> poly, bool keepAbove, float plane)
+        {
+            List<DoorVert> res = new List<DoorVert>(4); // Результат (до 4 вершин).
+            for (int i = 0; i < poly.Count; i++) // По рёбрам.
+            {
+                DoorVert a = poly[i], b = poly[(i + 1) % poly.Count]; // Ребро a→b.
+                bool inA = keepAbove ? a.p.y >= plane : a.p.y <= plane; bool inB = keepAbove ? b.p.y >= plane : b.p.y <= plane; // Внутри половины.
+                if (inA) res.Add(a); // Вершина внутри.
+                if (inA != inB) // Пересечение ребра с плоскостью.
+                {
+                    float dy = b.p.y - a.p.y; if (Mathf.Abs(dy) > 1e-8f) // Не параллельно.
+                    {
+                        float t = (plane - a.p.y) / dy; // Параметр пересечения.
+                        if (t > 1e-5f && t < 1f - 1e-5f) // Не дублируем концы.
+                        {
+                            DoorVert q = new DoorVert(); q.p = Vector3.Lerp(a.p, b.p, t); q.p.y = plane; // Точка на плоскости среза.
+                            q.n = Vector3.Lerp(a.n, b.n, t); if (q.n.sqrMagnitude > 1e-8f) q.n.Normalize(); q.uv = Vector2.Lerp(a.uv, b.uv, t); q.c = Color.Lerp(a.c, b.c, t); // Атрибуты.
+                            res.Add(q); // Добавляем.
+                        }
+                    }
+                }
+            }
+            return res; // Полигон половины.
+        }
+
+        // Режет один меш двери по горизонтальной плоскости splitY на верхнюю (пивот topHingeY) и нижнюю (пивот splitY) половины.
+        static void SplitDoorMesh(Mesh src, float splitY, float topHingeY, out Mesh upper, out Mesh lower)
+        {
+            const float eps = 1e-5f; // Допуск плоскости.
+            int subCount = Mathf.Max(1, src.subMeshCount); // Сабмеши (материалы).
+            Vector3[] sv = src.vertices; Vector3[] sn = src.normals; Vector2[] su = src.uv; Color[] sc = src.colors; // Исходные атрибуты.
+            bool hasN = sn != null && sn.Length == sv.Length, hasUv = su != null && su.Length == sv.Length, hasC = sc != null && sc.Length == sv.Length; // Какие атрибуты есть.
+            DoorSideBuilder up = new DoorSideBuilder(subCount), lo = new DoorSideBuilder(subCount); // Буферы половин.
+            DoorVert Make(int idx) { DoorVert v = new DoorVert(); v.p = sv[idx]; v.n = hasN ? sn[idx] : Vector3.up; v.uv = hasUv ? su[idx] : Vector2.zero; v.c = hasC ? sc[idx] : Color.white; return v; } // Вершина по индексу.
+            for (int sub = 0; sub < subCount; sub++) // По сабмешам.
+            {
+                int[] tris = src.GetTriangles(sub); // Треугольники сабмеша.
+                for (int t = 0; t + 2 < tris.Length; t += 3) // По треугольникам.
+                {
+                    DoorVert a = Make(tris[t]), b = Make(tris[t + 1]), c = Make(tris[t + 2]); // Вершины.
+                    float minY = Mathf.Min(a.p.y, Mathf.Min(b.p.y, c.p.y)); float maxY = Mathf.Max(a.p.y, Mathf.Max(b.p.y, c.p.y)); // Диапазон по Y.
+                    List<DoorVert> tri = new List<DoorVert>(3) { a, b, c }; // Полигон.
+                    if (maxY > splitY + eps) { List<DoorVert> cl = ClipDoorPoly(tri, true, splitY); up.AddPoly(cl, topHingeY, sub); } // Верхняя часть.
+                    if (minY < splitY - eps) { List<DoorVert> cl = ClipDoorPoly(tri, false, splitY); lo.AddPoly(cl, splitY, sub); } // Нижняя часть.
+                    if (minY >= splitY - eps && maxY <= splitY + eps) up.AddPoly(tri, topHingeY, sub); // Треугольник точно на плоскости — в верхнюю.
+                }
+            }
+            upper = BuildDoorSideMesh(src, up, subCount, hasN, hasUv, hasC, "Upper"); // Меш верхней створки.
+            lower = BuildDoorSideMesh(src, lo, subCount, hasN, hasUv, hasC, "Lower"); // Меш нижней створки.
+        }
+
+        static Mesh BuildDoorSideMesh(Mesh src, DoorSideBuilder b, int subCount, bool hasN, bool hasUv, bool hasC, string suffix)
+        {
+            int totalTris = 0; for (int s = 0; s < subCount; s++) totalTris += b.tris[s].Count; if (totalTris == 0 || b.pos.Count == 0) return null; // Пустая половина.
+            Mesh m = new Mesh { name = src.name + "_" + suffix }; // Новый меш.
+            if (b.pos.Count > 65000) m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; // Большие меши.
+            m.SetVertices(b.pos); // Позиции уже смещены к пивоту створки.
+            if (hasN) m.SetNormals(b.nrm); // Нормали.
+            if (hasUv) m.SetUVs(0, b.uv); // UV.
+            if (hasC) m.SetColors(b.col); // Цвета.
+            m.subMeshCount = subCount; // Материалы по сабмешам.
+            for (int s = 0; s < subCount; s++) m.SetTriangles(b.tris[s], s, false); // Треугольники.
+            if (!hasN) m.RecalculateNormals(); // Нормали при отсутствии.
+            m.RecalculateBounds(); // Габариты.
+            if (hasN && hasUv) m.RecalculateTangents(); // Тангенсы для Lit-материалов.
+            return m; // Готово.
+        }
 
         // Скрывает только дочерние примитивы узла, сохраняя сам узел, его Transform, коллайдеры и скрипты.
         void HideExistingChildren(Transform root)
