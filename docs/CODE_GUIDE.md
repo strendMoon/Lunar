@@ -1749,3 +1749,33 @@
 
 ### Тесты
 - Новый `VanV039_SeatKeysF_DriverPassenger_NoEExit_CockpitE_Coasting_AndSync`; обновлены `Van_Door_Steps_SeamlessEntry_CameraMovement_And_Drive` (коастинг), `VanV017_...` (F/подсказки), `CockpitV021_...` (пассажир по F). Хелпер `SetSeatPressed(bool)`, сброс `SimSeatPressed` в `TearDown`. Итого **35/35** PlayMode.
+
+---
+
+## 53. Инверсия мыши в креслах, накат, поза руки и единый боббинг · v0.40-dev
+
+### `GameSettings.cs`
+- `SimMouseDelta` — тестовая дельта мыши за кадр (0 — реальная мышь).
+- `ReadMouseDelta()` — `SimMouseDelta` или `Mouse.current.delta.ReadValue()`; единая точка чтения мыши для пешего режима, салона, водительского и пассажирского кресел.
+- `MouseLookPitchDelta(rawDeltaY)` = `(InvertMouse ? 1f : -1f) * rawDeltaY * MouseSensitivity`; `MouseLookYawDelta(rawDeltaX)` = `rawDeltaX * MouseSensitivity`. Все камеры используют один и тот же знак инверсии.
+
+### `PlayerRig.cs`
+- `UpdateOnFoot`: `_pitch = Clamp(_pitch + MouseLookPitchDelta(md.y))`, yaw через `MouseLookYawDelta`; камера `LookRotation(_lookForward, up) * Euler(-_pitch, 0, 0)` (эталонное поведение сохранено).
+- Салон/пассажирское кресло (`UpdateInVan`): те же `ReadMouseDelta()`/`MouseLook*`, камера с `Euler(-_pitch...)` — ось Y совпадает с пешим режимом.
+- Водитель (`UpdateDriving`): `_driveYaw += MouseLookYawDelta(md.x)`, `_drivePitch += MouseLookPitchDelta(md.y)`; камера `Euler(7 - _drivePitch, _driveYaw, 0)`. Исправлен знак: ранее кресло использовало противоположный знак `InvertMouse` относительно пешего режима.
+- `ExitDriving`: при `exitSpeed > 0.15f` → `Van.BeginCoast()`, иначе `Van.SetParked(true)`.
+
+### `VanRig.cs`
+- `BeginCoast()` (v0.39): `SetParked(false)` без гашения `linearVelocity`, `_coasting = true`, `InputEnabled = false`, педали/ручник/руль в 0; в `FixedUpdate` тяга отсутствует (`_throttle = 0` → `motorTorque = 0`), работает штатный накат `brake = 5200`.
+- `Update`: при `_coasting` авто-парковка откладывается, пока `SpeedMps > 0.12f` (v0.40, было 0.35), затем `SetParked(true)`.
+
+### `HandItemVisualizer.cs` и `AnimatorAssetSetup.cs`
+- `ModelBasePosition = Vector3.zero`: модель предмета жёстко в `RightHandSocket`, `localPosition = Vector3.zero`, `localRotation = identity` всегда (в т.ч. при боббинге/инерции/использовании).
+- `UpdateLocalVisual` считает `_usePitch/_useYaw/_useRoll`, `bobPitch = Sin(_bobPhase) * 1.8° * MoveBlend`, `bobRoll = Abs(Cos(_bobPhase)) * 1.2° * MoveBlend`; сумма `_armPitch/_armYaw/_armRoll` = боб + `SwayEuler` + удар.
+- `LateUpdate` после `Animator` применяет `Quaternion.Euler(_armPitch, _armYaw, _armRoll)` к `_body.RightArm.localRotation` (и лёгкий доворот `_body.RightElbow`), кроме фаз доставания/шлема. `UpdateRemoteVisual` задаёт только удар на плечо.
+- `AnimatorAssetSetup`: `HoldHandTarget = (0.25, 1.44, 0.67)` (было `(0.22, 1.50, 0.69)`), `HoldItemDirection = (-0.07, 0.20, 0.98)` (было `(-0.08, 0.28, 0.96)`) — рука с резаком ниже и правее.
+
+### Тесты
+- Новый `PlayerV040_MouseInvertSeats_Coasting_NoHandBobOnItem_LowHoldPose`; обновлён `PlayerV022_Animator_BlendTree_HandItems_Landing_And_Network` (модель с нулевым смещением, боббинг/Sway/удар на плече, модель следует за кистью). Хелпер `GameSettings.SimMouseDelta`, сброс в `TearDown`. Итого **36/36** PlayMode.
+
+- Скриншот v0.40: `docs/screenshots/v040_fp_hold_low.png` — рука с резаком в нижней правой части кадра 1-го лица.

@@ -158,8 +158,8 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
         const float ShoulderX = 0.35f, ShoulderY = 1.45f; // Плечевой пивот ArmR в локальных координатах CharacterBody.
         const float UpperArmLength = 0.34f; // Длина плеча (ArmR → ArmRElbow).
         static readonly Vector3 ForearmLocal = new Vector3(0f, -0.38f, 0.07f); // Кисть HandSocket в локальных осях локтя (как в PlayerBody).
-        static readonly Vector3 HoldHandTarget = new Vector3(0.22f, 1.50f, 0.69f); // Рабочая стойка: рука впереди справа (видна от 1-го лица в правой нижней части кадра и со стороны).
-        static readonly Vector3 HoldItemDirection = new Vector3(-0.08f, 0.28f, 0.96f); // Предмет направлен вперёд/чуть вверх.
+        static readonly Vector3 HoldHandTarget = new Vector3(0.25f, 1.44f, 0.67f); // v0.40: рабочая стойка опущена ниже и чуть правее — рука с резаком в комфортной нижней правой части кадра, не перекрывает прицел.
+        static readonly Vector3 HoldItemDirection = new Vector3(-0.07f, 0.20f, 0.98f); // Предмет направлен вперёд/чуть вверх.
         static readonly Vector3 BackHandTarget = new Vector3(0.30f, 1.60f, -0.28f); // Кисть за правым плечом у рюкзака (фаза смены предмета).
         static readonly Vector3 BackItemDirection = new Vector3(0.20f, 0.30f, -0.93f); // Предмет убран за спину.
 

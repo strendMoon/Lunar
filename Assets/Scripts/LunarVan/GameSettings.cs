@@ -157,6 +157,31 @@ namespace LunarVan // Пространство имён игры.
             return f != null && f.wasPressedThisFrame; // Нажата в этом кадре.
         }
 
+        // v0.40: единый контроллер обзора для пешего персонажа, салона, водительского и пассажирского кресел.
+        // Возвращает приращение угла наклона камеры (X-эйлер) по вертикальной дельте мыши с учётом настройки «Инверсия мыши».
+        // Используется везде одинаково: камера смотрит как LookRotation(...) * Euler(-pitch, 0, 0), поэтому неинвертированная
+        // мышь вверх (deltaY > 0) поднимает взгляд (камера X увеличивается) — и пешком, и в салоне, и за рулём/на пассажирском кресле.
+        public static float MouseLookPitchDelta(float rawDeltaY)
+        {
+            return (InvertMouse ? 1f : -1f) * rawDeltaY * MouseSensitivity; // При инверсии знак противоположный.
+        }
+
+        // v0.40: тестовое приращение мыши за кадр (0 — читаем реальную мышь Input System).
+        public static Vector2 SimMouseDelta = Vector2.zero;
+
+        // Единое чтение дельты мыши для всех камер (пешком, салон, кресла водителя и пассажира).
+        public static Vector2 ReadMouseDelta()
+        {
+            if (SimMouseDelta.sqrMagnitude > 0f) return SimMouseDelta; // Тестовый ввод.
+            return Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero; // Реальная мышь.
+        }
+
+        // Горизонтальная дельта обзора (yaw) — тоже единая для всех камер.
+        public static float MouseLookYawDelta(float rawDeltaX)
+        {
+            return rawDeltaX * MouseSensitivity; // Влево-вправо без инверсии.
+        }
+
         // Нажата ли клавиша действия в этом кадре.
         public static bool Pressed(GameAction a)
         {

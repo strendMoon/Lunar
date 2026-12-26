@@ -276,13 +276,11 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             Vector3 up = Up; // Нормаль планеты.
-            float sens = GameSettings.MouseSensitivity; // Чувствительность из настроек.
-            bool invert = GameSettings.InvertMouse; // Инверсия оси Y из настроек.
-            // Мышь: вращаем направление взгляда вокруг нормали и меняем наклон.
-            Vector2 md = Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero; // Дельта мыши.
-            _lookForward = Quaternion.AngleAxis(md.x * sens, up) * _lookForward; // Поворот влево-вправо.
+            // Мышь: вращаем направление взгляда вокруг нормали и меняем наклон (единый контроллер GameSettings.MouseLook*).
+            Vector2 md = GameSettings.ReadMouseDelta(); // Дельта мыши (единый контроллер).
+            _lookForward = Quaternion.AngleAxis(GameSettings.MouseLookYawDelta(md.x), up) * _lookForward; // Поворот влево-вправо (единый контроллер).
             _lookForward = LunarMath.Tangent(_lookForward, up).normalized; // Держим в касательной плоскости.
-            _pitch = Mathf.Clamp(_pitch - (invert ? -1f : 1f) * md.y * sens, -85f, 85f); // Наклон (вверх-вниз), ограничен.
+            _pitch = Mathf.Clamp(_pitch + GameSettings.MouseLookPitchDelta(md.y), -85f, 85f); // v0.40: тот же знак инверсии, что и в креслах (единый GameSettings.InvertMouse).
             // Горизонтальное движение.
             Vector2 mv = ReadMove(); // WASD (с учётом переназначения).
             Vector3 fwd = LunarMath.Tangent(_camera.transform.forward, up).normalized; // Куда смотрим (по горизонтали).
@@ -606,11 +604,11 @@ namespace LunarVan // Пространство имён игры.
         {
             Vector3 up = Van.transform.up; // «Верх» салона — верх фургона.
             // Мышь: вращаем взгляд в плоскости пола и меняем наклон (как в режиме OnFoot).
-            Vector2 md = Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero; // Дельта мыши (безопасно).
-            _lookForward = Quaternion.AngleAxis(md.x * GameSettings.MouseSensitivity, up) * _lookForward; // Поворот влево-вправо.
+            Vector2 md = GameSettings.ReadMouseDelta(); // Дельта мыши (единый контроллер).
+            _lookForward = Quaternion.AngleAxis(GameSettings.MouseLookYawDelta(md.x), up) * _lookForward; // Поворот влево-вправо (единый контроллер).
             _lookForward = LunarMath.Tangent(_lookForward, up).normalized; // Держим в плоскости пола.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Защита от вырождения.
-            _pitch = Mathf.Clamp(_pitch - (GameSettings.InvertMouse ? -1f : 1f) * md.y * GameSettings.MouseSensitivity, -80f, 80f); // Наклон с учётом инверсии.
+            _pitch = Mathf.Clamp(_pitch + GameSettings.MouseLookPitchDelta(md.y), -80f, 80f); // v0.40: салон/пассажирское кресло используют ту же инверсию мыши, что и пешком.
             // WASD: вперёд — туда, куда смотрит камера; вправо — вправо относительно камеры (как снаружи, а не по осям фургона).
             Vector2 mv = ReadMove(); // WASD (с учётом переназначения).
             Vector3 fwd = LunarMath.Tangent(_lookForward, up).normalized; // Горизонтальное направление взгляда.
@@ -1051,7 +1049,7 @@ namespace LunarVan // Пространство имён игры.
             Mode = PlayerMode.InVan; // Снова в салоне.
             Van.SetDrivingView(false); // Выключаем вид из кабины.
             Van.InputEnabled = false; // Управление фургоном недоступно.
-            if (exitSpeed > 0.8f) Van.BeginCoast(); else Van.SetParked(true); // На скорости — плавный накат по инерции; на месте — стоянка (кинематический).
+            if (exitSpeed > 0.15f) Van.BeginCoast(); else Van.SetParked(true); // v0.40: на любой заметной скорости — плавный накат по инерции (без обнуления velocity и ручника); на месте — стоянка.
             _camera.enabled = true; // Включаем камеру игрока.
             _driveYaw = 0f; _drivePitch = 0f; // Сбрасываем обзор водителя.
             _vanLocal = new Vector3(-0.20f, VanFloor, 1.60f); // Встаём сразу за водительским сиденьем (не в зоне посадки).
@@ -1071,11 +1069,11 @@ namespace LunarVan // Пространство имён игры.
             Camera cock = Van.CockpitCamera; // Камера водителя.
             if (cock != null && Mouse.current != null && !UI.MapOpen && !UI.InventoryOpen && !UI.NoteOpen) // Можно осматриваться.
             {
-                Vector2 md = Mouse.current.delta.ReadValue(); // Дельта мыши.
-                float sens = GameSettings.MouseSensitivity; // Чувствительность из настроек.
-                _driveYaw = Mathf.Clamp(_driveYaw + md.x * sens, -80f, 80f); // Влево-вправо, не дальше ±80°.
-                float dy = (GameSettings.InvertMouse ? -1f : 1f) * md.y * sens; // Вверх-вниз с учётом инверсии.
-                _drivePitch = Mathf.Clamp(_drivePitch + dy, -28f, 35f); // Наклон ограничен.
+                Vector2 md = GameSettings.ReadMouseDelta(); // Дельта мыши (единый контроллер).
+                _driveYaw = Mathf.Clamp(_driveYaw + GameSettings.MouseLookYawDelta(md.x), -80f, 80f); // Влево-вправо, не дальше ±80° (единый контроллер).
+                // v0.40: исправлена инверсия на водительском кресле — тот же знак, что пешком и на пассажирском:
+                // камера водителя = Euler(7 - drivePitch, yaw, 0), поэтому неинвертированная мышь вверх (deltaY>0) уменьшает drivePitch → X растёт → взгляд вверх.
+                _drivePitch = Mathf.Clamp(_drivePitch + GameSettings.MouseLookPitchDelta(md.y), -28f, 35f); // Наклон ограничен, настройка InvertMouse общая.
                 cock.transform.localRotation = Quaternion.Euler(7f - _drivePitch, _driveYaw, 0f); // Наклоняем/поворачиваем камеру вокруг головы водителя.
             }
             // Клавиши вождения.

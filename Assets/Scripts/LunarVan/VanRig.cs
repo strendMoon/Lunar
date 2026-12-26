@@ -2463,7 +2463,7 @@ namespace LunarVan // Пространство имён игры.
             }
             // Синхронизация стоянки: без активного ввода фургон заморожен, с вводом — физика включается.
             // v0.39: при накате по инерции после выхода из-за руля физика остаётся активной, пока скорость > 0.35 м/с.
-            if (!LaunchLocked) { bool shouldPark = !InputEnabled; if (_coasting) { if (SpeedMps > 0.35f) shouldPark = false; else { _coasting = false; shouldPark = true; } } if (shouldPark != _parked) SetParked(shouldPark); } // Авто-парковка/накат.
+            if (!LaunchLocked) { bool shouldPark = !InputEnabled; if (_coasting) { if (SpeedMps > 0.12f) shouldPark = false; else { _coasting = false; shouldPark = true; } } if (shouldPark != _parked) SetParked(shouldPark); } // v0.40: авто-парковка/накат (едем по инерции, пока скорость > 0.12 м/с).
             UpdateAutoDoor(dt); // Автоматическая дверь и ступени.
             float targetThrottle = 0f, targetSteer = 0f, handbrake = 0f; // Ввод.
             if (InputEnabled && !LaunchLocked && !_parked && Keyboard.current != null) // Вождение.

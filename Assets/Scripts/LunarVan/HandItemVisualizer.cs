@@ -242,7 +242,7 @@ namespace LunarVan // Пространство имён игры.
         public bool HelmetSuspended => _helmetSuspended; // v0.36: предмет временно скрыт на время анимации шлема (обе руки свободны).
         public string HelmetSuspendedItemId => _helmetSuspendedItemId; // Какой предмет был скрыт и вернётся после анимации шлема.
         public float Use01 { get; private set; } // Прогресс анимации использования 0..1.
-        public Vector3 BobOffset { get; private set; } // Текущее покачивание при ходьбе/беге (применяется к модели в руке).
+        public Vector3 BobOffset { get; private set; } // v0.40: покачивание при ходьбе/беге (применяется к плечу/руке персонажа, не к модели в кисти).
         public Vector3 SwayEuler { get; private set; } // Текущая инерция от поворота камеры.
         public float MoveBlend { get; private set; } // 0..1 — насколько выражено покачивание.
         public Vector3 FirstPersonBasePosition { get; private set; } // Совместимость: базовая позиция модели в кисти.
@@ -254,7 +254,7 @@ namespace LunarVan // Пространство имён игры.
         static readonly int HashBringForward = Animator.StringToHash("EquipBringForward"); // Из-за спины → рабочая стойка.
         static readonly int HashHold = Animator.StringToHash("EquipHold"); // Удержание предмета.
         static readonly int HashReturn = Animator.StringToHash("EquipReturn"); // Из-за спины → пустая стойка.
-        static readonly Vector3 ModelBasePosition = new Vector3(0f, -0.04f, 0.02f); // Базовая позиция модели в кисти.
+        static readonly Vector3 ModelBasePosition = Vector3.zero; // v0.40: модель жёстко в RightHandSocket с НУЛЕВЫМ локальным смещением (bobbing/sway — только на руке).
 
         PlayerRig _player; // Локальный игрок.
         Camera _camera; // Камера локального игрока.
@@ -268,6 +268,8 @@ namespace LunarVan // Пространство имён игры.
         Coroutine _equipRoutine; // Текущая корутина доставания/убирания.
         bool _hasNetEquip; int _lastNetEquipCounter; // Первое сетевое состояние и последний применённый счётчик.
         float _bobPhase, _useTimer; // Фаза покачивания и таймер использования.
+        float _usePitch, _useYaw, _useRoll; // v0.40: смещение удара/использования — применяется к руке/плечу, не к модели.
+        float _armPitch, _armYaw, _armRoll; // v0.40: итоговое покачивание/инерция/удар для плеча ArmR (модель жёстко следует за рукой).
         Vector3 _lastLook; bool _hasLastLook; // Предыдущее направление взгляда для инерции.
         Vector2 _sway; // Сглаженная инерция (yaw/pitch).
         float _moveBlend; // Сглаженная интенсивность движения.
@@ -494,7 +496,7 @@ namespace LunarVan // Пространство имён игры.
             if (string.IsNullOrEmpty(itemId)) return; // Пустые руки — модели нет.
             if (ThirdPersonSocket == null) return; // Нет сокета.
             _socketModelRef = HandItemModels.Build(itemId, ThirdPersonSocket, "HandItem"); // Строим модель в правой кисти.
-            _socketModelRef.transform.localPosition = ModelBasePosition; _socketModelRef.transform.localRotation = Quaternion.identity; // В кисти.
+            _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; // v0.40: жёсткая привязка к RightHandSocket с нулевым локальным смещением.
             _socketModelRef.transform.localScale = Vector3.one * ModelScale(VisualKey); // Масштаб под руку.
         }
 
@@ -526,9 +528,20 @@ namespace LunarVan // Пространство имён игры.
             if (IsLocalPlayer) // Локальный игрок: опрос активного слота + покачивание/инерция/использование.
             {
                 RefreshNow(); // Смена слота/расход/клик в рюкзаке → анимация или обновление.
-                UpdateLocalVisual(dt); // Покачивание/инерция/использование модели в родной руке.
+                UpdateLocalVisual(dt); // Покачивание/инерция/использование → смещение плеча ArmR (модель жёстко в кисти).
             }
             else UpdateRemoteVisual(dt); // Удалённый игрок: только анимация использования на 3-м лице.
+        }
+
+        // v0.40: покачивание/инерция/удар применяются к самому плечу/руке после обновления Animator (LateUpdate),
+        // поэтому родная рука и зажатый в RightHandSocket предмет двигаются как единое целое (модель не «плавает»).
+        void LateUpdate()
+        {
+            if (_socketModelRef == null || _body == null || !_body.AnimatorReady || _body.RightArm == null) return; // Нет предмета/тела/аниматора.
+            if (Phase != EquipPhase.Idle || IsEquipAnimating || _helmetSuspended) return; // Во время доставания/шлема рукой управляет Animator.
+            Quaternion offset = Quaternion.Euler(_armPitch, _armYaw, _armRoll); // Покачивание/инерция/удар в градусах.
+            _body.RightArm.localRotation = _body.RightArm.localRotation * offset; // Плечо ArmR → вся рука + кисть + предмет в RightHandSocket.
+            if (_body.RightElbow != null) _body.RightElbow.localRotation = _body.RightElbow.localRotation * Quaternion.Euler(_armPitch * 0.25f, 0f, _armRoll * 0.2f); // Лёгкий доворот локтя.
         }
 
         void UpdateLocalVisual(float dt)
@@ -552,37 +565,39 @@ namespace LunarVan // Пространство имён игры.
             }
             _lastLook = look; _hasLastLook = true; // Запоминаем.
             SwayEuler = new Vector3(-_sway.y, -_sway.x, _sway.x * 0.5f); // Итоговая инерция.
-            // Анимация использования (удар/работа резака/инструмента) — смещается только модель в кисти, рука ведёт Animator.
-            Vector3 usePos = Vector3.zero; Quaternion useRot = Quaternion.identity; // Смещение/поворот при использовании.
+            // Анимация использования (удар/работа резака/инструмента) — v0.40: смещает руку/плечо, модель жёстко в кисти.
+            _usePitch = 0f; _useYaw = 0f; _useRoll = 0f; // Покой по умолчанию.
             if (_useTimer > 0f) // Анимация активна.
             {
                 _useTimer = Mathf.Max(0f, _useTimer - dt); // Тикает.
                 float p = 1f - _useTimer / UseDuration; // 0..1.
                 float strike = Mathf.Sin(p * Mathf.PI); // Плавный удар/выпад.
-                usePos = new Vector3(0.015f * strike, -0.025f * strike, 0.075f * strike); // Вперёд-вниз.
-                useRot = Quaternion.Euler(-28f * strike, 10f * strike, 14f * strike); // Замах/удар.
+                _usePitch = -28f * strike; _useYaw = 10f * strike; _useRoll = 14f * strike; // Замах/удар (как раньше, но на плечо).
                 Use01 = 1f - _useTimer / UseDuration; // Прогресс 0..1.
             }
             else Use01 = 0f; // Покой.
-            if (_socketModelRef != null) // Модель в родной руке: лёгкий боб/инерция/использование в локальных осях кисти.
-            {
-                _socketModelRef.transform.localPosition = ModelBasePosition + BobOffset + usePos; // Позиция.
-                _socketModelRef.transform.localRotation = Quaternion.Euler(SwayEuler) * useRot; // Поворот.
-            }
+            // v0.40: покачивание при ходьбе/беге + инерция камеры + удар → к плечу ArmR; модель в кисти остаётся с нулевым локальным смещением.
+            float bobPitch = Mathf.Sin(_bobPhase) * 1.8f * _moveBlend; // Вертикальный мах плеча (градусы).
+            float bobRoll = Mathf.Abs(Mathf.Cos(_bobPhase)) * 1.2f * _moveBlend; // Лёгкий крен при шаге.
+            _armPitch = bobPitch + SwayEuler.x + _usePitch; // Итог по X.
+            _armYaw = SwayEuler.y + _useYaw; // Итог по Y.
+            _armRoll = bobRoll + SwayEuler.z + _useRoll; // Итог по Z.
+            if (_socketModelRef != null) { _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; } // Модель жёстко в RightHandSocket (ноль смещения).
         }
 
         void UpdateRemoteVisual(float dt)
         {
-            Quaternion useRot = Quaternion.identity; // Анимация использования у удалённого.
-            if (_useTimer > 0f) // Активна.
+            _usePitch = 0f; _useYaw = 0f; _useRoll = 0f; // Покой.
+            if (_useTimer > 0f) // Анимация использования у удалённого.
             {
                 _useTimer = Mathf.Max(0f, _useTimer - dt); // Тикает.
                 float p = 1f - _useTimer / UseDuration; float strike = Mathf.Sin(p * Mathf.PI); // 0..1.
-                useRot = Quaternion.Euler(-30f * strike, 8f * strike, 10f * strike); // Виден замах/удар со стороны.
+                _usePitch = -30f * strike; _useYaw = 8f * strike; _useRoll = 10f * strike; // Виден замах/удар со стороны (на плечо).
                 Use01 = 1f - _useTimer / UseDuration;
             }
             else Use01 = 0f;
-            if (_socketModelRef != null) { _socketModelRef.transform.localPosition = ModelBasePosition; _socketModelRef.transform.localRotation = useRot; } // Модель в кисти (позу руки ведёт Animator).
+            _armPitch = _usePitch; _armYaw = _useYaw; _armRoll = _useRoll; // У удалённого нет камерного боба/sway — только удар.
+            if (_socketModelRef != null) { _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; } // Модель жёстко в кисти (позу руки ведёт Animator + LateUpdate).
         }
     }
 }

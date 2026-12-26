@@ -112,6 +112,7 @@ namespace LunarVan.Tests
             GameSettings.SimHeld = null; // Сброс удержаний.
             GameSettings.SimPressed = null; // Сброс нажатий.
             GameSettings.SimSeatPressed = false; // v0.39: сброс виртуального F кресла.
+            GameSettings.SimMouseDelta = Vector2.zero; // v0.40: сброс тестовой дельты мыши.
         }
 
         [UnityTest]
@@ -3354,26 +3355,33 @@ namespace LunarVan.Tests
             Assert.AreEqual("scanner", hands.CurrentItemId, "В активном слоте по умолчанию сканер (резак) — цель в руке"); // Предмет.
             Assert.AreEqual("scanner", hands.SocketItemId, "Модель сканера создана в правой кисти"); Assert.AreEqual("laser_cutter", hands.VisualKey, "Сканер отображается как ручной лазерный резак"); // Ключ.
             Assert.IsTrue(hands.HeldVisible && hands.ThirdPersonVisible && hands.FirstPersonVisible, "Одна и та же модель видна и локальному игроку (через камеру 1-го лица), и со стороны"); // Одна модель.
-            Assert.IsNotNull(hands.HeldModel); Assert.IsTrue(hands.HeldModel.transform.IsChildOf(body.RightHandSocket), "3D-модель предмета закреплена в RightHandSocket"); Assert.AreEqual(hands.ThirdPersonSocket, hands.HeldModel.transform.parent); // Крепление.
+            Assert.IsNotNull(hands.HeldModel); Assert.IsTrue(hands.HeldModel.transform.IsChildOf(body.RightHandSocket), "3D-модель предмета закреплена в RightHandSocket"); Assert.AreEqual(hands.ThirdPersonSocket, hands.HeldModel.transform.parent); Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "v0.40: модель предмета жёстко в RightHandSocket с нулевым локальным смещением"); Assert.Less(Quaternion.Angle(Quaternion.identity, hands.HeldModel.transform.localRotation), 0.01f, "v0.40: локальный поворот модели в кисти нулевой"); // Крепление.
             Assert.IsTrue(body.AnimatorComponent.GetLayerWeight(PlayerBody.EquipLayerIndex) > 0.9f, "Слой RightArmEquip активен при предмете в руке"); Assert.AreNotEqual(Animator.StringToHash("EquipIdle"), body.AnimatorComponent.GetCurrentAnimatorStateInfo(PlayerBody.EquipLayerIndex).shortNameHash); // Слой руки.
             Assert.Greater(Quaternion.Angle(Quaternion.Euler(0f, 0f, 6f), body.RightArm.localRotation), 20f, "Родная правая рука поднята в рабочую стойку (Animator слой RightArmEquip)"); // Рука поднята.
             Vector3 fpVp = pl.PlayerCamera.WorldToViewportPoint(hands.HandSocket.position); Assert.Greater(fpVp.z, 0f, "Кисть с предметом перед камерой первого лица"); Assert.IsTrue(fpVp.x > 0.55f && fpVp.x < 1.05f && fpVp.y > 0.02f && fpVp.y < 0.62f, $"Кисть с предметом видна в правой нижней части кадра 1-го лица (viewport {fpVp.x:0.00},{fpVp.y:0.00})"); // Видимость от 1-го лица.
             CaptureCanvas(world.UI.GetComponentInChildren<Canvas>(true), "Logs/v035_fp_hands_hud.png"); CaptureCamera(pl.PlayerCamera, "Logs/v035_fp_hands_cutter.png"); // Скриншот вида от 1-го лица (только камера).
-            // Покачивание при ходьбе/беге (лёгкий боб модели в кисти поверх родной анимации).
+            // v0.40: покачивание при ходьбе/беге применяется к плечу/руке (Animator + LateUpdate), а модель жёстко сидит в кисти с нулевым смещением.
             SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.45f); // Бег.
-            Assert.Greater(hands.MoveBlend, 0.25f, "При движении появляется покачивание предмета (Item Bobbing)"); // MoveBlend.
+            Assert.Greater(hands.MoveBlend, 0.25f, "При движении появляется покачивание руки (Item Bobbing на плече)"); // MoveBlend.
             Assert.Greater(hands.BobOffset.magnitude, 0.0015f, "BobOffset ненулевой при ходьбе/беге"); // Bobbing.
             Assert.That(hands.BobOffset.x, Is.InRange(-0.03f, 0.03f)); Assert.That(hands.BobOffset.y, Is.InRange(-0.01f, 0.03f)); // Амплитуда аккуратная.
-            // Инерция при повороте камеры (Sway).
+            Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "v0.40: модель резака не двигается отдельно от ладони при беге (нулевое локальное смещение)"); Assert.Less(Quaternion.Angle(Quaternion.identity, hands.HeldModel.transform.localRotation), 0.01f, "v0.40: модель не качается/не крутится отдельно от руки"); // Жёсткая привязка.
+            yield return null; Quaternion armRunA = body.RightArm.localRotation; yield return new WaitForSecondsRealtime(0.14f); yield return null; float armBobDelta = Quaternion.Angle(armRunA, body.RightArm.localRotation); // Движение плеча при беге.
+            Assert.Greater(armBobDelta, 0.15f, $"v0.40: сама рука/плечо покачиваются при беге (Δ {armBobDelta:0.00}°), увлекая резак как единое целое"); // Рука движется.
+            Assert.Less(Vector3.Distance(hands.HeldModel.transform.position, hands.HandSocket.position), 0.001f, "v0.40: модель резака следует ровно в точке кисти (не плавает)"); // Единое целое.
+            // Инерция при повороте камеры (Sway) — тоже смещает плечо/руку, модель остаётся в кисти.
             Vector3 oldLook = Field<Vector3>(pl, "_lookForward"); // Текущий взгляд.
+            Quaternion armBeforeSway = body.RightArm.localRotation; // До поворота.
             SetField(pl, "_lookForward", Quaternion.AngleAxis(22f, Vector3.up) * oldLook); yield return null; yield return null; // Резко поворачиваем камеру.
             Assert.Greater(hands.SwayEuler.magnitude, 0.05f, "При повороте камеры появляется инерция предмета (Item Sway)"); // Sway.
+            Assert.Greater(Quaternion.Angle(armBeforeSway, body.RightArm.localRotation), 0.02f, "v0.40: инерция камеры применяется к плечу/руке, а не к отдельной модели"); Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "Модель при Sway остаётся с нулевым смещением в кисти"); // Sway на руке.
             SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Останавливаемся.
-            // Анимация использования (резак/сканер) — смещается модель в кисти, рука остаётся родной.
-            int useBefore = hands.UseCounter; hands.PlayUseAnimation(); yield return null; // Запуск удара/работы.
+            // Анимация использования (резак/сканер) — v0.40: смещается плечо/рука, модель жёстко в кисти.
+            yield return null; Quaternion armBeforeUse = body.RightArm.localRotation; int useBefore = hands.UseCounter; hands.PlayUseAnimation(); yield return null; yield return null; // Запуск удара/работы (позу после LateUpdate читаем через кадр).
             Assert.AreEqual(useBefore + 1, hands.UseCounter, "Счётчик использования увеличился"); // Счётчик.
             Assert.Greater(hands.Use01, 0.0f, "Анимация удара/работы резака запущена"); // Use01.
-            Assert.Greater(Vector3.Distance(hands.HeldModel.transform.localPosition, hands.FirstPersonBasePosition), 0.0005f, "Модель предмета двигается при использовании"); // Смещение.
+            Assert.Greater(Quaternion.Angle(armBeforeUse, body.RightArm.localRotation), 0.2f, "v0.40: замах/использование двигает саму руку, а модель следует за кистью"); // Смещение руки.
+            Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "Модель при использовании остаётся жёстко в RightHandSocket (нулевое смещение)"); // Жёстко.
             yield return new WaitForSecondsRealtime(0.45f); Assert.Less(hands.Use01, 0.05f, "Анимация использования плавно завершается"); // Завершение.
             // Смена активного слота 1 → 2: фаза 1 (за спину), смена модели за спиной, фаза 3 (вынос в рабочую стойку).
             body.SetFirstPerson(false); Camera viewerCam = new GameObject("V035ViewerCam").AddComponent<Camera>(); viewerCam.transform.position = pl.transform.position + Vector3.right * 2.6f + Vector3.up * 1.25f - pl.transform.forward * 2.4f; viewerCam.transform.LookAt(body.transform.position + Vector3.up * 1.35f); // Камера со стороны (как у друзей).
@@ -5447,6 +5455,69 @@ namespace LunarVan.Tests
             UnityEngine.Object.Destroy(proxyGo); yield return null; // Уборка.
             Application.logMessageReceived -= OnLog; // Отписываемся.
             Assert.IsEmpty(_errors, "Во время проверки клавиши F для кресел v0.39 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        [UnityTest]
+        public IEnumerator PlayerV040_MouseInvertSeats_Coasting_NoHandBobOnItem_LowHoldPose() // v0.40: 1) инверсия мыши в креслах водителя/пассажира совпадает с пешим обзором (единый GameSettings.MouseLookPitchDelta); 2) плавный накат при выходе из-за руля (без обнуления velocity/ручника); 3) рука с предметом опущена ниже и правее (viewport нижний правый угол); 4) bobbing/sway применяются к плечу/руке, модель жёстко в RightHandSocket с нулевым локальным смещением и не «плавает».
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(3.0f); // Мир и игрок.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); PlayerRig pl = world.Player; VanRig van = world.Van; PlayerBody body = pl.Body; HandItemVisualizer hands = pl.HandItems; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(pl); Assert.IsNotNull(van); Assert.IsNotNull(body); Assert.IsNotNull(hands); Assert.IsNotNull(ui); if (van.Power != null) { van.Power.quirkChanceOnStorm = 0f; van.Power.quirkChanceOnImpact = 0f; } // Детерминированность.
+            bool oldInvert = GameSettings.InvertMouse; float oldSens = GameSettings.MouseSensitivity; // Запоминаем настройки для восстановления.
+
+            // --- 4а. Поза удержания резака опущена ниже и правее: рука в нижней правой части кадра, не перекрывает центр ---
+            yield return new WaitForSecondsRealtime(0.3f); // Рабочая стойка.
+            Assert.AreEqual("scanner", hands.SocketItemId); Assert.IsTrue(hands.HeldVisible && hands.HeldModel != null); // Резак в руке.
+            Vector3 fpv = pl.PlayerCamera.WorldToViewportPoint(hands.HandSocket.position); Debug.Log($"[LunarVanTest] v0.40 hold viewport=({fpv.x:0.00},{fpv.y:0.00})"); // Позиция кисти в кадре.
+            Assert.IsTrue(fpv.z > 0f && fpv.x > 0.58f, "v0.40: рука с резаком справа (x=" + fpv.x.ToString("0.00") + ")"); Assert.That(fpv.y, Is.InRange(0.025f, 0.17f), "v0.40: рука с резаком опущена в нижнюю правую часть кадра (y=" + fpv.y.ToString("0.00") + ", было ~0.24)"); // Ниже и правее.
+            Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "v0.40: модель в RightHandSocket с нулевым локальным смещением"); Assert.Less(Quaternion.Angle(Quaternion.identity, hands.HeldModel.transform.localRotation), 0.01f, "v0.40: нулевой локальный поворот модели в кисти"); // Жёсткая привязка.
+            CaptureCamera(pl.PlayerCamera, "Logs/v040_fp_hold_low.png"); // Скриншот: рука с резаком в комфортной нижней правой части.
+            // --- 4б. Покачивание при беге двигает саму руку/плечо, модель резака жёстко следует за кистью (не плавает) ---
+            Vector3 runAway = Vector3.ProjectOnPlane(pl.transform.position - van.transform.position, Vector3.up).normalized; if (runAway.sqrMagnitude > 0.001f) SetField(pl, "_lookForward", runAway); // Бежим от броневика в открытую сторону, чтобы не упереться в него.
+            SetHeld(GameAction.Forward, GameAction.Sprint); yield return new WaitForSecondsRealtime(0.35f); // Бег.
+            Assert.Greater(hands.MoveBlend, 0.25f, "v0.40: при беге активен MoveBlend (покачивание руки)"); // Сглаженный вес движения.
+            float armDelta = 0f; Quaternion prevArm = body.RightArm.localRotation; float prevBob = Field<float>(hands, "_bobPhase"); float bobDelta = 0f; float speedLog = 0f; // Максимальные изменения за серию коротких интервалов.
+            for (int k = 0; k < 8; k++) { yield return new WaitForSecondsRealtime(0.045f); yield return null; Quaternion curArm = body.RightArm.localRotation; armDelta = Mathf.Max(armDelta, Quaternion.Angle(prevArm, curArm)); prevArm = curArm; float curPhase = Field<float>(hands, "_bobPhase"); bobDelta = Mathf.Max(bobDelta, Mathf.Abs(curPhase - prevBob)); prevBob = curPhase; speedLog = Mathf.Max(speedLog, pl.MoveSpeed); // Накапливаем.
+                Assert.Less(hands.HeldModel.transform.localPosition.magnitude, 0.0001f, "v0.40: резак не смещается отдельно от ладони при беге"); Assert.Less(Vector3.Distance(hands.HeldModel.transform.position, hands.HandSocket.position), 0.001f, "v0.40: модель резака находится ровно в точке кисти (жёстко привязана)"); } // Модель следует.
+            Debug.Log($"[LunarVanTest] v0.40 arm bob ok: maxArmDelta={armDelta:0.00}°, bobPhaseΔ={bobDelta:0.00} rad, moveBlend={hands.MoveBlend:0.00}, speed={speedLog:0.00}"); // Лог.
+            Assert.Greater(bobDelta, 0.02f, "v0.40: фаза шагов при беге должна продвигаться (игрок реально движется, не упёрся в препятствие)"); Assert.Greater(armDelta, 0.15f, $"v0.40: при беге покачивается сама рука/плечо (Δ {armDelta:0.00}°, фаза {bobDelta:0.00})"); // Рука качается.
+            SetHeld(); yield return new WaitForSecondsRealtime(0.25f); // Стоп.
+
+            // --- 1. Инверсия мыши: единый контроллер для пешком, водителя и пассажира ---
+            float Pitch() => Field<float>(pl, "_pitch"); float DrivePitch() => Field<float>(pl, "_drivePitch"); // Приватные углы наклона.
+            // 1a. Пешком, без инверсии: эталонный знак.
+            GameSettings.InvertMouse = false; GameSettings.MouseSensitivity = 0.1f; SetField(pl, "_pitch", 0f); yield return null; float footY0 = pl.PlayerCamera.transform.forward.y; GameSettings.SimMouseDelta = new Vector2(0f, 80f); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; float footPitchDeltaNonInv = Pitch(); float footFwdDeltaNonInv = pl.PlayerCamera.transform.forward.y - footY0; // Пешком неинвертированно.
+            Assert.Greater(Mathf.Abs(footPitchDeltaNonInv), 0.5f, "Мышь реально изменила наклон пешком: " + footPitchDeltaNonInv); Assert.Less(footFwdDeltaNonInv, 0f, "Пешком без инверсии: мышь вверх опускает взгляд (эталон проекта)"); // Эталон.
+            // 1b. Водительское кресло, без инверсии: тот же знак камеры, что пешком.
+            Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.15f); Assert.AreEqual(PlayerMode.Driving, pl.Mode); SetField(pl, "_drivePitch", 0f); yield return null; yield return null; float driveY0 = van.CockpitCamera.transform.forward.y; GameSettings.SimMouseDelta = new Vector2(0f, 80f); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; float drivePitchDeltaNonInv = DrivePitch(); float driveFwdDeltaNonInv = van.CockpitCamera.transform.forward.y - driveY0; // Водитель неинвертированно.
+            Assert.Greater(Mathf.Abs(drivePitchDeltaNonInv), 0.2f, "Мышь реально изменила наклон водителя: " + drivePitchDeltaNonInv); Assert.Less(driveFwdDeltaNonInv, 0f, "Водитель без инверсии: мышь вверх опускает взгляд (Camera X = 7 - drivePitch)"); Assert.Greater(footFwdDeltaNonInv * driveFwdDeltaNonInv, 0f, "v0.40: направление взгляда от мыши у водителя совпадает с пешим (без инверсии)"); // Совпадение.
+            // 1c. Водитель, с инверсией: знак противоположный неинвертированному, как и пешком.
+            GameSettings.InvertMouse = true; SetField(pl, "_drivePitch", 0f); yield return null; yield return null; float driveY1 = van.CockpitCamera.transform.forward.y; GameSettings.SimMouseDelta = new Vector2(0f, 80f); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; float drivePitchDeltaInv = DrivePitch(); float driveFwdDeltaInv = van.CockpitCamera.transform.forward.y - driveY1; // Водитель с инверсией.
+            Assert.Greater(driveFwdDeltaInv, 0f, "Водитель с инверсией: мышь вверх поднимает взгляд"); Assert.Less(driveFwdDeltaInv * driveFwdDeltaNonInv, 0f, "v0.40: инверсия мыши у водителя переворачивает ось Y относительно неинвертированного режима"); // Инверсия.
+            // 1d. Пешком с инверсией: тот же перевёрнутый знак, что у водителя.
+            Priv(pl, "ExitDriving"); yield return null; yield return new WaitForSecondsRealtime(0.1f); SetField(pl, "_pitch", 0f); yield return null; float footY1 = pl.PlayerCamera.transform.forward.y; GameSettings.SimMouseDelta = new Vector2(0f, 80f); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; float footPitchDeltaInv = Pitch(); float footFwdDeltaInv = pl.PlayerCamera.transform.forward.y - footY1; // Пешком с инверсией.
+            Assert.Greater(footFwdDeltaInv, 0f, "Пешком с инверсией: мышь вверх поднимает взгляд"); Assert.Less(footFwdDeltaInv * footFwdDeltaNonInv, 0f, "Пешком инверсия переворачивает ось Y"); Assert.Greater(driveFwdDeltaInv * footFwdDeltaInv, 0f, "v0.40: у водителя и пешком при инверсии направление взгляда совпадает"); // Совпадение.
+            // 1e. Пассажирское кресло: та же настройка инверсии и тот же знак, что пешком/водителем.
+            VanInteriorInteractable passengerIt = null; foreach (VanInteriorInteractable it in van.InteriorInteractables) if (it.Kind == VanInteractKind.PassengerSeat) passengerIt = it; Assert.IsNotNull(passengerIt); // Кресло.
+            SetField(pl, "_vanLocal", new Vector3(0.85f, 0.95f, 1.00f)); SetField(pl, "_passengerSeated", false); yield return null; yield return null; AimLook(world, passengerIt.AimPoint); yield return null; yield return null; SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; Assert.IsTrue(pl.PassengerSeated, "Игрок на пассажирском кресле"); // Садимся.
+            SetField(pl, "_pitch", 0f); yield return null; yield return null; float paxYInv0 = pl.PlayerCamera.transform.forward.y; GameSettings.SimMouseDelta = new Vector2(0f, 80f); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; float paxPitchDeltaInv = Pitch(); float paxFwdDeltaInv = pl.PlayerCamera.transform.forward.y - paxYInv0; // Пассажир с инверсией.
+            Assert.Greater(Mathf.Abs(paxPitchDeltaInv), 0.5f, "Мышь реально изменила наклон пассажира: " + paxPitchDeltaInv); Assert.Greater(paxFwdDeltaInv, 0f, "Пассажир с инверсией: мышь вверх поднимает взгляд"); Assert.Greater(paxFwdDeltaInv * driveFwdDeltaInv, 0f, "v0.40: у пассажира при инверсии то же направление взгляда, что у водителя"); Assert.Greater(paxFwdDeltaInv * footFwdDeltaInv, 0f, "v0.40: у пассажира при инверсии то же направление взгляда, что пешком"); // Пассажир.
+            GameSettings.InvertMouse = false; SetField(pl, "_pitch", 0f); yield return null; yield return null; float paxYNon0 = pl.PlayerCamera.transform.forward.y; GameSettings.SimMouseDelta = new Vector2(0f, 80f); yield return null; GameSettings.SimMouseDelta = Vector2.zero; yield return null; float paxFwdDeltaNonInv = pl.PlayerCamera.transform.forward.y - paxYNon0; // Пассажир без инверсии.
+            Assert.Less(paxFwdDeltaNonInv, 0f, "Пассажир без инверсии: мышь вверх опускает взгляд"); Assert.Greater(paxFwdDeltaNonInv * footFwdDeltaNonInv, 0f, "v0.40: у пассажира без инверсии то же направление взгляда, что пешком"); Assert.Less(paxFwdDeltaNonInv * paxFwdDeltaInv, 0f, "v0.40: инверсия мыши переворачивает ось Y и у пассажира"); // Пассажир неинверт.
+            Debug.Log($"[LunarVanTest] v0.40 mouse invert ok: footFwdΔ(nonInv)={footFwdDeltaNonInv:0.000}, driveFwdΔ(nonInv)={driveFwdDeltaNonInv:0.000}, driveFwdΔ(inv)={driveFwdDeltaInv:0.000}, paxFwdΔ(inv)={paxFwdDeltaInv:0.000}, paxFwdΔ(nonInv)={paxFwdDeltaNonInv:0.000}"); // Лог.
+            GameSettings.InvertMouse = oldInvert; GameSettings.MouseSensitivity = oldSens; // Восстанавливаем настройки.
+            GameSettings.SimMouseDelta = Vector2.zero; yield return null; // Сброс тестового ввода.
+
+            // --- 2. Плавный накат при выходе из-за руля на небольшой скорости (>0.15 м/с): скорость не обнуляется, ручник не зажат ---
+            SetField(pl, "_passengerSeated", false); yield return null; Priv(pl, "EnterDriving"); yield return new WaitForSecondsRealtime(0.12f); Assert.AreEqual(PlayerMode.Driving, pl.Mode); Rigidbody rb = van.GetComponent<Rigidbody>(); Assert.IsNotNull(rb); // За руль.
+            rb.linearVelocity = van.transform.forward * 1.4f; yield return new WaitForFixedUpdate(); yield return null; float beforeExit = van.SpeedMps; Assert.Greater(beforeExit, 0.9f, "Фургон катится перед выходом: " + beforeExit.ToString("0.00")); // Скорость.
+            SetSeatPressed(); yield return null; SetSeatPressed(false); yield return null; // Выход из-за руля (F; E в кресле не высаживает).
+            Assert.AreEqual(PlayerMode.InVan, pl.Mode); Assert.IsTrue(van.Coasting, "v0.40: после выхода на скорости включён плавный накат"); Assert.IsFalse(rb.isKinematic, "v0.40: физика не заморожена (нет принудительной парковки/обнуления velocity)"); Assert.Greater(van.SpeedMps, 0.2f, "v0.40: скорость НЕ обнулена принудительно при выходе: " + van.SpeedMps.ToString("0.00")); Assert.AreEqual(0f, Field<float>(van, "_handbrake"), 0.001f, "Ручной тормоз не зажат при выходе"); Assert.AreEqual(0f, Field<float>(van, "_throttle"), 0.001f, "Газ сброшен (тяга = 0)"); // Накат.
+            float cw = 0f; while ((van.Coasting || !rb.isKinematic) && cw < 4f) { cw += Time.deltaTime; yield return null; } Assert.Greater(cw, 0.05f, "Накат длится заметное время"); Assert.IsTrue(rb.isKinematic && van.SpeedMps < 0.1f, "Фургон остановился сам и встал на стоянку"); // Остановка.
+            Debug.Log($"[LunarVanTest] v0.40 coasting ok: speed before exit={beforeExit:0.00} m/s → coasting={cw:0.00}s, throttle=0, handbrake=0, velocity preserved"); // Лог.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки v0.40 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
         static PlayerSyncState SnapshotAtProxy(PlayerSyncState s, Vector3 worldPos) // Переносит снимок удалённого игрока в отдельную точку (не в позицию локального игрока), чтобы прокси не стоял в камере.
