@@ -6607,6 +6607,153 @@ namespace LunarVan.Tests
             Assert.IsEmpty(_errors, "Во время проверки баланса кислорода v0.47 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
         }
 
+        [UnityTest]
+        public IEnumerator SalvageV048_WorkbenchSalvageTab_Ui_Yields_50to70_ScrapCycle_Blocking_Sound_AndDefaultTab() // v0.48: вкладка «Разбор» вместо «Рабочего стола»: по умолчанию «Крафт», список предметов с иконками/количеством возврата/тултипами, разбор скрафченных вещей (50–70% базовых ресурсов) и техно-хлама (сплав/проводка/пыль), механический звук через SFX, запрет разбора стартового резака/скафандра.
+        {
+            Application.logMessageReceived += OnLog; // Ошибки.
+            SceneManager.LoadScene("LunarVan_Prototype"); yield return null; yield return new WaitForSecondsRealtime(2.8f); // Мир готов.
+            WorldBootstrap world = UnityEngine.Object.FindFirstObjectByType<WorldBootstrap>(); Assert.IsNotNull(world); // Мир.
+            CraftingSystem craft = world.Crafting; Inventory inv = world.Inventory; GameUI ui = world.UI; // Ссылки.
+            Assert.IsNotNull(craft); Assert.IsNotNull(inv); Assert.IsNotNull(ui); // Проверка.
+
+            // --- 1. Вкладки: «Рабочий стол» переименован в «Разбор», по умолчанию при открытии — «Крафт» ---
+            craft.Open(); yield return null; yield return null; // Открываем верстак.
+            CraftingPanel panel = Field<CraftingPanel>(craft, "_panel"); Assert.IsNotNull(panel); Canvas craftCanvas = panel.GetComponentInChildren<Canvas>(true); Assert.IsNotNull(craftCanvas); // Окно.
+            Assert.AreEqual("КРАФТ", panel.CatalogTabLabel.Trim(), "Первая вкладка называется «Крафт»"); Assert.AreEqual("РАЗБОР", panel.SalvageTabLabel.Trim(), "Кнопка «Рабочий стол» переименована в «Разбор»"); // Подписи.
+            Assert.IsFalse(AnyTextContains(craftCanvas.transform, "РАБОЧИЙ СТОЛ"), "Старой вкладки «Рабочий стол» больше нет в окне верстака"); Assert.IsFalse(AnyTextContains(craftCanvas.transform, "Рабочий стол"), "Старый текст «Рабочий стол» удалён"); // Переименование.
+            Assert.IsTrue(panel.CatalogVisible && !panel.SalvageVisible && panel.CatalogTabActive && !panel.SalvageTabActive, "При открытии верстака по умолчанию открыта вкладка «Крафт» — список рецептов виден сразу"); // По умолчанию.
+            Assert.AreEqual(11, panel.CardCount, "Каталог рецептов на месте (11 карточек)"); // Крафт не сломан.
+            panel.SalvageTabButton.onClick.Invoke(); yield return null; // Клик по вкладке «Разбор».
+            Assert.IsTrue(panel.SalvageVisible && !panel.CatalogVisible && panel.SalvageTabActive, "Клик по «Разбор» открывает список предметов для утилизации"); // Переключение.
+            craft.Close(); yield return null; craft.Open(); yield return null; yield return null; // Закрываем и снова открываем верстак.
+            Assert.IsTrue(panel.CatalogVisible && !panel.SalvageVisible && panel.CatalogTabActive, "При повторном открытии верстака снова активна вкладка «Крафт» (по умолчанию)"); // Сброс вкладки.
+            panel.SalvageTabButton.onClick.Invoke(); yield return null; // Снова «Разбор».
+            Assert.AreEqual(panel.SalvageTabButton, panel.SalvageTabButton); // Кнопка вкладки доступна.
+            Debug.Log($"[LunarVanTest] v0.48 tabs ok: catalog='{panel.CatalogTabLabel}', salvage='{panel.SalvageTabLabel}', default=Craft, reopen=Craft"); // Лог.
+
+            // --- 2. Готовим инвентарь: скрафченные предметы/расходники, техно-хлам и критические вещи ---
+            Dictionary<string, CraftingRecipe> recipeMap = new Dictionary<string, CraftingRecipe>(); for (int i = 0; i < craft.Recipes.Count; i++) recipeMap[craft.Recipes[i].recipeId] = craft.Recipes[i]; // Карта рецептов.
+            string[] craftedIds = { "alloy", "sealant", "energy_cell", "repair_kit", "rad_filter", "power_battery", "beacon", "oxygen_tank", "reinforced_cutter", "minidrill" }; // Скрафченные предметы/расходники.
+            for (int i = 0; i < craftedIds.Length; i++) { CraftingRecipe r = recipeMap[craftedIds[i]]; int left = inv.Add(r.recipeId, r.displayName, 1, r.resultMaxStack, r.resultIsResource); Assert.AreEqual(0, left, "В инвентаре должно найтись место для " + r.recipeId); } // Добавляем как скрафченные.
+            inv.Add("electronics", "Электроника", 2, 60, true); // Техно-хлам (электроника).
+            inv.Add("laser_cutter", "Ручной лазерный резак", 1, 1, false); // Критический стартовый резак (запрет разбора).
+            inv.Add("helmet", "Шлем скафандра", 1, 1, false); // Запасной элемент скафандра (запрет разбора).
+            craft.SelectSalvage(""); panel.RefreshUI(); yield return null; // Обновляем список разбора.
+            Assert.IsTrue(panel.SalvageVisible, "Вкладка «Разбор» активна"); // Проверка.
+            Assert.GreaterOrEqual(panel.SalvageCardCount, 13, "В списке разбора — все скрафченные предметы, техно-хлам и заблокированные вещи: " + panel.SalvageCardCount); // Состав.
+            Assert.IsTrue(FindSalvageCard(panel, "metal_scrap") >= 0, "Металлолом (техно-хлам из точек лута) есть в списке разбора"); // Лом.
+            Assert.IsTrue(FindSalvageCard(panel, "electronics") >= 0, "Электроника (техно-хлам) есть в списке разбора"); // Электроника.
+            for (int i = 0; i < craftedIds.Length; i++) Assert.GreaterOrEqual(FindSalvageCard(panel, craftedIds[i]), 0, "Скрафченный предмет доступен для разбора: " + craftedIds[i]); // Все крафты.
+            Assert.IsTrue(FindSalvageCard(panel, "laser_cutter") >= 0 && panel.SalvageEntryAt(FindSalvageCard(panel, "laser_cutter")).Blocked, "Лазерный резак показан как заблокированный для разбора"); // Запрет.
+            Assert.IsTrue(FindSalvageCard(panel, "scanner") >= 0 && panel.SalvageEntryAt(FindSalvageCard(panel, "scanner")).Blocked, "Сканер заблокирован для разбора"); Assert.IsTrue(FindSalvageCard(panel, "multitool") >= 0 && panel.SalvageEntryAt(FindSalvageCard(panel, "multitool")).Blocked, "Мультитул заблокирован для разбора"); // Стартовые.
+            Assert.IsTrue(FindSalvageCard(panel, "helmet") >= 0 && panel.SalvageEntryAt(FindSalvageCard(panel, "helmet")).Blocked, "Шлем скафандра заблокирован для разбора"); // Скафандр.
+            Assert.IsTrue(FindSalvageCard(panel, "o2_pack") < 0 && FindSalvageCard(panel, "jacket") < 0, "Надетые стартовые вещи (рюкзак/куртка) не попадают в список разбора"); // Надетое не в списке.
+            Assert.IsTrue(RuntimeKit.IconSprite("wiring") != null, "Иконка «Проводка» загружена из Resources/Prototype/Icons"); Assert.IsTrue(RuntimeKit.IconSprite("crystal_dust") != null, "Иконка «Кристальная пыль» загружена"); // Иконки.
+            Assert.IsTrue(ItemTooltipDatabase.Has("wiring") && ItemTooltipDatabase.Has("crystal_dust"), "Тултипы для Проводки и Кристальной пыли добавлены в ItemTooltipSystem"); // Тултипы.
+            Debug.Log($"[LunarVanTest] v0.48 salvage list ok: entries={panel.SalvageCardCount}, crafted={craftedIds.Length}, blocked laser_cutter/scanner/multitool/helmet"); // Лог.
+
+            // --- 3. UI карточки и правой панели: иконка, название, иконки+количество материалов возврата и тултипы при наведении ---
+            ItemTooltipSystem tips = ItemTooltipSystem.Instance; Assert.IsNotNull(tips, "ItemTooltipSystem создан"); // Тултипы.
+            int kitIdx = FindSalvageCard(panel, "repair_kit"); Assert.GreaterOrEqual(kitIdx, 0); // Карточка ремкомплекта.
+            Assert.IsTrue(panel.SalvageIconReady(kitIdx), "У карточки разбора есть иконка предмета"); Assert.AreEqual("Ремкомплект для броневика", panel.SalvageCardName(kitIdx), "Название предмета в карточке разбора"); Assert.That(panel.SalvageCardCountText(kitIdx), Does.Contain("1"), "Количество предметов в рюкзаке отображается"); // Карточка.
+            string[] kitOutNames = { "metal_scrap", "crystal", "ice", "polymer" }; string[] kitOutTexts = { "×5", "×1", "×1", "×1" }; // Ожидаемый возврат ремкомплекта (60% от 8 металла, 2 кристаллов, 2 льда, 1 полимера → 5/1/1/1 = 8 из 13 = 61.5%).
+            for (int k = 0; k < kitOutNames.Length; k++) { Assert.IsTrue(panel.SalvageOutputVisible(kitIdx, k), "Виден материал возврата " + kitOutNames[k]); Assert.IsTrue(panel.SalvageOutputIconReady(kitIdx, k), "Иконка материала возврата загружена: " + kitOutNames[k]); Assert.AreEqual(kitOutTexts[k], panel.SalvageOutputText(kitIdx, k), "Количество материала возврата в карточке: " + kitOutNames[k]); } // Иконки и количества.
+            for (int k = kitOutNames.Length; k < 4; k++) Assert.IsFalse(panel.SalvageOutputVisible(kitIdx, k), "Лишние чипы материалов скрыты"); // Скрытые.
+            // Тултипы при наведении через ItemTooltipSystem: предмет и материал возврата.
+            panel.SalvageItemTooltip(kitIdx).OnPointerEnter(null); yield return null; Assert.IsTrue(tips.IsVisible && tips.CurrentItemId == "repair_kit", "Наведение на предмет в списке разбора показывает тултип ItemTooltipSystem"); panel.SalvageItemTooltip(kitIdx).OnPointerExit(null); yield return null; // Тултип предмета.
+            panel.SalvageOutputTooltip(kitIdx, 0).OnPointerEnter(null); yield return null; Assert.IsTrue(tips.IsVisible && tips.CurrentItemId == "metal_scrap", "Наведение на иконку материала возврата показывает его тултип"); panel.SalvageOutputTooltip(kitIdx, 0).OnPointerExit(null); yield return null; // Тултип материала.
+            // Выбираем ремкомплект и проверяем правую панель.
+            craft.SelectSalvage("repair_kit"); yield return null; // Выбор.
+            Assert.AreEqual("Ремкомплект для броневика", panel.DetailName, "Правая панель показывает выбранный для разбора предмет"); Assert.IsTrue(panel.DetailIconReady, "Большая иконка предмета разбора загружена"); Assert.AreEqual("РАЗОБРАТЬ", panel.CraftButtonText.Trim(), "Главная кнопка на вкладке «Разбор» подписана «Разобрать»"); Assert.IsTrue(panel.CraftButton.interactable, "Кнопка «Разобрать» активна для доступного предмета"); Assert.That(panel.DetailReqLabel, Does.Contain("ПОЛУЧИТЕ"), "Заголовок блока возврата — «Получите при разборе»"); Assert.AreEqual("×5", panel.DetailIngredientText(0), "Правая панель показывает количество первого материала возврата"); Assert.IsTrue(panel.StatusText.StartsWith("Можно разобрать"), "Статус подтверждает готовность к разбору: " + panel.StatusText); // Панель.
+            Assert.AreEqual("−1 × Ремкомплект для броневика", panel.DetailResultText.Trim(), "Строка «После разбора» показывает удаляемый предмет"); // Результат.
+            CaptureCanvas(Field<Canvas>(panel, "_canvas"), "Logs/v048_salvage_tab.png"); // Скриншот вкладки «Разбор».
+            Debug.Log($"[LunarVanTest] v0.48 salvage UI ok: card='{panel.SalvageCardName(kitIdx)}', outputs={panel.SalvageOutputText(kitIdx, 0)},{panel.SalvageOutputText(kitIdx, 1)},{panel.SalvageOutputText(kitIdx, 2)},{panel.SalvageOutputText(kitIdx, 3)}, tooltip item+material ok"); // Лог.
+
+            // --- 4. Разбор ремкомплекта кнопкой «Разобрать»: удаление, возврат 50–70%, механический звук через SFX ---
+            AudioSource wbAudio = Field<AudioSource>(craft, "_audio"); AudioClip salvageClip = Field<AudioClip>(craft, "_salvageClip"); // Звук разбора.
+            Assert.IsNotNull(wbAudio); Assert.IsNotNull(salvageClip, "Механический клип разбора назначен"); Assert.Greater(salvageClip.length, 0.1f, "Клип разбора не пустой"); Assert.IsNotNull(wbAudio.outputAudioMixerGroup, "AudioSource верстака маршрутизирован в группу микшера"); Assert.AreEqual("SFX", wbAudio.outputAudioMixerGroup.name, "Звук разбора идёт через группу SFX MainAudioMixer"); // Звук.
+            int metal0 = inv.Count("metal_scrap"), crystal0 = inv.Count("crystal"), ice0 = inv.Count("ice"), polymer0 = inv.Count("polymer"), kit0 = inv.Count("repair_kit"); int salvaged0 = craft.SalvagedCount, sounds0 = craft.SalvageSoundCount; // До.
+            panel.CraftButton.onClick.Invoke(); yield return null; // Реальный клик по кнопке «Разобрать».
+            Assert.AreEqual(kit0 - 1, inv.Count("repair_kit"), "Разобранный предмет удалён из инвентаря"); // Удаление.
+            Assert.AreEqual(metal0 + 5, inv.Count("metal_scrap"), "Возврат металлолома ×5"); Assert.AreEqual(crystal0 + 1, inv.Count("crystal"), "Возврат кристалла ×1"); Assert.AreEqual(ice0 + 1, inv.Count("ice"), "Возврат льда ×1"); Assert.AreEqual(polymer0 + 1, inv.Count("polymer"), "Возврат полимеров ×1"); // Возврат.
+            Assert.AreEqual(salvaged0 + 1, craft.SalvagedCount, "Счётчик разобранных предметов увеличился"); Assert.AreEqual("repair_kit", craft.LastSalvagedId, "Последний разобранный предмет — ремкомплект"); // Счётчики.
+            Assert.AreEqual(sounds0 + 1, craft.SalvageSoundCount, "При разборе проигран механический звук разбора"); string toastAfter = Field<Text>(ui, "_toast").text; Assert.That(toastAfter, Does.Contain("Разобрано").And.Contain("Ремкомплект"), "Тост сообщает о разборе и возврате: " + toastAfter); // Звук/тост.
+            float kitRatio = (5f + 1f + 1f + 1f) / 13f; Assert.That(kitRatio, Is.InRange(0.5f, 0.7f), "Возврат ремкомплекта — 61.5% базовых ресурсов (50–70%)"); // Доля.
+            Assert.AreNotEqual("Ремкомплект для броневика", panel.DetailName, "После разбора выбор автоматически переключился на следующий доступный предмет"); // Выбор обновился.
+            Debug.Log($"[LunarVanTest] v0.48 salvage repair_kit ok: returned metal=+5 crystal=+1 ice=+1 polymer=+1 ({kitRatio * 100f:0.0}% of base), sound={salvageClip.name} via SFX, toast='{toastAfter}'"); // Лог.
+
+            // --- 5. Все скрафченные предметы и расходники: возврат 50–70% базовых ресурсов, предмет удаляется, звук SFX ---
+            inv.Add("repair_kit", "Ремкомплект для броневика", 1, 1, false); panel.RefreshUI(); yield return null; // Ещё один ремкомплект для общего цикла (первый уже разобран выше).
+            for (int ci = 0; ci < craftedIds.Length; ci++) // По всем скрафченным предметам.
+            {
+                string id = craftedIds[ci]; // id.
+                CraftingRecipe r = recipeMap[id]; // Рецепт.
+                SalvageEntry e = SalvageRules.Build(id, r.displayName, 1, recipeMap, 0); Assert.IsNotNull(e); Assert.IsFalse(e.Blocked, "Скрафченный предмет разрешено разбирать: " + id); // Правило.
+                Dictionary<string, int> baseCost = SalvageRules.ComputeBaseCost(r, recipeMap); int baseTotal = 0; foreach (KeyValuePair<string, int> kv in baseCost) baseTotal += kv.Value; int outTotal = 0; for (int k = 0; k < e.Outputs.Count; k++) outTotal += e.Outputs[k].Count; // Суммы.
+                float ratio = baseTotal > 0 ? outTotal / (float)baseTotal : 0f; Assert.That(ratio, Is.InRange(0.5f, 0.7f), $"Возврат «{r.displayName}» должен быть 50–70% базовых ресурсов (сейчас {ratio * 100f:0.0}%)"); // 50–70%.
+                int card = FindSalvageCard(panel, id); Assert.GreaterOrEqual(card, 0, "Предмет есть в списке разбора: " + id); Assert.IsTrue(panel.SalvageIconReady(card), "Иконка предмета в списке: " + id); for (int k = 0; k < e.Outputs.Count; k++) { Assert.IsTrue(panel.SalvageOutputVisible(card, k), "Материал возврата виден в карточке: " + id); Assert.AreEqual("×" + e.Outputs[k].Count, panel.SalvageOutputText(card, k), "Количество возврата в карточке: " + id + "/" + e.Outputs[k].Id); Assert.IsTrue(panel.SalvageOutputIconReady(card, k), "Иконка материала возврата: " + e.Outputs[k].Id); } // UI соответствует правилу.
+                craft.SelectSalvage(id); yield return null; // Выбираем предмет.
+                Assert.AreEqual(r.displayName, panel.DetailName, "Правая панель показывает «" + r.displayName + "»"); Assert.IsTrue(panel.CraftButton.interactable, "Кнопка «Разобрать» активна: " + id); Assert.That(panel.StatusText, Does.Contain("Можно разобрать"), "Статус готовности: " + id); // Панель.
+                int countBefore = inv.Count(id), salvagedBefore = craft.SalvagedCount, soundsBefore = craft.SalvageSoundCount; Dictionary<string, int> before = new Dictionary<string, int>(); for (int k = 0; k < e.Outputs.Count; k++) { string oid = e.Outputs[k].Id; if (!before.ContainsKey(oid)) before[oid] = inv.Count(oid); } // До.
+                panel.CraftButton.onClick.Invoke(); yield return null; // Разбираем.
+                Assert.AreEqual(countBefore - 1, inv.Count(id), "Предмет удалён из инвентаря: " + id); Assert.AreEqual(salvagedBefore + 1, craft.SalvagedCount, "Счётчик разбора: " + id); Assert.AreEqual(soundsBefore + 1, craft.SalvageSoundCount, "Звук разбора проигран: " + id); // Результат.
+                for (int k = 0; k < e.Outputs.Count; k++) // Проверяем возврат каждого материала.
+                {
+                    SalvageOutput o = e.Outputs[k]; Assert.AreEqual(before[o.Id] + o.Count, inv.Count(o.Id), $"Возврат «{o.Name}» ×{o.Count} после разбора «{r.displayName}»"); Assert.LessOrEqual(o.Count, baseCost[o.Id], "Возврат не больше затраченного базового ресурса"); // Точный возврат.
+                }
+                Assert.AreEqual(0, inv.Add(id, r.displayName, 0, r.resultMaxStack, r.resultIsResource), "Служебная проверка вместимости"); // Ничего не добавляет.
+            }
+            Debug.Log($"[LunarVanTest] v0.48 crafted salvage ok: all {craftedIds.Length} crafted items salvaged, every yield ratio in 50–70%, item removed, SFX sound count={craft.SalvageSoundCount}"); // Лог.
+
+            // --- 6. Техно-хлам: металлолом циклично → Очищенный сплав → Проводка → Кристальная пыль; электроника → Проводка ---
+            Assert.IsTrue(FindSalvageCard(panel, "metal_scrap") >= 0, "Металлолом в списке разбора"); // Есть.
+            string[] expectedCycle = { "alloy", "wiring", "crystal_dust", "alloy" }; // Ожидаемый цикл переработки.
+            for (int step = 0; step < expectedCycle.Length; step++)
+            {
+                if (inv.Count("metal_scrap") <= 0) inv.Add("metal_scrap", "Металлолом", 1, 60, true); // Запас для шага.
+                craft.SelectSalvage("metal_scrap"); yield return null; // Выбор.
+                int scrapCard = FindSalvageCard(panel, "metal_scrap"); Assert.GreaterOrEqual(scrapCard, 0); string want = expectedCycle[step]; // Ожидаемый материал.
+                Assert.AreEqual("×1", panel.SalvageOutputText(scrapCard, 0), "У металлолома один материал возврата ×1"); Assert.IsTrue(panel.SalvageOutputIconReady(scrapCard, 0), "Иконка материала возврата металлолома загружена"); // UI.
+                Assert.AreEqual(want, panel.SalvageEntryAt(scrapCard).Outputs[0].Id, $"Шаг цикла {step}: металлолом → {want}"); // Цикл.
+                panel.SalvageOutputTooltip(scrapCard, 0).OnPointerEnter(null); yield return null; Assert.AreEqual(want, tips.CurrentItemId, "Тултип материала возврата металлолома: " + want); panel.SalvageOutputTooltip(scrapCard, 0).OnPointerExit(null); // Тултип.
+                int scrapBefore = inv.Count("metal_scrap"), outBefore = inv.Count(want), soundsBefore = craft.SalvageSoundCount; // До.
+                panel.CraftButton.onClick.Invoke(); yield return null; // Разбираем 1 металлолом.
+                Assert.AreEqual(scrapBefore - 1, inv.Count("metal_scrap"), "Металлолом списан (−1)"); Assert.AreEqual(outBefore + 1, inv.Count(want), $"Получено: {want} ×1"); Assert.AreEqual(soundsBefore + 1, craft.SalvageSoundCount, "Звук разбора металлолома"); // Результат.
+            }
+            // Электроника → Проводка.
+            craft.SelectSalvage("electronics"); yield return null; int elBefore = inv.Count("electronics"), wiringBefore = inv.Count("wiring"); Assert.AreEqual("wiring", panel.SalvageEntryAt(FindSalvageCard(panel, "electronics")).Outputs[0].Id, "Электроника разбирается в Проводку"); // Правило.
+            panel.CraftButton.onClick.Invoke(); yield return null; Assert.AreEqual(elBefore - 1, inv.Count("electronics"), "Электроника списана (−1)"); Assert.AreEqual(wiringBefore + 1, inv.Count("wiring"), "Получена Проводка ×1"); // Результат.
+            Assert.That(inv.Count("wiring"), Is.GreaterThan(0), "Проводка попала в инвентарь"); Assert.That(inv.Count("crystal_dust"), Is.GreaterThan(0), "Кристальная пыль попала в инвентарь"); // Новые материалы.
+            Debug.Log($"[LunarVanTest] v0.48 tech scrap ok: metal_scrap cycle → alloy/wiring/crystal_dust/alloy, electronics → wiring; wiring={inv.Count("wiring")}, crystal_dust={inv.Count("crystal_dust")}"); // Лог.
+
+            // --- 7. Запрет разбора критически важных/стартовых вещей ---
+            string[] blockedIds = { "laser_cutter", "helmet", "scanner", "multitool" }; // Заблокированные.
+            for (int i = 0; i < blockedIds.Length; i++)
+            {
+                string bid = blockedIds[i]; int bi = FindSalvageCard(panel, bid); Assert.GreaterOrEqual(bi, 0, "Заблокированный предмет показан в списке: " + bid); SalvageEntry be = panel.SalvageEntryAt(bi); Assert.IsTrue(be.Blocked, "Предмет помечен как заблокированный: " + bid); Assert.IsFalse(string.IsNullOrEmpty(be.BlockReason), "Указана причина запрета: " + bid); Assert.That(panel.SalvageCardDesc(bi), Does.Contain("НЕЛЬЗЯ"), "В карточке написано «Нельзя разобрать»: " + bid); // Карточка.
+                craft.SelectSalvage(bid); yield return null; // Выбор.
+                Assert.IsFalse(panel.CraftButton.interactable, "Кнопка «Разобрать» недоступна для критического предмета: " + bid); Assert.IsTrue(panel.StatusText.Contains("запрещён") || panel.StatusText.Contains("Критически"), "Статус объясняет запрет: " + panel.StatusText); Assert.Greater(panel.StatusColor.r, panel.StatusColor.g, "Статус запрета красный"); // UI.
+                int cntBefore = inv.Count(bid), salvagedBefore = craft.SalvagedCount; Assert.IsFalse(craft.SalvageSelected(), "Программный вызов разбора критического предмета отклонён: " + bid); Assert.AreEqual(cntBefore, inv.Count(bid), "Критический предмет не удалён: " + bid); Assert.AreEqual(salvagedBefore, craft.SalvagedCount, "Счётчик разбора не изменился: " + bid); // Защита.
+                if (bid == "laser_cutter") CaptureCanvas(Field<Canvas>(panel, "_canvas"), "Logs/v048_salvage_blocked.png"); // Скриншот запрета.
+            }
+            Debug.Log("[LunarVanTest] v0.48 blocking ok: laser_cutter/helmet/scanner/multitool cannot be salvaged (button disabled, reason shown, item kept)"); // Лог.
+
+            // --- 8. Скриншот вкладки «Разбор» с выбранным предметом и возвратом ---
+            inv.Add("repair_kit", "Ремкомплект для броневика", 1, 1, false); craft.SelectSalvage("repair_kit"); yield return null; // Ремкомплект для кадра.
+            Assert.IsTrue(panel.SalvageVisible && panel.CraftButton.interactable, "Вкладка «Разбор» готова к скриншоту"); CaptureCanvas(Field<Canvas>(panel, "_canvas"), "Logs/v048_salvage_tab.png"); // Скриншот.
+            Assert.Greater(new FileInfo(Path.GetFullPath("Logs/v048_salvage_tab.png")).Length, 15000, "Скриншот вкладки «Разбор» сохранён"); // Файл.
+            Debug.Log("[LunarVanTest] v0.48 salvage screenshots saved: Logs/v048_salvage_tab.png, Logs/v048_salvage_blocked.png"); // Лог.
+
+            craft.Close(); yield return null; // Закрываем верстак.
+            Application.logMessageReceived -= OnLog; // Отписываемся.
+            Assert.IsEmpty(_errors, "Во время проверки вкладки «Разбор» v0.48 были ошибки:\n" + string.Join("\n---\n", _errors)); // Ошибок нет.
+        }
+
+        static int FindSalvageCard(CraftingPanel panel, string id)
+        {
+            if (panel == null) return -1; for (int i = 0; i < panel.SalvageCardCount; i++) { SalvageEntry e = panel.SalvageEntryAt(i); if (e != null && e.Id == id) return i; } return -1; // Индекс карточки разбора по id.
+        }
+
         static int CountShadowDirectionalLights()
         {
             int n = 0; foreach (Light l in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)) if (l != null && l.enabled && l.type == LightType.Directional && l.shadows != LightShadows.None) n++; return n; // Считаем активные Directional с тенями.

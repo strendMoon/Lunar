@@ -5,8 +5,10 @@ using UnityEngine.UI; // Canvas, Text, Image, Button.
 namespace LunarVan // Пространство имён игры.
 {
     /// <summary>
-    /// Модальное окно верстака: вкладка «СПИСОК КРАФТОВ / РЕЦЕПТЫ» с полным каталогом (иконка, название, польза,
-    /// ингредиенты с иконками и количеством «есть/нужно», зелёный/красный) и панель выбранного рецепта с кнопкой «СКРАФТИТЬ».
+    /// Модальное окно верстака: вкладка «КРАФТ» с полным каталогом рецептов (иконка, название, польза,
+    /// ингредиенты с иконками и количеством «есть/нужно», зелёный/красный) и панель выбранного рецепта с кнопкой «СКРАФТИТЬ»,
+    /// а также вкладка «РАЗБОР» (v0.48) — список предметов из инвентаря, доступных для утилизации, с иконками и количеством
+    /// возвращаемых базовых материалов, подсказками ItemTooltipSystem и кнопкой «РАЗОБРАТЬ».
     /// Строится кодом на отдельном Canvas (sortingOrder 150) поверх HUD.
     /// </summary>
     public class CraftingPanel : MonoBehaviour
@@ -20,24 +22,28 @@ namespace LunarVan // Пространство имён игры.
         static readonly Color PaneBg = new Color(0.07f, 0.11f, 0.18f, 0.96f); // Фон правой панели.
         static readonly Color SlotBg = new Color(0.10f, 0.15f, 0.22f, 0.95f); // Фон карточки/строки.
         static readonly Color SlotSel = new Color(0.20f, 0.34f, 0.50f, 1f); // Выбранная карточка.
+        static readonly Color SlotBlocked = new Color(0.13f, 0.10f, 0.11f, 0.95f); // Фон заблокированной карточки разбора.
         static readonly Color Green = new Color(0.55f, 0.95f, 0.60f, 1f); // Хватает ресурсов.
-        static readonly Color Red = new Color(1f, 0.45f, 0.42f, 1f); // Не хватает ресурсов.
+        static readonly Color Red = new Color(1f, 0.45f, 0.42f, 1f); // Не хватает ресурсов / запрет.
         static readonly Color TabActive = new Color(0.30f, 0.24f, 0.16f, 1f); // Активная вкладка.
         static readonly Color TabIdle = new Color(0.09f, 0.13f, 0.20f, 0.96f); // Неактивная вкладка.
 
         const float PanelW = 1680f, PanelH = 960f; // Размер модальной панели (референс 1920×1080).
-        const float CatalogX = 36f, CatalogY = 156f, CatalogW = 1010f, CatalogH = 742f; // Область каталога.
-        const float DetailX = 1062f, DetailY = 156f, DetailW = 582f, DetailH = 742f; // Область выбранного рецепта.
-        const int MaxIng = 4; // Максимум ингредиентов в карточке/панели.
+        const float CatalogX = 36f, CatalogY = 156f, CatalogW = 1010f, CatalogH = 742f; // Область каталога/разбора.
+        const float DetailX = 1062f, DetailY = 156f, DetailW = 582f, DetailH = 742f; // Область выбранного рецепта/предмета.
+        const int MaxIng = 4; // Максимум ингредиентов в карточке/панели (и материалов возврата в разборе).
+        const int MaxSalvageCards = 16; // Пул карточек вкладки «Разбор» (2 столбца × 8 строк).
+        const float SalvageCardW = 490f, SalvageCardH = 76f, SalvageGapX = 6f, SalvageGapY = 4f, SalvageTop = 92f; // Геометрия списка разбора.
 
         Font _font; // Шрифт BoldPixels.
         CraftingSystem _system; // Логика крафта.
         Canvas _canvas; // Свой Canvas.
         RectTransform _root, _panel; // Затемнение и панель.
-        RectTransform _catalogRoot, _workspaceRoot, _detailRoot; // Контейнеры вкладок и правой панели.
+        RectTransform _catalogRoot, _workspaceRoot, _detailRoot; // Контейнеры вкладок и правой панели («_workspaceRoot» — вкладка «Разбор»).
         Image _tabCatalogBg, _tabWorkBg; // Фоны вкладок.
-        Text _invSummary, _wsBody, _wsHint, _catalogCount; // Тексты каталога/рабочего стола/запасов.
-        bool _catalogTab = true; // Активна ли вкладка «СПИСОК КРАФТОВ / РЕЦЕПТЫ» (по умолчанию — да).
+        Text _tabCatalogLabel, _tabWorkLabel; // Подписи вкладок («КРАФТ» / «РАЗБОР»).
+        Text _invSummary, _wsTitle, _salvageEmpty, _catalogCount; // Тексты каталога/разбора/запасов.
+        bool _catalogTab = true; // Активна ли вкладка «КРАФТ» (по умолчанию — да; при каждом открытии верстака — «Крафт»).
 
         // --- Карточки каталога ---
         class CardView
@@ -52,20 +58,35 @@ namespace LunarVan // Пространство имён игры.
         }
         readonly List<CardView> _cards = new List<CardView>(); // Все карточки рецептов.
 
-        // --- Правая панель выбранного рецепта ---
+        // --- Карточки разбора (v0.48) ---
+        class SalvageCardView
+        {
+            public RectTransform Root; // Корень карточки.
+            public Image Bg, Icon; // Фон и иконка предмета.
+            public Text Name, Desc, Count; // Название, категория/причина, «в рюкзаке: N».
+            public Image[] OutIcons = new Image[MaxIng]; // Иконки возвращаемых материалов.
+            public Text[] OutCounts = new Text[MaxIng]; // Количество «×N».
+            public UiTooltipTrigger ItemTip; // Тултип предмета (зона иконки/названия/описания).
+            public UiTooltipTrigger[] OutTips = new UiTooltipTrigger[MaxIng]; // Тултипы материалов возврата.
+        }
+        readonly List<SalvageCardView> _salvageCards = new List<SalvageCardView>(); // Пул карточек разбора.
+        readonly List<SalvageEntry> _salvageEntries = new List<SalvageEntry>(); // Показанные сейчас строки разбора.
+
+        // --- Правая панель выбранного рецепта/предмета разбора ---
         Image _dIcon; // Большая иконка.
-        UiTooltipTrigger _detailTooltip; // v0.19: тултип большой иконки выбранного рецепта.
+        UiTooltipTrigger _detailTooltip; // v0.19: тултип большой иконки выбранного рецепта/предмета.
         Text _dName, _dTier, _dDesc, _dResult, _dOwned, _dStatus, _dProgressLabel; // Тексты.
-        readonly RectTransform[] _dRows = new RectTransform[MaxIng]; // Строки ингредиентов.
-        readonly Image[] _dIngIcons = new Image[MaxIng]; // Иконки ингредиентов.
-        readonly Text[] _dIngNames = new Text[MaxIng]; // Названия ингредиентов.
-        readonly Text[] _dIngCounts = new Text[MaxIng]; // Количество «есть/нужно».
-        Button _craftButton; // Кнопка «СКРАФТИТЬ».
+        Text _dReqLabel, _dResultLabel; // Заголовки блоков («ТРЕБУЕТСЯ:»/«ПОЛУЧИТЕ ПРИ РАЗБОРЕ:», «РЕЗУЛЬТАТ:»/«ПОСЛЕ РАЗБОРА:»).
+        readonly RectTransform[] _dRows = new RectTransform[MaxIng]; // Строки ингредиентов/материалов возврата.
+        readonly Image[] _dIngIcons = new Image[MaxIng]; // Иконки ингредиентов/материалов.
+        readonly Text[] _dIngNames = new Text[MaxIng]; // Названия ингредиентов/материалов.
+        readonly Text[] _dIngCounts = new Text[MaxIng]; // Количество «есть/нужно» / «×N».
+        Button _craftButton; // Кнопка «СКРАФТИТЬ» / «РАЗОБРАТЬ».
         Text _craftButtonLabel; // Подпись кнопки (меняем цвет при недоступности).
         Image _progressFill; // Полоса прогресса сборки.
 
         public bool IsOpen { get; private set; } // Открыто ли окно.
-        public bool CatalogTabActive => _catalogTab; // Какая вкладка активна (для тестов).
+        public bool CatalogTabActive => _catalogTab; // Какая вкладка активна (для тестов): true — «Крафт», false — «Разбор».
 
         // Строит Canvas и всё модальное окно. Вызывается один раз из CraftingSystem.
         public void Build(CraftingSystem system)
@@ -85,27 +106,28 @@ namespace LunarVan // Пространство имён игры.
             P("TopGlow", _panel, new Color(0.25f, 0.75f, 0.92f, 0.55f), 0f, 5f, PanelW, 2f); // Тонкая бирюзовая линия.
             // Заголовок и подзаголовок.
             T("Title", _panel, "ВЕРСТАК · КРАФТ-ТЕРМИНАЛ", 30, Accent, TextAnchor.UpperLeft, 36f, 18f, 720f, 40f, true);
-            // Вкладки: «СПИСОК КРАФТОВ / РЕЦЕПТЫ» и «РАБОЧИЙ СТОЛ».
-            Button tabCatalog = UiWidgets.MakeButton(_panel, "СПИСОК КРАФТОВ / РЕЦЕПТЫ", 36f, 96f, 380f, 46f, () => SetCatalogTab(true), 19); // Главная вкладка-каталог.
-            _tabCatalogBg = tabCatalog.GetComponent<Image>(); // Фон вкладки каталога.
-            Button tabWork = UiWidgets.MakeButton(_panel, "РАБОЧИЙ СТОЛ", 424f, 96f, 230f, 46f, () => SetCatalogTab(false), 19); // Вкладка рабочего стола.
-            _tabWorkBg = tabWork.GetComponent<Image>(); // Фон второй вкладки.
-            _catalogCount = T("CatalogCount", _panel, "", 15, Cyan, TextAnchor.MiddleLeft, 676f, 96f, 600f, 46f); // Счётчик рецептов.
+            // Вкладки: «КРАФТ» (по умолчанию) и «РАЗБОР» (v0.48: заменила бесполезный «Рабочий стол»).
+            Button tabCatalog = UiWidgets.MakeButton(_panel, "КРАФТ", 36f, 96f, 230f, 46f, () => SetCatalogTab(true), 19); // Главная вкладка-каталог.
+            _tabCatalogBg = tabCatalog.GetComponent<Image>(); _tabCatalogLabel = tabCatalog.GetComponentInChildren<Text>(); // Фон и подпись вкладки каталога.
+            Button tabWork = UiWidgets.MakeButton(_panel, "РАЗБОР", 282f, 96f, 260f, 46f, () => SetCatalogTab(false), 19); // v0.48: вкладка разбора/утилизации.
+            _tabWorkBg = tabWork.GetComponent<Image>(); _tabWorkLabel = tabWork.GetComponentInChildren<Text>(); // Фон и подпись второй вкладки.
+            _catalogCount = T("CatalogCount", _panel, "", 15, Cyan, TextAnchor.MiddleLeft, 566f, 96f, 720f, 46f); // Счётчик рецептов/разбора.
             _catalogRoot = C("CatalogRoot", _panel, CatalogX, CatalogY, CatalogW, CatalogH); // Контейнер каталога.
-            _workspaceRoot = C("WorkspaceRoot", _panel, CatalogX, CatalogY, CatalogW, CatalogH); // Контейнер рабочего стола.
-            _detailRoot = C("DetailRoot", _panel, DetailX, DetailY, DetailW, DetailH); // Контейнер выбранного рецепта.
+            _workspaceRoot = C("SalvageRoot", _panel, CatalogX, CatalogY, CatalogW, CatalogH); // Контейнер вкладки «Разбор».
+            _detailRoot = C("DetailRoot", _panel, DetailX, DetailY, DetailW, DetailH); // Контейнер выбранного рецепта/предмета.
             Button closeBtn = UiWidgets.MakeButton(_panel, "ЗАКРЫТЬ", 1470f, 906f, 174f, 38f, () => _system.Close(), 16); // Кнопка закрытия.
             if (closeBtn != null) { RectTransform crt = closeBtn.GetComponent<RectTransform>(); crt.anchoredPosition = new Vector2(1470f, -906f); crt.sizeDelta = new Vector2(174f, 38f); } // Точная позиция внизу справа.
-            BuildWorkspace(); // Вкладка «Рабочий стол».
-            BuildDetail(); // Правая панель выбранного рецепта.
+            BuildWorkspace(); // v0.48: вкладка «Разбор» (утилизация предметов и техно-хлама).
+            BuildDetail(); // Правая панель выбранного рецепта/предмета разбора.
             BuildCatalog(); // Карточки всех рецептов.
             _root.gameObject.SetActive(false); // Изначально окно закрыто.
             IsOpen = false; // Флаг.
         }
 
-        // Показывает окно (вызывается из CraftingSystem.Open).
+        // Показывает окно (вызывается из CraftingSystem.Open). v0.48: при открытии всегда активна вкладка «Крафт».
         public void Show()
         {
+            _catalogTab = true; // Список рецептов виден сразу при открытии верстака.
             IsOpen = true; // Флаг.
             if (_root != null) _root.gameObject.SetActive(true); // Включаем.
             if (_canvas != null) _canvas.enabled = true; // Canvas активен.
@@ -120,10 +142,11 @@ namespace LunarVan // Пространство имён игры.
             if (_root != null) _root.gameObject.SetActive(false); // Выключаем.
         }
 
-        // Переключает вкладки: true — полный каталог рецептов, false — рабочий стол.
+        // Переключает вкладки: true — «Крафт» (каталог рецептов), false — «Разбор» (утилизация предметов).
         public void SetCatalogTab(bool catalog)
         {
             _catalogTab = catalog; // Запоминаем.
+            if (!_catalogTab && _system != null) _system.EnsureSalvageSelection(null); // Актуализируем выбор в списке разбора.
             RefreshUI(); // Перерисовываем.
         }
 
@@ -168,44 +191,77 @@ namespace LunarVan // Пространство имён игры.
             img.sprite = RuntimeKit.IconSprite(id); img.enabled = img.sprite != null; // Спрайт из Resources/Prototype/Icons.
         }
 
-        // Строит вкладку «Рабочий стол»: сводка по выбранному рецепту и подсказки.
+        // Строит вкладку «Разбор» (v0.48): заголовок, подсказку, пустое состояние и пул карточек предметов инвентаря.
         void BuildWorkspace()
         {
             P("Bg", _workspaceRoot, PaneBg, 0f, 0f, CatalogW, CatalogH); // Фон.
             P("Stripe", _workspaceRoot, Accent, 0f, 0f, CatalogW, 4f); // Акцентная линия.
-            T("Title", _workspaceRoot, "РАБОЧИЙ СТОЛ ВЕРСТАКА", 26, Accent, TextAnchor.UpperLeft, 28f, 22f, 950f, 36f, true);
-            _wsBody = T("Body", _workspaceRoot, "", 19, Ink, TextAnchor.UpperLeft, 30f, 108f, 950f, 420f); // Текст о выбранном рецепте и запасах.
-            _wsBody.lineSpacing = 1.25f; // Читаемость.
+            _wsTitle = T("Title", _workspaceRoot, "РАЗБОР · УТИЛИЗАЦИЯ ПРЕДМЕТОВ И ТЕХНО-ХЛАМА", 22, Accent, TextAnchor.UpperLeft, 26f, 14f, 958f, 32f, true);
+            T("Hint", _workspaceRoot, "Выберите предмет слева: скрафченные вещи и расходники вернут 50–70% базовых материалов, техно-хлам — сплав, проводку или кристальную пыль.", 12, Muted, TextAnchor.UpperLeft, 26f, 48f, 958f, 32f);
+            _salvageEmpty = T("SalvageEmpty", _workspaceRoot, "В рюкзаке нет предметов для разбора.", 16, Muted, TextAnchor.MiddleCenter, 26f, 320f, 958f, 40f); // Пустой список.
+            for (int i = 0; i < MaxSalvageCards; i++) // Пул карточек (2 столбца × 8 строк).
+            {
+                int col = i % 2, row = i / 2; // Позиция в сетке.
+                float x = 12f + col * (SalvageCardW + SalvageGapX), y = SalvageTop + row * (SalvageCardH + SalvageGapY); // Координаты.
+                SalvageCardView c = new SalvageCardView(); c.Root = P("SalvageCard_" + i, _workspaceRoot, SlotBg, x, y, SalvageCardW, SalvageCardH); // Карточка.
+                c.Bg = c.Root.GetComponent<Image>(); c.Bg.raycastTarget = true; // Фон-кнопка.
+                Button btn = c.Root.gameObject.AddComponent<Button>(); btn.targetGraphic = c.Bg; // Кнопка выбора предмета.
+                ColorBlock cb = btn.colors; cb.normalColor = Color.white; cb.highlightedColor = new Color(1.22f, 1.26f, 1.32f, 1f); cb.pressedColor = new Color(0.82f, 0.88f, 0.96f, 1f); cb.selectedColor = Color.white; cb.fadeDuration = 0.06f; btn.colors = cb; // Цветовые состояния.
+                int idx = i; btn.onClick.AddListener(() => OnSalvageCardClicked(idx)); // Клик — выбор предмета.
+                c.Icon = Icon("Icon", c.Root, 10f, 8f, 44f); // Иконка предмета.
+                c.Name = T("Name", c.Root, "", 15, Ink, TextAnchor.UpperLeft, 62f, 3f, 300f, 20f, true); // Название.
+                c.Count = T("Count", c.Root, "", 12, Cyan, TextAnchor.UpperRight, 330f, 4f, 150f, 18f); // «в рюкзаке: N».
+                c.Desc = T("Desc", c.Root, "", 11, Muted, TextAnchor.UpperLeft, 62f, 24f, 420f, 20f); // Категория/причина запрета.
+                // Невидимая зона наведения на верхнюю часть карточки (иконка/название/описание) — тултип предмета через ItemTooltipSystem.
+                RectTransform zone = P("InfoZone", c.Root, new Color(0f, 0f, 0f, 0f), 0f, 0f, SalvageCardW, 46f); // Зона тултипа.
+                zone.GetComponent<Image>().raycastTarget = true; c.ItemTip = zone.gameObject.AddComponent<UiTooltipTrigger>(); // Триггер тултипа предмета.
+                for (int k = 0; k < MaxIng; k++) // Материалы возврата: иконка + количество + тултип материала.
+                {
+                    float ix = 62f + k * 108f; // X чипа.
+                    c.OutIcons[k] = Icon("OutIcon" + k, c.Root, ix, 50f, 22f); // Иконка материала.
+                    c.OutIcons[k].raycastTarget = true; c.OutTips[k] = c.OutIcons[k].gameObject.AddComponent<UiTooltipTrigger>(); // Тултип материала при наведении.
+                    c.OutCounts[k] = T("OutCount" + k, c.Root, "", 12, Ink, TextAnchor.MiddleLeft, ix + 25f, 49f, 80f, 22f); // «×N».
+                }
+                _salvageCards.Add(c); // В пул.
+            }
         }
 
-        // Строит правую панель выбранного рецепта с кнопкой «СКРАФТИТЬ» и полосой прогресса.
+        // Клик по карточке разбора: выбираем предмет.
+        void OnSalvageCardClicked(int index)
+        {
+            if (_system == null || index < 0 || index >= _salvageEntries.Count) return; // Нет записи.
+            Sfx.PlayUi(SfxId.UiClick, 0.45f); // Тихий щелчок.
+            _system.SelectSalvage(_salvageEntries[index].Id); // Выбор.
+        }
+
+        // Строит правую панель выбранного рецепта/предмета разбора с кнопкой «СКРАФТИТЬ»/«РАЗОБРАТЬ» и полосой прогресса.
         void BuildDetail()
         {
             P("Bg", _detailRoot, PaneBg, 0f, 0f, DetailW, DetailH); // Фон панели.
             P("Stripe", _detailRoot, Cyan, 0f, 0f, DetailW, 4f); // Бирюзовая линия.
-            _dIcon = Icon("Icon", _detailRoot, 24f, 24f, 96f); // Большая иконка результата.
+            _dIcon = Icon("Icon", _detailRoot, 24f, 24f, 96f); // Большая иконка результата/предмета.
             _dIcon.raycastTarget = true; _detailTooltip = _dIcon.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: наведение на иконку показывает тултип.
             _dName = T("Name", _detailRoot, "", 24, Accent, TextAnchor.UpperLeft, 136f, 24f, 426f, 62f, true); // Название.
             _dName.lineSpacing = 1.0f; // Плотнее.
             _dTier = T("Tier", _detailRoot, "", 14, Muted, TextAnchor.UpperLeft, 136f, 86f, 426f, 22f); // Уровень/тип.
-            _dDesc = T("Desc", _detailRoot, "", 16, Ink, TextAnchor.UpperLeft, 24f, 136f, 534f, 66f); // Польза предмета.
+            _dDesc = T("Desc", _detailRoot, "", 16, Ink, TextAnchor.UpperLeft, 24f, 136f, 534f, 66f); // Польза предмета/причина запрета.
             _dDesc.lineSpacing = 1.15f; // Интервал.
-            T("ReqLabel", _detailRoot, "ТРЕБУЕТСЯ:", 15, Accent, TextAnchor.UpperLeft, 24f, 210f, 534f, 22f); // Заголовок требований.
-            for (int i = 0; i < MaxIng; i++) // До четырёх строк ингредиентов.
+            _dReqLabel = T("ReqLabel", _detailRoot, "ТРЕБУЕТСЯ:", 15, Accent, TextAnchor.UpperLeft, 24f, 210f, 534f, 22f); // Заголовок требований/возврата.
+            for (int i = 0; i < MaxIng; i++) // До четырёх строк ингредиентов/материалов возврата.
             {
                 RectTransform row = P("ReqRow" + i, _detailRoot, SlotBg, 24f, 238f + i * 44f, 534f, 38f); // Строка.
                 _dRows[i] = row; // Запоминаем.
-                _dIngIcons[i] = Icon("Icon", row, 6f, 5f, 28f); // Иконка ингредиента.
+                _dIngIcons[i] = Icon("Icon", row, 6f, 5f, 28f); // Иконка ингредиента/материала.
                 _dIngNames[i] = T("Name", row, "", 16, Ink, TextAnchor.MiddleLeft, 44f, 4f, 320f, 30f); // Название.
-                _dIngCounts[i] = T("Count", row, "", 16, Ink, TextAnchor.MiddleRight, 360f, 4f, 164f, 30f); // «есть/нужно».
+                _dIngCounts[i] = T("Count", row, "", 16, Ink, TextAnchor.MiddleRight, 360f, 4f, 164f, 30f); // «есть/нужно» / «×N».
             }
-            T("ResultLabel", _detailRoot, "РЕЗУЛЬТАТ:", 15, Accent, TextAnchor.UpperLeft, 24f, 418f, 534f, 22f); // Заголовок результата.
+            _dResultLabel = T("ResultLabel", _detailRoot, "РЕЗУЛЬТАТ:", 15, Accent, TextAnchor.UpperLeft, 24f, 418f, 534f, 22f); // Заголовок результата/после разбора.
             P("ResultBg", _detailRoot, SlotBg, 24f, 444f, 534f, 66f); // Плашка результата.
             _dResult = T("Result", _detailRoot, "", 19, Ink, TextAnchor.UpperLeft, 38f, 450f, 506f, 28f); // Строка результата.
-            _dOwned = T("Owned", _detailRoot, "", 14, Muted, TextAnchor.UpperLeft, 38f, 478f, 506f, 22f); // Сколько уже в рюкзаке.
-            _craftButton = UiWidgets.MakeButton(_detailRoot, "СКРАФТИТЬ", 24f, 526f, 534f, 66f, OnCraftClicked, 25); // Главная кнопка сборки.
+            _dOwned = T("Owned", _detailRoot, "", 14, Muted, TextAnchor.UpperLeft, 38f, 478f, 506f, 22f); // Сколько уже в рюкзаке/пометка.
+            _craftButton = UiWidgets.MakeButton(_detailRoot, "СКРАФТИТЬ", 24f, 526f, 534f, 66f, OnCraftClicked, 25); // Главная кнопка сборки/разбора.
             _craftButtonLabel = _craftButton != null ? _craftButton.GetComponentInChildren<Text>() : null; // Подпись кнопки.
-            _dStatus = T("Status", _detailRoot, "", 15, Ink, TextAnchor.MiddleCenter, 24f, 598f, 534f, 24f); // Статус доступности/сборки.
+            _dStatus = T("Status", _detailRoot, "", 15, Ink, TextAnchor.MiddleCenter, 24f, 598f, 534f, 24f); // Статус доступности/сборки/разбора.
             RectTransform bar = P("ProgressBar", _detailRoot, new Color(0.08f, 0.11f, 0.17f, 1f), 24f, 628f, 534f, 18f); // Фон полосы прогресса.
             bar.GetComponent<Image>().raycastTarget = false; // Не перехватывает клики.
             RectTransform fill = RuntimeKit.UiPanel("Fill", bar, Accent, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Заполнение.
@@ -272,10 +328,12 @@ namespace LunarVan // Пространство имён игры.
             _cards.Add(c); // В список.
         }
 
-        // Клик по кнопке «СКРАФТИТЬ».
+        // Клик по главной кнопке правой панели: «СКРАФТИТЬ» на вкладке «Крафт» или «РАЗОБРАТЬ» на вкладке «Разбор».
         void OnCraftClicked()
         {
-            if (_system != null) _system.StartCraftSelected(); // Запускаем сборку выбранного рецепта (щелчок и звук сборки — внутри CraftingSystem).
+            if (_system == null) return; // Нет логики.
+            if (_catalogTab) _system.StartCraftSelected(); // Запускаем сборку выбранного рецепта (щелчок и звук сборки — внутри CraftingSystem).
+            else _system.SalvageSelected(); // v0.48: разбираем выбранный предмет (звук разбора — внутри CraftingSystem).
         }
 
         // Обновляет всё окно: вкладки, запасы, карточки, правую панель, прогресс и доступность кнопки.
@@ -286,10 +344,25 @@ namespace LunarVan // Пространство имён игры.
             if (_tabCatalogBg != null) _tabCatalogBg.color = _catalogTab ? TabActive : TabIdle; // Активная вкладка.
             if (_tabWorkBg != null) _tabWorkBg.color = !_catalogTab ? TabActive : TabIdle; // Вторая вкладка.
             if (_catalogRoot != null) _catalogRoot.gameObject.SetActive(_catalogTab); // Показ каталога.
-            if (_workspaceRoot != null) _workspaceRoot.gameObject.SetActive(!_catalogTab); // Показ рабочего стола.
+            if (_workspaceRoot != null) _workspaceRoot.gameObject.SetActive(!_catalogTab); // Показ разбора.
             Inventory inv = _system.Inventory; // Инвентарь.
-            if (_catalogCount != null) _catalogCount.text = $"В каталоге: {_system.Recipes.Count} рецептов · доступно сейчас: {_system.CountAffordable()}"; // Счётчик.
-            // --- Карточки каталога ---
+            if (_catalogCount != null) _catalogCount.text = _catalogTab ? $"В каталоге: {_system.Recipes.Count} рецептов · доступно сейчас: {_system.CountAffordable()}" : BuildSalvageCounterText(); // Счётчик.
+            if (_catalogTab) RefreshCatalogTab(inv); // Вкладка «Крафт».
+            else RefreshSalvageTab(inv); // v0.48: вкладка «Разбор».
+        }
+
+        // Текст счётчика для вкладки «Разбор».
+        string BuildSalvageCounterText()
+        {
+            int avail = 0, total = 0; for (int i = 0; i < _salvageEntries.Count; i++) { if (_salvageEntries[i].Blocked) continue; avail++; total += _salvageEntries[i].Available; } // Доступные виды/штуки.
+            if (_salvageEntries.Count == 0) return "Разбор: в рюкзаке нет подходящих предметов"; // Пусто.
+            return $"Разбор: доступно видов: {avail} · предметов: {total} · заблокировано: {_salvageEntries.Count - avail}"; // Сводка.
+        }
+
+        // --- Вкладка «Крафт» (каталог рецептов и правая панель выбранного рецепта) ---
+        void RefreshCatalogTab(Inventory inv)
+        {
+            // Карточки каталога.
             for (int ci = 0; ci < _cards.Count; ci++)
             {
                 CardView c = _cards[ci]; // Карточка.
@@ -313,7 +386,11 @@ namespace LunarVan // Пространство имён игры.
                     }
                 }
             }
-            // --- Правая панель выбранного рецепта ---
+            // Правая панель выбранного рецепта.
+            if (_dReqLabel != null) { _dReqLabel.text = "ТРЕБУЕТСЯ:"; _dReqLabel.color = Accent; } // Заголовок требований.
+            if (_dResultLabel != null) _dResultLabel.text = "РЕЗУЛЬТАТ:"; // Заголовок результата.
+            if (_dTier != null) _dTier.color = Muted; // Обычный цвет уровня.
+            if (_craftButtonLabel != null) _craftButtonLabel.text = "СКРАФТИТЬ"; // Подпись кнопки.
             CraftingRecipe sel = _system.Selected; // Выбранный рецепт.
             if (sel == null) // Ничего не выбрано.
             {
@@ -339,7 +416,7 @@ namespace LunarVan // Пространство имён игры.
                     if (_dIngCounts[i] != null) { _dIngCounts[i].text = $"{have}/{ing.count}"; _dIngCounts[i].color = have >= ing.count ? Green : Red; } // Количество.
                 }
             }
-            // --- Кнопка, статус, прогресс ---
+            // Кнопка, статус, прогресс.
             bool crafting = _system.CraftingInProgress; // Идёт ли сборка.
             bool affordable = sel != null && inv.CanAfford(sel); // Хватает ли ресурсов.
             bool space = sel != null && inv.HasSpaceFor(sel.recipeId, sel.resultCount, sel.resultMaxStack); // Есть ли место.
@@ -369,8 +446,90 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             if (_dProgressLabel != null) _dProgressLabel.text = crafting ? $"СБОРКА… {Mathf.RoundToInt(p * 100f)}%" : (sel != null && !crafting && affordable && space ? "Готово к сборке" : ""); // Подпись прогресса.
-            // --- Рабочий стол ---
-            if (_wsBody != null) _wsBody.text = BuildWorkspaceText(sel, inv); // Текст вкладки.
+        }
+
+        // --- Вкладка «Разбор» (v0.48: список предметов инвентаря, материалы возврата, тултипы, «РАЗОБРАТЬ») ---
+        void RefreshSalvageTab(Inventory inv)
+        {
+            _salvageEntries.Clear(); _salvageEntries.AddRange(_system.BuildSalvageEntries()); // Актуальный список из инвентаря.
+            _system.EnsureSalvageSelection(_salvageEntries); // Держим выбор актуальным.
+            if (_salvageEmpty != null) _salvageEmpty.gameObject.SetActive(_salvageEntries.Count == 0); // Пустое состояние.
+            for (int i = 0; i < _salvageCards.Count; i++) // По пулу карточек.
+            {
+                SalvageCardView c = _salvageCards[i]; if (c == null || c.Root == null) continue; // Защита.
+                bool on = i < _salvageEntries.Count; if (c.Root.gameObject.activeSelf != on) c.Root.gameObject.SetActive(on); // Показ.
+                if (!on) { if (c.ItemTip != null) c.ItemTip.SetItem(null); for (int k = 0; k < MaxIng; k++) if (c.OutTips[k] != null) c.OutTips[k].SetItem(null); continue; } // Скрытая карточка.
+                SalvageEntry e = _salvageEntries[i]; bool selected = _system.SelectedSalvageId == e.Id; // Запись и выбор.
+                if (c.Bg != null) c.Bg.color = selected ? SlotSel : (e.Blocked ? SlotBlocked : SlotBg); // Подсветка/затемнение.
+                SetIcon(c.Icon, e.Id); if (c.Name != null) c.Name.text = e.Name; if (c.Name != null) c.Name.color = e.Blocked ? new Color(0.85f, 0.70f, 0.68f, 1f) : Ink; // Иконка и название.
+                if (c.Count != null) c.Count.text = $"в рюкзаке: {e.Available}"; // Количество в инвентаре.
+                if (c.Desc != null) { c.Desc.text = e.Blocked ? ("НЕЛЬЗЯ РАЗОБРАТЬ · " + e.BlockReason) : e.Note; c.Desc.color = e.Blocked ? Red : Muted; } // Категория/причина.
+                if (c.ItemTip != null) c.ItemTip.SetItem(e.Id, e.Name); // Тултип предмета.
+                for (int k = 0; k < MaxIng; k++) // Материалы возврата.
+                {
+                    bool has = !e.Blocked && e.Outputs != null && k < e.Outputs.Count; // Есть ли материал.
+                    if (c.OutIcons[k] != null) { if (has) SetIcon(c.OutIcons[k], e.Outputs[k].Id); else c.OutIcons[k].enabled = false; } // Иконка.
+                    if (c.OutCounts[k] != null) c.OutCounts[k].text = has ? $"×{e.Outputs[k].Count}" : (e.Blocked && k == 0 ? "—" : ""); // Количество.
+                    if (c.OutTips[k] != null) c.OutTips[k].SetItem(has ? e.Outputs[k].Id : null, has ? e.Outputs[k].Name : null); // Тултип материала.
+                }
+            }
+            // Правая панель выбранного для разбора предмета.
+            if (_dReqLabel != null) { _dReqLabel.text = "ПОЛУЧИТЕ ПРИ РАЗБОРЕ:"; _dReqLabel.color = Accent; } // Заголовок возврата.
+            if (_dResultLabel != null) _dResultLabel.text = "ПОСЛЕ РАЗБОРА:"; // Заголовок результата.
+            if (_craftButtonLabel != null) _craftButtonLabel.text = "РАЗОБРАТЬ"; // Подпись кнопки.
+            if (_progressFill != null) _progressFill.enabled = false; // Полоса прогресса сборки в разборе не нужна.
+            if (_dProgressLabel != null) _dProgressLabel.text = ""; // Подпись прогресса пустая.
+            SalvageEntry se = null; for (int i = 0; i < _salvageEntries.Count; i++) if (_salvageEntries[i].Id == _system.SelectedSalvageId) { se = _salvageEntries[i]; break; } // Выбранный предмет.
+            bool crafting = _system.CraftingInProgress; // Идёт ли сборка.
+            bool canSalvage = false; string reason = ""; // Доступность кнопки и причина.
+            if (se == null) // Ничего не выбрано.
+            {
+                SetIcon(_dIcon, ""); if (_detailTooltip != null) _detailTooltip.SetItem(null); if (_dName != null) _dName.text = "ВЫБЕРИТЕ ПРЕДМЕТ"; if (_dTier != null) { _dTier.text = "РАЗБОР · УТИЛИЗАЦИЯ"; _dTier.color = Muted; } if (_dDesc != null) _dDesc.text = "Кликните по предмету в списке слева — верстак покажет материалы, которые вернутся после разбора."; // Заглушки.
+                for (int i = 0; i < MaxIng; i++) if (_dRows[i] != null) _dRows[i].gameObject.SetActive(false); // Прячем строки.
+                if (_dResult != null) _dResult.text = "—"; if (_dOwned != null) _dOwned.text = ""; // Пусто.
+                if (_dStatus != null) { _dStatus.text = "Предмет не выбран"; _dStatus.color = Muted; } // Статус.
+                reason = "Предмет не выбран"; // Причина.
+            }
+            else // Предмет выбран.
+            {
+                canSalvage = _system.CanSalvageSelected(out reason); // Проверяем доступность (заблокирован/занято/нет места).
+                if (_dReqLabel != null) { _dReqLabel.text = se.Blocked ? "РАЗБОР НЕВОЗМОЖЕН:" : "ПОЛУЧИТЕ ПРИ РАЗБОРЕ:"; _dReqLabel.color = se.Blocked ? Red : Accent; } // Заголовок блока возврата/запрета.
+                SetIcon(_dIcon, se.Id); if (_detailTooltip != null) _detailTooltip.SetItem(se.Id, se.Name); if (_dName != null) _dName.text = se.Name; // Иконка/имя/тултип.
+                if (_dTier != null) { _dTier.text = se.Blocked ? "РАЗБОР · НЕДОСТУПНО" : "РАЗБОР · ВОЗВРАТ 50–70% БАЗОВЫХ МАТЕРИАЛОВ"; _dTier.color = se.Blocked ? Red : Muted; } // Тип.
+                if (_dDesc != null) _dDesc.text = se.Blocked ? ("Разбор запрещён: " + se.BlockReason + ". Это критически важный предмет для прохождения.") : ItemTooltipDatabase.Get(se.Id).Description; // Описание/причина запрета.
+                if (_dResult != null) _dResult.text = $"−1 × {se.Name}"; // Что уйдёт из инвентаря.
+                if (_dOwned != null) _dOwned.text = $"В рюкзаке: {se.Available} шт. · {se.Note}"; // Количество и категория.
+                int n = se.Blocked ? 0 : Mathf.Min(MaxIng, se.Outputs != null ? se.Outputs.Count : 0); // Материалов возврата.
+                for (int i = 0; i < MaxIng; i++) // Строки материалов возврата.
+                {
+                    bool on = i < n; if (_dRows[i] != null) _dRows[i].gameObject.SetActive(on); // Показ строки.
+                    if (!on) continue; // Не активна.
+                    SalvageOutput o = se.Outputs[i]; // Материал.
+                    SetIcon(_dIngIcons[i], o.Id); // Иконка.
+                    if (_dIngNames[i] != null) _dIngNames[i].text = o.Name; // Название.
+                    if (_dIngCounts[i] != null) { _dIngCounts[i].text = $"×{o.Count}"; _dIngCounts[i].color = Green; } // Количество.
+                }
+                if (_dStatus != null) // Статус.
+                {
+                    if (se.Blocked) { _dStatus.text = se.BlockReason; _dStatus.color = Red; } // Запрет.
+                    else if (crafting) { CraftingRecipe cur = _system.ActiveRecipe; _dStatus.text = $"Верстак занят сборкой: {cur.displayName}…"; _dStatus.color = Cyan; } // Занято сборкой.
+                    else if (!canSalvage) { _dStatus.text = string.IsNullOrEmpty(reason) ? "Разбор недоступен" : reason; _dStatus.color = Red; } // Причина отказа.
+                    else { _dStatus.text = "Можно разобрать: " + SalvageOutputsText(se.Outputs); _dStatus.color = Green; } // Готово.
+                }
+            }
+            if (_craftButton != null) // Кнопка «РАЗОБРАТЬ».
+            {
+                _craftButton.interactable = se != null && canSalvage; // Доступность.
+                if (_craftButtonLabel != null) _craftButtonLabel.color = _craftButton.interactable ? new Color(1f, 0.93f, 0.80f) : new Color(0.62f, 0.65f, 0.70f); // Цвет подписи.
+            }
+        }
+
+        // Строка «Материал ×N, ...» для статуса разбора.
+        static string SalvageOutputsText(List<SalvageOutput> outputs)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(); // Строка.
+            if (outputs != null) for (int i = 0; i < outputs.Count; i++) { if (outputs[i] == null) continue; if (sb.Length > 0) sb.Append(", "); sb.Append(outputs[i].Name).Append(" ×").Append(outputs[i].Count); } // Состав возврата.
+            return sb.Length > 0 ? sb.ToString() : "—"; // Итог.
         }
 
         // Формирует строку «Не хватает: ...» для выбранного рецепта.
@@ -391,27 +550,6 @@ namespace LunarVan // Пространство имён игры.
             return sb.Length > 0 ? sb.ToString() : "—"; // Результат.
         }
 
-        // Короткая сводка содержимого инвентаря для верхней строки окна.
-        static string BuildInventorySummary(Inventory inv)
-        {
-            if (inv == null) return ""; // Нет инвентаря.
-            Dictionary<string, int> counts = new Dictionary<string, int>(); // id → количество.
-            Dictionary<string, string> names = new Dictionary<string, string>(); // id → название.
-            for (int i = 0; i < Inventory.SlotCount; i++) { ItemStack s = inv.Slots[i]; if (s != null) { counts[s.Id] = (counts.TryGetValue(s.Id, out int c) ? c : 0) + s.Count; names[s.Id] = s.DisplayName; } } // Рюкзак.
-            for (int i = 0; i < Inventory.QuickCount; i++) { ItemStack s = inv.Quick[i]; if (s != null) { counts[s.Id] = (counts.TryGetValue(s.Id, out int c2) ? c2 : 0) + s.Count; names[s.Id] = s.DisplayName; } } // Быстрые слоты.
-            System.Text.StringBuilder sb = new System.Text.StringBuilder("В РЮКЗАКЕ: "); // Начало.
-            bool first = true; // Первый ли элемент.
-            foreach (KeyValuePair<string, int> kv in counts) // По предметам.
-            {
-                if (kv.Key == "scanner" || kv.Key == "multitool") continue; // Инструменты не показываем.
-                if (!first) sb.Append(" · "); // Разделитель.
-                sb.Append(names[kv.Key]).Append(" ").Append(kv.Value); // «Металлолом 4».
-                first = false; // Дальше не первый.
-            }
-            if (first) sb.Append("пусто"); // Пустой рюкзак.
-            return sb.ToString(); // Готовая строка.
-        }
-
         // --- Публичные диагностические доступы (для тестов и отладки) ---
         public int CardCount => _cards.Count; // Число карточек в каталоге.
         public CraftingRecipe CardRecipe(int i) => i >= 0 && i < _cards.Count ? _cards[i].Recipe : null; // Рецепт карточки.
@@ -422,35 +560,41 @@ namespace LunarVan // Пространство имён игры.
         public Color CardIngredientColor(int i, int ing) => i >= 0 && i < _cards.Count && ing >= 0 && ing < MaxIng && _cards[i].IngCounts[ing] != null ? _cards[i].IngCounts[ing].color : Color.clear; // Зелёный/красный.
         public Color CardBackground(int i) => i >= 0 && i < _cards.Count && _cards[i].Bg != null ? _cards[i].Bg.color : Color.clear; // Фон карточки (подсветка выбранной).
         public bool CatalogVisible => _catalogRoot != null && _catalogRoot.gameObject.activeSelf; // Виден ли каталог.
-        public bool WorkspaceVisible => _workspaceRoot != null && _workspaceRoot.gameObject.activeSelf; // Виден ли «Рабочий стол».
+        public bool WorkspaceVisible => _workspaceRoot != null && _workspaceRoot.gameObject.activeSelf; // Совместимость: видна ли вкладка «Разбор».
+        public bool SalvageVisible => WorkspaceVisible; // v0.48: видна ли вкладка «Разбор».
+        public bool SalvageTabActive => !_catalogTab; // v0.48: активна ли вкладка «Разбор».
         public Color TabCatalogColor => _tabCatalogBg != null ? _tabCatalogBg.color : Color.clear; // Цвет вкладки каталога.
-        public Button CraftButton => _craftButton; // Кнопка «СКРАФТИТЬ».
-        public Button CatalogTabButton => _tabCatalogBg != null ? _tabCatalogBg.GetComponent<Button>() : null; // Кнопка-вкладка «СПИСОК КРАФТОВ / РЕЦЕПТЫ».
-        public string StatusText => _dStatus != null ? _dStatus.text : ""; // Статус выбранного рецепта.
+        public string CatalogTabLabel => _tabCatalogLabel != null ? _tabCatalogLabel.text : ""; // Подпись вкладки «КРАФТ».
+        public string SalvageTabLabel => _tabWorkLabel != null ? _tabWorkLabel.text : ""; // Подпись вкладки «РАЗБОР».
+        public Button CraftButton => _craftButton; // Кнопка «СКРАФТИТЬ»/«РАЗОБРАТЬ».
+        public string CraftButtonText => _craftButtonLabel != null ? _craftButtonLabel.text : ""; // Подпись главной кнопки.
+        public Button CatalogTabButton => _tabCatalogBg != null ? _tabCatalogBg.GetComponent<Button>() : null; // Кнопка-вкладка «КРАФТ».
+        public Button SalvageTabButton => _tabWorkBg != null ? _tabWorkBg.GetComponent<Button>() : null; // v0.48: кнопка-вкладка «РАЗБОР».
+        public string StatusText => _dStatus != null ? _dStatus.text : ""; // Статус выбранного рецепта/предмета разбора.
         public Color StatusColor => _dStatus != null ? _dStatus.color : Color.clear; // Цвет статуса.
         public string ProgressText => _dProgressLabel != null ? _dProgressLabel.text : ""; // Подпись прогресса сборки.
         public float ProgressFill => _progressFill != null && _progressFill.enabled ? _progressFill.rectTransform.anchorMax.x : 0f; // Заполнение полосы прогресса (0..1).
-        public string DetailName => _dName != null ? _dName.text : ""; // Имя выбранного рецепта на правой панели.
+        public string DetailName => _dName != null ? _dName.text : ""; // Имя выбранного рецепта/предмета на правой панели.
         public bool DetailIconReady => _dIcon != null && _dIcon.enabled && _dIcon.sprite != null; // Иконка на правой панели.
-        public string DetailIngredientText(int ing) => ing >= 0 && ing < MaxIng && _dRows[ing] != null && _dRows[ing].gameObject.activeSelf && _dIngCounts[ing] != null ? _dIngCounts[ing].text : null; // «есть/нужно» на правой панели.
+        public string DetailIngredientText(int ing) => ing >= 0 && ing < MaxIng && _dRows[ing] != null && _dRows[ing].gameObject.activeSelf && _dIngCounts[ing] != null ? _dIngCounts[ing].text : null; // «есть/нужно»/«×N» на правой панели.
         public Color DetailIngredientColor(int ing) => ing >= 0 && ing < MaxIng && _dIngCounts[ing] != null ? _dIngCounts[ing].color : Color.clear; // Цвет на правой панели.
+        public string DetailResultText => _dResult != null ? _dResult.text : ""; // Строка результата/после разбора.
+        public string DetailReqLabel => _dReqLabel != null ? _dReqLabel.text : ""; // Заголовок блока требований/возврата.
         public UiTooltipTrigger CardTooltip(int i) => i >= 0 && i < _cards.Count ? _cards[i].Tooltip : null; // v0.19: тултип карточки рецепта (для тестов/отладки).
-        public UiTooltipTrigger DetailTooltip => _detailTooltip; // v0.19: тултип большой иконки выбранного рецепта.
+        public UiTooltipTrigger DetailTooltip => _detailTooltip; // v0.19: тултип большой иконки выбранного рецепта/предмета.
 
-        // Текст вкладки «Рабочий стол».
-        static string BuildWorkspaceText(CraftingRecipe sel, Inventory inv)
-        {
-            System.Text.StringBuilder sb = new System.Text.StringBuilder(); // Сборка текста.
-            sb.Append("ВЫБРАНО: ").Append(sel != null ? sel.displayName : "—").Append("\n\n"); // Выбранный рецепт.
-            if (sel != null) // Если выбран.
-            {
-                sb.Append(sel.description).Append("\n\n"); // Польза.
-                sb.Append("Нужно: "); // Требования.
-                if (sel.ingredients != null) for (int i = 0; i < sel.ingredients.Length; i++) { CraftIngredient ing = sel.ingredients[i]; if (i > 0) sb.Append(", "); sb.Append(string.IsNullOrEmpty(ing.displayName) ? ing.id : ing.displayName).Append(" ").Append(inv.Count(ing.id)).Append("/").Append(ing.count); } // Каждый ингредиент.
-                sb.Append("\nРезультат: ×").Append(sel.resultCount).Append(" · ").Append(sel.displayName); // Результат.
-            }
-            else sb.Append("Кликните по карточке рецепта в каталоге, чтобы выбрать его."); // Ничего не выбрано.
-            return sb.ToString(); // Готово.
-        }
+        // --- v0.48: диагностические доступы вкладки «Разбор» ---
+        public int SalvageCardCount => _salvageEntries.Count; // Сколько предметов показано в списке разбора.
+        public SalvageEntry SalvageEntryAt(int i) => i >= 0 && i < _salvageEntries.Count ? _salvageEntries[i] : null; // Запись списка разбора.
+        public bool SalvageIconReady(int i) => i >= 0 && i < _salvageCards.Count && i < _salvageEntries.Count && _salvageCards[i].Icon != null && _salvageCards[i].Icon.enabled && _salvageCards[i].Icon.sprite != null; // Иконка предмета загружена.
+        public string SalvageCardName(int i) => i >= 0 && i < _salvageEntries.Count && i < _salvageCards.Count && _salvageCards[i].Name != null ? _salvageCards[i].Name.text : null; // Название в карточке разбора.
+        public string SalvageCardDesc(int i) => i >= 0 && i < _salvageEntries.Count && i < _salvageCards.Count && _salvageCards[i].Desc != null ? _salvageCards[i].Desc.text : null; // Категория/причина.
+        public string SalvageCardCountText(int i) => i >= 0 && i < _salvageEntries.Count && i < _salvageCards.Count && _salvageCards[i].Count != null ? _salvageCards[i].Count.text : null; // «в рюкзаке: N».
+        public bool SalvageOutputVisible(int i, int k) => i >= 0 && i < _salvageEntries.Count && k >= 0 && k < MaxIng && _salvageCards[i].OutIcons[k] != null && _salvageCards[i].OutIcons[k].enabled; // Виден ли материал возврата.
+        public string SalvageOutputText(int i, int k) => i >= 0 && i < _salvageEntries.Count && k >= 0 && k < MaxIng && _salvageCards[i].OutCounts[k] != null ? _salvageCards[i].OutCounts[k].text : null; // «×N» в карточке.
+        public bool SalvageOutputIconReady(int i, int k) => i >= 0 && i < _salvageEntries.Count && k >= 0 && k < MaxIng && _salvageCards[i].OutIcons[k] != null && _salvageCards[i].OutIcons[k].enabled && _salvageCards[i].OutIcons[k].sprite != null; // Иконка материала загружена.
+        public UiTooltipTrigger SalvageItemTooltip(int i) => i >= 0 && i < _salvageCards.Count ? _salvageCards[i].ItemTip : null; // Тултип предмета в списке разбора.
+        public UiTooltipTrigger SalvageOutputTooltip(int i, int k) => i >= 0 && i < _salvageCards.Count && k >= 0 && k < MaxIng ? _salvageCards[i].OutTips[k] : null; // Тултип материала возврата.
+        public bool SalvageEmptyVisible => _salvageEmpty != null && _salvageEmpty.gameObject.activeSelf; // Показано ли «нет предметов для разбора».
     }
 }

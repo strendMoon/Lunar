@@ -1949,3 +1949,33 @@
 ### Тесты и сборка
 - Новый `OxygenV047_Balance_8Minutes_SprintMultiplier_RefuelHud_AndSealedCabinIntact`: константы (100/480 %/с, ×1.25, 384 с), детерминированная симуляция `Tick` — стоя 480 с и шагом (3.6 м/с) 480 с до нуля, бег (5.6 м/с) 384 с, заправка кристаллом 30%→75% и шкала/текст HUD, закрытая герметичная кабина (80% не меняется за 1 с, без «РАСХОД»). В `Survival_...` пороги падения O₂ за 0.8/1.35 с приведены к новой скорости. PlayMode **42/42**.
 - Windows v0.47-dev (x64, Mono2x): 187 833 496 байт, zip 65 820 996 байт (`LunarVan_Windows_x64_v0.47-dev.zip`).
+
+---
+
+## 61. Вкладка «Разбор» в верстаке: утилизация предметов и техно-хлама · v0.48-dev
+
+### `Assets/Scripts/LunarVan/SalvageRules.cs` (новый)
+- `YieldFactor = 0.6f` (50–70%), `ScrapCycle = { "alloy", "wiring", "crystal_dust" }`, `BlockReasonCritical = "Критически важный предмет — разбор запрещён"`.
+- `BlockedIds`: `laser_cutter`, `scanner`, `multitool`, `helmet`, `jacket`, `pants`, `shoes`, `o2_pack` (надетые вещи не попадают в список, т.к. лежат в `Inventory.Equipment`; запасные копии в рюкзаке показываются заблокированными).
+- `Build(id, name, available, recipes, scrapIndex)`: blocked → запись с причиной; `metal_scrap` → 1 ед. следующего материала цикла (`ScrapCycle[scrapIndex % 3]`); `electronics` → `wiring` ×1; id с рецептом → `ComputeBaseCost` (рекурсивное раскрытие составных ингредиентов до базовых `metal_scrap/crystal/electronics/ice/polymer/planks` с защитой от циклов) → `AllocateYield` (target = `round(total × 0.6)`, распределение пропорционально методом наибольших остатков, канонический порядок выходов); сырьё без рецепта (лёд, кристалл, полимеры, доски…) → `null` (в список не попадает).
+- `SalvageEntry` (Id, Name, Available, Blocked, BlockReason, Note, Order, Outputs), `SalvageOutput` (Id, Name, Count). `MaxStackOf(id, recipes)` — стак из рецепта (alloy 20) или 60.
+
+### `CraftingSystem.cs`
+- `_recipeById` заполняется в `LoadRecipes()`; в `Initialize` создаётся `_salvageClip = Sfx.GetOne(SfxId.FrontShutter)` (fallback `_craftClip`) и лог «звук разбора … группа SFX»; `StartCraft` сбрасывает `_audio.pitch = 1f`.
+- Публичные члены: `SelectedSalvageId`, `SalvagedCount`, `SalvageSoundCount`, `LastSalvagedId`, `LastSalvageOutputs`, `ScrapSalvageCounter`; `BuildSalvageEntries()`, `EnsureSalvageSelection(entries)`, `SelectSalvage(id)`, `CanSalvageSelected(out reason)`, `SalvageSelected()`.
+- `SalvageSelected()`: запрет → тост/отказ; занятость сборкой/нет места → отказ; `Inventory.Remove(id, 1)`; выдача выходов через `Inventory.Add(..., MaxStackOf, isResource: true)`; сдвиг цикла металлолома; тост «Разобрано: {предмет} → {материалы ×N}»; `PlaySalvageSound()` через `_audio` (маршрутизирован в `AudioChannel.Sfx` → MainAudioMixer/SFX, клип front_shutter, pitch 0.92–1.02); обновление HUD/рюкзака/окна. `CanReceiveSalvageOutputs` симулирует основные слоты после удаления 1 предмета (учитывает освободившийся слот, дозаполнение стаков и новые стаки).
+
+### `CraftingPanel.cs`
+- Вкладки: `КРАФТ` (кнопка `CatalogTabButton`, по умолчанию; `Show()` всегда ставит `_catalogTab = true`) и `РАЗБОР` (кнопка `SalvageTabButton`); старый текст «Рабочий стол» удалён. Контейнер разбора — `_workspaceRoot` (GameObject `SalvageRoot`), `WorkspaceVisible`/`SalvageVisible`.
+- `BuildWorkspace()` (вкладка «Разбор»): заголовок «РАЗБОР · УТИЛИЗАЦИЯ ПРЕДМЕТОВ И ТЕХНО-ХЛАМА», подсказка, пустое состояние и пул 16 карточек (`2 × 8`, 490×76): иконка 44, название, «в рюкзаке: N», категория/«НЕЛЬЗЯ РАЗОБРАТЬ · причина», до 4 чипов материалов возврата (иконка 22 + «×N»). Тултипы: `InfoZone` (невидимая зона 490×46 поверх иконки/названия/описания) → `UiTooltipTrigger` предмета; иконки материалов → свои `UiTooltipTrigger` (без наложения зон).
+- `RefreshSalvageTab(inv)`: список из `BuildSalvageEntries()`, подсветка выбранной/затемнение заблокированных, заполнение карточек и тултипов; правая панель: большая иконка + тултип, имя, тип («РАЗБОР · ВОЗВРАТ 50–70% БАЗОВЫХ МАТЕРИАЛОВ»/«РАЗБОР · НЕДОСТУПНО»), описание/причина запрета, заголовок «ПОЛУЧИТЕ ПРИ РАЗБОРЕ:» (или «РАЗБОР НЕВОЗМОЖЕН:»), строки материалов (иконка, имя, ×N зелёным), «ПОСЛЕ РАЗБОРА: −1 × предмет», «В рюкзаке: N шт. · заметка», кнопка «РАЗОБРАТЬ» (неактивна при запрете/занятости/нехватке места), статус и цвет.
+- `OnCraftClicked()`: на вкладке «Крафт» → `StartCraftSelected()`, на вкладке «Разбор» → `SalvageSelected()`. `_dReqLabel`/`_dResultLabel` переключаются между режимами; на вкладке «Крафт» поведение и подписи прежние.
+- Диагностика для тестов: `SalvageCardCount`, `SalvageEntryAt(i)`, `SalvageIconReady(i)`, `SalvageCardName/Desc/CountText(i)`, `SalvageOutputVisible/Text/IconReady(i,k)`, `SalvageItemTooltip(i)`, `SalvageOutputTooltip(i,k)`, `SalvageEmptyVisible`, `SalvageTabLabel`, `CatalogTabLabel`, `CraftButtonText`, `DetailResultText`, `DetailReqLabel`.
+
+### Иконки и тултипы
+- `Tools/generate_salvage_icons.py` (чистый Python без PIL, пиксель-арт 32×32 → 128×128 nearest): `Assets/Resources/Prototype/Icons/wiring.png` (три цветных кабеля с разъёмами), `crystal_dust.png` (куча светящейся крошки с искрами).
+- `ItemTooltipDatabase`: добавлены `wiring` («Проводка», материал разбора) и `crystal_dust` («Кристальная пыль»); обновлено описание `oxygen_tank` (снижает расход на 25%, ≈0.156%/с).
+
+### Тесты и сборка
+- Новый `SalvageV048_WorkbenchSalvageTab_Ui_Yields_50to70_ScrapCycle_Blocking_Sound_AndDefaultTab`: вкладки/«Крафт» по умолчанию/повторное открытие; 16 записей списка (10 скрафченных + лом + электроника + 4 заблокированных); UI карточки ремкомплекта (×5/×1/×1/×1) и тултипы предмета/материала; разбор кнопкой (−1 ремкомплект, +5 металлолома, +1 кристалл, +1 лёд, +1 полимеры = 61.5%, звук front_shutter через SFX); все 10 скрафченных предметов — доля возврата 50–70%, удаление и звук; цикл металлолома alloy → wiring → crystal_dust → alloy, электроника → wiring; запрет laser_cutter/helmet/scanner/multitool (кнопка неактивна, статус красный, предмет остаётся); скриншоты `docs/screenshots/v048_salvage_tab.png`, `v048_salvage_blocked.png`. PlayMode **43/43**.
+- Windows v0.48-dev (x64, Mono2x): 187 895 240 байт, zip 65 835 305 байт (`LunarVan_Windows_x64_v0.48-dev.zip`).

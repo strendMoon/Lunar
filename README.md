@@ -1,8 +1,14 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v0.47-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.47.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.47.0/LunarVan_Windows_x64_v0.47-dev.zip)
+Текущая версия: **v0.48-dev** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · [Windows-билд v0.48.0 (x64)](https://github.com/strendMoon/Lunar/releases/download/v0.48.0/LunarVan_Windows_x64_v0.48-dev.zip)
 
-## Скриншоты текущей сборки (Lunar Board, v0.47-dev)
+## Скриншоты текущей сборки (Lunar Board, v0.48-dev)
+
+### Вкладка «Разбор» в верстаке: утилизация предметов и техно-хлама · v0.48-dev
+
+| | |
+|---|---|
+| ![Вкладка «Разбор»: вкладки «КРАФТ» и «РАЗБОР», карточки предметов с иконками и количеством материалов возврата, справа выбранный ремкомплект с кнопкой «РАЗОБРАТЬ» и списком возврата](docs/screenshots/v048_salvage_tab.png) | ![Запрет разбора критического предмета: ручной лазерный резак помечен «НЕЛЬЗЯ РАЗОБРАТЬ», кнопка «РАЗОБРАТЬ» неактивна, показана причина запрета](docs/screenshots/v048_salvage_blocked.png) |
 
 ### Актуальный кадр мира (v0.46-dev): стабильные тени без «прыжков» и обрезания на земле
 
@@ -134,6 +140,23 @@
 ---
 
 ## История версий
+
+### Вкладка «Разбор» в верстаке: утилизация скрафченных предметов, расходников и техно-хлама · v0.48-dev
+
+**Сделано (`CraftingPanel.cs`, `CraftingSystem.cs`, `SalvageRules.cs`, `ItemTooltipSystem.cs`, `Tools/generate_salvage_icons.py`):**
+- **Переименование и вкладки:** бесполезная вкладка «Рабочий стол» заменена на «РАЗБОР»; первая вкладка называется «КРАФТ» и при каждом открытии верстака активна по умолчанию (`CraftingPanel.Show()` сбрасывает `_catalogTab = true`), список рецептов виден сразу; по клику на «РАЗБОР» открывается список предметов инвентаря (рюкзак + быстрые слоты), доступных для утилизации. Старые диагностические члены (`WorkspaceVisible`, `SetCatalogTab`, `CatalogVisible`, `CatalogTabButton`, `CraftButton`, `DetailTooltip`) сохранены для совместимости; добавлены `SalvageTabButton`, `SalvageVisible`, `SalvageTabActive`, `CatalogTabLabel`, `SalvageTabLabel`, `CraftButtonText` и др.
+- **UI вкладки «Разбор»:** карточки в 2 столбца (пул 16 шт.): иконка предмета, название, «в рюкзаке: N», категория/пометка запрета, иконки возвращаемых материалов с количеством «×N»; невидимая зона наведения на верхнюю часть карточки и иконки материалов — триггеры `UiTooltipTrigger` (тултипы через `ItemTooltipSystem`: предмет и каждый материал возврата). Правая панель показывает выбранный предмет: большая иконка, название, тип («РАЗБОР · ВОЗВРАТ 50–70% БАЗОВЫХ МАТЕРИАЛОВ» / «РАЗБОР · НЕДОСТУПНО»), описание/причину запрета, строки «ПОЛУЧИТЕ ПРИ РАЗБОРЕ:» (иконка, название, ×N), «ПОСЛЕ РАЗБОРА: −1 × предмет», кнопку «РАЗОБРАТЬ», статус (готово/запрет/занято сборкой/нет места). Для заблокированного предмета заголовок меняется на «РАЗБОР НЕВОЗМОЖЕН:».
+- **`SalvageRules.cs`:** `YieldFactor = 0.6f` (50–70%); рецепт рекурсивно раскладывается `ComputeBaseCost` на базовые ресурсы (`metal_scrap`, `crystal`, `electronics`, `ice`, `polymer`, `planks`; составные `alloy`/`sealant`/`energy_cell` и снаряжение раскрываются до сырья); `AllocateYield` детерминированно распределяет `round(total × 0.6)` единиц пропорционально (метод наибольших остатков) — итоговая доля каждого предмета в 50–70% (alloy 2/4 = 50%, repair_kit 8/13 = 61.5%, rad_filter 5/9 = 55.6%, power_battery 7/12 = 58.3%, oxygen_tank 9/15 = 60%, reinforced_cutter 5/8 = 62.5%, minidrill 9/15 = 60%, beacon 5/8 = 62.5%, sealant/energy_cell 2/3 = 66.7%).
+- **Техно-хлам:** `metal_scrap` (из точек лута) циклично перерабатывается 1 → 1: `alloy` (Очищенный сплав) → `wiring` (Проводка) → `crystal_dust` (Кристальная пыль) → … (счётчик `ScrapSalvageCounter`); `electronics` → `wiring` ×1. Добавлены материалы `wiring` и `crystal_dust` (стак 60, ресурсы), их иконки `Assets/Resources/Prototype/Icons/wiring.png` и `crystal_dust.png` (пиксель-арт 128×128, скрипт `Tools/generate_salvage_icons.py`) и записи в `ItemTooltipDatabase`; обновлено описание `oxygen_tank` под баланс кислорода v0.47.
+- **Запрет разбора:** `SalvageRules.BlockedIds` — `laser_cutter` (стартовый резак), `scanner`, `multitool`, `helmet`, `jacket`, `pants`, `shoes`, `o2_pack`. Надетые вещи лежат в слотах экипировки и в список не попадают; запасные копии в рюкзаке показываются как «НЕЛЬЗЯ РАЗОБРАТЬ · Критически важный предмет — разбор запрещён» с неактивной кнопкой; `CraftingSystem.SalvageSelected()` дополнительно отклоняет их программно.
+- **`CraftingSystem.cs`:** `BuildSalvageEntries()` (группировка по id из слотов и быстрых слотов, порядок: техно-хлам → крафт по sortOrder → заблокированные), `EnsureSalvageSelection`, `SelectSalvage`, `CanSalvageSelected(out reason)`, `SalvageSelected()` (проверка запрета/занятости/места, удаление 1 шт. через `Inventory.Remove`, выдача материалов `Inventory.Add`, тост «Разобрано: … → …», обновление HUD/рюкзака/окна), симуляция вместимости `CanReceiveSalvageOutputs` (учитывает освобождение слота и стаки). Механический звук разбора: `_salvageClip = Sfx.GetOne(SfxId.FrontShutter)` играется через `_audio` верстака (маршрутизирован в `AudioChannel.Sfx` → группа SFX MainAudioMixer) с вариацией pitch; счётчики `SalvagedCount`, `SalvageSoundCount`, `LastSalvagedId`, `LastSalvageOutputs`.
+- **Сохранность:** вкладка «Крафт», рецепты, списание/выдача при крафте, тултипы, звук сборки, закрытие по E/Esc, курсор, сеть и остальные системы не изменены.
+
+**Проверка:**
+- PlayMode: **43/43** — новый `SalvageV048_WorkbenchSalvageTab_Ui_Yields_50to70_ScrapCycle_Blocking_Sound_AndDefaultTab` (вкладки «КРАФТ»/«РАЗБОР», отсутствие «Рабочего стола», «Крафт» по умолчанию при открытии и повторном открытии; список из 16 записей: 10 скрафченных предметов + металлолом + электроника + laser_cutter/scanner/multitool/helmet; иконки/названия/количества возврата, тултипы предмета и материала через ItemTooltipSystem; разбор ремкомплекта кнопкой «Разобрать»: −1 предмет, +5 металлолома, +1 кристалл, +1 лёд, +1 полимеры (61.5%), звук `front_shutter` через SFX-группу; все 10 скрафченных предметов — доля возврата 50–70%, удаление и звук; цикл металлолома alloy → wiring → crystal_dust → alloy и электроника → wiring; запрет разбора laser_cutter/helmet/scanner/multitool; скриншоты `docs/screenshots/v048_salvage_tab.png`, `v048_salvage_blocked.png`), все прежние тесты (v0.14–v0.47) проходят.
+- Windows-сборка v0.48-dev (x64, Mono2x): 187 895 240 байт, `LunarVan.exe`/`UnityPlayer.dll` — PE32+ x86-64, архив `Builds/LunarVan_Windows_x64_v0.48-dev.zip` (65 835 305 байт).
+
+---
 
 ### Скорректирована скорость расхода кислорода: 8 минут на баллон, бег на Shift ×1.25 · v0.47-dev
 
