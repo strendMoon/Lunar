@@ -1,0 +1,472 @@
+using System; // Enum, Action.
+using System.Reflection; // PropertyInfo/FieldInfo для настроек URP через рефлексию.
+using System.IO;
+using UnityEngine; // PlayerPrefs, Screen, QualitySettings, Application.
+using UnityEngine.InputSystem; // Keyboard, Key.
+using UnityEngine.InputSystem.Controls; // KeyControl.
+
+namespace LunarVan // Пространство имён игры.
+{
+    /// <summary>Действия, для которых можно переназначить клавишу в настройках управления.</summary>
+    public enum GameAction
+    {
+        Forward, Back, Left, Right, Jump, Sprint, Interact, Inventory, Helmet, Door, Radio, Map, SelfRight
+    }
+
+    /// <summary>Настройки игры: звук, графика, управление, привязки клавиш. Хранятся в PlayerPrefs.</summary>
+    public static class GameSettings
+    {
+        // --- Звук (0..1) ---
+        public const float DefaultMasterVolume = 0.7f; // v1.03: комфортная общая громкость по умолчанию — 70% (на 30% тише прежних 100%; ≈ −3.1 дБ в MainAudioMixer).
+        public static float MasterVolume = DefaultMasterVolume; // Общая громкость (старт 0.7f; ползунок 0–100%).
+        public static float MusicVolume = 0.8f; // Музыка/радио.
+        public static float SfxVolume = 0.9f; // Эффекты (задел).
+        public static float VoiceVolume = 1f; // v1.07: громкость голоса напарников (входящий VoiceChat, 0..1, ползунок 0–100%).
+        public static bool VoicePushToTalk = true; // v1.07: Push-to-Talk (Вкл по умолчанию); Выкл — постоянная передача с порогом активации.
+        public static float MicGain = 1f; // v1.07: усиление микрофона 0..2 (ползунок «Громкость микрофона (усиление)» 0–200%).
+        public static float VoiceActivationThreshold = 0.03f; // v1.07: порог отсечения фоновой тишины (RMS 0..1) в режиме постоянной передачи.
+        public static int VoiceKeyCode = (int)Key.V; // v1.07: клавиша голосового чата (InputSystem Key.V = физическая V / русская М); <0 — кнопка мыши.
+        public const int VoiceMouseLeft = -1, VoiceMouseRight = -2, VoiceMouseMiddle = -3, VoiceMouseForward = -4, VoiceMouseBack = -5; // v1.07: коды кнопок мыши для голосового чата.
+        public static bool? SimVoiceKeyHeld; // v1.07: тестовое удержание клавиши голосового чата (в обычной игре null).
+
+        // --- Управление ---
+        public static float MouseSensitivity = 0.115f; // Чувствительность мыши (рад на пиксель).
+        public static bool InvertMouse = false; // Инверсия оси Y.
+        public static float CameraShake = 1f; // v0.98: сила покачивания камеры (Head Bobbing), 0 — полностью выключено, 1 — 100%.
+        public const string CameraShakePrefKey = "lv_camera_shake"; // Ключ PlayerPrefs.
+        public static string SettingsProfilePath => Path.Combine(Application.persistentDataPath, "settings_profile.json"); // Файл профиля настроек.
+        [Serializable] public class SettingsProfileData { public double masterVolume, musicVolume, sfxVolume, voiceVolume, mouseSensitivity, cameraShake; public bool invertMouse; public int resolutionIndex, qualityIndex, fpsIndex; public bool voicePushToTalk; public double micGain, voiceActivationThreshold; public int voiceKey; } // v0.98/v1.03/v1.07: профиль настроек для файла (double — чистые значения).
+
+        // --- Графика ---
+        public static int ResolutionIndex = -1; // Индекс выбранного разрешения (-1 = текущее).
+        public static int QualityIndex = 2; // 0 Низкое, 1 Среднее, 2 Высокое, 3 Ультра.
+        public static event Action<int> OnQualityChanged; // Событие смены пресета графики (реальное время): на него подписан менеджер окружения.
+        public static int FpsIndex = 2; // Индекс в FpsOptions.
+
+        public static readonly string[] QualityNames = { "Низкое", "Среднее", "Высокое", "Ультра" }; // Подписи качества.
+        // v0.46/v0.63: стабильные каскады теней и единая дальность Shadow Distance = 200 м на всех пресетах (плавные длинные тени у горизонта; былетам в EnvQualityProfile).
+        public const int ShadowCascadeCount = 4; // Всегда 4 каскада — ровные границы теней без «прыжков» при повороте камеры.
+        public const float ShadowCascadeBorder = 0.15f; // Плавное смешивание соседних каскадов (Cascade Border).
+        public const float ShadowDepthBias = 1.2f; // Depth Bias 1.0–1.5 — убирает shadow acne на склонах Terrain.
+        public const float ShadowNormalBias = 1.0f; // Normal Bias 1.0 — без полосатой ряби на рельефе.
+        public static readonly Vector3 ShadowCascade4Split = new Vector3(0.10f, 0.25f, 0.50f); // Распределение 4 каскадов (10% / 25% / 50% / 100% дальности).
+        public static readonly int[] FpsOptions = { 30, 60, 90, 120, 144, 240, -1 }; // Ограничение FPS (-1 = без ограничения).
+        public static readonly Vector2Int[] Resolutions = // Доступные разрешения (оконный режим).
+        {
+            new Vector2Int(1280, 720), new Vector2Int(1600, 900), new Vector2Int(1920, 1080),
+            new Vector2Int(2560, 1440), new Vector2Int(3840, 2160)
+        };
+
+        // Действия в том порядке, в котором они показываются в настройках.
+        public static readonly GameAction[] Actions =
+        {
+            GameAction.Forward, GameAction.Back, GameAction.Left, GameAction.Right, GameAction.Jump, GameAction.Sprint,
+            GameAction.Interact, GameAction.Inventory, GameAction.Helmet, GameAction.Radio, GameAction.Map, GameAction.SelfRight
+        };
+
+        // Русские подписи действий для меню настроек.
+        public static string ActionLabel(GameAction a)
+        {
+            switch (a)
+            {
+                case GameAction.Forward: return "Вперёд";
+                case GameAction.Back: return "Назад";
+                case GameAction.Left: return "Влево";
+                case GameAction.Right: return "Вправо";
+                case GameAction.Jump: return "Прыжок";
+                case GameAction.Sprint: return "Бег";
+                case GameAction.Interact: return "Взаимодействие (E)";
+                case GameAction.Inventory: return "Рюкзак";
+                case GameAction.Helmet: return "Шлем";
+                case GameAction.Door: return "Боковая дверь";
+                case GameAction.Radio: return "Радио";
+                case GameAction.Map: return "Орбитальная карта";
+                case GameAction.SelfRight: return "Поставить фургон на колёса";
+            }
+            return a.ToString();
+        }
+
+        // Клавиши по умолчанию.
+        static Key DefaultKey(GameAction a)
+        {
+            switch (a)
+            {
+                case GameAction.Forward: return Key.W;
+                case GameAction.Back: return Key.S;
+                case GameAction.Left: return Key.A;
+                case GameAction.Right: return Key.D;
+                case GameAction.Jump: return Key.Space;
+                case GameAction.Sprint: return Key.LeftShift;
+                case GameAction.Interact: return Key.E;
+                case GameAction.Inventory: return Key.Tab;
+                case GameAction.Helmet: return Key.H;
+                case GameAction.Door: return Key.G;
+                case GameAction.Radio: return Key.Q;
+                case GameAction.Map: return Key.M;
+                case GameAction.SelfRight: return Key.R;
+            }
+            return Key.None;
+        }
+
+        static Key[] _keys; // Текущие привязки (индекс = (int)GameAction).
+
+        // Загружает настройки из PlayerPrefs (вызывается при старте меню/игры).
+        public static void Load()
+        {
+            MasterVolume = Mathf.Clamp01(PlayerPrefs.GetFloat("lv_vol_master", ReadMasterVolumeFromProfile(DefaultMasterVolume))); // v1.03: без сохранённого значения/профиля — новые комфортные 70%; старые сейвы и ползунки 0–100% сохраняются.
+            MusicVolume = PlayerPrefs.GetFloat("lv_vol_music", 0.8f);
+            SfxVolume = PlayerPrefs.GetFloat("lv_vol_sfx", 0.9f);
+            VoiceVolume = Mathf.Clamp01(PlayerPrefs.GetFloat("lv_vol_voice", 1f)); // Громкость голоса напарников (VoiceChat).
+            VoicePushToTalk = PlayerPrefs.GetInt("lv_voice_ptt", 1) == 1; // v1.07: Push-to-Talk включён по умолчанию.
+            MicGain = Mathf.Clamp(PlayerPrefs.GetFloat("lv_voice_gain", 1f), 0f, 2f); // v1.07: усиление микрофона 0–200%.
+            VoiceActivationThreshold = Mathf.Clamp01(PlayerPrefs.GetFloat("lv_voice_threshold", 0.03f)); // v1.07: порог отсечения тишины.
+            VoiceKeyCode = SanitizeVoiceKey(PlayerPrefs.GetInt("lv_voice_key", (int)Key.V)); // v1.07: клавиша/кнопка мыши голосового чата (V / М по умолчанию).
+            SimVoiceKeyHeld = null; // Тестовое удержание не переживает загрузку настроек.
+            MouseSensitivity = PlayerPrefs.GetFloat("lv_mouse_sens", 0.115f); // Чувствительность.
+            InvertMouse = PlayerPrefs.GetInt("lv_mouse_invert", 0) == 1; // Инверсия.
+            CameraShake = Mathf.Clamp01(PlayerPrefs.GetFloat(CameraShakePrefKey, ReadCameraShakeFromProfile(1f))); // v0.98: покачивание камеры (PlayerPrefs, запасной вариант — файл профиля настроек).
+            ResolutionIndex = PlayerPrefs.GetInt("lv_res_index", -1); // Разрешение.
+            QualityIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_quality", 2), 0, 3); // Качество.
+            FpsIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_fps", 2), 0, FpsOptions.Length - 1); // Лимит FPS.
+            _keys = new Key[Enum.GetValues(typeof(GameAction)).Length]; // Массив по числу значений enum (индексы = (int)GameAction, включая неиспользуемую Door).
+            for (int i = 0; i < _keys.Length; i++) _keys[i] = Key.None; // По умолчанию — без клавиши.
+            foreach (GameAction a in Actions) _keys[(int)a] = (Key)PlayerPrefs.GetInt("lv_key_" + a, (int)DefaultKey(a)); // Читаем настройку или default.
+            if (_keys[(int)GameAction.Door] == Key.None) _keys[(int)GameAction.Door] = DefaultKey(GameAction.Door); // Неиспользуемое действие — на всякий случай.
+        }
+
+        // Сохраняет все настройки в PlayerPrefs.
+        public static void Save()
+        {
+            PlayerPrefs.SetFloat("lv_vol_master", MasterVolume);
+            PlayerPrefs.SetFloat("lv_vol_music", MusicVolume);
+            PlayerPrefs.SetFloat("lv_vol_sfx", SfxVolume);
+            PlayerPrefs.SetFloat("lv_vol_voice", Mathf.Clamp01(VoiceVolume));
+            PlayerPrefs.SetInt("lv_voice_ptt", VoicePushToTalk ? 1 : 0);
+            PlayerPrefs.SetFloat("lv_voice_gain", Mathf.Clamp(MicGain, 0f, 2f));
+            PlayerPrefs.SetFloat("lv_voice_threshold", Mathf.Clamp01(VoiceActivationThreshold));
+            PlayerPrefs.SetInt("lv_voice_key", SanitizeVoiceKey(VoiceKeyCode));
+            PlayerPrefs.SetFloat("lv_mouse_sens", MouseSensitivity);
+            PlayerPrefs.SetInt("lv_mouse_invert", InvertMouse ? 1 : 0);
+            PlayerPrefs.SetFloat(CameraShakePrefKey, Mathf.Clamp01(CameraShake)); // v0.98: сила покачивания камеры.
+            PlayerPrefs.SetInt("lv_res_index", ResolutionIndex);
+            PlayerPrefs.SetInt("lv_quality", QualityIndex);
+            PlayerPrefs.SetInt("lv_fps", FpsIndex);
+            if (_keys != null) for (int i = 0; i < Actions.Length; i++) PlayerPrefs.SetInt("lv_key_" + Actions[i], (int)_keys[i]);
+            PlayerPrefs.Save();
+            SaveSettingsProfileFile(); // v0.98: дублируем настройки в файл профиля settings_profile.json.
+        }
+
+        // v0.98: файл профиля настроек (рядом с сохранениями игры) — синхронизирован с PlayerPrefs.
+        static void SaveSettingsProfileFile()
+        {
+            try
+            {
+                SettingsProfileData d = new SettingsProfileData { masterVolume = Math.Round((double)Mathf.Clamp01(MasterVolume), 3), musicVolume = Math.Round((double)MusicVolume, 3), sfxVolume = Math.Round((double)SfxVolume, 3), voiceVolume = Math.Round((double)Mathf.Clamp01(VoiceVolume), 3), mouseSensitivity = Math.Round((double)MouseSensitivity, 4), cameraShake = Math.Round((double)Mathf.Clamp01(CameraShake), 3), invertMouse = InvertMouse, resolutionIndex = ResolutionIndex, qualityIndex = QualityIndex, fpsIndex = FpsIndex, voicePushToTalk = VoicePushToTalk, micGain = Math.Round((double)Mathf.Clamp(MicGain, 0f, 2f), 3), voiceActivationThreshold = Math.Round((double)Mathf.Clamp01(VoiceActivationThreshold), 3), voiceKey = SanitizeVoiceKey(VoiceKeyCode) }; // v1.03/v1.07: чистые значения в settings_profile.json.
+                File.WriteAllText(SettingsProfilePath, JsonUtility.ToJson(d, true));
+            }
+            catch (Exception) { }
+        }
+
+        // v1.03: запасное чтение общей громкости из файла профиля настроек (если PlayerPrefs очищен, но профиль сохранён).
+        static float ReadMasterVolumeFromProfile(float fallback)
+        {
+            try
+            {
+                if (!File.Exists(SettingsProfilePath)) return fallback; // Профиля нет — стартовые 70%.
+                string json = File.ReadAllText(SettingsProfilePath); // Текст профиля.
+                if (json.IndexOf("\"masterVolume\"", StringComparison.Ordinal) < 0) return fallback; // В старом/неполном профиле нет поля — не глушим звук, берём 70%.
+                SettingsProfileData d = JsonUtility.FromJson<SettingsProfileData>(json); // Разбор.
+                return d != null ? Mathf.Clamp01((float)d.masterVolume) : fallback; // Сохранённый пользователем уровень (включая 0% и 100%).
+            }
+            catch (Exception) { return fallback; }
+        }
+
+        static float ReadCameraShakeFromProfile(float fallback)
+        {
+            try
+            {
+                if (!File.Exists(SettingsProfilePath)) return fallback;
+                SettingsProfileData d = JsonUtility.FromJson<SettingsProfileData>(File.ReadAllText(SettingsProfilePath));
+                return d != null ? Mathf.Clamp01((float)d.cameraShake) : fallback;
+            }
+            catch (Exception) { return fallback; }
+        }
+
+        // v0.98: мгновенно применяет силу покачивания камеры (0..1) без перезапуска сцены.
+        public static void SetCameraShake(float value01)
+        {
+            CameraShake = Mathf.Clamp01(value01); // HeadBobController читает значение каждый кадр — эффект применяется сразу.
+        }
+
+        // v1.07: проверка допустимости кода клавиши/кнопки мыши голосового чата (иначе — V / М).
+        public static int SanitizeVoiceKey(int code)
+        {
+            if (code >= VoiceMouseBack && code <= VoiceMouseLeft) return code; // Кнопки мыши: ЛКМ/ПКМ/СКМ/боковые (-5..-1).
+            if (code > 0 && Enum.IsDefined(typeof(Key), (Key)code)) return code; // Любая клавиша клавиатуры (Key.None = 0 не допускаем).
+            return (int)Key.V; // По умолчанию — физическая V (русская М).
+        }
+
+        // v1.07: читаемая подпись привязанной клавиши/кнопки мыши для настроек и HUD.
+        public static string VoiceKeyLabel()
+        {
+            int code = SanitizeVoiceKey(VoiceKeyCode);
+            switch (code)
+            {
+                case VoiceMouseLeft: return "ЛКМ";
+                case VoiceMouseRight: return "ПКМ";
+                case VoiceMouseMiddle: return "СКМ";
+                case VoiceMouseForward: return "Мышь 4";
+                case VoiceMouseBack: return "Мышь 5";
+            }
+            if (code == (int)Key.V) return "V / М"; // Физическая клавиша V совпадает с русской М.
+            return KeyLabel((Key)code);
+        }
+
+        // v1.07: назначить клавишу/кнопку мыши голосового чата и сохранить (PlayerPrefs + профиль).
+        public static void SetVoiceKey(int code) { VoiceKeyCode = SanitizeVoiceKey(code); Save(); }
+        public static void SetVoicePushToTalk(bool on) { VoicePushToTalk = on; Save(); }
+        public static void SetMicGain(float gain01to2) { MicGain = Mathf.Clamp(gain01to2, 0f, 2f); Save(); }
+        public static void SetVoiceActivationThreshold(float threshold01) { VoiceActivationThreshold = Mathf.Clamp01(threshold01); Save(); }
+
+        // v1.07: удерживается ли сейчас клавиша/кнопка мыши голосового чата (для PTT).
+        public static bool VoiceKeyHeld()
+        {
+            if (SimVoiceKeyHeld.HasValue) return SimVoiceKeyHeld.Value; // Тестовое удержание.
+            int code = SanitizeVoiceKey(VoiceKeyCode);
+            if (code > 0) // Клавиша клавиатуры.
+            {
+                Keyboard kb = Keyboard.current; if (kb == null) return false; // Нет клавиатуры.
+                KeyControl ctrl = kb[(Key)code]; return ctrl != null && ctrl.isPressed; // Удержание.
+            }
+            Mouse m = Mouse.current; if (m == null) return false; // Нет мыши.
+            switch (code)
+            {
+                case VoiceMouseLeft: return m.leftButton != null && m.leftButton.isPressed;
+                case VoiceMouseRight: return m.rightButton != null && m.rightButton.isPressed;
+                case VoiceMouseMiddle: return m.middleButton != null && m.middleButton.isPressed;
+                case VoiceMouseForward: return m.forwardButton != null && m.forwardButton.isPressed;
+                case VoiceMouseBack: return m.backButton != null && m.backButton.isPressed;
+            }
+            return false;
+        }
+
+        // Возвращает клавишу для действия.
+        public static Key KeyFor(GameAction a)
+        {
+            if (_keys == null) Load(); // На всякий случай.
+            return _keys[(int)a];
+        }
+
+        // Назначает новую клавишу действию и сохраняет настройки.
+        public static void SetKey(GameAction a, Key key)
+        {
+            if (_keys == null) Load();
+            _keys[(int)a] = key;
+            Save();
+        }
+
+        // Тестовый ввод для автотестов (в обычной игре — null): позволяет прогонять сценарии без физической клавиатуры.
+        public static System.Collections.Generic.HashSet<GameAction> SimHeld; // Виртуально удерживаемые действия.
+        public static System.Collections.Generic.HashSet<GameAction> SimPressed; // Виртуально нажатые в этом кадре действия.
+        public static bool SimSeatPressed; // v0.39: тестовое нажатие фиксированной клавиши посадки/выхода из кресла (F).
+        public static bool SimHandbrakePressed; // v1.10: тестовое нажатие ручника (физическая клавиша P / KeyCode.P).
+
+        // v1.10: клавиша ручника — физическая P (KeyCode.P; на русской раскладке — «З»), только когда игрок за рулём.
+        public static bool HandbrakePressed()
+        {
+            if (SimHandbrakePressed) return true; // Тестовое нажатие.
+            Keyboard k = Keyboard.current; // Текущая клавиатура (в проекте только новый Input System — activeInputHandler = 1).
+            if (k == null) return false; // Нет клавиатуры.
+            KeyControl p = k.pKey; // Физическая клавиша P (KeyCode.P), независимо от раскладки (русская «З»).
+            return p != null && p.wasPressedThisFrame; // Нажата в этом кадре.
+        }
+
+        // v0.39: фиксированная клавиша посадки в кресло водителя/пассажира и выхода из него — строго F (KeyCode.F / Key.F).
+        // Не привязана к переназначаемому действию Interact (E), чтобы E/ЛКМ в кресле работали только с кнопками приборной панели.
+        public static bool SeatPressed()
+        {
+            if (SimSeatPressed) return true; // Тестовое нажатие.
+            Keyboard k = Keyboard.current; // Текущая клавиатура.
+            if (k == null) return false; // Нет клавиатуры.
+            KeyControl f = k.fKey; // Физическая клавиша F (KeyCode.F).
+            return f != null && f.wasPressedThisFrame; // Нажата в этом кадре.
+        }
+
+        // v0.40: единый контроллер обзора для пешего персонажа, салона, водительского и пассажирского кресел.
+        // Возвращает приращение угла наклона камеры (X-эйлер) по вертикальной дельте мыши с учётом настройки «Инверсия мыши».
+        // Используется везде одинаково: камера смотрит как LookRotation(...) * Euler(-pitch, 0, 0), поэтому неинвертированная
+        // мышь вверх (deltaY > 0) поднимает взгляд (камера X увеличивается) — и пешком, и в салоне, и за рулём/на пассажирском кресле.
+        public static float MouseLookPitchDelta(float rawDeltaY)
+        {
+            return (InvertMouse ? 1f : -1f) * rawDeltaY * MouseSensitivity; // При инверсии знак противоположный.
+        }
+
+        // v0.40: тестовое приращение мыши за кадр (0 — читаем реальную мышь Input System).
+        public static Vector2 SimMouseDelta = Vector2.zero;
+
+        // Единое чтение дельты мыши для всех камер (пешком, салон, кресла водителя и пассажира).
+        public static Vector2 ReadMouseDelta()
+        {
+            if (SimMouseDelta.sqrMagnitude > 0f) return SimMouseDelta; // Тестовый ввод.
+            return Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero; // Реальная мышь.
+        }
+
+        // v0.41: тестовое нажатие «Далее» в обучении (Enter/NumpadEnter/N).
+        public static bool SimTutorialNextPressed = false;
+
+        // v0.41: переключение шага обучения с клавиатуры — Enter, NumpadEnter или N (работает на ходу, не забирая управление).
+        public static bool TutorialNextPressed()
+        {
+            if (SimTutorialNextPressed) return true; // Тестовый ввод.
+            if (Keyboard.current == null) return false; // Нет клавиатуры.
+            return Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame || Keyboard.current.nKey.wasPressedThisFrame;
+        }
+
+        // Горизонтальная дельта обзора (yaw) — тоже единая для всех камер.
+        public static float MouseLookYawDelta(float rawDeltaX)
+        {
+            return rawDeltaX * MouseSensitivity; // Влево-вправо без инверсии.
+        }
+
+        // Нажата ли клавиша действия в этом кадре.
+        public static bool Pressed(GameAction a)
+        {
+            if (SimPressed != null && SimPressed.Contains(a)) return true; // Тестовое нажатие.
+            Keyboard k = Keyboard.current; // Текущая клавиатура.
+            if (k == null) return false;
+            KeyControl ctrl = k[KeyFor(a)]; // Контрол нужной клавиши.
+            return ctrl != null && ctrl.wasPressedThisFrame;
+        }
+
+        // Удерживается ли клавиша действия.
+        public static bool Held(GameAction a)
+        {
+            if (SimHeld != null && SimHeld.Contains(a)) return true; // Тестовое удержание.
+            Keyboard k = Keyboard.current;
+            if (k == null) return false;
+            KeyControl ctrl = k[KeyFor(a)];
+            return ctrl != null && ctrl.isPressed;
+        }
+
+        // Красивая подпись клавиши для интерфейса.
+        public static string KeyLabel(Key k)
+        {
+            switch (k)
+            {
+                case Key.Space: return "Пробел";
+                case Key.LeftShift: return "Левый Shift";
+                case Key.RightShift: return "Правый Shift";
+                case Key.LeftCtrl: return "Левый Ctrl";
+                case Key.RightCtrl: return "Правый Ctrl";
+                case Key.LeftAlt: return "Левый Alt";
+                case Key.RightAlt: return "Правый Alt";
+                case Key.Enter: return "Enter";
+                case Key.Escape: return "Esc";
+                case Key.Backspace: return "Backspace";
+                case Key.Tab: return "Tab";
+                case Key.UpArrow: return "Стрелка вверх";
+                case Key.DownArrow: return "Стрелка вниз";
+                case Key.LeftArrow: return "Стрелка влево";
+                case Key.RightArrow: return "Стрелка вправо";
+                case Key.None: return "—";
+            }
+            return k.ToString();
+        }
+
+        // Применяет звук и управление (вызывается при загрузке и изменении ползунков «Настройки -> Аудио»).
+        // Громкости Master / Music / SFX / VoiceChat пересчитываются в дБ (20·log10) и идут в группы MainAudioMixer.
+        public static void ApplyAudioAndControls()
+        {
+            AudioManager.ApplyVolumes(); // Микшер: Master, SFX, Music, VoiceChat (логарифмический пересчёт в децибелы; 0.0001 → -80 дБ).
+        }
+
+        // Применяет лимит FPS.
+        public static void ApplyFps()
+        {
+            int fps = FpsOptions[Mathf.Clamp(FpsIndex, 0, FpsOptions.Length - 1)]; // Выбранный лимит.
+            QualitySettings.vSyncCount = 0; // Чтобы targetFrameRate работал, VSync выключаем.
+            Application.targetFrameRate = fps; // -1 = без ограничения.
+        }
+
+        // Применяет качество графики: тени, LOD Bias, свет, анизотропия, URP render scale/shadow settings (через рефлексию)
+        // и уведомляет менеджер окружения (LOD рельефа, декор, огни, частицы, туман, постобработка) для смены в реальном времени.
+        public static void ApplyQuality()
+        {
+            EnvQualityProfile q = EnvironmentQuality.Get(QualityIndex); // Профиль текущего пресета (0 Низкое … 3 Ультра).
+            QualitySettings.lodBias = q.LodBias; // Агрессивность LOD: Low 0.55 (ранний переход на простые модели) … Ultra 1.6.
+            QualitySettings.maximumLODLevel = q.MaxLODLevel; // Low = 1: все LODGroup сразу показывают упрощённый LOD (лёгкая геометрия).
+            QualitySettings.terrainTreeDistance = q.TreeDistance; // Глобальная дальность деревьев Terrain (Low 75 … Ultra 460 м); детальные дистанции Terrain применяет WorldQualityManager через PlanetTerrain.SetQuality.
+            QualitySettings.shadows = q.ShadowQuality; // Тени: HardOnly на Low/Medium, All (мягкие) на High/Ultra.
+            QualitySettings.shadowDistance = q.ShadowDistance; // v1.11: 40 (Низкие) / 80 (Средние) / 140 (Высокие) / 200 (Ультра) — жёсткая привязка к пресету.
+            QualitySettings.shadowCascades = q.ShadowCascades; // v1.11: 1 / 2 / 4 / 4 каскада по пресету (Ультра — 4 каскада).
+            QualitySettings.shadowProjection = ShadowProjection.StableFit; // Стабильная проекция теней (не «плывут» при повороте камеры).
+            QualitySettings.shadowResolution = (ShadowResolution)Mathf.Clamp(q.ShadowResolutionLevel, 0, 3); // Разрешение теней.
+            QualitySettings.pixelLightCount = q.PixelLightCount; // Сколько точечных источников учитывает рендер.
+            QualitySettings.antiAliasing = QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 0); // MSAA для встроенного рендера.
+            QualitySettings.anisotropicFiltering = QualityIndex == 0 ? AnisotropicFiltering.Disable : (QualityIndex == 1 ? AnisotropicFiltering.Enable : AnisotropicFiltering.ForceEnable); // Анизотропия.
+            QualitySettings.realtimeReflectionProbes = QualityIndex >= 1; // v1.11: Realtime Reflection Probes активны со Среднего (салон — с Высокого/Ультра, см. GraphicsPolish.ConfigureProbes).
+            var rp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline; // Текущий URP-ассет.
+            if (rp != null)
+            {
+                Type t = rp.GetType(); // Тип ассета.
+                SetUrpProp(t, rp, "renderScale", QualityIndex == 0 ? 0.7f : (QualityIndex == 1 ? 0.85f : (QualityIndex == 2 ? 1.0f : 1.2f))); // 0.7 / 0.85 / 1.0 / 1.2.
+                SetUrpProp(t, rp, "shadowDistance", q.ShadowDistance); // Дублируем дальность теней в URP (основной источник для URP-каскадов).
+                SetUrpProp(t, rp, "shadowCascadeCount", q.ShadowCascades); // v1.11: число каскадов URP по пресету (Low 1, Medium 2, High 4, Ultra 4).
+                SetUrpProp(t, rp, "cascade4Split", ShadowCascade4Split); // Стабильное распределение каскадов (10/25/50/100%).
+                SetUrpProp(t, rp, "cascadeBorder", ShadowCascadeBorder); // Плавный переход между каскадами (Cascade Border 0.15).
+                SetUrpProp(t, rp, "shadowDepthBias", ShadowDepthBias); // Depth Bias 1.2 — без shadow acne на склонах Terrain.
+                SetUrpProp(t, rp, "shadowNormalBias", ShadowNormalBias); // Normal Bias 1.0 — без полосатой ряби.
+                SetUrpProp(t, rp, "conservativeEnclosingSphere", true); // Stable Fit: консервативная охватывающая сфера каскадов — границы не дёргаются при повороте камеры.
+                SetUrpProp(t, rp, "mainLightShadowmapResolution", QualityIndex == 0 ? 512 : (QualityIndex == 1 ? 1024 : (QualityIndex == 2 ? 2048 : 4096))); // Карта теней основного света.
+                SetUrpProp(t, rp, "supportsHDR", QualityIndex >= 2); // HDR на High/Ultra.
+                SetUrpProp(t, rp, "msaaSampleCount", QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 1)); // MSAA URP.
+            }
+            GraphicsPolish.ApplyUrpQuality(QualityIndex); // v0.59: SSAO (полный High/Ultra, упрощённый Medium, выкл Low) и карта теней 2048/4096 через рефлексию URP.
+            OnQualityChanged?.Invoke(QualityIndex); // Менеджер окружения применяет пресет в реальном времени.
+        }
+
+        // Устанавливает свойство (или поле) URP-ассета через рефлексию; ошибки игнорируются, чтобы не ломать игру.
+        static void SetUrpProp(Type t, object rp, string name, object value)
+        {
+            try // Безопасно.
+            {
+                PropertyInfo p = t.GetProperty(name, BindingFlags.Public | BindingFlags.Instance); // Свойство.
+                if (p != null && p.CanWrite) { p.SetValue(rp, value); return; } // Записываем свойство.
+                FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.Instance); // Поле.
+                if (f != null) f.SetValue(rp, value); // Записываем поле.
+            }
+            catch { /* Свойство может отсутствовать в другой версии URP — не страшно. */ }
+        }
+
+        // Применяет выбранное разрешение (оконный режим).
+        public static void ApplyResolution()
+        {
+            int idx = ResolutionIndex; // Индекс.
+            if (idx < 0) idx = FindResolutionIndex(Screen.width, Screen.height); // Если не выбран — ближайшее к текущему.
+            Vector2Int r = Resolutions[Mathf.Clamp(idx, 0, Resolutions.Length - 1)]; // Размер.
+            if (Screen.width != r.x || Screen.height != r.y) Screen.SetResolution(r.x, r.y, FullScreenMode.Windowed); // Меняем, если отличается.
+        }
+
+        // Находит ближайшее разрешение из списка к текущему.
+        public static int FindResolutionIndex(int w, int h)
+        {
+            int best = 0; int bestDelta = int.MaxValue; // Лучший индекс и разница.
+            for (int i = 0; i < Resolutions.Length; i++) // Перебираем.
+            {
+                int d = Mathf.Abs(Resolutions[i].x - w) + Mathf.Abs(Resolutions[i].y - h); // Манхэттенское расстояние.
+                if (d < bestDelta) { bestDelta = d; best = i; } // Запоминаем ближайшее.
+            }
+            return best; // Результат.
+        }
+
+        // Применяет все настройки сразу.
+        public static void ApplyAll()
+        {
+            if (_keys == null) Load(); // Гарантируем загрузку.
+            ApplyAudioAndControls(); // Звук.
+            ApplyQuality(); // Качество.
+            ApplyFps(); // FPS.
+            if (ResolutionIndex >= 0) ApplyResolution(); // Разрешение меняем только если игрок явно выбрал его в настройках.
+        }
+    }
+}
