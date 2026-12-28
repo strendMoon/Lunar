@@ -106,7 +106,7 @@ namespace LunarVan // Пространство имён игры.
                         Vector3 toCenter = new Vector3(PlanetTerrain.MountainCenter.x - p.x, 0f, PlanetTerrain.MountainCenter.y - p.z); // К центру горы.
                         float outer = Vector3.Dot(right, toCenter) >= 0f ? -1f : 1f; // Внешняя сторона — от центра горы (к обрыву/долине).
                         float turn = Vector3.Angle(RoadForwardAt(Mathf.Max(1f, s - 18f)), RoadForwardAt(Mathf.Min(L - 1f, s + 18f))); // Изгиб дороги рядом.
-                        if (turn > maxTurn) continue; // Не внутри крутого виража (там стоят отбойники).
+                        if (turn > maxTurn) continue; // Не внутри крутого виража.
                         Vector3 beyond = p + right * (outer * (PlanetTerrain.RoadShelfHalfWidth + 17f)); // Точка далеко за внешней кромкой.
                         float drop = p.y - Planet.SurfaceHeight(beyond.x, beyond.z); // Перепад вниз за кромкой (обрыв).
                         if (drop < minDrop) continue; // Недостаточно высокий обрыв для обзора.
@@ -121,11 +121,11 @@ namespace LunarVan // Пространство имён игры.
                 _overlookSites.Add(new OverlookSite { S = bestS, Side = bestOuter, RoadY = rp.y, DeckY = rp.y + 0.15f, Center = new Vector3(c.x, rp.y + 0.15f, c.z), PileCenter = new Vector3(pile.x, rp.y + 0.15f, pile.z), PileRadius = 2.6f, Radius = 11.6f }); // Регистрируем.
             }
             if (_overlookSites.Count == 0) return; // Нет площадок.
-            // --- Материалы (общие с отбойниками/маяками — единый стиль бетон/камень/жёлтая полоса/янтарь) ---
-            Material concrete = RuntimeKit.Lit("GuardrailConcrete", new Color(0.46f, 0.45f, 0.42f), 0.05f, 0.24f); // Серый бетон.
-            Material stone = RuntimeKit.Lit("GuardrailStone", new Color(0.34f, 0.33f, 0.36f), 0.08f, 0.22f); // Тёмный камень.
-            Material stripe = RuntimeKit.Lit("GuardrailStripe", new Color(0.90f, 0.66f, 0.20f), 0.15f, 0.30f, new Color(0.30f, 0.18f, 0.04f)); // Жёлтая предупреждающая полоса.
-            Material lampMat = RuntimeKit.Lit("GuardrailLamp", new Color(1f, 0.62f, 0.25f), 0f, 0.30f, new Color(1.3f, 0.62f, 0.18f)); // Янтарный габаритный огонёк.
+            // --- Материалы смотровых площадок (единый стиль бетон/камень/жёлтая полоса/янтарь) ---
+            Material concrete = RuntimeKit.Lit("OverlookConcrete", new Color(0.46f, 0.45f, 0.42f), 0.05f, 0.24f); // Серый бетон.
+            Material stone = RuntimeKit.Lit("OverlookStone", new Color(0.34f, 0.33f, 0.36f), 0.08f, 0.22f); // Тёмный камень.
+            Material stripe = RuntimeKit.Lit("OverlookStripe", new Color(0.90f, 0.66f, 0.20f), 0.15f, 0.30f, new Color(0.30f, 0.18f, 0.04f)); // Жёлтая предупреждающая полоса.
+            Material lampMat = RuntimeKit.Lit("OverlookLamp", new Color(1f, 0.62f, 0.25f), 0f, 0.30f, new Color(1.3f, 0.62f, 0.18f)); // Янтарный габаритный огонёк.
             Material metal = RuntimeKit.Lit("OverlookMetal", new Color(0.28f, 0.30f, 0.34f), 0.5f, 0.35f); // Металл стоек/табло.
             Material dark = RuntimeKit.Lit("OverlookDark", new Color(0.10f, 0.11f, 0.13f), 0.2f, 0.25f); // Тёмное основание.
             Material panel = RuntimeKit.Lit("CheckpointPanel", new Color(0.30f, 0.70f, 0.88f), 0f, 0.2f, new Color(0.3f, 0.85f, 1.15f)); // Светящаяся панель (общий материал с чекпоинтами).
@@ -181,7 +181,7 @@ namespace LunarVan // Пространство имён игры.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "CargoCrateHazard", frame, new Vector3(outerX - side * 1.35f, 0.58f, -4.2f), new Vector3(0.97f, 0.16f, 1.27f), stripe, Layers.Prop, false, 0.3f, new Vector3(0f, side * 12f, 0f)); // Жёлтая полоса ящика.
                 RuntimeKit.Primitive(PrimitiveType.Sphere, "CrateLamp", frame, new Vector3(outerX - side * 1.35f, 1.14f, -4.2f), Vector3.one * 0.20f, lampMat, Layers.Prop, false, 0.4f); // Огонёк на ящике.
                 AddDecorLight(frame, "OverlookLight", new Vector3(side * 13.5f, 2.6f, 0f), new Color(1f, 0.64f, 0.30f), 1.25f, 11f); // Мягкий тёплый свет площадки (High/Ultra).
-                AssignRenderLayer(frame, Layers.LargeLandmarks); // v1.11: смотровая площадка — крупный объект (R_large = R_small × 1.7); блоки с коллайдерами остаются на Prop/Step.
+                AssignRenderLayer(frame, Layers.LargeLandmarks); // v1.36: смотровая площадка — крупный объект (LargeLandmarks); блоки с коллайдерами остаются на Prop/Step.
                 AddLodGroup(frame, 3.0f); // v1.11: LODGroup для настила/перил (упрощение на средних дистанциях).
             }
             Debug.Log($"[LunarVan] Mountain overlooks (v1.09): count={_overlookSites.Count}, arcs=[{OverlookArcsText()}], time=built"); // Лог.

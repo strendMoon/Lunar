@@ -1,12 +1,25 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v1.17.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · Windows-сборка v1.17.0 (x64): `LunarVan_Windows_x64_v1.17.0.zip` 174 654 582 Б, папка сборки 544 301 397 Б — [релиз v1.17.0](https://github.com/strendMoon/Lunar/releases/tag/v1.17.0).
+Текущая версия: **v1.18.0** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · Windows-сборка v1.18.0 (x64): `LunarVan_Windows_x64_v1.18.0.zip` 174 442 821 Б, папка сборки 543 896 161 Б — [релиз v1.18.0](https://github.com/strendMoon/Lunar/releases/tag/v1.18.0).
 
 ## Релизы
 
 Релизы выходят по версиям (`vX.Y.Z`), а не на каждое исправление: в релиз попадает законченный набор изменений, прошедший PlayMode-тесты, `ForceBake`/`BakeAll` и Windows-сборку. В git хранится только актуальный снапшот (один коммит, force-push), а к релизу прикладываются Windows-zip и скриншоты.
 
-## Скриншоты текущей сборки (Lunar Board, v1.17.0)
+## Скриншоты текущей сборки (Lunar Board, v1.18.0)
+
+### Кооп-синхронизация, фиксированная карта, новое управление и комедийный Ragdoll · v1.18.0
+
+- **Наблюдаемость и сеть игроков (v1.41):** сетевой префаб `CoopPlayer` с `ClientNetworkTransform`/`NetworkAnimator`, видимая модель, анимации, экипировка и предмет в руках у всех участников; корректный орбитальный наблюдатель после гибели; перезапуск кооп-экспедиции через `NetworkManager.SceneManager.LoadScene`; очистка сетевых объектов при `Shutdown`.
+- **Сетевая синхронизация броневика (v1.42):** постоянный сетевой корень `CoopVan.prefab` (`NetworkObject`, `ClientNetworkTransform`, `VanNetworkSync`); `NetworkVariable<ulong> DriverClientId/PassengerClientId` с отказом «Место занято»; серверные `NetworkVariable<bool>` двери, шторок, фар, света, радио, радара и верстака (`WorkbenchCrafting`), `ServerRpc` для переключений и зарядки генератора.
+- **Фиксированная карта и серверные предметы/буря (v1.43):** `WorldBootstrap.FixedMapSeed = 1969`, `StaticLayoutVersion = "v1.43-static-layout"`, детерминированный `WorldLayoutHash` с проверкой у клиента; серверный подбор/выброс/осколки/буровые/почтоматы/чекпоинты/терминал; буря в серверных `NetworkVariable` (`StormActiveNet`, `StormPhaseNet`, таймеры, интенсивность, визуал) с мгновенными уведомлениями.
+- **Выход клиента при потере хоста (v1.44):** обработка `OnClientDisconnectCallback`/`OnClientStopped`/`OnTransportFailure`; автоматический `Shutdown`, освобождение курсора, `Time.timeScale = 1`, переход в `MainMenu.unity` и аккуратное модальное окно «Соединение разорвано: хост завершил сессию» с кнопкой «ОК».
+- **Управление Tab / I / Q (v1.45):** `Tab` — только сводка задач (цель экспедиции, научная квота и датчик атмосферы/бури по удержанию); инвентарь — только `I` (`GameAction.Inventory`, переназначается в «Настройки → Управление → Инвентарь» и сохраняется в `settings_profile.json`, старые привязки Tab/Q мигрируют); радио/эмоция перенесены на `B`; удержание `Q` (1.0 с) выбрасывает активный предмет из руки по дуге с баллистическим полётом, шкалой под прицелом, SFX и сетевым `RequestThrowPickupServerRpc` → `SpawnThrownPickupClientRpc`.
+- **Комедийный Ragdoll (v1.46):** `RagdollController` на 11 костях (`Hips`, `Chest`, `Head`, `UpperArmL/R`, `ForearmL/R`, `ThighL/R`, `ShinL/R`) с `Rigidbody` + `ConfigurableJoint`; в стойке все тела `isKinematic`, коллайдеры выключены. Триггеры — несмертельный урон от падения и попадание брошенного/быстрого тяжёлого предмета; камера плавно переходит в обзор 3-го лица над телом; через 2.0 с появляется подсказка «[Пробел] Встать», по Пробелу корень переносится к тазу с Raycast-посадкой на грунт, физика выключается, Animator плавно возвращается в Idle. В коопе состояние синхронизируется `NetworkVariable<bool> IsRagdollNet` + `RagdollImpulseNet`.
+- **Локальные PlayMode-проверки v1.18.0:** `ReleaseV1180Tests` — 6/6 Passed (настройки/профиль и зарезервированные Tab/Q; контракты сетевых префабов и ragdoll; материализованное главное меню и окно дисконнекта; Tab/I/Q и ragdoll в игровом мире; фиксированная карта, 10 чекпоинтов и буря; старт/остановка кооп-хоста). Исторические `WorldSmokeTests`/`CockpitV060Tests` (63 устаревших теста) удалены из локального набора; тесты в git не публикуются.
+- **Сборка:** `LunarBakeAll.BakeAll` → `BAKE_ALL_OK` (сцены и префабы сохранены); Windows x64 (Intel/AMD, Mono2x) `BUILD_WINDOWS_RESULT=Succeeded errors=0`; архив `Builds/LunarVan_Windows_x64_v1.18.0.zip` 174 442 821 Б (SHA-256 `5d2e89624fbf1f4732616e86a46fcbd9ed11cd142e043b0ce1af709fc5b23456`). Дополнительно локально собран Mac M1 (arm64): `/Users/user/new/LunarBoard.app` (в релиз не загружается).
+
+## Скриншоты сборки v1.17.0 (архив)
 
 ### Вступление и рация, радиоперехват и квота, финальная катсцена, пропуск, слайдер «Диалоги», посадка водителя и хват руля · v1.17.0
 

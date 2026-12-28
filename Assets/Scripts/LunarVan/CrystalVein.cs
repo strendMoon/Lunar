@@ -93,6 +93,7 @@ namespace LunarVan // Пространство имён игры.
         float _shakeTime, _shakeDuration = 0.22f, _shakeMax = 0.055f, _phase; // Параметры микро-тряски.
         bool _visualDirty = true; // Нужно пересчитать масштаб/Emission.
         bool _initialized; // Инициализирована ли жила.
+        int _shardSerial; // v1.43: порядковый номер осколка для стабильного сетевого ключа.
         static Material _sparkMat; // Общий материал искр (Sprites/Default).
 
         // Инициализация жилы: клонирует материалы кристаллов (чтобы Emission гас только у этой жилы), создаёт систему искр.
@@ -214,6 +215,13 @@ namespace LunarVan // Пространство имён игры.
         public void ApplyHit(float damage, Vector3 worldHitPoint, Vector3 hitDir, bool bonusYield = false, string toolId = "")
         {
             if (!_initialized || Depleted || damage <= 0f) return; // Защита.
+            // v1.43: разрушение жилы и спавн осколков контролирует сервер — клиент только просит сервер применить удар.
+            if (World != null && World.IsCoopClient && CoopNetwork.IsConnectedClient)
+            {
+                EmitSparks(worldHitPoint, bonusYield ? 12 : 8, bonusYield ? 3.4f : 2.8f); // Локальный визуальный отклик (без изменения прочности/осколков).
+                CoopNetwork.NotifyLocalVeinHit(this, damage, worldHitPoint, hitDir, bonusYield, toolId); // ServerRpc: сервер применит урон и разошлёт осколки/состояние.
+                return; // Локально жилу не меняем.
+            }
             HitCount++; // Счётчик попаданий.
             LastHitPoint = worldHitPoint; // Точка контакта.
             float before01 = Durability01; // Было.
@@ -235,9 +243,12 @@ namespace LunarVan // Пространство имён игры.
             {
                 ThresholdsCrossed = 4; CrossStage(4, perStage, worldHitPoint, hitDir, false); // Финал.
             }
-            // v0.32: в коопе клиент отправляет удар хосту (сервер авторитетно применит урон, отколет осколки и разошлёт снимок мира).
-            if (World != null && World.IsCoopClient && CoopNetwork.IsConnectedClient) CoopNetwork.NotifyLocalVeinHit(this, damage, worldHitPoint, hitDir, bonusYield, toolId);
+            // v1.43: клиентский путь завершается ранним возвратом выше (сервер авторитетно применяет удар).
         }
+
+        // v1.43: публичные обёртки для конструктора удалённых осколков (WorldBootstrap).
+        public static void DisableRockPartsStatic(Transform root) { DisableRockParts(root); }
+        public static void EnsureNeonShardMaterialsStatic(Transform root) { EnsureNeonShardMaterials(root); }
 
         // Переход через порог: stage 1..3 — откалываем боковые сегменты; stage 4 — финал (остаётся каменная порода).
         void CrossStage(int stage, int dropCount, Vector3 hitPoint, Vector3 hitDir, bool fromNetwork)
@@ -333,6 +344,7 @@ namespace LunarVan // Пространство имён игры.
 
         void SpawnDroppedShard(Part part, Vector3 worldPos, Vector3 hitDir, int ordinal, bool fromNetwork)
         {
+            string shardKey = "shard_" + VeinIndex + "_" + (_shardSerial++); // v1.43: стабильный сетевой ключ осколка.
             Transform root = World != null && World.GeneratedRoot != null ? World.GeneratedRoot : transform.parent; // Куда класть осколок.
             GameObject go; // Объект осколка.
             Transform visRoot = null; // v0.77: корень визуала-осколка для центрирования по грунту.
@@ -346,6 +358,7 @@ namespace LunarVan // Пространство имён игры.
                 go.layer = Layers.Prop; // Слой физики/декора.
                 go.SetActive(true); // Активен.
                 DisableRockParts(go.transform); // v0.77: на всякий случай никакого камня в подбираемом осколке.
+                part.T = null; // v1.38: сегмент больше не часть жилы — FinalizeDepleted не должен его скрывать/выключать.
             }
             else // v0.77: финальный осколок — ярко светящаяся модель CrystalShard БЕЗ каменного основания (только кристаллы).
             {
@@ -395,9 +408,12 @@ namespace LunarVan // Пространство имён игры.
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic; rb.interpolation = RigidbodyInterpolation.Interpolate; // Без проскоков.
             rb.linearVelocity = impulseDir * speed; rb.angularVelocity = UnityEngine.Random.insideUnitSphere * 6f; // Импульс и вращение.
             CrystalShardPickup shard = go.GetComponent<CrystalShardPickup>(); if (shard == null) shard = go.AddComponent<CrystalShardPickup>(); // Компонент превращения в подбираемый осколок.
-            shard.Init(World, 1); // Инициализация (мир, количество).
+            shard.Init(World, 1, shardKey, false); // Инициализация (мир, количество, стабильный сетевой ключ).
+            if (World != null) World.RegisterShardObject(shardKey, shard); // Реестр осколков по ключу.
             _spawnedShards.Add(shard); // В список.
             if (!fromNetwork) Sfx.PlaySpatial(SfxId.CrystalBreak, worldPos, 0.72f, UnityEngine.Random.Range(0.92f, 1.1f), 1.2f, 22f, null, 0.04f); // Звук откола (SFX-группа).
+            // v1.43: сервер рассылает стартовое состояние осколка всем клиентам (единая позиция/поворот/масштаб/импульс).
+            if (World != null && !fromNetwork) World.NotifyShardSpawned(shardKey, go.transform.position, go.transform.rotation, go.transform.lossyScale, rb.linearVelocity, rb.angularVelocity, 1);
         }
 
         void FinalizeDepleted(bool fromNetwork)
@@ -407,7 +423,7 @@ namespace LunarVan // Пространство имён игры.
             ThresholdsCrossed = Mathf.Max(ThresholdsCrossed, 4); // Все пороги.
             for (int i = 0; i < _parts.Count; i++) // Скрываем оставшиеся кристаллы.
             {
-                Part p = _parts[i]; if (p.T == null) continue; // Нет трансформа.
+                Part p = _parts[i]; if (p.T == null || p.Detached) continue; // v1.38: отколотые ранее сегменты стали осколками на земле — их не трогаем!
                 p.Detached = true; p.T.gameObject.SetActive(false); // Скрыт (остаётся только порода).
             }
             for (int i = 0; i < _lights.Length; i++) if (_lights[i] != null) { _lights[i].intensity = 0f; _lights[i].enabled = false; } // Гасим свет жилы.
@@ -473,13 +489,14 @@ namespace LunarVan // Пространство имён игры.
         {
             if (!_initialized) return; // Защита.
             if (s.maxDurability > 0.01f) MaxDurability = s.maxDurability; // Максимум.
-            float prevDur = Durability; // Было.
+            float prevDur = Durability; bool wasDepleted = Depleted; // Было.
             Durability = Mathf.Clamp(s.durability, 0f, MaxDurability); // Новая прочность.
             if (Durability < prevDur - 0.001f || Mathf.Abs(Durability - prevDur) > 0.5f) _visualDirty = true; // Пересчитать визуал.
             int targetStage = Mathf.Clamp(s.depleted ? 4 : s.droppedStages, 0, 4); // Целевая стадия.
             int targetShards = Mathf.Max(0, s.droppedShards); // Сколько осколков уже отколото.
             if (targetStage > ThresholdsCrossed) // Новые стадии — откалываем недостающие осколки физически.
             {
+                bool netClient = World != null && World.IsCoopClient && CoopNetwork.IsConnectedClient; // v1.43: клиент не спавнит осколки сам — их создаёт серверный RPC.
                 int stagesLeft = targetStage - ThresholdsCrossed; // Сколько стадий пройти.
                 int toDrop = Mathf.Max(0, targetShards - DroppedShardCount); // Сколько осколков не хватает.
                 while (ThresholdsCrossed < targetStage) // По стадиям.
@@ -487,12 +504,19 @@ namespace LunarVan // Пространство имён игры.
                     int drop = stagesLeft > 0 ? Mathf.Max(1, toDrop / stagesLeft) : toDrop; // Распределяем осколки по стадиям.
                     toDrop -= drop; stagesLeft--; // Учитываем.
                     ThresholdsCrossed++; // Стадия.
-                    Vector3 hp = LastHitPoint != Vector3.zero ? LastHitPoint : AimPoint; // Точка удара.
-                    CrossStage(ThresholdsCrossed, drop, hp, Vector3.down, true); // Откол (без звука/тоста — они локальные).
+                    if (netClient) // Только визуально скрываем отколотые сегменты; осколки придут сетевыми RPC от сервера.
+                    {
+                        for (int k = 0; k < drop; k++) { Part seg = TakeSegment(); if (seg != null && seg.T != null) seg.T.gameObject.SetActive(false); }
+                    }
+                    else // Соло/хост-фолбэк: локальный откол.
+                    {
+                        Vector3 hp = LastHitPoint != Vector3.zero ? LastHitPoint : AimPoint; // Точка удара.
+                        CrossStage(ThresholdsCrossed, drop, hp, Vector3.down, true); // Откол (без звука/тоста — они локальные).
+                    }
                 }
-                targetShards = Mathf.Max(targetShards, DroppedShardCount); // Синхронизируем счётчик.
+                if (netClient) DroppedShardCount = Mathf.Max(DroppedShardCount, targetShards); else targetShards = Mathf.Max(targetShards, DroppedShardCount); // Синхронизируем счётчик.
             }
-            if (s.depleted && !Depleted) { Durability = 0f; FinalizeDepleted(true); } // Выработана.
+            if (s.depleted && !wasDepleted) { Durability = 0f; FinalizeDepleted(true); } // Выработана (фиксируем/скрываем остатки один раз).
             if (s.shakeCounter > ShakeCount) // Новая тряска по сети.
             {
                 ShakeCount = s.shakeCounter; _shakeTime = _shakeDuration; _shakeMax = 0.055f; LastShakeAmplitude = _shakeMax; _visualDirty = true; // Запуск.
@@ -511,26 +535,28 @@ namespace LunarVan // Пространство имён игры.
     {
         public WorldBootstrap World; // Мир.
         public int Count = 1; // Количество кристаллов при подборе.
+        public string NetKey; // v1.43: стабильный сетевой ключ осколка (сервер → клиенты).
         public bool Landed { get; private set; } // Уже упал и стал подбираемым.
         public float Life { get; private set; } // Время полёта.
         Rigidbody _rb; // Физика.
         float _minFlight = 0.16f; // Минимальное время полёта до засчитывания касания.
+        bool _remote; // v1.43: удалённая копия у клиента — приземление/фиксацию присылает сервер.
 
-        public void Init(WorldBootstrap world, int count)
+        public void Init(WorldBootstrap world, int count, string netKey = null, bool remote = false)
         {
-            World = world; Count = Mathf.Max(1, count); _rb = GetComponent<Rigidbody>(); Life = 0f; Landed = false; // Запоминаем.
+            World = world; Count = Mathf.Max(1, count); NetKey = netKey ?? ""; _remote = remote; _rb = GetComponent<Rigidbody>(); Life = 0f; Landed = false; // Запоминаем.
         }
 
         void Update()
         {
-            if (Landed) return; // Уже приземлился.
+            if (Landed || _remote) return; // Уже приземлился / удалённая копия ждёт серверного RPC приземления.
             Life += Time.deltaTime; // Время полёта.
             if (Life > 2.4f) Land(); // Страховка: через 2.4 с считаем упавшим (если физика не задела грунт).
         }
 
         void OnCollisionEnter(Collision collision)
         {
-            if (Landed || Life < _minFlight) return; // Ещё рано/уже приземлился.
+            if (Landed || _remote || Life < _minFlight) return; // Ещё рано/уже приземлился/удалённая копия.
             if (collision != null && collision.collider != null && collision.collider.gameObject.layer == Layers.Player) return; // Игрока игнорируем.
             Land(); // Приземлился — превращаем в подбираемый осколок.
         }
@@ -538,14 +564,41 @@ namespace LunarVan // Пространство имён игры.
         // Превращает осколок в подбираемый предмет (клавиша E) и проигрывает звон падения (SFX-группа).
         public void Land()
         {
-            if (Landed) return; // Однократно.
-            Landed = true; // Флаг.
+            if (Landed || _remote) return; // Однократно / только серверная/локальная симуляция.
             Vector3 p = transform.position; // Точка падения.
+            float groundY = p.y; bool hasGround = false;
+            int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step); // Только твёрдый грунт/ступени, без собственного коллайдера-триггера.
+            if (Physics.Raycast(p + Vector3.up * 2.5f, Vector3.down, out RaycastHit groundHit, 14f, groundMask, QueryTriggerInteraction.Ignore)) { groundY = groundHit.point.y; hasGround = true; }
+            else if (World != null && World.Planet != null) { groundY = World.Planet.SurfaceHeight(p.x, p.z); hasGround = true; }
+            if (hasGround && (p.y < groundY - 0.02f || p.y > groundY + 0.45f)) p = new Vector3(p.x, groundY + 0.03f, p.z);
+            LandInternal(p, true); // Фиксируем и регистрируем предмет.
+            if (World != null) World.NotifyShardLanded(NetKey, p, Count); // v1.43: сервер рассылает точку приземления всем клиентам.
+        }
+
+        // v1.43: фиксация осколка в серверной точке приземления (удалённая копия у клиента или локальный вызов).
+        public void LandAt(Vector3 p)
+        {
+            if (Landed) return; // Уже приземлился.
+            LandInternal(p, false); // Без повторной рассылки RPC.
+        }
+
+        void LandInternal(Vector3 p, bool allowSnap)
+        {
+            Landed = true; // Флаг.
+            // v1.38: осколок гарантированно остаётся лежать на земле (страховочный Land через 2.4 с тоже ставит его на грунт, а не подвешивает в воздухе/под землёй).
+            if (allowSnap) // Точная посадка на грунт при локальном падении.
+            {
+                float groundY = p.y; bool hasGround = false; int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step);
+                if (Physics.Raycast(p + Vector3.up * 2.5f, Vector3.down, out RaycastHit groundHit, 14f, groundMask, QueryTriggerInteraction.Ignore)) { groundY = groundHit.point.y; hasGround = true; }
+                else if (World != null && World.Planet != null) { groundY = World.Planet.SurfaceHeight(p.x, p.z); hasGround = true; }
+                if (hasGround && (p.y < groundY - 0.02f || p.y > groundY + 0.45f)) p = new Vector3(p.x, groundY + 0.03f, p.z);
+            }
+            transform.position = p; // Фиксированная точка.
             if (_rb == null) _rb = GetComponent<Rigidbody>(); // Физика.
             if (_rb != null) { _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; _rb.isKinematic = true; _rb.detectCollisions = false; } // Замораживаем физику.
             // v0.77: коллайдер остаётся включённым как ТОЧНЫЙ триггер подбора (по габаритам кристалла), чтобы E работало только при наведении прицела.
             Collider c = GetComponent<Collider>(); if (c != null) { c.isTrigger = true; c.enabled = true; }
-            if (World != null) World.RegisterMiningShard(gameObject, Count, p); // Регистрируем WorldPickup (E).
+            if (World != null) World.RegisterMiningShard(gameObject, Count, p, NetKey); // Регистрируем WorldPickup (E) с тем же сетевым ключом.
             Sfx.PlaySpatial(SfxId.CrystalClink, p, 0.66f, UnityEngine.Random.Range(0.94f, 1.16f), 1.0f, 18f, null, 0.04f); // Звон падения кристалла.
         }
     }

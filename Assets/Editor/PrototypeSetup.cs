@@ -12,7 +12,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     public static class PrototypeSetup
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
-        public const string BuildVersion = "v1.17.0"; // v1.17.0: актуальная версия Windows-билда (имя zip-архива и документации).
+        public const string BuildVersion = "v1.18.0"; // v1.18.0: актуальная версия Windows-билда (имя zip-архива и документации).
 
         // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
         [MenuItem("Lunar Board/Создать сцену прототипа")]

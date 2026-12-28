@@ -129,6 +129,29 @@ namespace LunarVan // Пространство имён игры.
             RefreshLivingTargets(); UpdateHud(); // Сразу применяем.
         }
 
+        // v1.41: есть ли в кооп-сессии живой напарник (даже если его удалённое состояние ещё не успело прийти после спавна/загрузки).
+        // Пока жив хоть один член экипажа, DeathSystem не должен показывать экран поражения преждевременно.
+        public bool HasLivingCoopTeammates()
+        {
+            if (_hasExternalTargets) // Тестовый/внешний список целей.
+            {
+                if (_externalTargets != null) for (int i = 0; i < _externalTargets.Count; i++) if (_externalTargets[i].Root != null) return true;
+                return false;
+            }
+            NetworkManager nm = NetworkManager.Singleton; if (nm == null || !nm.IsListening) return false; // Не в сетевой сессии.
+            ulong localId = nm.LocalClientId; IReadOnlyList<ulong> ids = nm.ConnectedClientsIds; // Подключённые клиенты.
+            if (ids == null) return false;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                ulong id = ids[i]; if (id == localId) continue; // Свой клиент.
+                CoopPlayerNetwork p = CoopNetwork.FindProxy(id); // Прокси напарника на этой машине.
+                if (p == null) return true; // Клиент подключён, его префаб ещё спавнится — считаем живым (без преждевременного поражения).
+                if (p.OwnerClientId != id) return true; // Защита от рассогласования идентификаторов.
+                if (!p.RemoteDead) return true; // Живой напарник.
+            }
+            return false; // Подключённых живых напарников нет (все мертвы/отключились).
+        }
+
         // Автоматический сбор живых напарников: удалённые сетевые игроки (не владелец, есть состояние, не мертвы).
         public bool RefreshLivingTargets()
         {
@@ -162,7 +185,11 @@ namespace LunarVan // Пространство имён игры.
         // Обновляет текст верхней плашки и подсказку переключения.
         void UpdateHud()
         {
-            if (_hudText != null) _hudText.text = _targetIndex >= 0 && _targetIndex < _targets.Count ? ("РЕЖИМ НАБЛЮДЕНИЯ • Напарник: " + _targets[_targetIndex].Nickname) : ""; // Строгий формат плашки.
+            if (_hudText != null)
+            {
+                if (_targetIndex >= 0 && _targetIndex < _targets.Count) _hudText.text = "РЕЖИМ НАБЛЮДЕНИЯ • Напарник: " + _targets[_targetIndex].Nickname; // Строгий формат плашки.
+                else _hudText.text = HasLivingCoopTeammates() ? "РЕЖИМ НАБЛЮДЕНИЯ • ожидание напарника…" : ""; // v1.41: напарник жив, но его состояние ещё догружается.
+            }
             if (_hintText != null && _hintPlate != null) // Подсказка только при нескольких живых.
             {
                 bool multi = _targets.Count > 1; _hintPlate.gameObject.SetActive(multi); // Показ.

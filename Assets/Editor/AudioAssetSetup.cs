@@ -35,7 +35,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             EnsureMenuMusicImport(); // v0.96: музыка Главного меню — PCM без пауз на стыке (кроссфейд-петля в MainMenuMusicController).
             EnsureGameplayMusicImport(); // v0.97: музыка игровой сцены — PCM без пауз на стыке (кроссфейд-петля 3 с в GameplayMusicController).
             EnsureEngineLoopImport(); // v0.99: основной звук двигателя броневика — PCM/моно/DecompressOnLoad, бесшовный Crossfade Loop (loop=true без пауз).
-            EnsureFootstepSingleImport(); // v1.01: одиночный шаг персонажа (Step_Single/step_char.wav) — PCM/моно/DecompressOnLoad, без зацикливания, PlayOneShot.
+            EnsureFootstepSingleImport(); // v1.40: мягкие сэмплы шагов (Footsteps/Soft/*.wav) и звук урона бури — PCM/моно/DecompressOnLoad.
             EnsureRadioVoiceImport(); // v1.23: три радиореплики «Гелиоса» (Assets/Audio/Voice) — PCM/моно/DecompressOnLoad; DSP-рация применяется в рантайме, исходники не меняются.
             AudioLibrary lib = AssetDatabase.LoadAssetAtPath<AudioLibrary>(LibraryPath); // Существующая библиотека.
             if (lib == null) // Ещё не создана.
@@ -48,7 +48,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             {
                 Entry(SfxId.UiOpen, "UI/ui_open.ogg"), Entry(SfxId.UiClose, "UI/ui_close.ogg"), Entry(SfxId.UiClick, "UI/ui_click.ogg"), // UI: инвентарь/слоты.
                 Entry(SfxId.CraftOpen, "UI/craft_open.ogg"), Entry(SfxId.CraftClose, "UI/craft_close.ogg"), Entry(SfxId.CraftAssembly, "UI/craft_assembly.ogg"), // Верстак/сборка.
-                Entry(SfxId.FootstepRegolith, "Footsteps/regolith_0.ogg"), Entry(SfxId.FootstepMetal, "Footsteps/metal_0.ogg"), Entry(SfxId.FootstepVan, "Footsteps/van_0.ogg"), // Запасные id шагов.
+                Entry(SfxId.FootstepRegolith, "Footsteps/Soft/regolith_soft_0.wav"), Entry(SfxId.FootstepMetal, "Footsteps/Soft/metal_soft_0.wav"), Entry(SfxId.FootstepVan, "Footsteps/Soft/van_soft_0.wav"), // v1.40: мягкие запасные id шагов.
                 Entry(SfxId.EngineLoop, "Vehicle/EngineLoop/sound_machine_loop.wav"), Entry(SfxId.SuspensionLoop, "Vehicle/suspension_loop.ogg"), Entry(SfxId.StairsServo, "Vehicle/stairs_servo.ogg"), Entry(SfxId.Shutter, "Vehicle/shutter.ogg"), // Броневик (v0.99: основной двигатель — sound_machine_loop.wav, Crossfade Loop).
                 Entry(SfxId.ToggleClick, "Vehicle/toggle_click.ogg"), Entry(SfxId.HermeticBeep, "Vehicle/hermetic_beep.ogg"), Entry(SfxId.GeigerTick, "Vehicle/geiger_tick.ogg"), // Приборка.
                 Entry(SfxId.GeneratorCharge, "Vehicle/generator_charge.ogg"), Entry(SfxId.FuseReset, "Vehicle/fuse_reset.ogg"), Entry(SfxId.QuirkZap, "Vehicle/quirk_zap.ogg"), // Энергосистема/сбои.
@@ -64,15 +64,15 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
                 Entry(SfxId.BeltLatch, "Vehicle/belt_latch.wav") // v1.18: короткая защёлка поясного крепления (смена предмета с пояса).
             };
             lib.sfx = entries.ToArray(); // Записываем таблицу.
-            lib.footstepsRegolith = Bank("Footsteps/regolith_", 4); // 4 вариации реголита.
-            lib.footstepsMetal = Bank("Footsteps/metal_", 4); // 4 вариации металла.
-            lib.footstepsVan = Bank("Footsteps/van_", 4); // 4 вариации кабины.
-            lib.footstepSingle = Clip("Footsteps/Step_Single/step_char.wav"); // v1.01: основной одиночный удар шага (прикреплённый step_char.wav).
+            lib.footstepsRegolith = Bank("Footsteps/Soft/regolith_soft_", 4, ".wav"); // v1.40: 4 мягкие вариации шага по реголиту.
+            lib.footstepsMetal = Bank("Footsteps/Soft/metal_soft_", 4, ".wav"); // v1.40: 4 мягкие вариации шага по металлу.
+            lib.footstepsVan = Bank("Footsteps/Soft/van_soft_", 4, ".wav"); // v1.40: 4 мягкие вариации шага в салоне.
+            lib.footstepSingle = Clip("Footsteps/Soft/step_char_soft.wav"); // v1.40: мягкий одиночный фолбэк-шаг.
             lib.radioTishina = Clip("Music/radio_tishina.ogg"); // Радио «Тишина FM».
             lib.radioWave666 = Clip("Music/radio_wave666.ogg"); // Радио «Волна 666».
             lib.gameplayMusic = Clip("Music/GameplayMusic.wav"); // v0.97: фоновая музыка игровой сцены (GameScene).
             lib.suffocation = Clip("Vehicle/suffocation.ogg"); // Удушье.
-            lib.radiationTick = Clip("Vehicle/radiation_tick.ogg"); // Радиационный тик.
+            lib.radiationTick = Clip("Vehicle/storm_damage.wav"); // v1.40: атмосферный звук урона от бури (глухой удар песка + треск скафандра + мягкий импульс).
             lib.introHelios = Clip("Voice/intro_helios.wav"); // v1.23: вступление «Гелиоса» на старте экспедиции.
             lib.radioIntercept = Clip("Voice/radio_intercept.wav"); // v1.23: радиоперехват.
             lib.outroHelios = Clip("Voice/outro_helios.wav"); // v1.23: финал экспедиции.
@@ -93,10 +93,10 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             return new SfxClipEntry { id = id, clip = Clip(relativePath) }; // Запись id → клип.
         }
 
-        static AudioClip[] Bank(string prefix, int count)
+        static AudioClip[] Bank(string prefix, int count, string ext = ".ogg")
         {
             AudioClip[] arr = new AudioClip[count]; // Массив вариаций.
-            for (int i = 0; i < count; i++) arr[i] = Clip(prefix + i + ".ogg"); // Загружаем каждый файл.
+            for (int i = 0; i < count; i++) arr[i] = Clip(prefix + i + ext); // Загружаем каждый файл.
             return arr; // Готово.
         }
 
@@ -114,8 +114,18 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
         // v0.99: импорт основного звука двигателя Assets/Audio/Vehicle/EngineLoop/sound_machine_loop.wav — PCM, mono, DecompressOnLoad, preload (бесшовный loop=true).
         public static void EnsureEngineLoopImport() { ConfigurePcmMonoClip(AudioRoot + "/Vehicle/EngineLoop/sound_machine_loop.wav"); }
 
-        // v1.01: импорт одиночного шага Assets/Audio/Footsteps/Step_Single/step_char.wav — PCM, mono, DecompressOnLoad, preload (PlayOneShot, без Loop).
-        public static void EnsureFootstepSingleImport() { ConfigurePcmMonoClip(AudioRoot + "/Footsteps/Step_Single/step_char.wav"); }
+        // v1.40: импорт мягких сэмплов шагов и звука урона бури — PCM, mono, DecompressOnLoad, preload (PlayOneShot, без Loop).
+        public static void EnsureFootstepSingleImport()
+        {
+            string[] paths =
+            {
+                "/Footsteps/Soft/regolith_soft_0.wav", "/Footsteps/Soft/regolith_soft_1.wav", "/Footsteps/Soft/regolith_soft_2.wav", "/Footsteps/Soft/regolith_soft_3.wav",
+                "/Footsteps/Soft/metal_soft_0.wav", "/Footsteps/Soft/metal_soft_1.wav", "/Footsteps/Soft/metal_soft_2.wav", "/Footsteps/Soft/metal_soft_3.wav",
+                "/Footsteps/Soft/van_soft_0.wav", "/Footsteps/Soft/van_soft_1.wav", "/Footsteps/Soft/van_soft_2.wav", "/Footsteps/Soft/van_soft_3.wav",
+                "/Footsteps/Soft/step_char_soft.wav", "/Vehicle/storm_damage.wav"
+            };
+            for (int i = 0; i < paths.Length; i++) ConfigurePcmMonoClip(AudioRoot + paths[i]); // PCM/моно/DecompressOnLoad.
+        }
 
         // v1.23: импорт трёх радиореплик «Гелиоса» Assets/Audio/Voice/*.wav — PCM/моно/DecompressOnLoad (без изменения исходного содержимого).
         public static void EnsureRadioVoiceImport()

@@ -51,16 +51,41 @@ def smoothstep(a, b, x):
 def lerp(a, b, t): return a + (b - a) * t
 
 def periodic_curve(p, pts):
-    # pts: [(phase, value), ...], phase 0..1; плавная кубическая интерполяция Catmull-Rom по циклу.
+    # v1.38: периодическая кубическая интерполяция Catmull-Rom (C1 на стыке цикла).
+    # pts: [(phase, value), ...], phase 0..1; замыкающая точка (1.0, value0) отбрасывается — соседи берутся по кругу.
     p = p % 1.0
-    n = len(pts) - 1; i = 0
-    while i < n - 1 and p > pts[i + 1][0]: i += 1
-    p0 = pts[max(0, i - 1)]; p1 = pts[i]; p2 = pts[i + 1]; p3 = pts[min(n, i + 2)]
-    span = max(1e-6, p2[0] - p1[0]); t = clamp01((p - p1[0]) / span)
-    m1 = 0.0 if i == 0 else (p2[1] - p0[1]) / max(1e-6, p2[0] - p0[0]) * span
-    m2 = 0.0 if i + 2 > n else (p3[1] - p1[1]) / max(1e-6, p3[0] - p1[0]) * span
-    t2 = t*t; t3 = t2*t
-    return (2*t3 - 3*t2 + 1)*p1[1] + (t3 - 2*t2 + t)*m1 + (-2*t3 + 3*t2)*p2[1] + (t3 - t2)*m2
+    keys = list(pts)
+    if len(keys) > 1 and abs(keys[-1][0] - 1.0) < 1e-6: keys = keys[:-1]
+    # Уникальные фазы по возрастанию (если есть дубликаты — оставляем последний).
+    uniq = []
+    for t, v in sorted(keys, key=lambda kv: kv[0]):
+        if uniq and abs(uniq[-1][0] - t) < 1e-6: uniq[-1] = (t, v)
+        else: uniq.append((t, v))
+    n = len(uniq)
+    if n == 0: return 0.0
+    if n == 1: return uniq[0][1]
+    # Сегмент i: uniq[i].t <= p < uniq[i+1].t (последний сегмент замыкается на uniq[0].t + 1.0).
+    i = n - 1
+    for k in range(n - 1):
+        if uniq[k][0] <= p < uniq[k + 1][0]: i = k; break
+    if p < uniq[0][0]: i = n - 1
+    def key(idx):
+        q, r = divmod(idx, n)
+        return uniq[r][0] + q * 1.0, uniq[r][1]
+    t1, v1 = key(i); t2, v2 = key(i + 1)
+    t0, v0 = key(i - 1); t3, v3 = key(i + 2)
+    # Для p < uniq[0].t сдвигаем сегмент в отрицательную область.
+    if p < uniq[0][0]: t1 -= 1.0; t2 -= 1.0; t0 -= 1.0; t3 -= 1.0
+    h = max(1e-6, t2 - t1); s = clamp01((p - t1) / h)
+    # Неравномерные касательные Катмулла-Рома (по соседним точкам, с учётом периода).
+    m1 = ((v2 - v0) / max(1e-6, t2 - t0)) * h
+    m2 = ((v3 - v1) / max(1e-6, t3 - t1)) * h
+    s2 = s * s; s3 = s2 * s
+    return (2*s3 - 3*s2 + 1)*v1 + (s3 - 2*s2 + s)*m1 + (-2*s3 + 3*s2)*v2 + (s3 - s2)*m2
+
+def smooth_pos(x):
+    # v1.38: гладкая положительная часть (C∞): убирает излом скорости подъёма колена в стрейфах на s=0.
+    return 0.5 * (x + math.sqrt(x * x + 0.0004))
 
 def curve_at(t, keys):
     # keys: [(time, value), ...] гладкая интерполяция (Catmull-Rom с фиксированными концами).
@@ -226,8 +251,8 @@ def pose_strafe(t, side=1.0, run=False):
     c = math.cos(a); s = math.sin(a)
     abduct = (24.0 if run else 15.0) * side * c
     legL_z = -abduct; legR_z = +abduct
-    kneeL = (8.0 if run else 3.0) + ((66.0 if run else 26.0) * max(0.0, -s))   # левая нога поднимается при s<0
-    kneeR = (8.0 if run else 3.0) + ((66.0 if run else 26.0) * max(0.0, +s))
+    kneeL = (8.0 if run else 3.0) + ((66.0 if run else 26.0) * smooth_pos(-s))   # левая нога поднимается при s<0 (гладко, без излома)
+    kneeR = (8.0 if run else 3.0) + ((66.0 if run else 26.0) * smooth_pos(+s))
     bob_y = -(0.030 if run else 0.015) * math.cos(2.0 * a)
     torso_lean = (9.0 if run else 3.0)
     torso_side = -side * ((5.0 if run else 2.8) + (1.5 if run else 0.8) * math.sin(2.0 * a))  # лёгкий наклон в сторону движения
@@ -327,15 +352,15 @@ def pose_tool_hold(t):
 
 # ---------------- Дискретизация клипов и экспорт ключей ----------------
 CLIP_SPECS = [
-    ('Idle', pose_idle, 4.0, 16, True),
-    ('WalkForward', lambda t: pose_walk(t, +1.0, False), 1.0, 16, True),
-    ('WalkBackward', lambda t: pose_walk(t, -1.0, False), 1.0, 16, True),
-    ('WalkLeft', lambda t: pose_strafe(t, -1.0, False), 1.0, 16, True),
-    ('WalkRight', lambda t: pose_strafe(t, +1.0, False), 1.0, 16, True),
-    ('RunForward', lambda t: pose_walk(t, +1.0, True), 0.60, 16, True),
-    ('RunBackward', lambda t: pose_walk(t, -1.0, True), 0.60, 16, True),
-    ('RunLeft', lambda t: pose_strafe(t, -1.0, True), 0.60, 16, True),
-    ('RunRight', lambda t: pose_strafe(t, +1.0, True), 0.60, 16, True),
+    ('Idle', pose_idle, 4.0, 24, True),
+    ('WalkForward', lambda t: pose_walk(t, +1.0, False), 1.0, 32, True),
+    ('WalkBackward', lambda t: pose_walk(t, -1.0, False), 1.0, 32, True),
+    ('WalkLeft', lambda t: pose_strafe(t, -1.0, False), 1.0, 32, True),
+    ('WalkRight', lambda t: pose_strafe(t, +1.0, False), 1.0, 32, True),
+    ('RunForward', lambda t: pose_walk(t, +1.0, True), 0.60, 32, True),
+    ('RunBackward', lambda t: pose_walk(t, -1.0, True), 0.60, 32, True),
+    ('RunLeft', lambda t: pose_strafe(t, -1.0, True), 0.60, 32, True),
+    ('RunRight', lambda t: pose_strafe(t, +1.0, True), 0.60, 32, True),
     ('Jump', pose_jump, 0.65, 13, False),
     ('Land', pose_land, 0.38, 10, False),
     ('Seated', pose_seated, 4.0, 9, True),
@@ -372,7 +397,7 @@ def sample_clip(name, fn, dur, n, loop):
 clips = [sample_clip(n, f, d, k, lp) for (n, f, d, k, lp) in CLIP_SPECS]
 os.makedirs(os.path.dirname(OUT_JSON), exist_ok=True)
 with open(OUT_JSON, 'w', encoding='utf-8') as f:
-    json.dump({'version': 117, 'clips': clips}, f, ensure_ascii=False)
+    json.dump({'version': 138, 'clips': clips}, f, ensure_ascii=False)
 print('[CrewAnim] JSON written:', OUT_JSON, 'clips=', len(clips), 'keys_per_track=', [len(c['tracks'][0]['rot']) for c in clips])
 
 # ---------------- Blender: Actions с BEZIER + CYCLES для предпросмотра/хранения (review .blend) ----------------

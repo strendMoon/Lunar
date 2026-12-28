@@ -26,7 +26,7 @@ namespace LunarVan // Пространство имён игры.
         public const int QuickCount = 5; // Число быстрых слотов в прототипе.
         public readonly ItemStack[] Slots = new ItemStack[SlotCount]; // Основные ячейки (null = пусто).
         public readonly ItemStack[] Quick = new ItemStack[QuickCount]; // Быстрые слоты (null = пусто).
-        public readonly ItemStack[] Equipment = new ItemStack[EquipmentRules.SlotCount]; // 5 слотов экипировки: голова, куртка, штаны, обувь, рюкзак с баллоном.
+        public readonly ItemStack[] Equipment = new ItemStack[EquipmentRules.SlotCount]; // v1.38: 2 слота экипировки — голова (шлем) и рюкзак с баллоном O₂.
         public int SelectedQuick; // Индекс выбранного быстрого слота (0–4).
 
         public Inventory()
@@ -72,12 +72,14 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // v1.20: шлем — неотъемлемая часть скафандра. Слот «Голова» всегда содержит шлем; любые копии шлема в рюкзаке/быстрых слотах удаляются.
+        // v1.38: заодно вычищаются устаревшие предметы одежды (jacket/pants/shoes), удалённые вместе с кастомизацией тела.
         public void EquipPermanentHelmet()
         {
             if (Equipment.Length > 0 && (Equipment[0] == null || Equipment[0].Id != "helmet" || Equipment[0].Count <= 0))
                 Equipment[0] = new ItemStack("helmet", "Шлем скафандра", 1, 1, false);
-            for (int i = 0; i < Slots.Length; i++) if (Slots[i] != null && ItemCatalog.NormalizeId(Slots[i].Id) == "helmet") Slots[i] = null;
-            for (int i = 0; i < Quick.Length; i++) if (Quick[i] != null && ItemCatalog.NormalizeId(Quick[i].Id) == "helmet") Quick[i] = null;
+            for (int i = 0; i < Slots.Length; i++) if (Slots[i] != null && (ItemCatalog.NormalizeId(Slots[i].Id) == "helmet" || EquipmentRules.IsLegacyClothing(ItemCatalog.NormalizeId(Slots[i].Id)))) Slots[i] = null;
+            for (int i = 0; i < Quick.Length; i++) if (Quick[i] != null && (ItemCatalog.NormalizeId(Quick[i].Id) == "helmet" || EquipmentRules.IsLegacyClothing(ItemCatalog.NormalizeId(Quick[i].Id)))) Quick[i] = null;
+            for (int i = 1; i < Equipment.Length; i++) if (Equipment[i] != null && EquipmentRules.IsLegacyClothing(ItemCatalog.NormalizeId(Equipment[i].Id))) Equipment[i] = null;
         }
 
         // Ищет первую основную ячейку с предметом id (или -1).
@@ -169,6 +171,7 @@ namespace LunarVan // Пространство имён игры.
                 ItemStack s = Equipment[i]; if (s == null) continue; // Пусто.
                 if (s.Count <= 0) { Equipment[i] = null; continue; } // Нулевые убираем.
                 ItemCatalog.Apply(s); // Канонический id/лимит.
+                if (!EquipmentRules.Accepts(i, s.Id)) { Equipment[i] = null; continue; } // v1.38: устаревший/неподходящий предмет в слоте удаляем.
                 if (s.Count > 1) s.Count = 1; // В слоте экипировки всегда 1 предмет.
             }
             // 2) Быстрые слоты: схлопываем одинаковые стакающиеся ресурсы, если они там оказались.
@@ -213,6 +216,7 @@ namespace LunarVan // Пространство имён игры.
             if (count <= 0) return 0; // Нечего добавлять.
             string cid = ItemCatalog.NormalizeId(id); if (string.IsNullOrEmpty(cid)) return count; // Нет id — ничего не кладём.
             if (cid == "helmet") { EquipPermanentHelmet(); return 0; } // v1.20: шлем нельзя положить в рюкзак — он всегда надет.
+            if (EquipmentRules.IsLegacyClothing(cid)) return 0; // v1.38: устаревшая одежда (куртка/штаны/обувь) больше не существует как предмет.
             ItemDef def = ItemCatalog.Get(cid, displayName, maxStack, isResource); // Единый itemId/название/лимит стака (ресурсы — 50).
             Normalize(); // v0.83: сначала чиним/схлопываем разорванные стаки (например, старые сохранения с maxStack=1).
             int remaining = count; // Сколько ещё нужно положить.

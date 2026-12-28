@@ -51,7 +51,7 @@ namespace LunarVan // Пространство имён игры.
         public string HintText = "[ЛКМ] Кнопка"; // Подсказка при наведении (например, «[ЛКМ] Внешние фары»).
         public string Label = ""; // Короткая подпись на панели (для тестов/отладки).
         public Transform PressPart; // Подвижная часть кнопки (для PushButton).
-        public Vector3 PressLocalDelta = new Vector3(0f, 0f, 0.014f); // Смещение при нажатии в локальных осях родителя.
+        public Vector3 PressLocalDelta = new Vector3(0f, 0f, 0.004f); // v1.37: безопасный ход вдавливания (раньше 0.014/0.008 — колпачок входил в плоскость кольца/безеля и давал z-fighting/лишние полигоны).
         public float PressHoldSeconds = 0.07f; // Сколько держим кнопку в нажатом состоянии.
         public float PressReturnSeconds = 0.14f; // Время плавного возврата.
         public Renderer LedRenderer; // Рендерер светодиода рядом с кнопкой.
@@ -90,6 +90,7 @@ namespace LunarVan // Пространство имён игры.
         public bool Press()
         {
             if (Van == null) return false; // Нет владельца.
+            if (Van.DriverAtWheel) return false; // v1.37: за рулём кнопки торпедо/потолка полностью отключены.
             PressCount++; // Счётчик для сети.
             StartPressAnimation(); // Физический отклик (вдавливание/перещёлкивание).
             Van.ExecuteCockpitButton(this); // Выполняем действие кнопки (свет, дверь, герметизация, форсаж, гудок и т.д.).
@@ -141,7 +142,9 @@ namespace LunarVan // Пространство имён игры.
         void ApplyPressVisual()
         {
             if (PressPart == null || !_hasRest) return; // Нет подвижной части.
-            PressPart.localPosition = PressRestLocalPosition + PressLocalDelta * Mathf.Clamp01(Press01); // Внутрь панели по локальной оси.
+            // v1.37: ограничиваем ход вдавливания 6 мм — подвижная часть не пересекает плоскость кольца/безеля (без z-fighting и «лишних» полигонов).
+            Vector3 delta = Vector3.ClampMagnitude(PressLocalDelta, 0.006f);
+            PressPart.localPosition = PressRestLocalPosition + delta * Mathf.Clamp01(Press01); // Внутрь панели по локальной оси.
         }
     }
 }

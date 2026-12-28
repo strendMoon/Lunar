@@ -37,11 +37,13 @@ namespace LunarVan // Пространство имён игры.
         public static float CameraShake = 1f; // v0.98: сила покачивания камеры (Head Bobbing), 0 — полностью выключено, 1 — 100%.
         public const string CameraShakePrefKey = "lv_camera_shake"; // Ключ PlayerPrefs.
         public static string SettingsProfilePath => Path.Combine(Application.persistentDataPath, "settings_profile.json"); // Файл профиля настроек.
-        [Serializable] public class SettingsProfileData { public double masterVolume, musicVolume, sfxVolume, voiceVolume, dialogueVolume, mouseSensitivity, cameraShake; public bool invertMouse; public int resolutionIndex, qualityIndex, fpsIndex; public bool voicePushToTalk; public double micGain, voiceActivationThreshold; public int voiceKey; } // v0.98/v1.03/v1.07: профиль настроек для файла (double — чистые значения).
+        [Serializable] public class SettingsProfileData { public double masterVolume, musicVolume, sfxVolume, voiceVolume, dialogueVolume, mouseSensitivity, cameraShake; public bool invertMouse; public int resolutionIndex, qualityIndex, fpsIndex; public bool voicePushToTalk; public double micGain, voiceActivationThreshold; public int voiceKey; public int[] actionKeys; } // v0.98/v1.03/v1.07/v1.45: профиль настроек для файла (double — чистые значения; actionKeys — привязки клавиш по индексу GameAction).
 
         // --- Графика ---
         public static int ResolutionIndex = -1; // Индекс выбранного разрешения (-1 = текущее).
         public static int QualityIndex = 2; // 0 Низкое, 1 Среднее, 2 Высокое, 3 Ультра.
+        public static bool MenuUltraOverride; // v1.36: в главном меню принудительно действует профиль Ультра (Bloom/метеорит) независимо от сохранённого QualityIndex.
+        public static int EffectiveQualityIndex => MenuUltraOverride ? 3 : Mathf.Clamp(QualityIndex, 0, 3); // Фактический индекс для применения настроек (меню = 3, игра = выбор игрока).
         public static event Action<int> OnQualityChanged; // Событие смены пресета графики (реальное время): на него подписан менеджер окружения.
         public static int FpsIndex = 2; // Индекс в FpsOptions.
 
@@ -78,10 +80,10 @@ namespace LunarVan // Пространство имён игры.
                 case GameAction.Jump: return "Прыжок";
                 case GameAction.Sprint: return "Бег";
                 case GameAction.Interact: return "Взаимодействие (E)";
-                case GameAction.Inventory: return "Рюкзак";
+                case GameAction.Inventory: return "Инвентарь"; // v1.45: пункт «Инвентарь» в настройках управления.
                 case GameAction.Helmet: return "Шлем (отключено)"; // v1.20: клавиша снятия шлема удалена.
                 case GameAction.Door: return "Боковая дверь";
-                case GameAction.Radio: return "Радио";
+                case GameAction.Radio: return "Радио / эмоция"; // v1.45: по умолчанию B (Q освобождена под выброс предмета).
                 case GameAction.Map: return "Орбитальная карта";
                 case GameAction.SelfRight: return "Поставить фургон на колёса";
             }
@@ -100,10 +102,10 @@ namespace LunarVan // Пространство имён игры.
                 case GameAction.Jump: return Key.Space;
                 case GameAction.Sprint: return Key.LeftShift;
                 case GameAction.Interact: return Key.E;
-                case GameAction.Inventory: return Key.Tab;
+                case GameAction.Inventory: return Key.I; // v1.45: инвентарь только на I (Tab — сводка задач).
                 case GameAction.Helmet: return Key.None; // v1.20: H больше не снимает/надевает шлем.
                 case GameAction.Door: return Key.G;
-                case GameAction.Radio: return Key.Q;
+                case GameAction.Radio: return Key.B; // v1.45: радио/эмоция перенесены с Q на B (Q — удержание для выброса предмета).
                 case GameAction.Map: return Key.M;
                 case GameAction.SelfRight: return Key.R;
             }
@@ -133,7 +135,18 @@ namespace LunarVan // Пространство имён игры.
             FpsIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_fps", 2), 0, FpsOptions.Length - 1); // Лимит FPS.
             _keys = new Key[Enum.GetValues(typeof(GameAction)).Length]; // Массив по числу значений enum (индексы = (int)GameAction, включая неиспользуемую Door).
             for (int i = 0; i < _keys.Length; i++) _keys[i] = Key.None; // По умолчанию — без клавиши.
-            foreach (GameAction a in Actions) { Key kk = (Key)PlayerPrefs.GetInt("lv_key_" + a, (int)DefaultKey(a)); if (kk == Key.None) kk = DefaultKey(a); _keys[(int)a] = kk; } // Читаем настройку или default; v1.28: битый/пустой Key.None не допускаем.
+            int[] profileKeys = ReadActionKeysFromProfile(); // v1.45: привязки из settings_profile.json (запасной источник, если PlayerPrefs очищен).
+            foreach (GameAction a in Actions)
+            {
+                Key kk = DefaultKey(a); // Базовая клавиша по умолчанию.
+                if (PlayerPrefs.HasKey("lv_key_" + a)) kk = (Key)PlayerPrefs.GetInt("lv_key_" + a, (int)kk); // Сохранённая в PlayerPrefs привязка.
+                else if (profileKeys != null && (int)a < profileKeys.Length && profileKeys[(int)a] > 0) kk = (Key)profileKeys[(int)a]; // v1.45: или из профиля настроек.
+                if (kk == Key.None) kk = DefaultKey(a); // v1.28: битый/пустой Key.None не допускаем.
+                if (a == GameAction.Inventory && kk == Key.Tab) kk = Key.I; // v1.45: миграция старой привязки «Инвентарь = Tab» → I.
+                if (a == GameAction.Radio && kk == Key.Q) kk = Key.B; // v1.45: миграция старой привязки «Радио = Q» → B.
+                if (kk == Key.Tab || kk == Key.Q) kk = DefaultKey(a); // v1.45: Tab (сводка задач) и Q (выброс предмета) зарезервированы и не конфликтуют с действиями.
+                _keys[(int)a] = kk; // Запоминаем.
+            }
             if (_keys[(int)GameAction.Door] == Key.None) _keys[(int)GameAction.Door] = DefaultKey(GameAction.Door); // Неиспользуемое действие — на всякий случай.
         }
 
@@ -165,10 +178,33 @@ namespace LunarVan // Пространство имён игры.
         {
             try
             {
-                SettingsProfileData d = new SettingsProfileData { masterVolume = Math.Round((double)Mathf.Clamp01(MasterVolume), 3), musicVolume = Math.Round((double)MusicVolume, 3), sfxVolume = Math.Round((double)SfxVolume, 3), voiceVolume = Math.Round((double)Mathf.Clamp01(VoiceVolume), 3), dialogueVolume = Math.Round((double)Mathf.Clamp01(DialogueVolume), 3), mouseSensitivity = Math.Round((double)MouseSensitivity, 4), cameraShake = Math.Round((double)Mathf.Clamp01(CameraShake), 3), invertMouse = InvertMouse, resolutionIndex = ResolutionIndex, qualityIndex = QualityIndex, fpsIndex = FpsIndex, voicePushToTalk = VoicePushToTalk, micGain = Math.Round((double)Mathf.Clamp(MicGain, 0f, 2f), 3), voiceActivationThreshold = Math.Round((double)Mathf.Clamp01(VoiceActivationThreshold), 3), voiceKey = SanitizeVoiceKey(VoiceKeyCode) }; // v1.03/v1.07: чистые значения в settings_profile.json.
+                SettingsProfileData d = new SettingsProfileData { masterVolume = Math.Round((double)Mathf.Clamp01(MasterVolume), 3), musicVolume = Math.Round((double)MusicVolume, 3), sfxVolume = Math.Round((double)SfxVolume, 3), voiceVolume = Math.Round((double)Mathf.Clamp01(VoiceVolume), 3), dialogueVolume = Math.Round((double)Mathf.Clamp01(DialogueVolume), 3), mouseSensitivity = Math.Round((double)MouseSensitivity, 4), cameraShake = Math.Round((double)Mathf.Clamp01(CameraShake), 3), invertMouse = InvertMouse, resolutionIndex = ResolutionIndex, qualityIndex = QualityIndex, fpsIndex = FpsIndex, voicePushToTalk = VoicePushToTalk, micGain = Math.Round((double)Mathf.Clamp(MicGain, 0f, 2f), 3), voiceActivationThreshold = Math.Round((double)Mathf.Clamp01(VoiceActivationThreshold), 3), voiceKey = SanitizeVoiceKey(VoiceKeyCode), actionKeys = CaptureActionKeys() }; // v1.03/v1.07/v1.45: чистые значения и привязки клавиш в settings_profile.json.
                 File.WriteAllText(SettingsProfilePath, JsonUtility.ToJson(d, true));
             }
             catch (Exception) { }
+        }
+
+        // v1.45: снимок всех привязок клавиш по индексу GameAction (для записи в профиль настроек).
+        static int[] CaptureActionKeys()
+        {
+            if (_keys == null) Load(); // На всякий случай.
+            int[] arr = new int[_keys.Length]; // Копия массива.
+            for (int i = 0; i < arr.Length; i++) arr[i] = (int)_keys[i]; // Коды клавиш.
+            return arr; // Готово.
+        }
+
+        // v1.45: чтение привязок клавиш из файла профиля настроек (null, если файла/поля нет).
+        static int[] ReadActionKeysFromProfile()
+        {
+            try
+            {
+                if (!File.Exists(SettingsProfilePath)) return null; // Профиля нет.
+                string json = File.ReadAllText(SettingsProfilePath); // Текст профиля.
+                if (json.IndexOf("\"actionKeys\"", StringComparison.Ordinal) < 0) return null; // В старом профиле нет привязок.
+                SettingsProfileData d = JsonUtility.FromJson<SettingsProfileData>(json); // Разбор.
+                return d != null ? d.actionKeys : null; // Массив или null.
+            }
+            catch (Exception) { return null; }
         }
 
         // v1.03: запасное чтение общей громкости из файла профиля настроек (если PlayerPrefs очищен, но профиль сохранён).
@@ -286,9 +322,44 @@ namespace LunarVan // Пространство имён игры.
         public static void SetKey(GameAction a, Key key)
         {
             if (a == GameAction.Helmet) return; // v1.20: действие шлема отключено и не переназначается.
+            if (key == Key.None || key == Key.Escape) return; // Некорректная клавиша.
+            if (key == Key.Q || key == Key.Tab) return; // v1.45: Q (выброс предмета) и Tab (сводка задач) зарезервированы.
             if (_keys == null) Load();
             _keys[(int)a] = key;
             Save();
+        }
+
+        // v1.45: зарезервирована ли физическая клавиша за фиксированным действием (Q — выброс, Tab — сводка задач).
+        public static bool IsReservedKey(Key key) { return key == Key.Q || key == Key.Tab; }
+
+        // v1.45: удерживается ли Tab (сводка задач: «Цель экспедиции» и «Атмосфера / Датчик бури»).
+        public static bool SimTabHeld; // Тестовое удержание Tab.
+        public static bool TabHeld()
+        {
+            if (SimTabHeld) return true; // Тестовое удержание.
+            Keyboard k = Keyboard.current; if (k == null) return false; // Нет клавиатуры.
+            KeyControl tab = k.tabKey; // Физическая клавиша Tab (KeyCode.Tab), не переназначается.
+            return tab != null && tab.isPressed; // Удерживается/нажата.
+        }
+
+        // v1.45: удерживается ли Q (выброс активного предмета из руки, 1.0 с).
+        public static bool SimDropHeld; // Тестовое удержание Q.
+        public static bool DropKeyHeld()
+        {
+            if (SimDropHeld) return true; // Тестовое удержание.
+            Keyboard k = Keyboard.current; if (k == null) return false; // Нет клавиатуры.
+            KeyControl q = k.qKey; // Физическая клавиша Q (KeyCode.Q), фиксированная.
+            return q != null && q.isPressed; // Удерживается.
+        }
+
+        // v1.46: нажата ли Пробел (KeyCode.Space) — подъём из ragdoll после 2.0 с (также прыжок в обычном режиме).
+        public static bool SimSpacePressed; // Тестовое нажатие Пробела.
+        public static bool SpacePressed()
+        {
+            if (SimSpacePressed) return true; // Тестовое нажатие.
+            Keyboard k = Keyboard.current; if (k == null) return false; // Нет клавиатуры.
+            KeyControl space = k.spaceKey; // Физическая клавиша Пробел (KeyCode.Space).
+            return space != null && space.wasPressedThisFrame; // Нажата в этом кадре.
         }
 
         // Тестовый ввод для автотестов (в обычной игре — null): позволяет прогонять сценарии без физической клавиатуры.
@@ -430,7 +501,8 @@ namespace LunarVan // Пространство имён игры.
         // и уведомляет менеджер окружения (LOD рельефа, декор, огни, частицы, туман, постобработка) для смены в реальном времени.
         public static void ApplyQuality()
         {
-            EnvQualityProfile q = EnvironmentQuality.Get(QualityIndex); // Профиль текущего пресета (0 Низкое … 3 Ультра).
+            int qi = EffectiveQualityIndex; // v1.36: в главном меню — принудительно Ультра (3), в игре — сохранённый выбор игрока.
+            EnvQualityProfile q = EnvironmentQuality.Get(qi); // Профиль применяемого пресета (0 Низкое … 3 Ультра).
             QualitySettings.lodBias = q.LodBias; // Агрессивность LOD: Low 0.55 (ранний переход на простые модели) … Ultra 1.6.
             QualitySettings.maximumLODLevel = q.MaxLODLevel; // Low = 1: все LODGroup сразу показывают упрощённый LOD (лёгкая геометрия).
             QualitySettings.terrainTreeDistance = q.TreeDistance; // Глобальная дальность деревьев Terrain (Low 75 … Ultra 460 м); детальные дистанции Terrain применяет WorldQualityManager через PlanetTerrain.SetQuality.
@@ -440,14 +512,14 @@ namespace LunarVan // Пространство имён игры.
             QualitySettings.shadowProjection = ShadowProjection.StableFit; // Стабильная проекция теней (не «плывут» при повороте камеры).
             QualitySettings.shadowResolution = (ShadowResolution)Mathf.Clamp(q.ShadowResolutionLevel, 0, 3); // Разрешение теней.
             QualitySettings.pixelLightCount = q.PixelLightCount; // Сколько точечных источников учитывает рендер.
-            QualitySettings.antiAliasing = QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 0); // MSAA для встроенного рендера.
-            QualitySettings.anisotropicFiltering = QualityIndex == 0 ? AnisotropicFiltering.Disable : (QualityIndex == 1 ? AnisotropicFiltering.Enable : AnisotropicFiltering.ForceEnable); // Анизотропия.
-            QualitySettings.realtimeReflectionProbes = QualityIndex >= 1; // v1.11: Realtime Reflection Probes активны со Среднего (салон — с Высокого/Ультра, см. GraphicsPolish.ConfigureProbes).
+            QualitySettings.antiAliasing = qi >= 3 ? 4 : (qi == 2 ? 2 : 0); // MSAA для встроенного рендера.
+            QualitySettings.anisotropicFiltering = qi == 0 ? AnisotropicFiltering.Disable : (qi == 1 ? AnisotropicFiltering.Enable : AnisotropicFiltering.ForceEnable); // Анизотропия.
+            QualitySettings.realtimeReflectionProbes = qi >= 1; // v1.11: Realtime Reflection Probes активны со Среднего (салон — с Высокого/Ультра, см. GraphicsPolish.ConfigureProbes).
             var rp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline; // Текущий URP-ассет.
             if (rp != null)
             {
                 Type t = rp.GetType(); // Тип ассета.
-                SetUrpProp(t, rp, "renderScale", QualityIndex == 0 ? 0.7f : (QualityIndex == 1 ? 0.85f : (QualityIndex == 2 ? 1.0f : 1.2f))); // 0.7 / 0.85 / 1.0 / 1.2.
+                SetUrpProp(t, rp, "renderScale", qi == 0 ? 0.7f : (qi == 1 ? 0.85f : (qi == 2 ? 1.0f : 1.2f))); // 0.7 / 0.85 / 1.0 / 1.2.
                 SetUrpProp(t, rp, "shadowDistance", q.ShadowDistance); // Дублируем дальность теней в URP (основной источник для URP-каскадов).
                 SetUrpProp(t, rp, "shadowCascadeCount", q.ShadowCascades); // v1.11: число каскадов URP по пресету (Low 1, Medium 2, High 4, Ultra 4).
                 SetUrpProp(t, rp, "cascade4Split", ShadowCascade4Split); // Стабильное распределение каскадов (10/25/50/100%).
@@ -455,12 +527,12 @@ namespace LunarVan // Пространство имён игры.
                 SetUrpProp(t, rp, "shadowDepthBias", ShadowDepthBias); // Depth Bias 1.2 — без shadow acne на склонах Terrain.
                 SetUrpProp(t, rp, "shadowNormalBias", ShadowNormalBias); // Normal Bias 1.0 — без полосатой ряби.
                 SetUrpProp(t, rp, "conservativeEnclosingSphere", true); // Stable Fit: консервативная охватывающая сфера каскадов — границы не дёргаются при повороте камеры.
-                SetUrpProp(t, rp, "mainLightShadowmapResolution", QualityIndex == 0 ? 512 : (QualityIndex == 1 ? 1024 : (QualityIndex == 2 ? 2048 : 4096))); // Карта теней основного света.
-                SetUrpProp(t, rp, "supportsHDR", QualityIndex >= 2); // HDR на High/Ultra.
-                SetUrpProp(t, rp, "msaaSampleCount", QualityIndex >= 3 ? 4 : (QualityIndex == 2 ? 2 : 1)); // MSAA URP.
+                SetUrpProp(t, rp, "mainLightShadowmapResolution", qi == 0 ? 512 : (qi == 1 ? 1024 : (qi == 2 ? 2048 : 4096))); // Карта теней основного света.
+                SetUrpProp(t, rp, "supportsHDR", qi >= 2); // HDR на High/Ultra.
+                SetUrpProp(t, rp, "msaaSampleCount", qi >= 3 ? 4 : (qi == 2 ? 2 : 1)); // MSAA URP.
             }
-            GraphicsPolish.ApplyUrpQuality(QualityIndex); // v0.59: SSAO (полный High/Ultra, упрощённый Medium, выкл Low) и карта теней 2048/4096 через рефлексию URP.
-            OnQualityChanged?.Invoke(QualityIndex); // Менеджер окружения применяет пресет в реальном времени.
+            GraphicsPolish.ApplyUrpQuality(qi); // v0.59: SSAO (полный High/Ultra, упрощённый Medium, выкл Low) и карта теней 2048/4096 через рефлексию URP.
+            OnQualityChanged?.Invoke(qi); // Менеджер окружения применяет пресет в реальном времени.
         }
 
         // Устанавливает свойство (или поле) URP-ассета через рефлексию; ошибки игнорируются, чтобы не ломать игру.

@@ -22,24 +22,19 @@ namespace LunarVan
         Transform _legL, _legR, _kneeL, _kneeR; // Ноги и колени.
         Animator _animator; // Animator (Blend Tree + слой UpperBodyEquip).
         readonly List<GameObject> _jacketParts = new List<GameObject>(); // Скафандр-куртка (торс + рукава).
-        readonly List<GameObject> _baseForearmParts = new List<GameObject>(); // v0.66: базовые рукава предплечий (скрываются под рукавами куртки, чтобы манжеты не пересекались).
-        // v0.89: старое процедурное базовое тело (используется без скафандра/для кастомизации) скрывается под новыми GLB-частями скафандра.
-        readonly List<GameObject> _baseTorsoParts = new List<GameObject>(); // BaseTorso
-        readonly List<GameObject> _baseUpperArmParts = new List<GameObject>(); // ArmL_Upper, ArmR_Upper
-        readonly List<GameObject> _baseLegParts = new List<GameObject>(); // LegL/R_Thigh, LegL/R_Shin
-        readonly List<GameObject> _baseFootParts = new List<GameObject>(); // LegL/R_Foot
         readonly List<GameObject> _pantsParts = new List<GameObject>(); // Штаны скафандра.
         readonly List<GameObject> _shoesParts = new List<GameObject>(); // Ботинки скафандра.
         readonly List<GameObject> _backpackParts = new List<GameObject>(); // Рюкзак с баллонами.
         readonly List<GameObject>[] _hairVariants = new List<GameObject>[CharacterProfile.HairstyleCount]; // 5 причёсок.
         readonly List<GameObject>[] _outfitDetails = new List<GameObject>[CharacterProfile.OutfitStyleCount]; // 4 гражданских комплекта.
-        // v1.28: при 1-м лице кроме головы/шлема скрываются воротник/грудь/торс (LocalHeadHidden — ShadowsOnly), руки остаются видны.
-        readonly List<Renderer> _firstPersonHiddenRenderers = new List<Renderer>(); // Скрываемые при 1-м лице меши торса/воротника (SuitBody torso-часть, BaseTorso).
-        readonly List<Renderer> _collarRenderers = new List<Renderer>(); // Меши воротников (Civ*_Collar) — тоже в LocalHeadHidden при 1-м лице.
-        bool _suitSplitDone; SkinnedMeshRenderer _suitBodySmr; Mesh _suitFullMesh, _suitArmsMesh; // v1.29: SuitBody переключает меш: полный (3-е лицо) ↔ только руки (1-е лицо) — без второго рендерера и без наложений/теней.
-        public bool SuitBodySplitForFirstPerson => _suitSplitDone; // Подготовлен ли облегчённый меш рук для 1-го лица (для тестов).
-        public bool FirstPersonTorsoHidden => _firstPerson && _suitSplitDone && _suitBodySmr != null && _suitBodySmr.sharedMesh == _suitArmsMesh; // Скрыт ли торс/воротник в 1-м лице.
-        public Renderer SuitBodyHiddenRenderer => _suitSplitDone ? _suitBodySmr : null; // Рендерер SuitBody (в 1-м лице — только руки).
+        bool _suitSplitDone; SkinnedMeshRenderer _suitBodySmr; Mesh _suitFullMesh, _suitFirstPersonMesh; SkinnedMeshRenderer _suitFirstPersonSmr; // v1.38: полный SuitBody остаётся на месте (в 1-м лице — ShadowsOnly, тени всего тела), а видимый меш 1-го лица (руки + ноги, без торса/воротника) рисует отдельный SMR на том же скелете.
+        public bool SuitBodySplitForFirstPerson => _suitSplitDone; // Подготовлен ли меш 1-го лица (для тестов).
+        public bool FirstPersonTorsoHidden => _firstPerson && _suitSplitDone && _suitFirstPersonSmr != null && _suitFirstPersonSmr.enabled && _suitBodySmr != null && _suitBodySmr.shadowCastingMode == ShadowCastingMode.ShadowsOnly; // Скрыт ли торс/воротник в 1-м лице.
+        public bool FirstPersonLegsVisible => _firstPerson && _suitSplitDone && _suitFirstPersonSmr != null && _suitFirstPersonSmr.enabled && _suitFirstPersonMesh != null; // Видны ли руки+ноги в 1-м лице.
+        public Renderer SuitBodyHiddenRenderer => _suitSplitDone ? _suitBodySmr : null; // Полный рендерер SuitBody (в 1-м лице — ShadowsOnly).
+        public Renderer FirstPersonSuitRenderer => _suitSplitDone ? _suitFirstPersonSmr : null; // Видимый рендерер рук/ног 1-го лица.
+        float _cameraPitchDeg; // v1.38: вертикальный наклон камеры 1-го лица (градусы) для привязки правой руки/предмета.
+        PlayerRig _ownerRig; bool _ownerRigSearched; // Владелец-игрок (для синхронизации луча резака после Pitch-доворота руки).
         readonly List<GameObject> _beardParts = new List<GameObject>(); // Борода/усы.
         readonly List<GameObject> _visorParts = new List<GameObject>(); // Тактический визор.
         struct ScalePart { public Transform T; public Vector3 Pos; public Vector3 Scale; } // Деталь, масштабируемая телосложением (гражданские комплекты/рюкзак).
@@ -47,6 +42,12 @@ namespace LunarVan
         bool _eqHelmet = true, _eqJacket = true, _eqPants = true, _eqShoes = true, _eqBackpack = true; bool _eqInit; // Экипировка.
         Quaternion _armLBase, _armRBase, _legLBase, _legRBase; // Базовые позы конечностей.
         Vector3 _armLBasePos, _armRBasePos; // Базовые позиции плеч.
+        bool _ragdollActive; // v1.46: активен физический Ragdoll — визуальные пивоты ведёт RagdollController, Animator/IK отключены.
+        public RagdollController Ragdoll { get; private set; } // v1.46: контроллер тряпичной куклы (11 костей) для этого тела.
+        public Transform RagdollTorso => _torsoAnchor; public Transform RagdollHead => _headRoot; // v1.46: доступ к пивотам для RagdollController.
+        public Transform RagdollArmL => _armL; public Transform RagdollElbowL => _elbowL; public Transform RagdollArmR => _armR; public Transform RagdollElbowR => _elbowR; // Руки.
+        public Transform RagdollLegL => _legL; public Transform RagdollKneeL => _kneeL; public Transform RagdollLegR => _legR; public Transform RagdollKneeR => _kneeR; // Ноги.
+        public Transform RagdollBackpack { get { if (_backpackParts.Count > 0 && _backpackParts[0] != null) return _backpackParts[0].transform; return transform.Find("Backpack"); } } // Рюкзак (висит на корне тела — в ragdoll следует за грудью).
         bool _firstPerson; // Режим первого лица (голова ShadowsOnly).
         float _walkPhase, _smoothedSpeed; // Процедурный fallback.
         Material _skinMat, _hairMat, _clothTopMat, _legClothMat, _civilAccentMat; // Уникальные материалы персонажа.
@@ -158,6 +159,40 @@ namespace LunarVan
             RuntimeAnimatorController ctrl = Resources.Load<RuntimeAnimatorController>("Prototype/Anim/PlayerLocomotion");
             if (ctrl != null) { _animator.runtimeAnimatorController = ctrl; _animator.applyRootMotion = false; _animator.updateMode = AnimatorUpdateMode.Normal; _animator.cullingMode = AnimatorCullingMode.AlwaysAnimate; }
             else Debug.LogWarning("[LunarVan] Animator Controller Prototype/Anim/PlayerLocomotion не найден — используется процедурная анимация.");
+            if (!preview) BindRagdoll(); // v1.46: RagdollController на 11 основных костях (для локального игрока и удалённых тел).
+        }
+
+        // v1.46: подключает/пересоздаёт RagdollController (в Edit Mode/preview физический скелет не строится).
+        public void BindRagdoll()
+        {
+            if (!Application.isPlaying || IsPreviewModel) return; // Только Play Mode и не превью рюкзака.
+            RagdollController rc = GetComponent<RagdollController>(); if (rc == null) rc = gameObject.AddComponent<RagdollController>(); // Компонент на корне тела.
+            rc.Bind(this); Ragdoll = rc; // Привязываем пивоты и строим скелет (kinematic, коллайдеры выключены).
+        }
+
+        // v1.46: включает/выключает режим ragdoll (Animator отключается, LateUpdate больше не трогает пивоты).
+        public void SetRagdollActive(bool active)
+        {
+            _ragdollActive = active; // Флаг.
+            if (_animator != null) _animator.enabled = !active; // Animator выключен, пока тело валяется.
+        }
+
+        // v1.46: возвращает Animator и плавно переводит его в стойку Idle после подъёма на ноги.
+        public void ResumeAfterRagdoll()
+        {
+            _ragdollActive = false; // Снова управляем телом штатно.
+            if (_animator != null)
+            {
+                _animator.enabled = true; // Включаем Animator.
+                if (_animator.runtimeAnimatorController != null)
+                {
+                    _animator.Rebind(); // Сброс позы/параметров к дефолту контроллера.
+                    _animator.SetFloat("VelocityX", 0f); _animator.SetFloat("VelocityZ", 0f); _animator.SetFloat("Speed", 0f); // Стоим на месте.
+                    _animator.SetBool("IsSeated", false); _animator.SetBool("Sprint", false); _animator.SetBool("IsGrounded", true); // Покой на земле.
+                    _animator.ResetTrigger("Jump"); _animator.ResetTrigger("Land"); // Без триггеров.
+                    _animator.CrossFadeInFixedTime(Animator.StringToHash("Idle"), 0.25f, 0, 0f); // Плавный CrossFade в Idle (0.25 с).
+                }
+            }
         }
 
         // v0.55: загружает чистый префаб из FBX (Resources/Prototype/Character/StylizedCrewMember) и раскладывает части по логическим пивотам.
@@ -188,16 +223,8 @@ namespace LunarVan
                 if (style >= 0) _outfitDetails[style].Add(mr.gameObject);
                 if (name == "Beard" || name == "Mustache" || name == "BeardSideL" || name == "BeardSideR") _beardParts.Add(mr.gameObject);
                 if (name == "TacticalVisor" || name == "VisorFrameTop" || name == "VisorFrameBottom" || name == "VisorStrapL" || name == "VisorStrapR") _visorParts.Add(mr.gameObject);
-                if (name == "JacketTorso" || name.StartsWith("JacketArm")) _jacketParts.Add(mr.gameObject);
-                if (name.IndexOf("Collar", StringComparison.OrdinalIgnoreCase) >= 0) _collarRenderers.Add(mr); // v1.28: воротники — в LocalHeadHidden при 1-м лице.
-                if (name == "BaseTorso") _firstPersonHiddenRenderers.Add(mr); // v1.28: базовый торс (без куртки) тоже скрываем в 1-м лице.
-                if (name == "SuitBody") { _jacketParts.Add(mr.gameObject); _pantsParts.Add(mr.gameObject); } // v1.17.3c: единый скафандр скрывается вместе с курткой/штанами.
-                if (name == "ArmL_Forearm" || name == "ArmR_Forearm") _baseForearmParts.Add(mr.gameObject); // v0.66: базовое предплечье (без куртки).
-                if (name == "BaseTorso") _baseTorsoParts.Add(mr.gameObject); // v0.89: базовый торс (скрыт под курткой).
-                if (name == "ArmL_Upper" || name == "ArmR_Upper") _baseUpperArmParts.Add(mr.gameObject); // v0.89: базовые плечи (скрыты под рукавами).
-                if (name == "LegL_Thigh" || name == "LegR_Thigh" || name == "LegL_Shin" || name == "LegR_Shin") _baseLegParts.Add(mr.gameObject); // v0.89: базовые ноги (скрыты под штанами).
-                if (name == "LegL_Foot" || name == "LegR_Foot") _baseFootParts.Add(mr.gameObject); // v0.89: базовые ступни (скрыты под ботинками).
-                if (name == "PantsThighL" || name == "PantsThighR" || name == "PantsShinL" || name == "PantsShinR") _pantsParts.Add(mr.gameObject);
+                // v1.34: в FBX осталась только новая модель (старая удалена), скрывать базовые части больше не нужно.
+                if (name == "SuitBody") { _jacketParts.Add(mr.gameObject); _pantsParts.Add(mr.gameObject); }
                 if (name == "SuitBootL" || name == "SuitBootR") _shoesParts.Add(mr.gameObject);
                 if (name == "Backpack") _backpackParts.Add(mr.gameObject);
                 if (style >= 0 || name == "Backpack") _torsoScaleParts.Add(new ScalePart { T = mr.transform, Pos = Vector3.zero, Scale = Vector3.one }); // Масштаб телосложения по X/Z.
@@ -212,20 +239,11 @@ namespace LunarVan
         // Куда крепится часть FBX (по имени) — строго к логическим пивотам Animator.
         Transform PartParent(string n)
         {
-            if (n == "SuitBody") return transform; // v1.17.3c: единый скафандр (SMR) — корень CharacterBody.
-            if (n == "BaseTorso" || n == "JacketTorso") return _torsoVisual;
-            if (n == "ArmL_Upper" || n == "JacketArmL_Upper") return _armL;
-            if (n == "ArmR_Upper" || n == "JacketArmR_Upper") return _armR;
-            if (n == "ArmL_Forearm" || n == "ArmL_Hand" || n == "JacketArmL_Forearm") return _elbowL;
-            if (n == "ArmR_Forearm" || n == "ArmR_Hand" || n == "JacketArmR_Forearm") return _elbowR;
-            if (n == "LegL_Thigh" || n == "PantsThighL") return _legL;
-            if (n == "LegR_Thigh" || n == "PantsThighR") return _legR;
-            if (n == "LegL_Shin" || n == "LegL_Foot" || n == "PantsShinL" || n == "SuitBootL") return _kneeL;
-            if (n == "LegR_Shin" || n == "LegR_Foot" || n == "PantsShinR" || n == "SuitBootR") return _kneeR;
-            if (n.StartsWith("Hair")) return _hairRoot;
+            // v1.34: в FBX только новая модель — SuitBody, кисти, ботинки, рюкзак, шлем.
+            if (n == "SuitBody" || n == "Backpack") return transform;
+            if (n == "ArmL_Hand") return _elbowL; if (n == "ArmR_Hand") return _elbowR;
+            if (n == "SuitBootL") return _kneeL; if (n == "SuitBootR") return _kneeR;
             if (IsHelmetPart(n)) return _helmetRoot;
-            if (n == "HeadSkin" || n.StartsWith("Eye") || n.StartsWith("Brow") || n.StartsWith("Beard") || n == "Mustache" || n.StartsWith("TacticalVisor") || n.StartsWith("VisorFrame") || n.StartsWith("VisorStrap")) return _bareHeadRoot;
-            if (n.StartsWith("Civ") || n == "Backpack") return transform;
             return transform;
         }
         static bool IsHelmetPart(string n) { return n == "Helmet" || n == "HelmetCrest" || n == "HelmetJaw" || n == "HelmetEarL" || n == "HelmetEarR" || n == "HelmetVisorFrame" || n == "Visor" || n == "HelmetStripe" || n == "LampL" || n == "LampR" || n == "HelmetVentL" || n == "HelmetVentR" || n == "HelmetAntennaL" || n == "HelmetAntennaR"; }
@@ -243,8 +261,9 @@ namespace LunarVan
             _headRoot = transform.Find("HeadRoot"); _helmetRoot = _headRoot != null ? _headRoot.Find("HelmetGroup") : null; _bareHeadRoot = _headRoot != null ? _headRoot.Find("BareHead") : null; _hairRoot = _bareHeadRoot != null ? _bareHeadRoot.Find("HairRoot") : null; // Голова.
             _armLBase = Quaternion.Euler(0f, 0f, -6f); _armRBase = Quaternion.Euler(0f, 0f, 6f); _armLBasePos = new Vector3(-0.35f, 1.45f, 0f); _armRBasePos = new Vector3(0.35f, 1.45f, 0f); // Базовые позы рук.
             _legLBase = Quaternion.Euler(0f, 0f, -2f); _legRBase = Quaternion.Euler(0f, 0f, 2f); // Базовые позы ног.
-            _jacketParts.Clear(); _baseForearmParts.Clear(); _baseTorsoParts.Clear(); _baseUpperArmParts.Clear(); _baseLegParts.Clear(); _baseFootParts.Clear(); _pantsParts.Clear(); _shoesParts.Clear(); _backpackParts.Clear(); _beardParts.Clear(); _visorParts.Clear(); _torsoScaleParts.Clear(); // Чистим списки.
-            _firstPersonHiddenRenderers.Clear(); _collarRenderers.Clear(); _suitSplitDone = false; _suitBodySmr = null; _suitFullMesh = null; _suitArmsMesh = null; // v1.29: пересобираем список скрываемых в 1-м лице мешей.
+            _jacketParts.Clear(); _pantsParts.Clear(); _shoesParts.Clear(); _backpackParts.Clear(); _beardParts.Clear(); _visorParts.Clear(); _torsoScaleParts.Clear(); // Чистим списки.
+            Transform oldFpVis = transform.Find("SuitBody/SuitBodyFirstPerson"); if (oldFpVis != null) RuntimeKit.DestroySafe(oldFpVis.gameObject); // v1.38: убираем прошлый видимый SMR 1-го лица, если он был создан.
+            _suitSplitDone = false; _suitBodySmr = null; _suitFullMesh = null; _suitFirstPersonMesh = null; _suitFirstPersonSmr = null; // v1.38: пересобираем меши 1-го лица.
             for (int i = 0; i < _hairVariants.Length; i++) _hairVariants[i] = new List<GameObject>(); for (int i = 0; i < _outfitDetails.Length; i++) _outfitDetails[i] = new List<GameObject>(); // Причёски/комплекты.
             _matMap.Clear(); _skinMat = null; _hairMat = null; _clothTopMat = null; _legClothMat = null; _civilAccentMat = null; _helmetMat = null; _jacketMat = null; _pantsMat = null; _bootsMat = null; _visorMat = null; // Материалы.
             foreach (Renderer r in GetComponentsInChildren<Renderer>(true)) // По всем рендерерам модели.
@@ -260,16 +279,7 @@ namespace LunarVan
                 if (hair >= 0) _hairVariants[hair].Add(r.gameObject); if (style >= 0) _outfitDetails[style].Add(r.gameObject); // Причёски/комплекты.
                 if (name == "Beard" || name == "Mustache" || name == "BeardSideL" || name == "BeardSideR") _beardParts.Add(r.gameObject); // Борода/усы.
                 if (name == "TacticalVisor" || name == "VisorFrameTop" || name == "VisorFrameBottom" || name == "VisorStrapL" || name == "VisorStrapR") _visorParts.Add(r.gameObject); // Визор.
-                if (name == "JacketTorso" || name.StartsWith("JacketArm")) _jacketParts.Add(r.gameObject); // Куртка.
-                if (name.IndexOf("Collar", StringComparison.OrdinalIgnoreCase) >= 0) _collarRenderers.Add(r); // v1.28: воротники — в LocalHeadHidden при 1-м лице.
-                if (name == "BaseTorso") _firstPersonHiddenRenderers.Add(r); // v1.28: базовый торс — тоже скрываем в 1-м лице.
-                if (name == "SuitBody") { _jacketParts.Add(r.gameObject); _pantsParts.Add(r.gameObject); } // v1.17.3c: единый скафандр.
-                if (name == "ArmL_Forearm" || name == "ArmR_Forearm") _baseForearmParts.Add(r.gameObject); // v0.89: базовые предплечья.
-                if (name == "BaseTorso") _baseTorsoParts.Add(r.gameObject); // v0.89: базовый торс.
-                if (name == "ArmL_Upper" || name == "ArmR_Upper") _baseUpperArmParts.Add(r.gameObject); // v0.89: базовые плечи.
-                if (name == "LegL_Thigh" || name == "LegR_Thigh" || name == "LegL_Shin" || name == "LegR_Shin") _baseLegParts.Add(r.gameObject); // v0.89: базовые ноги.
-                if (name == "LegL_Foot" || name == "LegR_Foot") _baseFootParts.Add(r.gameObject); // v0.89: базовые ступни.
-                if (name == "PantsThighL" || name == "PantsThighR" || name == "PantsShinL" || name == "PantsShinR") _pantsParts.Add(r.gameObject); // Штаны.
+                if (name == "SuitBody") { _jacketParts.Add(r.gameObject); _pantsParts.Add(r.gameObject); } // v1.34: только новая модель скафандра.
                 if (name == "SuitBootL" || name == "SuitBootR") _shoesParts.Add(r.gameObject); // Ботинки.
                 if (name == "Backpack") _backpackParts.Add(r.gameObject); // Рюкзак.
                 if (style >= 0 || name == "Backpack") _torsoScaleParts.Add(new ScalePart { T = r.transform, Pos = Vector3.zero, Scale = Vector3.one }); // Масштаб телосложения (базовые поза/масштаб).
@@ -280,6 +290,7 @@ namespace LunarVan
             CacheFingers(); // v1.17: находим кости пальцев после материализации/загрузки сцены.
             AttachSocketToRightHandBone(); // v1.17.2: сокет — жёсткий ребёнок кости HandR.
             RebindSuitBodyBones(); // v1.17.3c: единый скафандр SuitBody — на логические пивоты.
+            if (!preview) BindRagdoll(); // v1.46: перепривязываем RagdollController к восстановленному телу.
         }
 
         public void ApplyProfile(CharacterProfile profile, bool showNickname = false)
@@ -348,33 +359,49 @@ namespace LunarVan
             _firstPerson = firstPerson; ApplyEquipment();
         }
         // v1.20: параметр helmet сохранён для совместимости вызовов, но шлем всегда активен и не снимается.
+        // v1.38: скафандр (куртка/штаны/обувь) — единая неотъемлемая часть модели (кастомизация тела удалена), переключается только рюкзак.
         public void SetEquipment(bool helmet, bool jacket, bool pants, bool shoes, bool backpack)
         {
+            jacket = true; pants = true; shoes = true; // Костюм всегда надет целиком.
             if (_eqInit && jacket == _eqJacket && pants == _eqPants && shoes == _eqShoes && backpack == _eqBackpack) return;
-            _eqHelmet = true; _eqJacket = jacket; _eqPants = pants; _eqShoes = shoes; _eqBackpack = backpack; _eqInit = true; ApplyEquipment();
+            _eqHelmet = true; _eqJacket = true; _eqPants = true; _eqShoes = true; _eqBackpack = backpack; _eqInit = true; ApplyEquipment();
         }
         void ApplyEquipment()
         {
-            _eqHelmet = true; // v1.20: шлем — неотъемлемая часть модели, всегда включён.
+            _eqHelmet = true; _eqJacket = true; _eqPants = true; _eqShoes = true; // Шлем и скафандр — неотъемлемые части модели, всегда включены.
             if (_headRoot != null) _headRoot.gameObject.SetActive(true);
             if (_helmetRoot != null) _helmetRoot.gameObject.SetActive(true);
             if (_bareHeadRoot != null) _bareHeadRoot.gameObject.SetActive(false); // Внутренняя голова/волосы/лицо убраны из видимой модели.
-            SetParts(_jacketParts, _eqJacket); SetParts(_baseForearmParts, !_eqJacket); SetParts(_baseUpperArmParts, !_eqJacket); SetParts(_baseTorsoParts, !_eqJacket);
-            SetParts(_pantsParts, _eqPants); SetParts(_baseLegParts, !_eqPants); SetParts(_shoesParts, _eqShoes); SetParts(_baseFootParts, !_eqShoes); SetParts(_backpackParts, _eqBackpack);
+            SetParts(_jacketParts, true); SetParts(_pantsParts, true); SetParts(_shoesParts, true); SetParts(_backpackParts, _eqBackpack);
             RefreshCustomizationVisual(); ApplyHeadRendererMode();
             if (NicknameTag != null && _firstPerson) NicknameTag.gameObject.SetActive(false);
         }
         void ApplyHeadRendererMode()
         {
-            ShadowCastingMode mode = _firstPerson ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; // v1.28: в 1-м лице LocalHeadHidden (ShadowsOnly) для головы/шлема и воротника/торса.
+            ShadowCastingMode headMode = _firstPerson ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; // v1.28: в 1-м лице LocalHeadHidden (ShadowsOnly) для головы/шлема.
             if (_headRoot != null)
             {
                 Renderer[] rs = _headRoot.GetComponentsInChildren<Renderer>(true);
-                for (int i = 0; i < rs.Length; i++) { if (rs[i] == null) continue; rs[i].shadowCastingMode = mode; rs[i].receiveShadows = true; }
+                for (int i = 0; i < rs.Length; i++) { if (rs[i] == null) continue; rs[i].shadowCastingMode = headMode; rs[i].receiveShadows = true; }
             }
-            if (_suitSplitDone && _suitBodySmr != null) { Mesh want = _firstPerson ? _suitArmsMesh : _suitFullMesh; if (_suitBodySmr.sharedMesh != want) _suitBodySmr.sharedMesh = want; } // v1.28/v1.29: в 1-м лице SuitBody рисует только руки (без торса/воротника/ног), в 3-м — полный исходный меш; один рендерер, без наложений.
-            for (int i = 0; i < _firstPersonHiddenRenderers.Count; i++) { Renderer r = _firstPersonHiddenRenderers[i]; if (r == null) continue; r.shadowCastingMode = mode; r.receiveShadows = true; } // v1.28: базовый торс/воротники — скрыты в 1-м лице.
-            for (int i = 0; i < _collarRenderers.Count; i++) { Renderer r = _collarRenderers[i]; if (r == null) continue; r.shadowCastingMode = mode; r.receiveShadows = true; } // v1.28: воротники Civ*_Collar — тоже скрыты в 1-м лице.
+            // v1.38: полный SuitBody в 1-м лице — ShadowsOnly (не виден камере, но корректно отбрасывает тень всего тела: торс, руки, ноги);
+            // видимый меш 1-го лица (руки + ноги без торса/воротника) рисует отдельный SMR на том же скелете с выключенным дублирующим shadow-проходом.
+            if (_suitSplitDone && _suitBodySmr != null)
+            {
+                _suitBodySmr.shadowCastingMode = _firstPerson ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; _suitBodySmr.receiveShadows = true;
+                if (_suitFirstPersonSmr != null)
+                {
+                    _suitFirstPersonSmr.enabled = _firstPerson;
+                    _suitFirstPersonSmr.shadowCastingMode = ShadowCastingMode.Off; _suitFirstPersonSmr.receiveShadows = true;
+                }
+            }
+            // v1.38: сапоги и рюкзак остаются на слое Default с тенями; в 1-м лице сапоги видны при взгляде вниз.
+            SetBodyRendererCasting(_shoesParts, ShadowCastingMode.On); SetBodyRendererCasting(_backpackParts, ShadowCastingMode.On);
+        }
+        static void SetBodyRendererCasting(List<GameObject> parts, ShadowCastingMode mode)
+        {
+            if (parts == null) return;
+            for (int i = 0; i < parts.Count; i++) { GameObject g = parts[i]; if (g == null) continue; Renderer r = g.GetComponent<Renderer>(); if (r != null) { r.shadowCastingMode = mode; r.receiveShadows = true; } }
         }
         public bool HeadRenderersShadowsOnly { get { if (_headRoot == null) return false; Renderer[] rs = _headRoot.GetComponentsInChildren<Renderer>(true); bool any = false; for (int i = 0; i < rs.Length; i++) { if (rs[i] == null) continue; any = true; if (rs[i].shadowCastingMode != ShadowCastingMode.ShadowsOnly) return false; } return any; } }
         public bool HeadRenderersVisibleOn { get { if (_headRoot == null) return false; Renderer[] rs = _headRoot.GetComponentsInChildren<Renderer>(true); bool any = false; for (int i = 0; i < rs.Length; i++) { if (rs[i] == null) continue; any = true; if (rs[i].shadowCastingMode != ShadowCastingMode.On) return false; } return any; } }
@@ -446,49 +473,65 @@ namespace LunarVan
             SplitSuitBodyForFirstPerson(smr); // v1.28: отделяем руки (видны всегда) от торса/воротника/ног (скрываются в 1-м лице).
         }
 
-        // v1.28/v1.29: готовит для SuitBody облегчённый меш «только руки» (торс/воротник/грудь/ноги исключены). В 1-м лице
-        // SuitBody переключается на него (LocalHeadHidden: в камеру не лезут полигоны воротника/груди), в 3-м лице возвращается
-        // полный исходный меш — модель выглядит абсолютно так же, один рендерер без наложений и лишних теней.
+        // v1.38: готовит для SuitBody облегчённый меш 1-го лица «руки + ноги/бёдра» (торс/воротник/грудь исключены, чтобы не лезть в камеру).
+        // Полный исходный меш остаётся на основном SuitBody (в 1-м лице он ShadowsOnly и отбрасывает корректную тень всего тела), а видимый
+        // подмеш рисует дочерний SkinnedMeshRenderer на том же скелете. В 3-м лице дочерний рендерер выключен, основной — On.
         void SplitSuitBodyForFirstPerson(SkinnedMeshRenderer smr)
         {
-            if (!Application.isPlaying || _suitSplitDone || IsPreviewModel || smr == null || smr.sharedMesh == null) return; // v1.28: только в Play Mode (в Edit-бейке сохраняется исходный меш), не в превью и не повторно.
+            if (!Application.isPlaying || _suitSplitDone || IsPreviewModel || smr == null || smr.sharedMesh == null) return; // Только в Play Mode (в Edit-бейке сохраняется исходный меш), не в превью и не повторно.
             _suitBodySmr = smr; _suitFullMesh = smr.sharedMesh;
             Mesh src = smr.sharedMesh; BoneWeight[] bw = src.boneWeights; int[] all = src.triangles; // Исходный меш и веса костей.
             if (bw == null || bw.Length != src.vertexCount || all == null || all.Length < 3) return; // Нет скиннинга — не трогаем.
-            // Индексы костей рук в smr.bones (порядок RebindSuitBodyBones: 0 Torso, 1 ArmL, 2 ArmLElbow, 3 ArmR, 4 ArmRElbow, 5..8 ноги).
-            int[] armIdx = { -1, -1, -1, -1 }; Transform[] bones = smr.bones; int found = 0;
+            // Индексы костей рук (0..3) и ног (4..7) в smr.bones: 0 Torso, 1 ArmL, 2 ArmLElbow, 3 ArmR, 4 ArmRElbow, 5..8 ноги.
+            int[] limbIdx = { -1, -1, -1, -1, -1, -1, -1, -1 }; Transform[] bones = smr.bones; int foundArms = 0, foundLegs = 0;
             if (bones != null) for (int i = 0; i < bones.Length; i++)
             {
                 Transform b = bones[i]; if (b == null) continue;
-                if (b == _armL) { armIdx[0] = i; found++; } else if (b == _elbowL) { armIdx[1] = i; found++; } else if (b == _armR) { armIdx[2] = i; found++; } else if (b == _elbowR) { armIdx[3] = i; found++; }
+                if (b == _armL) { limbIdx[0] = i; foundArms++; } else if (b == _elbowL) { limbIdx[1] = i; foundArms++; }
+                else if (b == _armR) { limbIdx[2] = i; foundArms++; } else if (b == _elbowR) { limbIdx[3] = i; foundArms++; }
+                else if (b == _legL) { limbIdx[4] = i; foundLegs++; } else if (b == _kneeL) { limbIdx[5] = i; foundLegs++; }
+                else if (b == _legR) { limbIdx[6] = i; foundLegs++; } else if (b == _kneeR) { limbIdx[7] = i; foundLegs++; }
             }
-            if (found < 4) return; // Кости рук не найдены — оставляем как есть.
-            int subCount = src.subMeshCount; List<int>[] armTris = new List<int>[subCount]; bool hasArms = false, hasBody = false; // Треугольники рук по подмешам.
+            if (foundArms < 4) return; // Кости рук не найдены — оставляем как есть.
+            int subCount = src.subMeshCount; List<int>[] limbTris = new List<int>[subCount]; bool hasLimbs = false, hasBody = false; // Треугольники рук+ног по подмешам.
             for (int s = 0; s < subCount; s++)
             {
-                armTris[s] = new List<int>(); int[] tri = src.GetTriangles(s);
+                limbTris[s] = new List<int>(); int[] tri = src.GetTriangles(s);
                 for (int t = 0; t + 2 < tri.Length; t += 3)
                 {
-                    float a0 = ArmWeight(bw[tri[t]], armIdx), a1 = ArmWeight(bw[tri[t + 1]], armIdx), a2 = ArmWeight(bw[tri[t + 2]], armIdx);
-                    float aw = a0 + a1 + a2; // Суммарный вес рук по 3 вершинам (0..3).
-                    // v1.30: у локтя/плеча часть вершин рукава имеет смешанный вес с торсом (плавный сгиб), поэтому
-                    // треугольник считается «рукавом», если вес руки есть хотя бы на одной вершине (max ≥ 0.25),
-                    // а не только при почти полном весе всех трёх — иначе в 1-м лице в рукавах появлялись дыры.
-                    if (aw > 1.2f || Mathf.Max(a0, Mathf.Max(a1, a2)) >= 0.25f) { armTris[s].AddRange(new[] { tri[t], tri[t + 1], tri[t + 2] }); hasArms = true; } else hasBody = true; // Руки vs торс/воротник/ноги.
+                    float a0 = LimbWeight(bw[tri[t]], limbIdx), a1 = LimbWeight(bw[tri[t + 1]], limbIdx), a2 = LimbWeight(bw[tri[t + 2]], limbIdx);
+                    float lw = a0 + a1 + a2; // Суммарный вес конечностей по 3 вершинам (0..3).
+                    // v1.30: у локтя/плеча/бедра часть вершин имеет смешанный вес с торсом (плавный сгиб), поэтому треугольник
+                    // считается конечностью, если вес конечности есть хотя бы на одной вершине (max ≥ 0.25), а не только при почти полном весе.
+                    if (lw > 1.2f || Mathf.Max(a0, Mathf.Max(a1, a2)) >= 0.25f) { limbTris[s].AddRange(new[] { tri[t], tri[t + 1], tri[t + 2] }); hasLimbs = true; } else hasBody = true; // Руки+ноги vs торс/воротник.
                 }
             }
-            if (!hasArms || !hasBody) return; // Вырожденный случай — не рискуем.
-            _suitArmsMesh = CloneSuitSubMesh(src, armTris, "SuitBodyArmsOnly"); // Меш только рукавов/рук (те же вершины/веса/кости).
-            _suitSplitDone = true; // Готово: ApplyHeadRendererMode ниже выберет нужный меш по текущему режиму камеры.
-            ApplyHeadRendererMode(); // Применяем текущий режим (1-е лицо/3-е лицо).
+            if (!hasLimbs) return; // Нет конечностей — не рискуем.
+            _suitFirstPersonMesh = CloneSuitSubMesh(src, limbTris, "SuitBodyFirstPerson"); // Меш рук и ног (те же вершины/веса/кости).
+            // Дочерний видимый рендерер 1-го лица на тех же костях/материалах (в 3-м лице выключен).
+            Transform oldVis = smr.transform.Find("SuitBodyFirstPerson"); if (oldVis != null) RuntimeKit.DestroySafe(oldVis.gameObject);
+            GameObject visGo = new GameObject("SuitBodyFirstPerson"); visGo.layer = smr.gameObject.layer; visGo.transform.SetParent(smr.transform, false);
+            visGo.transform.localPosition = Vector3.zero; visGo.transform.localRotation = Quaternion.identity; visGo.transform.localScale = Vector3.one;
+            SkinnedMeshRenderer vis = visGo.AddComponent<SkinnedMeshRenderer>();
+            vis.sharedMesh = _suitFirstPersonMesh; vis.bones = smr.bones; vis.rootBone = smr.rootBone; vis.sharedMaterials = smr.sharedMaterials;
+            vis.updateWhenOffscreen = true; vis.quality = smr.quality; vis.lightProbeUsage = smr.lightProbeUsage; vis.reflectionProbeUsage = smr.reflectionProbeUsage;
+            vis.motionVectorGenerationMode = smr.motionVectorGenerationMode; vis.allowOcclusionWhenDynamic = false;
+            vis.shadowCastingMode = ShadowCastingMode.Off; vis.receiveShadows = true; vis.enabled = false;
+            _suitFirstPersonSmr = vis;
+            _suitSplitDone = true; // Готово: ApplyHeadRendererMode ниже выберет видимость по текущему режиму камеры.
+            ApplyHeadRendererMode();
         }
 
-        // Суммарный вес вершины на кости рук (ArmL/ArmLElbow/ArmR/ArmRElbow).
-        static float ArmWeight(BoneWeight w, int[] armIdx)
+        // Суммарный вес вершины на костях рук и ног (ArmL/ArmLElbow/ArmR/ArmRElbow/LegL/LegLKnee/LegR/LegRKnee).
+        static float LimbWeight(BoneWeight w, int[] limbIdx)
         {
-            float s = 0f; if (IsArmBone(w.boneIndex0, armIdx)) s += w.weight0; if (IsArmBone(w.boneIndex1, armIdx)) s += w.weight1; if (IsArmBone(w.boneIndex2, armIdx)) s += w.weight2; if (IsArmBone(w.boneIndex3, armIdx)) s += w.weight3; return s;
+            float s = 0f; if (IsLimbBone(w.boneIndex0, limbIdx)) s += w.weight0; if (IsLimbBone(w.boneIndex1, limbIdx)) s += w.weight1; if (IsLimbBone(w.boneIndex2, limbIdx)) s += w.weight2; if (IsLimbBone(w.boneIndex3, limbIdx)) s += w.weight3; return s;
         }
-        static bool IsArmBone(int idx, int[] armIdx) { return idx == armIdx[0] || idx == armIdx[1] || idx == armIdx[2] || idx == armIdx[3]; }
+        static bool IsLimbBone(int idx, int[] limbIdx)
+        {
+            for (int i = 0; i < limbIdx.Length; i++) if (limbIdx[i] >= 0 && idx == limbIdx[i]) return true;
+            return false;
+        }
 
         // Копия меша SuitBody с подмножеством треугольников (все вершины/веса/кости сохраняются, чтобы скиннинг работал идентично).
         static Mesh CloneSuitSubMesh(Mesh src, List<int>[] perSub, string name)
@@ -568,7 +611,31 @@ namespace LunarVan
 
         void LateUpdate()
         {
+            if (_ragdollActive) return; // v1.46: в ragdoll визуалом управляет RagdollController (пивоты = физические кости).
             if (_wheelIK) ApplyWheelIK(); // После Animator: руки подняты с колен и держат вращающийся обод.
+            else if (_firstPerson && !SeatedVisual && _armR != null) ApplyFirstPersonPitch(); // v1.38: правая рука и предмет следуют вертикальному наклону камеры (Pitch).
+            if (_firstPerson) { PlayerRig rig = ResolveOwnerRig(); if (rig != null) rig.OnFirstPersonArmPoseUpdated(); } // Луч резака синхронизируется по финальной (довёрнутой) кисти.
+        }
+
+        // v1.38: наклон камеры 1-го лица (градусы; положительный — взгляд вниз/вверх в знаке PlayerRig._pitch).
+        public void SetCameraPitch(float pitchDeg) { _cameraPitchDeg = Mathf.Clamp(pitchDeg, -89f, 89f); }
+
+        PlayerRig ResolveOwnerRig()
+        {
+            if (!_ownerRigSearched) { _ownerRigSearched = true; _ownerRig = GetComponentInParent<PlayerRig>(); }
+            return _ownerRig;
+        }
+
+        // v1.38: вращает всю цепочку правой руки (ArmR → локоть → кисть HandR → HandSocket → предмет) вокруг точки глаз камеры
+        // на тот же вертикальный угол, что и камера (Quaternion.Euler(-pitch)). В 3-м лице/за рулём не применяется.
+        // Корпус в 1-м лице сдвинут на 0.40 м назад от корня игрока, камера — на высоте 1.62 м: локальная точка глаз (0, 1.62, 0.40).
+        void ApplyFirstPersonPitch()
+        {
+            if (!AnimatorReady || _animator == null || !_animator.enabled) _armR.localPosition = _armRBasePos; // Процедурный fallback не пишет позицию Animator'ом.
+            Vector3 eyeLocal = new Vector3(0f, 1.62f, 0.40f);
+            Quaternion pitchRot = Quaternion.Euler(-_cameraPitchDeg, 0f, 0f);
+            _armR.localPosition = eyeLocal + pitchRot * (_armR.localPosition - eyeLocal);
+            _armR.localRotation = pitchRot * _armR.localRotation;
         }
 
         // Двухзвенный IK (плечо → локоть → запястье) в локальных осях тела к точке хвата на руле; локоть — вниз и вбок вдоль рёбер.
@@ -629,6 +696,7 @@ namespace LunarVan
         // planarSpeed — фактическая скорость движения (м/с); если < 0, используется speed (совместимость со старыми вызовами).
         public void AnimateLocomotion(float velocityX, float velocityZ, float speed, bool grounded, bool sprint, bool justJumped, bool justLanded, float dt, bool seated = false, float planarSpeed = -1f)
         {
+            if (_ragdollActive) return; // v1.46: Animator выключен в ragdoll — не пишем параметры/позу.
             _lastVelocityX = velocityX; _lastVelocityZ = velocityZ; SeatedVisual = seated;
             float sp = planarSpeed >= 0f ? planarSpeed : speed; LastPlanarSpeed = sp;
             if (AnimatorReady)
@@ -642,7 +710,7 @@ namespace LunarVan
             }
             if (!seated) AnimateProcedural(speed, grounded, dt);
         }
-        public void Animate(float speed, bool grounded, float dt) { if (AnimatorReady) { AnimateLocomotion(0f, speed, speed, grounded, speed > 4.4f, false, false, dt, false, speed); return; } AnimateProcedural(speed, grounded, dt); }
+        public void Animate(float speed, bool grounded, float dt) { if (_ragdollActive) return; if (AnimatorReady) { AnimateLocomotion(0f, speed, speed, grounded, speed > 4.4f, false, false, dt, false, speed); return; } AnimateProcedural(speed, grounded, dt); }
 
         // v1.01: получатель Animation Event "OnFootstep" из клипов Walk*/Run* (Animator висит на CharacterBody/RemoteBody).
         FootstepSystem _footstepOwner; // Система шагов локального игрока (у удалённых/превью — null, шаги приходят по сети/не нужны).
@@ -655,7 +723,7 @@ namespace LunarVan
             if (_smoothedSpeed > 0.01f) _walkPhase += dt * (5f + 4f * _smoothedSpeed) * (grounded ? 1f : 0.5f);
             float swing = Mathf.Sin(_walkPhase) * 28f * _smoothedSpeed * (grounded ? 1f : 0.45f); float armSwing = Mathf.Sin(_walkPhase) * 22f * _smoothedSpeed * (grounded ? 1f : 0.6f);
             if (_legL != null) _legL.localRotation = _legLBase * Quaternion.Euler(-swing, 0f, 0f); if (_legR != null) _legR.localRotation = _legRBase * Quaternion.Euler(swing, 0f, 0f);
-            if (_armL != null) _armL.localRotation = _armLBase * Quaternion.Euler(armSwing, 0f, 0f); if (_armR != null) _armR.localRotation = _armRBase * Quaternion.Euler(-armSwing, 0f, 0f);
+            if (_armL != null) _armL.localRotation = _armLBase * Quaternion.Euler(armSwing, 0f, 0f); if (_armR != null) { _armR.localPosition = _armRBasePos; _armR.localRotation = _armRBase * Quaternion.Euler(-armSwing, 0f, 0f); }
             if (!grounded) { if (_legL != null) _legL.localRotation = _legLBase * Quaternion.Euler(-10f, 0f, 0f); if (_legR != null) _legR.localRotation = _legRBase * Quaternion.Euler(12f, 0f, 0f); }
         }
 

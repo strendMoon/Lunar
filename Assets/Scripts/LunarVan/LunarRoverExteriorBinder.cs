@@ -103,6 +103,14 @@ namespace LunarVan // Пространство имён игры.
                     RuntimeKit.SetLayer(node.gameObject, Layers.Window); // Слой интерактивных окон/шторок.
                     b.ShutterModels[i] = node; // Запоминаем.
                 }
+                // v1.37: убираем старые одиночные стёкла ArmorWindow — в FBX уже есть все боковые стёкла (Hull_Glass);
+                // двойной слой стекла затемнял обзор из салона.
+                for (int i = 0; i < windows.Count; i++)
+                {
+                    ArmorWindow aw = windows[i]; if (aw == null) continue;
+                    Transform legacyGlass = aw.transform.Find("Glass");
+                    if (legacyGlass != null && legacyGlass.gameObject.activeSelf) { legacyGlass.gameObject.SetActive(false); b.HiddenLegacyVisuals++; }
+                }
             }
             // --- 3 секции телескопической лестницы: встраиваем в существующие _stepRoots (их двигает SyncStairs, BoxCollider на корне сохраняется) ---
             if (stepRoots != null)

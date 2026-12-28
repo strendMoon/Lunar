@@ -87,17 +87,20 @@ namespace LunarVan // Пространство имён игры.
         // Выбирает между орбитальным наблюдателем и экраном поражения.
         void Evaluate(bool force)
         {
-            bool hasLiving = _spectator != null && _spectator.RefreshLivingTargets(); // Есть ли живой напарник в кооп-сессии.
-            if (hasLiving) // Кооп: есть за кем наблюдать.
+            // v1.41: пока в сетевой сессии есть живой напарник (или подключённый клиент, чьё состояние ещё догружается) —
+            // только орбитальный наблюдатель; экран поражения не показываем преждевременно, даже если удалённый прокси ещё не построен.
+            bool hasLivingMate = _spectator != null && _spectator.HasLivingCoopTeammates();
+            bool hasLiving = _spectator != null && _spectator.RefreshLivingTargets(); // Есть ли уже готовая цель для орбиты.
+            if (hasLivingMate || hasLiving) // Кооп: есть за кем наблюдать / живой экипаж ещё в сессии.
             {
                 if (View != DeathViewMode.Spectator || force) // Переход в наблюдателя.
                 {
                     if (_screen != null && _screen.IsShowing) _screen.Hide(); // Прячем экран поражения, если был показан.
-                    _spectator.Activate(); // Включаем орбитальную камеру + плашку.
+                    _spectator.Activate(); // Включаем орбитальную камеру + плашку (камера ждёт первую цель, если состояние напарника ещё в пути).
                     View = DeathViewMode.Spectator; // Режим.
                 }
             }
-            else // Одиночка или все игроки в коопе погибли.
+            else // Одиночка или все игроки в коопе погибли/отключились.
             {
                 if (View != DeathViewMode.Defeat || force) // Показываем экран поражения.
                 {

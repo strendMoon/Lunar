@@ -36,7 +36,7 @@ namespace LunarVan // Пространство имён игры.
         public Button SaveButton => _saveButton; // 3. Сохранить (строго над «Главное меню»).
         public Button SettingsButton => _settingsButton; // 4. Настройки.
         public Button MainMenuButton => _mainMenuButton; // 5. Главное меню.
-        public bool RestartAllowed => !CoopNetwork.IsCoopActive || CoopNetwork.IsHost; // v0.53: перезапуск доступен в одиночке и только хосту в мультиплеере.
+        public bool RestartAllowed => !IsMultiplayerListening || (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer); // v1.41: одиночка или хост/сервер активной сетевой сессии (IsListening).
         public bool SaveAllowed => !CoopNetwork.IsCoopActive || CoopNetwork.IsHost; // v1.12: сохранение (ручное и авто) — строго хост в коопе / игрок в одиночке.
         public bool SaveButtonInteractable => _saveButton != null && _saveButton.interactable; // v1.12: активна ли кнопка «Сохранить» (у клиента заблокирована).
         public string SaveButtonText => _saveButton != null ? (_saveButton.GetComponentInChildren<Text>(true) != null ? _saveButton.GetComponentInChildren<Text>(true).text : "") : ""; // v1.12: подпись кнопки (у клиента «Сохраняет только хост»).
@@ -250,13 +250,14 @@ namespace LunarVan // Пространство имён игры.
         public void RestartExpedition()
         {
             if (_world == null) return; // Нет мира.
-            if (CoopNetwork.IsCoopActive && !CoopNetwork.IsHost) { RefreshRestartAvailability(); return; } // Клиент не может перезапускать.
+            bool listening = IsMultiplayerListening; // v1.41: кооп определяется по факту активной сетевой сессии (NetworkManager.IsListening).
+            if (listening && (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)) { RefreshRestartAvailability(); return; } // Клиент не может перезапускать.
             IsOpen = false; // Снимаем флаг паузы.
             if (_settings != null) _settings.Close(); // Закрываем настройки.
             _root.gameObject.SetActive(false); // Прячем Canvas.
             MultiplayerMenu = false; HardPaused = false; // v1.14: сброс режима меню.
             Time.timeScale = 1f; AudioListener.pause = false; // Возвращаем время и звук (новая сцена стартует без паузы).
-            if (CoopNetwork.IsCoopActive && CoopNetwork.IsHost) CoopNetwork.RestartExpeditionAsHost(); // Мультиплеер: хост перезапускает сцену для всей комнаты.
+            if (listening) CoopNetwork.RestartExpeditionAsHost(); // v1.41: только через NetworkManager.SceneManager.LoadScene — все клиенты остаются в комнате с хостом.
             else GameSession.RestartExpedition(); // Одиночная игра: сброс сессии, удаление текущего сейва и перезагрузка сцены.
         }
 

@@ -25,6 +25,8 @@ namespace LunarVan // Пространство имён игры.
         public Collider HitCollider; // v0.77: точный триггер-коллайдер подбора по реальным габаритам 3D-модели (Raycast-E).
         public bool Dropped; // v0.86: предмет выброшен игроком из инвентаря (синхронизируется по сети и не входит в стартовый список мира).
         public string DropKey; // v0.86: стабильный сетевой ключ выброшенного предмета (индексы _pickups могут расходиться из-за осколков жил).
+        public string NetKey; // v1.43: единый стабильный сетевой ключ динамического предмета (выброшенный/осколок), пусто — статический предмет карты.
+        public bool Shard; // v1.43: физический осколок кристаллической жилы (серверный спавн/приземление).
         public Vector3 DropForward = Vector3.forward; // v0.86: ориентация выброшенного предмета.
         public int DroppedCount; // v0.86: исходное количество в выброшенном стаке (для сетевого снимка).
     }
@@ -56,6 +58,8 @@ namespace LunarVan // Пространство имён игры.
     {
         [Header("Настройки прототипа")]
         public int startSeed = 1969; // Стартовый сид Луны.
+        public const int FixedMapSeed = 1969; // v1.43: единый фиксированный сид статической карты (рельеф, дорога, рощи, декор, чекпоинты, терминалы, мосты) — всегда одни и те же координаты.
+        public const string StaticLayoutVersion = "v1.43-static-layout"; // Версия фиксированной раскладки карты (контроль совпадения у хоста и клиентов).
         public float planetRadius = 2400f; // Радиус мини-планеты (ТЗ: 2400 м).
         public float routeLength = PlanetTerrain.RouteLengthDefault; // v1.13: длина большого маршрута (12,94 км: долина 3,12 км + серпантин 9,82 км до вершины 2500 м).
         const float ClimbPickupMaxLateral = PlanetTerrain.RoadShelfHalfWidth - 1.1f; // v1.13: ресурсы на серпантине не дальше 4,3 м от оси (полотно 10,8 м).
@@ -72,7 +76,8 @@ namespace LunarVan // Пространство имён игры.
         public Inventory Inventory { get; private set; } // Инвентарь.
         public CraftingSystem Crafting { get; private set; } // Система крафта и верстак в броневике.
         public int ExpeditionIndex { get; private set; } = 1; // Номер экспедиции (1 = Луна).
-        public int CurrentSeed { get; private set; } // Сид текущей планеты.
+        public int CurrentSeed { get; private set; } // Сид текущей планеты (v1.43: для статической карты всегда FixedMapSeed).
+        public int WorldLayoutHash { get; private set; } // v1.43: детерминированный хэш статической раскладки (проверка совпадения геометрии у хоста и клиентов).
         public WakeUpCutscene Cutscene { get; private set; } // v1.23: вступительная микрокатсцена новой экспедиции (3.5 с).
         bool _deferExpeditionTitle; // v1.23: титр экспедиции покажет WakeUpCutscene по завершении вступления (или его пропуска).
         public bool IsLaunching => _launching; // Идёт ли сейчас взлёт/полёт (для паузы и сохранения).
@@ -105,6 +110,7 @@ namespace LunarVan // Пространство имён игры.
         public bool ClimbRadioInterceptPlayed => _climbInterceptPlayed; // Был ли уже радиоперехват в этой экспедиции.
         public RadioVoiceProcessor InterceptRadio { get; private set; } // Радиотракт перехвата (RadioVoiceProcessor, группа Dialogue).
         bool _climbInterceptPlayed; // Перехват на серпантине уже проигран.
+        float _climbRadioCheckTimer; // v1.36: троттлинг проверки дуги (4 раза/с вместо NearestRouteArc каждый кадр).
         // --- v1.25: финальная катсцена вершины, резонатор, магнитный купол и итоги экспедиции ---
         public SummitFinaleCutscene Finale { get; private set; } // Финальная катсцена/итоговое окно (создаётся при запуске терминала).
         public ResonatorAntenna Resonator { get; private set; } // Огромная антенна-резонатор на вершине Горы.
@@ -138,6 +144,8 @@ namespace LunarVan // Пространство имён игры.
         public Transform GeneratedRoot => _worldRoot; // Корень сгенерированного мира (для менеджера качества/тестов).
         readonly List<WorldPickup> _pickups = new List<WorldPickup>(); // Все предметы на планете.
         readonly Dictionary<string, WorldPickup> _droppedByKey = new Dictionary<string, WorldPickup>(); // v0.86: выброшенные предметы по стабильному сетевому ключу.
+        readonly Dictionary<string, WorldPickup> _dynamicByKey = new Dictionary<string, WorldPickup>(); // v1.43: все динамические предметы (выброшенные + осколки) по стабильному сетевому ключу.
+        readonly Dictionary<string, CrystalShardPickup> _shardsByKey = new Dictionary<string, CrystalShardPickup>(); // v1.43: физические осколки жил по сетевому ключу (полёт/приземление).
         int _nextDropKey; // v0.86: следующий номер ключа выброшенного предмета (только хост/оффлайн).
         readonly List<CrystalVein> _veins = new List<CrystalVein>(); // v0.23: все кристаллические жилы мира.
         struct PendingGrotto { public Transform Frame, Core, Rock; public List<Transform> Shards; } // Отложенная регистрация гротов-жил (добавляются в конец списка после полей/кластеров).
@@ -233,6 +241,25 @@ namespace LunarVan // Пространство имён игры.
         }
 
         void Start()
+        {
+            // v1.42: клиент коопа ждёт спавн сетевого броневика (CoopVan) от хоста, чтобы собрать VanRig прямо на сетевом NetworkObject.
+            if (CoopNetwork.IsCoopActive && !CoopNetwork.IsHost && CoopNetwork.VanSync == null)
+            {
+                StartCoroutine(CoopClientWaitForNetworkVanThenStart()); // Отложенный старт мира до прихода CoopVan.
+                return; // Ждём.
+            }
+            BeginWorldStart(); // Обычный старт (соло/хост/клиент с уже полученным броневиком).
+        }
+
+        // v1.42: ожидание сетевого корня броневика перед сборкой мира у клиента (NGO присылает CoopVan до/во время загрузки сцены).
+        IEnumerator CoopClientWaitForNetworkVanThenStart()
+        {
+            float waited = 0f; // Ожидание в реальном времени.
+            while (CoopNetwork.VanSync == null && CoopNetwork.Role != CoopRole.None && waited < 12f) { waited += Time.unscaledDeltaTime; yield return null; }
+            BeginWorldStart(); // Собираем мир (в BuildExpedition броневик будет построен на CoopNetwork.VanSync).
+        }
+
+        void BeginWorldStart()
         {
             bool loadedFromSave = GameSession.LoadOnStart; // v1.23: фиксируем до сброса флага — от этого зависит вступление и титр.
             bool coopClientStart = CoopNetwork.Role == CoopRole.Client; // Клиент коопа всегда ждёт решения хоста о вступлении.
@@ -496,8 +523,9 @@ namespace LunarVan // Пространство имён игры.
         // Строит (или перестраивает) экспедицию на планете с данным сидом.
         void BuildExpedition(int seed, int index)
         {
-            ExpeditionIndex = index; // Номер экспедиции.
-            CurrentSeed = seed; // Сид.
+            seed = FixedMapSeed; // v1.43: статическая карта всегда строится из фиксированного сида (одинаковые координаты и коллизии у всех игроков, без зависимости от сейва/номера экспедиции).
+            ExpeditionIndex = index; // Номер экспедиции (влияет только на оттенок/тир/название, не на геометрию).
+            CurrentSeed = seed; // Сид (фиксированный).
             ResetStorm(); // На новой планете буря ещё не началась.
             _climbInterceptPlayed = false; // v1.24: на новой планете перехват на серпантине снова доступен.
             if (InterceptRadio != null) InterceptRadio.Stop(); // Старая реплика перехвата не должна звучать на новом мире.
@@ -517,7 +545,7 @@ namespace LunarVan // Пространство имён игры.
             PlanetTerrain.ApplyRegolithTexture(_terrainMat, seed, tint); // Фантазийный реголит: индиговые моря, сиреневые возвышенности, бирюзовые и золотые крупинки.
             _roadMat = RuntimeKit.Lit("RoadMaterial", new Color(0.13f, 0.12f, 0.20f), 0f, 0.30f); // Тёмный фиолетово-базальтовый грунт дороги.
             Planet = new PlanetTerrain(_worldRoot, seed, planetRadius, _terrainMat, _roadMat, routeLength, tint); // v0.27: масштабный Unity Terrain 2000×8000 м (16 тайлов, TerrainCollider, слои реголита) + маршрут, плато, каньоны, кратеры.
-            _pickups.Clear(); _droppedByKey.Clear(); _nextDropKey = 0; // Чистим список предметов и ключи выброшенных.
+            _pickups.Clear(); _droppedByKey.Clear(); _dynamicByKey.Clear(); _shardsByKey.Clear(); _nextDropKey = 0; // Чистим список предметов, ключи выброшенных/осколков.
             _veins.Clear(); _drills.Clear(); // v0.23: чистим жилы и буровые установки (старый мир будет уничтожен).
             _mailboxes.Clear(); // Чистим почтоматы.
             ResetEnvironmentModelStats(); // v0.45: сброс статистики моделей окружения (деревья/жилы/маячки/почтоматы/ящики).
@@ -530,7 +558,6 @@ namespace LunarVan // Пространство имён игры.
             BuildSummitStation(); // v1.13: финальная станция эвакуации на вершине — огромный маяк 64 м, ангары, баки, антенны, огни.
             BuildMountainOverlooks(); // v1.09: смотровые площадки на внешних обрывах серпантина (настил, перила, маячок, вид на долину).
             GenerateGroveSites(); // v1.09: рощи больших деревьев (долина, подножие, склоны горы) с полянами у корней для кластеров ресурсов.
-            BuildMountainGuardrails(); // v1.13: каменные/бетонные отбойники на крутых внешних поворотах серпантина над обрывом (с разрывами у смотровых площадок).
             BuildMountainWarningPosts(); // v1.13: редкие предупреждающие вешки с жёлтыми ромбами и янтарными огнями на внешней кромке серпантина.
             BuildRoadsideBeacons(); // Редкие вешки и тусклые аварийные маячки вдоль колеи (в долине).
             BuildSatelliteAndCapsule(); // Обломок спутника и сеть почтоматов с письмами на чекпоинтах.
@@ -559,17 +586,50 @@ namespace LunarVan // Пространство имён игры.
             Vector3 vanPos = vanGround + Vector3.up * 0.12f; // Чуть выше грунта.
             Vector3 vanDir = Vector3.up; // Верх фургона — мировая вертикаль.
             Vector3 vanFwd = RoadForwardAt(16f); // Смотрит вдоль дороги.
-            if (Van == null) // Первый запуск — создаём фургон.
+            bool coopNet = CoopNetwork.IsCoopActive && CoopNetwork.Manager != null && CoopNetwork.Manager.IsListening; // v1.42: активная сетевая кооп-сессия.
+            if (coopNet) // Сетевой броневик: единый NetworkObject с NetworkTransform/NetworkVariable для хоста и всех клиентов.
+            {
+                if (CoopNetwork.VanSync == null && CoopNetwork.IsHost) CoopNetwork.EnsureNetworkVanSpawned(); // Страховка: хост спавнит корень, если ещё не сделал.
+                VanNetworkSync vanNet = CoopNetwork.VanSync; // Текущий сетевой броневик (DontDestroyOnLoad).
+                if (vanNet != null)
+                {
+                    GameObject vanRoot = vanNet.gameObject; // Сетевой корень (переживает перезапуск экспедиции).
+                    VanRig existing = vanRoot.GetComponent<VanRig>(); // Визуал/физика уже собраны (повторный запуск после перезапуска сцены)?
+                    if (existing == null) // Первый запуск: собираем VanRig на сетевом корне (компоненты NetworkObject/ClientNetworkTransform/VanNetworkSync уже есть).
+                    {
+                        Van = VanRig.CreateOn(vanRoot, this, vanPos, vanDir, vanFwd); // Сборка на сетевом объекте.
+                        vanNet.BindVan(Van); // Привязка NetworkVariable/сетевых обработчиков к собранному броневику.
+                        Van.Teleport(vanPos, vanDir, vanFwd); // Фиксируем стартовую позицию (на сервере — через NetworkTransform.Teleport).
+                    }
+                    else // Перезапуск экспедиции/повторный вход в сцену — переиспользуем собранный броневик.
+                    {
+                        Van = existing; // Ссылка на броневик.
+                        Van.World = this; // Новый мир.
+                        Van.PrepareForNewExpedition(); // Сброс локальных систем (питание/шторки/радио/радар/форс/гудок).
+                        if (vanNet.Van != Van) vanNet.BindVan(Van); else vanNet.ApplyAllToVan(true); // Перепривязка/применение серверного состояния.
+                        Van.Teleport(vanPos, vanDir, vanFwd); // Перенос в новую стартовую точку (сервер синхронизирует NetworkTransform).
+                    }
+                    Van.FuelLoaded = false; // На новой планете топливо нужно добыть заново.
+                    Van.TrySetSideDoor(true); // Дверь закрыта (на клиенте состояние придёт/уже пришло NetworkVariable).
+                }
+                else if (Van == null) // Крайний фолбэк (сеть без сетевого префаба): локальный фургон, чтобы мир не остался без машины.
+                {
+                    Van = VanRig.Create(_actorsRoot, this, vanPos, vanDir, vanFwd); // Локальный.
+                    Van.FuelLoaded = false; Van.TrySetSideDoor(true);
+                }
+            }
+            else if (Van == null) // Одиночная игра/вне сети — первый запуск, создаём фургон.
             {
                 Van = VanRig.Create(_actorsRoot, this, vanPos, vanDir, vanFwd); // Создаём.
+                Van.FuelLoaded = false; // На новой планете топливо нужно добыть заново.
+                Van.TrySetSideDoor(true); // Дверь закрыта.
             }
-            else // Перелёт — переносим существующий.
+            else // Соло-перелёт — переносим существующий фургон.
             {
                 Van.Teleport(vanPos, vanDir, vanFwd); // Ставим в новую точку.
                 Van.FuelLoaded = false; // Бак пуст после перелёта.
+                Van.TrySetSideDoor(true); // Дверь закрыта.
             }
-            Van.FuelLoaded = false; // На новой планете топливо нужно добыть заново.
-            Van.TrySetSideDoor(true); // Дверь закрыта.
             // Игрок появляется на дороге в 8 метрах от стартовой площадки, лицом вдоль дороги к фургону и перевалу.
             int spawnIdx = RouteIndex(8f); // Индекс точки маршрута.
             Vector3 spawnP = Planet.RoutePoints[spawnIdx]; // Точка появления в плане.
@@ -592,6 +652,33 @@ namespace LunarVan // Пространство имён игры.
             if (Quality != null) Quality.OnWorldRebuilt(_worldRoot); // После перелёта/пересоздания мира заново регистрируем декор и применяем пресет качества.
             BuildOcean(); // v1.16: бескрайний океан вокруг острова (вода до горизонта, пена у берега, отражения) — под _worldRoot, пересоздаётся с миром.
             if (Death != null) Death.OnWorldRebuilt(); // v1.15: новая экспедиция/перелёт — скрываем экран поражения и выключаем наблюдателя.
+            WorldLayoutHash = ComputeStaticLayoutHash(); // v1.43: фиксируем хэш раскладки статической карты для сверки хоста и клиентов.
+            Debug.Log($"[LunarVan] Static map layout: version={StaticLayoutVersion}, seed={FixedMapSeed}, hash={WorldLayoutHash}, staticPickups={_pickups.Count}"); // Лог детерминированной раскладки.
+        }
+
+        // v1.43: детерминированный хэш статической геометрии/расстановки (имена + мировые позиции/повороты всех объектов GeneratedWorld).
+        // Не зависит от UnityEngine.Random и строкового GetHashCode (FNV-1a по символам) — одинаков у хоста и всех клиентов.
+        int ComputeStaticLayoutHash()
+        {
+            if (_worldRoot == null) return 0; // Нет мира.
+            int h = unchecked((int)2166136261u); // FNV offset.
+            h = unchecked(h * 16777619 ^ StaticLayoutVersion.Length); // Версия раскладки.
+            Transform[] all = _worldRoot.GetComponentsInChildren<Transform>(true); // Все объекты сгенерированного мира.
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i]; if (t == null) continue; // Защита.
+                string n = t.name; // Имя.
+                for (int c = 0; c < n.Length; c++) { h = unchecked(h ^ n[c]); h = unchecked(h * 16777619); } // Стабильный хэш имени.
+                Vector3 p = t.position; Quaternion q = t.rotation; // Мировые позиция/поворот.
+                h = unchecked(h ^ Mathf.RoundToInt(p.x * 100f)); h = unchecked(h * 16777619); // X.
+                h = unchecked(h ^ Mathf.RoundToInt(p.y * 100f)); h = unchecked(h * 16777619); // Y.
+                h = unchecked(h ^ Mathf.RoundToInt(p.z * 100f)); h = unchecked(h * 16777619); // Z.
+                h = unchecked(h ^ Mathf.RoundToInt(q.x * 1000f)); h = unchecked(h * 16777619); // QX.
+                h = unchecked(h ^ Mathf.RoundToInt(q.y * 1000f)); h = unchecked(h * 16777619); // QY.
+                h = unchecked(h ^ Mathf.RoundToInt(q.z * 1000f)); h = unchecked(h * 16777619); // QZ.
+                h = unchecked(h ^ Mathf.RoundToInt(q.w * 1000f)); h = unchecked(h * 16777619); // QW.
+            }
+            return h; // Готово.
         }
 
         // v1.16: строит водную гладь океана (60×60 км, уровень −20 м) с URP-шейдером, Normal Map ряби и маской берега по высотам Terrain.
@@ -741,54 +828,6 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        // v1.08: каменные/бетонные отбойники на самых крутых внешних поворотах серпантина над обрывом.
-        public int MountainGuardrailBlocks { get; private set; } // Число секций отбойника (для тестов/лога).
-        public int MountainGuardrailZones { get; private set; } // Число зон отбойника (внешние повороты/обрывы).
-        public Transform MountainGuardrailsRoot { get; private set; } // Корень отбойников.
-        void BuildMountainGuardrails()
-        {
-            MountainGuardrailBlocks = 0; MountainGuardrailZones = 0; // Сброс.
-            if (Planet == null || _worldRoot == null) return; // Мир не готов.
-            float L = Planet.RouteActualLength; float s0 = Planet.ClimbStartArc + 14f; // Только подъём (серпантин).
-            Transform root = RuntimeKit.Child("MountainGuardrails", _worldRoot, Vector3.zero); MountainGuardrailsRoot = root; // Контейнер.
-            Material concrete = RuntimeKit.Lit("GuardrailConcrete", new Color(0.46f, 0.45f, 0.42f), 0.05f, 0.24f); // Серый бетон.
-            Material stone = RuntimeKit.Lit("GuardrailStone", new Color(0.34f, 0.33f, 0.36f), 0.08f, 0.22f); // Тёмный камень.
-            Material stripe = RuntimeKit.Lit("GuardrailStripe", new Color(0.90f, 0.66f, 0.20f), 0.15f, 0.30f, new Color(0.30f, 0.18f, 0.04f)); // Жёлтая предупреждающая полоса.
-            Material lamp = RuntimeKit.Lit("GuardrailLamp", new Color(1f, 0.62f, 0.25f), 0f, 0.30f, new Color(1.3f, 0.62f, 0.18f)); // Янтарный габаритный огонёк.
-            // Проходим подъём с шагом 4 м; на каждом участке определяем внешнюю сторону (от горы к обрыву), крутизну поворота и перепад высоты за кромкой.
-            bool inZone = false; float zoneCooldown = 0f; int index = 0; // Состояние зоны/шаг блоков.
-            for (float s = s0; s < L - 26f; s += 4.0f)
-            {
-                if (NearOverlookArc(s, 11.2f)) { inZone = false; zoneCooldown = 0f; index = 0; continue; } // v1.09: не перекрываем въезд на смотровую площадку — разрыв отбойника.
-                Vector3 p = Planet.RouteWorldAt(s); Vector3 fwd = RoadForwardAt(s); Vector3 right = RoadRightAt(s); // Точка/оси дороги.
-                float turn = Vector3.Angle(RoadForwardAt(s - 12f), RoadForwardAt(s + 12f)); // Крутизна поворота на 24 м (градусы).
-                Vector3 toCenter = new Vector3(PlanetTerrain.MountainCenter.x - p.x, 0f, PlanetTerrain.MountainCenter.y - p.z); // Направление к центру горы.
-                float outerSide = Vector3.Dot(right, toCenter) >= 0f ? -1f : 1f; // Внешняя сторона — от вершины/центра горы.
-                Vector3 edge = p + right * (outerSide * (PlanetTerrain.RoadShelfHalfWidth + 1.05f)); // Точка на внешней кромке полки.
-                float edgeGround = Planet.SurfaceHeight(edge.x, edge.z); // Высота грунта снаружи.
-                Vector3 beyond = p + right * (outerSide * (PlanetTerrain.RoadShelfHalfWidth + 13f)); // Точка дальше за кромкой (над обрывом).
-                float drop = p.y - Planet.SurfaceHeight(beyond.x, beyond.z); // Перепад вниз за внешней кромкой.
-                bool steepTurn = turn >= 7.5f; // Крутой внешний поворот серпантина.
-                bool cliff = drop >= 2.4f && turn >= 2.2f; // Внешний обрыв с заметным изгибом.
-                if (steepTurn || cliff) { inZone = true; zoneCooldown = 26f; } // Продолжаем зону отбойника ещё немного после поворота.
-                if (!inZone) continue;
-                { // Блок каждые 4 м (секции 4,35 м с перекрытием 0,35 м — сплошной отбойник).
-                    Vector3 bp = new Vector3(edge.x, p.y + 0.48f, edge.z); // Центр блока на кромке (на уровне дороги + половина высоты).
-                    if (index == 0) MountainGuardrailZones++; // Новая зона.
-                    Transform block = RuntimeKit.Child("Guardrail", root, bp, Quaternion.LookRotation(fwd, Vector3.up)); block.position = bp; // Блок вдоль дороги.
-                    block.gameObject.layer = Layers.Prop; block.gameObject.isStatic = true; // Слой/Static.
-                    bool stoneBlock = ((MountainGuardrailBlocks / 3) % 2) == 0; // Чередование бетон/камень.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Block", block, new Vector3(0f, 0f, 0f), new Vector3(0.72f, 0.95f, 4.35f), stoneBlock ? concrete : stone, Layers.Prop, true, 0.22f); // Отбойник (с коллайдером).
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Cap", block, new Vector3(0f, 0.50f, 0f), new Vector3(0.84f, 0.12f, 4.45f), concrete, Layers.Prop, false, 0.25f); // Верхняя плита.
-                    RuntimeKit.Primitive(PrimitiveType.Cube, "Stripe", block, new Vector3(-outerSide * 0.38f, 0.10f, 0f), new Vector3(0.03f, 0.22f, 3.6f), stripe, Layers.Prop, false, 0.28f); // Светоотражающая полоса со стороны дороги.
-                    if ((MountainGuardrailBlocks % 4) == 0) RuntimeKit.Primitive(PrimitiveType.Cube, "Lamp", block, new Vector3(0f, 0.60f, 0f), new Vector3(0.17f, 0.10f, 0.30f), lamp, Layers.Prop, false, 0.3f); // Янтарный габарит.
-                    MountainGuardrailBlocks++; // Счётчик.
-                }
-                index++; zoneCooldown -= 4f; if (zoneCooldown <= 0f && !steepTurn && !cliff) { inZone = false; zoneCooldown = 0f; index = 0; } // Выход из зоны.
-            }
-            Debug.Log($"[LunarVan] Mountain guardrails: zones={MountainGuardrailZones}, blocks={MountainGuardrailBlocks} (climb arc {Planet.ClimbStartArc:0}..{L:0} m)"); // Лог.
-        }
-
         // v1.13: редкие предупреждающие вешки на внешней кромке серпантина (каждые ~96 м): полосатая стойка, жёлтый ромб-отражатель,
         // янтарный огонёк; не ставятся у чекпоинтов, мостов и смотровых площадок. Без коллайдеров — только визуальные ориентиры над обрывом.
         public int MountainWarningPosts { get; private set; } // Число вешек серпантина (диагностика).
@@ -811,7 +850,7 @@ namespace LunarVan // Пространство имён игры.
                 Vector3 p = Planet.RouteWorldAt(s); Vector3 right = RoadRightAt(s); // Точка/направление.
                 Vector3 toCenter = new Vector3(PlanetTerrain.MountainCenter.x - p.x, 0f, PlanetTerrain.MountainCenter.y - p.z); // К центру горы.
                 float outer = Vector3.Dot(right, toCenter) >= 0f ? -1f : 1f; // Внешняя сторона (над обрывом).
-                Vector3 dir = RouteOffsetDir(s, outer * (PlanetTerrain.RoadShelfHalfWidth + 0.72f)); // Чуть за кромкой полотна, перед отбойником.
+                Vector3 dir = RouteOffsetDir(s, outer * (PlanetTerrain.RoadShelfHalfWidth + 0.72f)); // Чуть за кромкой полотна.
                 Transform frame = MakeSurfaceFrame($"MountainWarningPost_{idx}", dir, RoadForwardAt(s), root); // Фрейм на грунте.
                 idx++; MountainWarningPosts++; // Счётчики.
                 RuntimeKit.Primitive(PrimitiveType.Cube, "Base", frame, new Vector3(0f, 0.10f, 0f), new Vector3(0.46f, 0.22f, 0.46f), concrete, Layers.Prop, false, 0.25f); // Основание.
@@ -882,7 +921,7 @@ namespace LunarVan // Пространство имён игры.
                     RuntimeKit.Primitive(PrimitiveType.Cube, "Flag", frame, new Vector3(0.78f, 3.35f, 0f), new Vector3(0.55f, 0.32f, 0.025f), RuntimeKit.Lit("FlagWhite", new Color(0.86f, 0.91f, 0.95f), 0f, 0.2f), Layers.Prop, false); // Полотнище.
                     AddDecorLight(frame, "CheckpointLight", new Vector3(0f, 2.7f, -0.7f), new Color(0.55f, 0.86f, 1f), 1.1f, 7.5f); // Декоративная подсветка маяка.
                 }
-                AssignRenderLayer(frame, Layers.LargeLandmarks); // v1.11: станция чекпоинта — крупный объект (R_large = R_small × 1.7).
+                AssignRenderLayer(frame, Layers.LargeLandmarks); // v1.11: станция чекпоинта — крупный объект (LargeLandmarks по пресету (не ближе 80 м)).
                 _checkpointArc.Add(s); // Запоминаем дугу.
                 _checkpointPos.Add(frame.position + frame.up * 1.2f); // Позиция для проверки близости.
                 _checkpointTops.Add(top.GetComponent<Renderer>()); // Рендерер верхушки для смены цвета.
@@ -1078,9 +1117,18 @@ namespace LunarVan // Пространство имён игры.
             if (!silent) UI.Toast($"Чекпоинт {index + 1}/{_checkpointOn.Count} активирован. {(index == _checkpointOn.Count - 1 ? "Финиш: сдайте научную квоту на терминале маяка-резонатора и заправьте фургон." : "Дорога ведёт дальше.")}", 4f); // Сообщение.
             if (!silent) // Автосохранение на чекпоинте (не на стартовом silent-чекпоинте при загрузке/новой игре).
             {
-                if (AutoSave != null) AutoSave.SaveNow("checkpoint"); // JSON-сохранение сессии на хосте + индикатор «Автосохранение...».
+                // v1.36: не пишем JSON+диск синхронно в кадре активации чекпоинта — откладываем на следующий кадр, чтобы убрать фриз на подъёме.
+                if (AutoSave != null) { if (isActiveAndEnabled) StartCoroutine(DeferredCheckpointSave()); else AutoSave.SaveNow("checkpoint"); }
                 if (Tutorial != null) Tutorial.NotifyCheckpointActivated(index); // Обучение: шаг 4 завершается на следующем чекпоинте.
             }
+            if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastCheckpointActivated(index); // v1.43: мгновенно обновляем маяк у всех клиентов.
+        }
+
+        // v1.36: отложенное автосохранение чекпоинта (следующий кадр, вне пика активации/спавна эффектов).
+        IEnumerator DeferredCheckpointSave()
+        {
+            yield return null; // Следующий кадр.
+            if (AutoSave != null) AutoSave.SaveNow("checkpoint"); // JSON-сохранение сессии на хосте + индикатор «Автосохранение...».
         }
 
         // Ставит редкие ненавязчивые ориентиры вдоль маршрута каждые 70 м (в 4,2–5,6 м от оси, чередуя стороны):
@@ -1098,7 +1146,7 @@ namespace LunarVan // Пространство имён игры.
             int index = 0; // Номер ориентира.
             for (float s = 38f; s < L - 22f; s += 70f) // Каждые 70 м (в пределах 60–80 м — редко и ненавязчиво, без пропусков на стоянках).
             {
-                if (Planet.IsClimbArc(s)) continue; // v1.08: на серпантине горы вместо вех — отбойники и маяки перевалов.
+                if (Planet.IsClimbArc(s)) continue; // v1.08: на серпантине горы вместо вех — маяки перевалов.
                 index++; // Следующий.
                 float side = (index % 2 == 0) ? 1f : -1f; // Чередуем стороны.
                 float lat = side * (4.2f + (index * 37 % 10) / 10f * 1.4f); // 4,2–5,6 м от оси (на обочине, вне полотна).
@@ -1437,7 +1485,7 @@ namespace LunarVan // Пространство имён игры.
         // v0.86: локальный спавн выброшенного из инвентаря предмета в мире (хост/оффлайн или применение сетевого снимка).
         // Создаёт 3D-модель (Blender-префаб ресурса/инструмента или примитивы), коллайдер подбора, маркер и запись WorldPickup.
         // keyOverride — стабильный ключ из сетевого снимка; пустой — генерируем новый (хост/оффлайн).
-        public WorldPickup SpawnDroppedPickupLocal(string id, string name, int count, Vector3 pos, Vector3 forward, string keyOverride = null)
+        public WorldPickup SpawnDroppedPickupLocal(string id, string name, int count, Vector3 pos, Vector3 forward, string keyOverride = null, Vector3 throwVelocity = default)
         {
             if (count <= 0 || string.IsNullOrWhiteSpace(id)) return null; // Нечего спавнить.
             ItemDef def = ItemCatalog.Get(id, name, 0, null); // Единый itemId/название/лимит стака.
@@ -1452,8 +1500,9 @@ namespace LunarVan // Пространство имён игры.
             WorldPickup rec = SpawnPickup(pos, def.Id, def.DisplayName, Mathf.Min(count, def.MaxStack), def.MaxStack, def.IsResource, forward, _pickups.Count, metal, ice, board, chip, crystal, polymer, markerMat, false, -1);
             if (rec != null)
             {
-                rec.Dropped = true; rec.DropKey = baseKey; rec.DropForward = forward; rec.DroppedCount = rec.Count; LastDroppedPickup = rec; // Помечаем как выброшенный и запоминаем последний.
+                rec.Dropped = true; rec.NetKey = baseKey; rec.DropKey = baseKey; rec.DropForward = forward; rec.DroppedCount = rec.Count; LastDroppedPickup = rec; // Помечаем как выброшенный и запоминаем последний.
                 _droppedByKey[baseKey] = rec; // Регистрируем по ключу (независимо от индекса _pickups).
+                _dynamicByKey[baseKey] = rec; // v1.43: единый реестр динамических предметов.
                 if (count > def.MaxStack) // Если стак больше лимита — остаток отдельными стаками рядом (редкий случай).
                 {
                     int left = count - def.MaxStack; int extraNo = 1;
@@ -1462,11 +1511,40 @@ namespace LunarVan // Пространство имён игры.
                         int part = Mathf.Min(def.MaxStack, left); left -= part; string extraKey = baseKey + "_" + extraNo++; // Уникальный ключ остатка.
                         WorldPickup extra = SpawnPickup(pos + new Vector3(0.35f * (_pickups.Count - rec.Index), 0f, 0f), def.Id, def.DisplayName, part, def.MaxStack, def.IsResource, forward, _pickups.Count, metal, ice, board, chip, crystal, polymer, markerMat, false, -1);
                         if (extra == null) break;
-                        extra.Dropped = true; extra.DropKey = extraKey; extra.DropForward = forward; extra.DroppedCount = extra.Count; _droppedByKey[extraKey] = extra; // Остаток тоже по ключу.
+                        extra.Dropped = true; extra.NetKey = extraKey; extra.DropKey = extraKey; extra.DropForward = forward; extra.DroppedCount = extra.Count; _droppedByKey[extraKey] = extra; _dynamicByKey[extraKey] = extra; // Остаток тоже по ключу.
                     }
                 }
             }
+            if (rec != null && throwVelocity.sqrMagnitude > 0.01f) // v1.46: брошенный предмет (Q) летит по короткой баллистической дуге.
+            {
+                Transform frame = rec.Go.transform.parent; Vector3 start = new Vector3(pos.x, (frame != null ? frame.position.y : pos.y) + 1.15f, pos.z); // Старт на высоте руки над точкой выброса.
+                if (frame != null) { ThrownPickupFlight flight = frame.gameObject.AddComponent<ThrownPickupFlight>(); flight.Begin(this, rec, start, throwVelocity); } // Запускаем полёт.
+            }
             return rec; // Созданная запись (или null).
+        }
+
+        // v1.46: бросить предмет из руки (удержание Q) — с баллистическим полётом и сбиванием игрока при попадании.
+        public WorldPickup ThrowPickupItem(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
+        {
+            if (count <= 0 || string.IsNullOrWhiteSpace(id)) return null; // Нечего бросать.
+            ItemDef def = ItemCatalog.Get(id, name, 0, null); // Канонический itemId.
+            if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // Клиент кооп-сессии: авторитетный спавн/полёт на хосте.
+            {
+                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestThrowPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, velocity); // Запрос серверу.
+                return null; // Появится у всех после RPC хоста.
+            }
+            WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, null, velocity); // Локальный/хост-спавн с полётом.
+            if (CoopNetwork.IsCoopActive) CoopNetwork.NotifyWorldChanged(); // Ускоряем отправку снимка клиентам.
+            if (rec != null && CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastThrownPickup(rec, pos, forward, velocity); // Мгновенно запускаем полёт у всех клиентов.
+            return rec;
+        }
+
+        // v1.46: клиент создаёт брошенный предмет по RPC хоста (тот же старт/скорость → одинаковый полёт и попадания).
+        public void ApplyThrownPickupNetwork(string key, string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
+        {
+            if (string.IsNullOrWhiteSpace(id) || count <= 0) return; // Защита.
+            string k = string.IsNullOrEmpty(key) ? ("throw_" + _nextDropKey++) : key; // Ключ.
+            WorldPickup rec; if (!_droppedByKey.TryGetValue(k, out rec) || rec == null) rec = SpawnDroppedPickupLocal(id, name, count, pos, forward, k, velocity); // Создаём с полётом, если ещё нет.
         }
 
         // v0.86: выброс предмета из инвентаря игроком. Клиент коопа отправляет запрос хосту (Radmin VPN), хост/оффлайн спавнит локально и рассылает снимком.
@@ -1481,6 +1559,7 @@ namespace LunarVan // Пространство имён игры.
             }
             WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward); // Локальный/хост-спавн.
             if (CoopNetwork.IsCoopActive) CoopNetwork.NotifyWorldChanged(); // Ускоряем отправку снимка клиентам.
+            if (rec != null && CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastDroppedPickup(rec); // v1.43: мгновенно создаём брошенный предмет у всех клиентов.
             return rec;
         }
 
@@ -1526,11 +1605,7 @@ namespace LunarVan // Пространство имён игры.
         // v0.86: отметить выброшенный предмет подобранным по сетевому ключу (хост или применение снимка у клиента).
         public void MarkDroppedPickupTakenNetwork(string key)
         {
-            if (string.IsNullOrEmpty(key)) return; // Нет ключа.
-            WorldPickup p; if (!_droppedByKey.TryGetValue(key, out p) || p == null || p.Taken) return; // Не найден/уже подобран.
-            p.Taken = true; // Помечаем.
-            if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
-            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
+            MarkDynamicPickupTakenNetwork(key); // v1.43: единый реестр динамических предметов.
         }
 
         // Расставляет крупные камни (Kenney) вдоль маршрута, чтобы мир не выглядел пустым.
@@ -2505,7 +2580,7 @@ namespace LunarVan // Пространство имён игры.
             LODGroup lg = root.gameObject.AddComponent<LODGroup>(); // Компонент LODGroup.
             LOD[] lods = new LOD[2]; // Два уровня: полный и упрощённый.
             lods[0] = new LOD(0.20f, all); // Полный силуэт вблизи и на среднем плане (с учётом QualitySettings.lodBias).
-            lods[1] = new LOD(0.025f, simplified); // Упрощённый силуэт вдали; ниже порога объект отсекается.
+            lods[1] = new LOD(0.005f, simplified); // v1.36: упрощённый силуэт вдали; отсечение LODGroup не ближе 80 м (дальше работает layerCullDistances).
             lg.SetLODs(lods); // Применяем.
             lg.RecalculateBounds(); // Пересчитываем границы.
             lg.size = Mathf.Max(lg.size, height); // Габарит для расчёта экранной доли.
@@ -2613,13 +2688,20 @@ namespace LunarVan // Пространство имён игры.
             QuotaCrystalCount = c; QuotaSampleCount = sm; // Сохраняем.
         }
 
+        // v1.36: кэш классификации id для квоты (0 — кристалл, 1 — прочий ресурс, 2 — не ресурс) — без Trim/ToLower/аллокаций каждый кадр.
+        static readonly Dictionary<string, byte> QuotaKindCache = new Dictionary<string, byte>(32, System.StringComparer.Ordinal);
         // Учитывает один стак ресурса в квоту (кристаллы — crystal/crystal_dust, пробы грунта/ресурсы — все прочие ресурсы).
         static void AddQuotaFromStack(ItemStack st, ref int crystals, ref int samples)
         {
             if (st == null || st.Count <= 0 || string.IsNullOrEmpty(st.Id)) return; // Пусто.
-            string id = ItemCatalog.NormalizeId(st.Id); // Канонический id.
-            if (id == "crystal" || id == "crystal_dust") { crystals += st.Count; return; } // Кристаллы.
-            ItemDef def = ItemCatalog.Get(id, st.DisplayName); if (st.IsResource || def.IsResource) samples += st.Count; // Пробы грунта/ресурсы (любые прочие ресурсы).
+            if (!QuotaKindCache.TryGetValue(st.Id, out byte kind)) // Классифицируем id один раз.
+            {
+                string id = ItemCatalog.NormalizeId(st.Id); // Канонический id (только при первом появлении id).
+                if (id == "crystal" || id == "crystal_dust") kind = 0; // Кристаллы.
+                else { ItemDef def = ItemCatalog.Get(id, st.DisplayName); kind = (st.IsResource || def.IsResource) ? (byte)1 : (byte)2; } // Прочие ресурсы/не ресурс.
+                QuotaKindCache[st.Id] = kind; // Запоминаем.
+            }
+            if (kind == 0) crystals += st.Count; else if (kind == 1) samples += st.Count; // Суммируем без аллокаций.
         }
 
         // Короткая строка о том, чего не хватает для научной квоты (для терминала маяка-резонатора и подсказок).
@@ -2679,19 +2761,204 @@ namespace LunarVan // Пространство имён игры.
             return best; // Результат.
         }
 
-        // v0.23: регистрирует упавший осколок жилы как подбираемый по E предмет «Кристалл».
-        public WorldPickup RegisterMiningShard(GameObject go, int count, Vector3 pos)
+        // v1.43: снимок приземлившихся осколков жил (сервер → клиенты; ключ/позиция/количество/подобран).
+        public DroppedPickupNet[] CaptureShardsNetwork()
         {
+            List<DroppedPickupNet> list = new List<DroppedPickupNet>(); // Результат.
+            for (int i = 0; i < _pickups.Count; i++)
+            {
+                WorldPickup p = _pickups[i]; if (p == null || !p.Shard || string.IsNullOrEmpty(p.NetKey)) continue; // Только осколки с ключом.
+                list.Add(new DroppedPickupNet { key = p.NetKey, id = p.Id, name = p.Name, count = Mathf.Max(1, p.Count), pos = p.Pos, forward = Vector3.forward, taken = p.Taken }); // Данные.
+            }
+            return list.ToArray(); // Готово.
+        }
+
+        // v1.43: клиент применяет снимок приземлившихся осколков (создаёт недостающие по ключу, скрывает уже подобранные).
+        public void ApplyShardsNetwork(DroppedPickupNet[] list)
+        {
+            if (list == null) return; // Нет данных.
+            for (int i = 0; i < list.Length; i++)
+            {
+                DroppedPickupNet d = list[i]; if (d == null || string.IsNullOrEmpty(d.key)) continue; // Защита.
+                if (_dynamicByKey.TryGetValue(d.key, out WorldPickup existing) && existing != null) { if (d.taken) MarkDynamicPickupTakenNetwork(d.key); continue; } // Уже есть.
+                SpawnRemoteShardLanded(d.key, d.pos - Vector3.up * 0.22f, d.count); // Создаём/фиксируем приземлившийся осколок (p.Pos хранится с подъёмом 0.22).
+                if (d.taken) MarkDynamicPickupTakenNetwork(d.key); // Уже подобран.
+            }
+        }
+
+        // v1.43: находит динамический предмет (осколок/выброшенный) по стабильному сетевому ключу.
+        public WorldPickup FindDynamicPickup(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null; // Нет ключа.
+            if (_dynamicByKey.TryGetValue(key, out WorldPickup p) && p != null) return p; // Нашли.
+            if (_droppedByKey.TryGetValue(key, out p) && p != null) return p; // Совместимость.
+            return null; // Нет.
+        }
+
+        // v1.43: статический предмет карты по индексу (только неподвижные предметы, не выброшенные и не осколки).
+        public WorldPickup GetStaticPickup(int index)
+        {
+            if (index < 0 || index >= _pickups.Count) return null; // Неверный индекс.
+            WorldPickup p = _pickups[index]; if (p == null || p.Dropped || p.Shard || !string.IsNullOrEmpty(p.NetKey)) return null; // Не статический.
+            return p; // Готово.
+        }
+
+        // v1.43: сервер (или клиент по RPC) помечает подобранным статический предмет/осколок/выброшенный по индексу или ключу.
+        public void MarkPickupTakenNetwork(int index, string key = null)
+        {
+            WorldPickup p = !string.IsNullOrEmpty(key) ? FindDynamicPickup(key) : null; // Сначала по стабильному ключу.
+            if (p == null && index >= 0 && index < _pickups.Count) p = _pickups[index]; // Затем по индексу (статический предмет).
+            if (p == null || p.Taken) return; // Уже подобран/не найден.
+            p.Taken = true; // Помечаем.
+            if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
+            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
+        }
+
+        // v1.43: пометить динамический предмет подобранным по ключу (снимок/мгновенный RPC).
+        public void MarkDynamicPickupTakenNetwork(string key)
+        {
+            WorldPickup p = FindDynamicPickup(key); if (p == null || p.Taken) return; // Не найден/уже подобран.
+            p.Taken = true; // Флаг.
+            if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
+            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // Маркер.
+        }
+
+        // v1.43: применить выдачу подобранного предмета локальному игроку (после серверного разрешения).
+        public void ApplyLocalPickupGrant(int index, string key, string id, string name, int count, int maxStack, bool resource)
+        {
+            if (Inventory == null || count <= 0) return; // Защита.
+            int left = Inventory.Add(id, name, count, maxStack, resource); // Пытаемся положить в инвентарь.
+            int added = count - Mathf.Max(0, left); // Сколько реально поместилось.
+            if (added <= 0) { if (UI != null) UI.Toast("Рюкзак полон — освободите место"); return; } // Не поместилось.
+            RecordCollectedFromPickup(id, resource, added); // Учитываем в квоте/статистике.
+            if (UI != null) UI.Toast(left > 0 ? $"Взято частично: {name} ×{added}, осталось {left}" : $"Получено: {name} ×{added}"); // Сообщение.
+            if (ContextHints != null) ContextHints.NotifyPickedUp(id); // Подсказка.
+            if (Tutorial != null && id == "crystal") Tutorial.NotifyCrystalPicked(); // Обучение.
+            if (left > 0 && Player != null) // Не поместившийся остаток выбрасываем рядом (сервер создаст предмет для всех).
+            {
+                Vector3 fwd = Player.transform.forward; Vector3 pos = Player.transform.position + fwd * 1.2f + Vector3.up * 0.05f;
+                DropPickupItem(id, name, left, pos, fwd); // Через серверный запрос сброса.
+            }
+            if (UI != null) UI.RefreshHotbar(); // Обновить HUD.
+        }
+
+        // v1.43: серверный старт осколка → RPC всем клиентам (одинаковая стартовая позиция/импульс).
+        public void NotifyShardSpawned(string key, Vector3 pos, Quaternion rot, Vector3 scale, Vector3 linVel, Vector3 angVel, int count)
+        {
+            if (CoopNetwork.Session != null && CoopNetwork.IsHost) CoopNetwork.Session.BroadcastShardSpawned(key, pos, rot, scale, linVel, angVel, count); // Рассылка.
+        }
+
+        public void RegisterShardObject(string key, CrystalShardPickup shard)
+        {
+            if (!string.IsNullOrEmpty(key) && shard != null) _shardsByKey[key] = shard; // v1.43: реестр осколков по ключу.
+        }
+
+        // v1.43: серверный момент приземления осколка → RPC всем клиентам (финальная позиция/фиксация).
+        public void NotifyShardLanded(string key, Vector3 pos, int count)
+        {
+            if (CoopNetwork.Session != null && CoopNetwork.IsHost) CoopNetwork.Session.BroadcastShardLanded(key, pos, count); // Рассылка.
+        }
+
+        // v1.43: клиент создаёт летящий осколок по серверному RPC (те же стартовые позиция/поворот/масштаб/скорости).
+        public CrystalShardPickup SpawnRemoteShardFlying(string key, Vector3 pos, Quaternion rot, Vector3 scale, Vector3 linVel, Vector3 angVel, int count)
+        {
+            if (string.IsNullOrEmpty(key)) return null; // Нет ключа.
+            if (_shardsByKey.TryGetValue(key, out CrystalShardPickup existing) && existing != null) return existing; // Уже создан.
+            CrystalShardPickup shard = CreateShardPickupObject("CrystalShard_" + key, pos, rot, scale, key, Mathf.Max(1, count), true, false, linVel, angVel); // Создаём летящий осколок.
+            return shard; // Готово.
+        }
+
+        // v1.43: клиент фиксирует осколок в серверной точке приземления; если осколок не летел (поздний вход/пропуск RPC) — создаёт приземлившийся.
+        public CrystalShardPickup CompleteRemoteShardLanding(string key, Vector3 pos, int count)
+        {
+            if (string.IsNullOrEmpty(key)) return null; // Нет ключа.
+            if (_shardsByKey.TryGetValue(key, out CrystalShardPickup shard) && shard != null) { shard.LandAt(pos); return shard; } // Уже есть объект — фиксируем.
+            return SpawnRemoteShardLanded(key, pos, count); // Создаём приземлившийся осколок.
+        }
+
+        // v1.43: создаёт приземлившийся (неподвижный) осколок с подбираемым WorldPickup по стабильному ключу.
+        public CrystalShardPickup SpawnRemoteShardLanded(string key, Vector3 pos, int count)
+        {
+            if (string.IsNullOrEmpty(key)) return null; // Нет ключа.
+            if (_dynamicByKey.TryGetValue(key, out WorldPickup existingPickup) && existingPickup != null) // Уже зарегистрирован.
+            {
+                return existingPickup.Go != null ? existingPickup.Go.GetComponent<CrystalShardPickup>() : null; // Существующий компонент.
+            }
+            if (_shardsByKey.TryGetValue(key, out CrystalShardPickup flying) && flying != null) // v1.43: осколок уже создан (летит/приземлился) — фиксируем его, не дублируем.
+            {
+                flying.LandAt(pos); // Фиксация/регистрация.
+                return flying; // Готово.
+            }
+            CrystalShardPickup shard = CreateShardPickupObject("CrystalShard_" + key, pos, Quaternion.identity, Vector3.one, key, Mathf.Max(1, count), true, true, Vector3.zero, Vector3.zero); // Создаём.
+            if (shard != null) { shard.LandAt(pos); shard.gameObject.SetActive(!( _dynamicByKey.TryGetValue(key, out WorldPickup rec) && rec != null && rec.Taken)); } // Сразу фиксируем на грунте/регистрируем.
+            return shard; // Готово.
+        }
+
+        // v1.43: конструктор визуала/физики осколка (используется серверным SpawnDroppedShard и клиентскими RPC-спавнами).
+        CrystalShardPickup CreateShardPickupObject(string name, Vector3 worldPos, Quaternion rotation, Vector3 scale, string key, int count, bool remote, bool kinematic, Vector3 linVel, Vector3 angVel)
+        {
+            Transform root = _worldRoot != null ? _worldRoot : null; // Куда класть осколок.
+            GameObject go = new GameObject(name); // Корень осколка.
+            if (root != null) go.transform.SetParent(root, false); // В мир.
+            go.transform.position = worldPos; go.transform.rotation = rotation; go.transform.localScale = scale; // Позиция/поворот/масштаб.
+            go.layer = Layers.Prop; // Слой.
+            Transform visRoot = null; // Корень визуала.
+            GameObject prefab = LoadResourcePrefab("CrystalShard"); // Префаб осколка.
+            if (prefab != null)
+            {
+                GameObject vis = UnityEngine.Object.Instantiate(prefab, go.transform, false); // Модель.
+                vis.name = "CrystalShardModel"; vis.transform.localPosition = Vector3.zero; vis.transform.localRotation = Quaternion.identity; vis.transform.localScale = Vector3.one;
+                RuntimeKit.SetLayer(vis, Layers.Prop); // Слой.
+                CrystalVein.DisableRockPartsStatic(vis.transform); // Без каменного основания.
+                visRoot = vis.transform; // Запоминаем.
+            }
+            else // Запасной куб.
+            {
+                GameObject fallback = GameObject.CreatePrimitive(PrimitiveType.Cube); fallback.name = "CrystalShardFallback"; fallback.transform.SetParent(go.transform, false);
+                fallback.transform.localScale = new Vector3(0.28f, 0.65f, 0.28f); fallback.transform.localRotation = Quaternion.Euler(18f, 35f, 12f);
+                Collider fc = fallback.GetComponent<Collider>(); if (fc != null) UnityEngine.Object.Destroy(fc);
+                fallback.GetComponent<Renderer>().sharedMaterial = RuntimeKit.Lit("PickCrystal", new Color(0.58f, 0.38f, 0.95f), 0.1f, 0.5f, new Color(0.80f, 0.38f, 1.7f));
+                RuntimeKit.SetLayer(fallback, Layers.Prop);
+            }
+            CrystalVein.DisableRockPartsStatic(go.transform); // Страховка.
+            if (visRoot != null && TryVisualLocalBounds(go.transform, out Bounds vb0)) visRoot.localPosition = new Vector3(-vb0.center.x, -vb0.min.y, -vb0.center.z); // Низ на y=0.
+            CrystalVein.EnsureNeonShardMaterialsStatic(go.transform); // Неоновое свечение.
+            BoxCollider bc = go.GetComponent<BoxCollider>(); if (bc == null) bc = go.AddComponent<BoxCollider>(); // Коллайдер.
+            bc.isTrigger = false; bc.enabled = true; FitBoxColliderToVisual(bc, go.transform); // Габариты.
+            Rigidbody rb = go.AddComponent<Rigidbody>(); // Физика.
+            rb.mass = 1.4f; rb.useGravity = true; rb.linearDamping = 0.08f; rb.angularDamping = 0.35f; rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic; rb.interpolation = RigidbodyInterpolation.Interpolate;
+            if (kinematic) { rb.isKinematic = true; rb.detectCollisions = false; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+            else { rb.linearVelocity = linVel; rb.angularVelocity = angVel; } // Импульс.
+            CrystalShardPickup shard = go.GetComponent<CrystalShardPickup>(); if (shard == null) shard = go.AddComponent<CrystalShardPickup>(); // Компонент.
+            shard.Init(this, Mathf.Max(1, count), key, remote); // Инициализация (с ключом и флагом удалённого).
+            _shardsByKey[key] = shard; // Реестр ключей.
+            if (kinematic) { bc.isTrigger = true; bc.enabled = true; } // После фиксации коллайдер — триггер подбора.
+            return shard; // Готово.
+        }
+
+        // v1.43: локальная регистрация приземлившегося осколка с ключом (сервер/соло/клиент).
+        public WorldPickup RegisterMiningShard(GameObject go, int count, Vector3 pos, string netKey = null)
+        {
+            string key = !string.IsNullOrEmpty(netKey) ? netKey : "shard_local_" + (_nextDropKey++); // Стабильный ключ.
+            if (_dynamicByKey.TryGetValue(key, out WorldPickup old) && old != null) return old; // Уже зарегистрирован.
             ItemDef cdef = ItemCatalog.Get("crystal", "Кристалл"); // v0.83: единый itemId/лимит стака ресурса (50).
             WorldPickup rec = new WorldPickup // Запись предмета.
             {
                 Go = go, Id = cdef.Id, Name = cdef.DisplayName, Count = Mathf.Max(1, count), MaxStack = cdef.MaxStack, Resource = cdef.IsResource, // Данные кристалла.
                 Pos = pos + Vector3.up * 0.22f, Marker = null, MarkerUntil = 0f, Taken = false, SideLoot = false, PoiIndex = -1, // Позиция/маркер.
-                HitCollider = go != null ? go.GetComponent<Collider>() : null // v0.77: точный триггер-коллайдер осколка для прицельного E.
+                HitCollider = go != null ? go.GetComponent<Collider>() : null, // v0.77: точный триггер-коллайдер осколка для прицельного E.
+                NetKey = key, Shard = true // v1.43: стабильный сетевой ключ и признак осколка.
             };
             rec.Index = _pickups.Count; // Сетевой индекс (совпадает с позицией в списке).
             _pickups.Add(rec); // В общий список подбираемых предметов.
+            _dynamicByKey[key] = rec; // В реестр динамических по ключу.
             return rec; // Готово.
+        }
+
+        // v0.23: регистрирует упавший осколок жилы как подбираемый по E предмет «Кристалл» (совместимость без ключа).
+        public WorldPickup RegisterMiningShard(GameObject go, int count, Vector3 pos)
+        {
+            return RegisterMiningShard(go, count, pos, null); // Старый вызов.
         }
 
         // v0.77: локальные габариты реальной 3D-модели (активные включённые рендереры/меши) в координатах root.
@@ -2846,18 +3113,8 @@ namespace LunarVan // Пространство имён игры.
         public int[] CaptureTakenPickupIndices()
         {
             List<int> list = new List<int>(); // Результат.
-            for (int i = 0; i < _pickups.Count; i++) if (_pickups[i] != null && _pickups[i].Taken && !_pickups[i].Dropped) list.Add(i); // Подобранные обычные предметы (выброшенные синхронизируются по ключу).
+            for (int i = 0; i < _pickups.Count; i++) if (_pickups[i] != null && _pickups[i].Taken && !_pickups[i].Dropped && !_pickups[i].Shard && string.IsNullOrEmpty(_pickups[i].NetKey)) list.Add(i); // v1.43: только статические предметы карты (выброшенные и осколки — по стабильным ключам).
             return list.ToArray(); // Готово.
-        }
-
-        // Помечает предмет подобранным по сети (без начисления в локальный инвентарь клиента) и скрывает его визуал.
-        public void MarkPickupTakenNetwork(int index)
-        {
-            if (index < 0 || index >= _pickups.Count) return; // Неверный индекс.
-            WorldPickup p = _pickups[index]; if (p == null || p.Taken) return; // Уже подобран.
-            p.Taken = true; // Помечаем.
-            if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
-            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
         }
 
         // Применяет список подобранных предметов от хоста.
@@ -2883,10 +3140,10 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Активация чекпоинта по запросу клиента на хосте (с обычным тостом и автосохранением хоста).
-        public void ActivateCheckpointFromNetwork(int index)
+        public void ActivateCheckpointFromNetwork(int index, bool silent = false)
         {
             if (index < 0 || index >= _checkpointOn.Count || _checkpointOn[index]) return; // Неверный/уже активен.
-            ActivateCheckpoint(index); // Штатная активация хоста.
+            ActivateCheckpoint(index, silent); // Штатная активация хоста/клиента по сети.
         }
 
         // Ближайший незавершённый чекпоинт к позиции игрока/фургона (клиент просит хост активировать).
@@ -2951,6 +3208,8 @@ namespace LunarVan // Пространство имён игры.
             if (mb != null) // Почтомат с письмом.
             {
                 mb.Read = true; // Помечаем почтомат открытым (состояние сохраняется в сессии v0.19).
+                if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) { if (CoopNetwork.Session != null) CoopNetwork.Session.RequestMailboxServerRpc(mb.Index); } // v1.43: клиент → сервер (обновление у всех).
+                else if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastMailboxRead(mb.Index); // Хост → всем сразу.
                 UI.ShowNote(mb.Title, mb.Author, mb.Body); // Открываем письмо (та же механика записок).
                 return true; // Обработано.
             }
@@ -2960,7 +3219,11 @@ namespace LunarVan // Пространство имён игры.
                 if (_finaleTriggered) { UI.Toast("Резонатор уже запущен — идёт финальная эвакуация.", 3f); return true; } // Повторное нажатие во время катсцены.
                 if (!QuotaMet) { UI.Toast($"Терминал маяка-резонатора: квота не выполнена · {QuotaRemainingText()} (сейчас: {QuotaProgressText()})", 5f); return true; } // Квота ещё не набрана — подсказываем, чего не хватает.
                 if (!Van.OrbitalModuleInstalled) { UI.Toast("Сначала установите орбитальный модуль (в прототипе он уже стоит)."); return true; } // Нет модуля.
-                if (!Van.FuelLoaded) { Van.FuelLoaded = true; UI.Toast($"Образцы приняты ({QuotaProgressText()}). Резонатор на вершине запускается!", 5f); } // Заправляем и запускаем финальную сцену.
+                if (!Van.FuelLoaded) // Заправляем и запускаем финальную сцену (в коопе — сервер подтверждает топливо всем).
+                {
+                    Van.FuelLoaded = true; UI.Toast($"Образцы приняты ({QuotaProgressText()}). Резонатор на вершине запускается!", 5f);
+                    if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastVanFuel(true); // Клиенты получают FuelLoaded=true.
+                }
                 RequestSummitFinaleFromTerminal(); // Хост/одиночка стартуют сразу; клиент просит хоста запустить синхронно для всех.
                 return true; // Обработано.
             }
@@ -2973,8 +3236,14 @@ namespace LunarVan // Пространство имён игры.
                     if (vein != null) // Можно ставить.
                     {
                         if (!player.Inventory.Remove(MiningTools.MiniDrill, 1)) { UI.Toast("Нет мини-буровой установки в рюкзаке"); return true; } // Списываем предмет.
-                        CrystalDrill drill = SpawnDrillAt(vein, player.transform.position); // Ставим перед жилой.
                         if (player.HandItems != null) player.HandItems.RefreshNow(true); // Модель в руке исчезает сразу.
+                        if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // v1.43: клиент просит сервер создать авторитетную буровую.
+                        {
+                            if (CoopNetwork.Session != null) CoopNetwork.Session.RequestPlaceDrillServerRpc(vein.VeinIndex, player.transform.position); // ServerRpc.
+                            UI.Toast("Мини-буровая установка устанавливается…", 2.2f); // Сообщение (копия появится по сети).
+                            return true; // Обработано.
+                        }
+                        CrystalDrill drill = SpawnDrillAt(vein, player.transform.position); // Ставим перед жилой (хост/соло).
                         UI.Toast(drill != null ? $"Мини-буровая установка установлена (заряд {Mathf.RoundToInt(drill.Charge)}%): бурит жилу автоматически" : "Не удалось установить буровую установку", 3.4f); // Сообщение.
                         return true; // Обработано.
                     }
@@ -2983,13 +3252,20 @@ namespace LunarVan // Пространство имён игры.
             WorldPickup p = aimPickup && player != null ? FindAimedPickup(player.PlayerCamera, 3.8f) : NearestPickup(pos, 2.9f); // v0.77: прицельный Raycast или совместимый радиальный поиск.
             if (p != null) // Если есть предмет.
             {
-                int left = Inventory.Add(p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Пытаемся положить в инвентарь.
+                if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // v1.43: подбор контролирует сервер (предмет выдаётся после разрешения/проверки занятости).
+                {
+                    if (!Inventory.HasSpaceFor(p.Id, 1, p.MaxStack)) { UI.Toast("Рюкзак полон — освободите место"); return true; } // Нет места — не беспокоим сервер.
+                    if (CoopNetwork.Session != null) CoopNetwork.Session.RequestPickupKeyServerRpc(p.Index, !string.IsNullOrEmpty(p.NetKey) ? p.NetKey : (p.DropKey ?? "")); // ServerRpc подбора.
+                    return true; // Обработано (предмет появится после GrantPickupClientRpc).
+                }
+                int left = Inventory.Add(p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Пытаемся положить в инвентарь (хост/соло).
                 if (left == p.Count) { UI.Toast("Рюкзак полон — освободите место"); return true; } // Не поместилось ничего.
                 if (left > 0) { p.Count = left; UI.Toast($"Взято частично, осталось {left}"); return true; } // Поместилось частично.
                 p.Taken = true; // Помечаем подобранным.
                 RecordCollectedFromPickup(p.Id, p.Resource, p.Count); // v1.25: учитываем вклад в квоту/статистику забега.
                 if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
                 if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
+                if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastPickupTaken(p); // v1.43: мгновенно скрываем у всех клиентов.
                 UI.Toast($"Получено: {p.Name} ×{p.Count}"); // Сообщение.
                 if (ContextHints != null) ContextHints.NotifyPickedUp(p.Id); // Первый кристалл → микро-подсказка о заправке (v0.19).
                 if (Tutorial != null && p.Id == "crystal") Tutorial.NotifyCrystalPicked(); // Обучение: шаг «Ресурсы и кристаллы».
@@ -3310,8 +3586,15 @@ RefreshQuotaCounts(); // v1.24: актуальный прогресс научн
         string _lastObjectiveTitle = "", _lastObjectiveGoal = ""; // v0.34: последний отправленный текст задания (не дёргаем баннер каждый кадр).
         int _objKeyExp = -1, _objKeyNext = -1, _objKeyState = -1; // v1.11: ключ состояния цели — строки формируются только при изменении (0 GC в кадре).
         int _objKeyCrystals = -1, _objKeySamples = -1, _objKeyQuotaMet = -1; // v1.24: ключ прогресса научной квоты.
-        // Обновляет строку цели в HUD (v1.11: без интерполяции строк каждый кадр — только при смене состояния).
+        float _objectiveTimer; // v1.36: троттлинг HUD-цели (10 раз/с вместо каждого кадра).
+        // v1.36: обновление строки цели по таймеру (0.1 с) — без лишней работы в каждом кадре.
         void UpdateObjective()
+        {
+            _objectiveTimer -= Time.unscaledDeltaTime; if (_objectiveTimer > 0f) return; _objectiveTimer = 0.1f;
+            RefreshObjectiveNow();
+        }
+        // Обновляет строку цели в HUD (v1.11: без интерполяции строк каждый кадр — только при смене состояния).
+        void RefreshObjectiveNow()
         {
             RefreshQuotaCounts(); // v1.24: актуальные счётчики квоты (кристаллы/пробы грунта-ресурсы).
             int shownC = Mathf.Min(QuotaCrystalCount, QuotaCrystals), shownS = Mathf.Min(QuotaSampleCount, QuotaSamples); bool qMet = QuotaMet;
@@ -3345,6 +3628,7 @@ RefreshQuotaCounts(); // v1.24: актуальный прогресс научн
         void UpdateClimbRadioIntercept()
         {
             if (_climbInterceptPlayed || _finaleTriggered || _launching || IsCoopClient || Planet == null || Van == null) return; // Уже играли / финал уже начался / клиент ждёт RPC хоста / мир не готов.
+            _climbRadioCheckTimer -= Time.deltaTime; if (_climbRadioCheckTimer > 0f) return; _climbRadioCheckTimer = 0.25f; // v1.36: не гоняем линейный поиск по трассе каждый кадр во время подъёма.
             float arc = Planet.NearestRouteArc(Van.transform.position); // Пройденная дуга маршрута по ближайшей точке к фургону.
             if (arc < ClimbInterceptTriggerArc) return; // Ещё не въехали на подъём серпантина.
             _climbInterceptPlayed = true; // Один раз за экспедицию.
@@ -3480,7 +3764,7 @@ RefreshQuotaCounts(); // v1.24: актуальный прогресс научн
             IsTutorialCompleted = data.version >= 3 && data.isTutorialCompleted; // Флаг прохождения обучения.
             ShownHints.Clear(); // Показанные контекстные подсказки.
             if (data.version >= 3 && data.shownHints != null) foreach (string hint in data.shownHints) if (!string.IsNullOrEmpty(hint)) ShownHints.Add(hint);
-            UpdateObjective(); // Сразу обновляем строку цели.
+            RefreshObjectiveNow(); // Сразу обновляем строку цели.
             if (Tutorial != null) Tutorial.OnSaveApplied(IsTutorialCompleted); // Обучение не запускается, если оно уже пройдено/пропущено.
             if (ContextHints != null) ContextHints.OnSaveApplied(); // Синхронизируем список показанных подсказок.
             if (AutoSave != null) AutoSave.ResetTimer(); // После загрузки — новый 15-минутный интервал.

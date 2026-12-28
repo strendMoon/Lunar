@@ -3,6 +3,7 @@ using System.Collections.Generic; // List.
 using System.IO; // File, Directory, Path.
 using UnityEngine; // JsonUtility, Application, SceneManager.
 using UnityEngine.SceneManagement; // SceneManager.
+using Unity.Netcode; // NetworkManager (определение кооп-сессии при перезапуске).
 
 namespace LunarVan // Пространство имён игры.
 {
@@ -39,7 +40,7 @@ namespace LunarVan // Пространство имён игры.
         public List<ItemSave> slots = new List<ItemSave>(); // Основные ячейки.
         public List<ItemSave> quick = new List<ItemSave>(); // Быстрые слоты.
         public bool hasEquipment; // Есть ли сохранённая экипировка (новые сохранения v0.10.0+).
-        public List<ItemSave> equipment = new List<ItemSave>(); // 5 слотов экипировки (slot 0..4).
+        public List<ItemSave> equipment = new List<ItemSave>(); // v1.38: 2 слота экипировки (0 — шлем, 1 — рюкзак с O₂).
         public float oxygen = 100f; // Заряд баллона кислорода 0..100.
         public float filterCharge; // Ресурс активного фильтра от радиации 0..100.
         public int filterHost; // Где активен фильтр: 0 — нет, 1 — прямо, 2 — шлем, 3 — рюкзак.
@@ -357,8 +358,10 @@ namespace LunarVan // Пространство имён игры.
             if (ps == null || ps.equipment == null) return; // Нечего восстанавливать.
             foreach (ItemSave s in ps.equipment) // По записям.
             {
-                if (s == null || s.slot < 0 || s.slot >= inv.Equipment.Length || string.IsNullOrEmpty(s.id)) continue; // Защита.
-                inv.ForceEquip(s.slot, new ItemStack(s.id, s.name, Mathf.Max(1, s.count), Mathf.Max(1, s.maxStack), s.resource)); // Ставим предмет, если он подходит слоту.
+                if (s == null || string.IsNullOrEmpty(s.id)) continue; // Защита.
+                string id = ItemCatalog.NormalizeId(s.id); int slot = EquipmentRules.SlotForItem(id); // v1.38: старые слоты 0..4 → актуальные по id (рюкзак из старого слота 4 переносится в слот 1, одежда отбрасывается).
+                if (slot < 0 || slot >= inv.Equipment.Length) continue; // Устаревший предмет (jacket/pants/shoes) или неизвестный id.
+                inv.ForceEquip(slot, new ItemStack(id, s.name, Mathf.Max(1, s.count), Mathf.Max(1, s.maxStack), s.resource)); // Ставим предмет, если он подходит слоту.
             }
             inv.Normalize(); // v0.83: канонические itemId/лимиты стака.
         }
@@ -427,26 +430,45 @@ namespace LunarVan // Пространство имён игры.
             SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру.
         }
 
-        // v1.12: новая кооп-экспедиция хоста — удаляет ТОЛЬКО save_coop.json (одиночный сейв не трогается) и грузит чистый мир.
-        public static void StartNewCoopGame()
+        // v1.41: подготовка новой кооп-экспедиции хоста без локальной загрузки сцены (саму сцену грузит NetworkManager.SceneManager.LoadScene для всех).
+        public static void PrepareNewCoopGame()
         {
             SaveSystem.Delete(SaveBranch.Multiplayer); // Чистый кооп-сейв (save_solo.json остаётся нетронутым).
             LoadOnStart = false; PendingBranch = SaveBranch.Multiplayer; PendingSlot = SaveSystem.CoopSlot; Time.timeScale = 1f; AudioListener.pause = false; // Флаги.
-            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру.
+        }
+
+        // v1.12: новая кооп-экспедиция хоста — удаляет ТОЛЬКО save_coop.json (одиночный сейв не трогается) и грузит чистый мир.
+        public static void StartNewCoopGame()
+        {
+            PrepareNewCoopGame(); // Флаги/чистый кооп-сейв.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Локальная загрузка (соло/фолбэк); в сетевом коопе используется NetworkManager.SceneManager.LoadScene.
+        }
+
+        // v1.41: подготовка продолжения кооп-экспедиции хоста без локальной загрузки сцены.
+        public static void PrepareContinueCoopGame()
+        {
+            if (!SaveSystem.HasSave(SaveBranch.Multiplayer)) { PrepareNewCoopGame(); return; } // Нет сейва — стартуем чистую.
+            LoadOnStart = true; PendingBranch = SaveBranch.Multiplayer; PendingSlot = SaveSystem.CoopSlot; Time.timeScale = 1f; AudioListener.pause = false; // Флаги.
         }
 
         // v1.12: продолжение кооп-экспедиции хоста из Saves/Multiplayer/save_coop.json (если файла нет — новая кооп-экспедиция).
         public static void ContinueCoopGame()
         {
-            if (!SaveSystem.HasSave(SaveBranch.Multiplayer)) { StartNewCoopGame(); return; } // Нет сейва — стартуем чистую.
-            LoadOnStart = true; PendingBranch = SaveBranch.Multiplayer; PendingSlot = SaveSystem.CoopSlot; Time.timeScale = 1f; AudioListener.pause = false; // Флаги.
-            SceneManager.LoadScene("LunarVan_Prototype"); // Загружаем игру (хост применит save_coop.json).
+            PrepareContinueCoopGame(); // Флаги/ветка.
+            SceneManager.LoadScene("LunarVan_Prototype"); // Локальная загрузка (хост применит save_coop.json).
+        }
+
+        // v1.41: подготовка клиента к перезагрузке сцены через NetworkManager.SceneManager (без локального SceneManager.LoadScene — иначе рассинхрон).
+        public static void PrepareClientCoopRestart()
+        {
+            LoadOnStart = false; PendingBranch = SaveBranch.Multiplayer; PendingSlot = SaveSystem.CoopSlot; Time.timeScale = 1f; AudioListener.pause = false; // Клиент не грузит локальный сейв.
         }
 
         // v0.53: «Начать заново» — сбрасывает прогресс ТЕКУЩЕЙ ветки (соло или кооп-хост), не затрагивая вторую.
         public static void ResetProgressForRestart()
         {
-            bool coopHost = CoopNetwork.IsCoopActive && CoopNetwork.IsHost; // Перезапуск кооп-экспедиции хостом.
+            // v1.41: ориентируемся на факт активной сетевой сессии (IsListening), а не только на Role — иначе хост мог случайно уйти в одиночную ветку.
+            bool coopHost = (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening) || (CoopNetwork.IsCoopActive && CoopNetwork.IsHost);
             LoadOnStart = false; // Новый мир, без применения сохранения.
             PendingBranch = coopHost ? SaveBranch.Multiplayer : SaveBranch.Singleplayer; // Ветка текущего режима.
             PendingSlot = coopHost ? SaveSystem.CoopSlot : SaveSystem.DefaultSlot; // Слот ветки.

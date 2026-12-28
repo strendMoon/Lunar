@@ -202,7 +202,7 @@ namespace LunarVan // Пространство имён игры.
                 AddLabel(_content, waiting ? "…" : GameSettings.KeyLabel(GameSettings.KeyFor(a)), 370f, y, 150f, rowH, 17, waiting ? Accent : Ink, TextAnchor.MiddleCenter); // Текущая клавиша.
                 UiWidgets.MakeButton(_content, waiting ? "Нажмите клавишу…" : "Изменить", 530f, y - 1f, 190f, 24f, () => { _awaiting = a; Rebuild(); }, 14); // Кнопка запуска переназначения.
             }
-            AddLabel(_content, "Нажмите «Изменить» и затем нужную клавишу. Esc — отмена. Клавиши 1–5 (быстрые слоты), ЛКМ (сканер) и Esc (пауза) фиксированы.", 0f, 142f + GameSettings.Actions.Length * rowH + 4f, 1000f, 44f, 15, Muted, TextAnchor.UpperLeft); // Пояснение.
+            AddLabel(_content, "Нажмите «Изменить» и затем нужную клавишу. Esc — отмена. Клавиши 1–5 (быстрые слоты), Q (выброс предмета), Tab (сводка задач), ЛКМ (сканер) и Esc (пауза) фиксированы. По умолчанию инвентарь — I, радио/эмоция — B.", 0f, 142f + GameSettings.Actions.Length * rowH + 4f, 1000f, 44f, 15, Muted, TextAnchor.UpperLeft); // Пояснение.
         }
 
         // Создаёт текстовую метку в координатах от левого верхнего угла родителя.
@@ -222,6 +222,7 @@ namespace LunarVan // Пространство имён игры.
                 {
                     if (ctrl == null || !ctrl.wasPressedThisFrame) continue; // Не нажата в этом кадре.
                     if (ctrl.keyCode == Key.Escape) { _awaiting = null; _escapeFrame = Time.frameCount; Rebuild(); return; } // Esc — отмена.
+                    if (GameSettings.IsReservedKey(ctrl.keyCode)) { _awaiting = null; Rebuild(); return; } // v1.45: Q и Tab зарезервированы (выброс предмета / сводка задач).
                     GameSettings.SetKey(_awaiting.Value, ctrl.keyCode); // Назначаем клавишу.
                     _awaiting = null; Rebuild(); return; // Одно нажатие — одна привязка.
                 }

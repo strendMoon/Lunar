@@ -204,7 +204,7 @@ namespace LunarVan // Пространство имён игры.
             if (t == null) return 0; if (!t.gameObject.activeSelf) return 0; t.gameObject.SetActive(false); return 1; // Скрыть и посчитать.
         }
 
-        // Перенастраивает/создаёт LODGroup: LOD0 — все новые рендереры, LOD1 — упрощённый набор (строго меньше LOD0, ≥1), дальний порог 0.025.
+        // Перенастраивает/создаёт LODGroup: LOD0 — все новые рендереры, LOD1 — упрощённый набор (строго меньше LOD0, ≥1), дальний порог 0.005 (без отсечения ближе 80 м).
         void SetEnvironmentLod(Transform root, float height, Renderer[] all, params Renderer[] simplified)
         {
             if (root == null) return; // Нет корня.
@@ -220,7 +220,7 @@ namespace LunarVan // Пространство имён игры.
             if (lg == null) return; // Защита от дубликата/недоступности компонента.
             LOD[] lods = new LOD[2]; // Два уровня.
             lods[0] = new LOD(0.20f, full.ToArray()); // Полный силуэт.
-            lods[1] = new LOD(0.025f, simple.ToArray()); // Упрощённый вдали.
+            lods[1] = new LOD(0.005f, simple.ToArray()); // v1.36: упрощённый вдали; отсечение LODGroup не ближе 80 м.
             lg.SetLODs(lods); lg.RecalculateBounds(); lg.size = Mathf.Max(lg.size, height); lg.fadeMode = LODFadeMode.None; // Применяем.
         }
 

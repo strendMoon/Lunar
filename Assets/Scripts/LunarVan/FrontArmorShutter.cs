@@ -33,14 +33,17 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Переключает лобовые шторки (E при наведении на лобовое стекло/шторки).
+        // v1.42: в кооперативе — через серверную NetworkVariable<bool> (VanRig.ToggleFrontShutter).
         public void Toggle()
         {
-            SetOpen(!IsOpen, true); // Инвертируем с звуком механизма.
+            if (Van != null) { Van.ToggleFrontShutter(); return; } // Через владельца (соло — локально, кооп — сеть).
+            SetOpen(!IsOpen, true, true); // Без владельца — прямое переключение.
         }
 
         // Принудительно задаёт состояние (сеть/загрузка/аварийная герметизация); анимация плавно догонит цель.
-        public void SetOpen(bool open, bool playSound = true)
+        public void SetOpen(bool open, bool playSound = true, bool force = false)
         {
+            if (!force && Van != null && Van.DriverAtWheel && IsOpen != open) return; // v1.37: за рулём лобовая бронешторка не меняет положение.
             bool changed = IsOpen != open; // Изменилось ли состояние.
             IsOpen = open; // Новое состояние.
             RefreshLamp(); // Индикатор на кожухе.

@@ -20,13 +20,13 @@ namespace LunarVan // Пространство имён игры.
     {
         [Tooltip("Одноразовые и зацикленные SFX: UI, броневик, приборка, буря.")]
         public SfxClipEntry[] sfx = new SfxClipEntry[0]; // Таблица SFX.
-        [Tooltip("4 вариации шага по лунному реголиту (Assets/Audio/Footsteps/regolith_*.ogg).")]
-        public AudioClip[] footstepsRegolith = new AudioClip[0]; // Реголит.
-        [Tooltip("4 вариации шага по металлу — ступени/мосты (Assets/Audio/Footsteps/metal_*.ogg).")]
+        [Tooltip("4 вариации мягкого шага по лунному реголиту (Assets/Audio/Footsteps/Soft/regolith_soft_*.wav).")]
+        public AudioClip[] footstepsRegolith = new AudioClip[0]; // Реголит (v1.40: Assets/Audio/Footsteps/Soft/regolith_soft_*.wav).
+        [Tooltip("4 вариации мягкого шага по металлу — ступени/мостики (Assets/Audio/Footsteps/Soft/metal_soft_*.wav).")]
         public AudioClip[] footstepsMetal = new AudioClip[0]; // Металл.
-        [Tooltip("4 вариации шага по настилу кабины (Assets/Audio/Footsteps/van_*.ogg).")]
+        [Tooltip("4 вариации мягкого шага по настилу кабины (Assets/Audio/Footsteps/Soft/van_soft_*.wav).")]
         public AudioClip[] footstepsVan = new AudioClip[0]; // Кабина.
-        [Tooltip("v1.01: одиночный удар шага персонажа (Assets/Audio/Footsteps/Step_Single/step_char.wav) — PlayOneShot по Animation Event OnFootstep.")]
+        [Tooltip("v1.40: мягкий одиночный фолбэк-шаг (Assets/Audio/Footsteps/Soft/step_char_soft.wav).")]
         public AudioClip footstepSingle; // Основной одиночный шаг.
         [Tooltip("Радио «Тишина FM» (Assets/Audio/Music/radio_tishina.ogg).")]
         public AudioClip radioTishina; // Радио 1.
@@ -36,7 +36,7 @@ namespace LunarVan // Пространство имён игры.
         public AudioClip gameplayMusic; // Бесшовная кроссфейд-музыка GameScene.
         [Tooltip("Звук удушья/вакуума игрока (Assets/Audio/Vehicle/suffocation.ogg).")]
         public AudioClip suffocation; // Удушье.
-        [Tooltip("Звук радиационного тика игрока (Assets/Audio/Vehicle/radiation_tick.ogg).")]
+        [Tooltip("v1.40: атмосферный звук урона от бури (Assets/Audio/Vehicle/storm_damage.wav).")]
         public AudioClip radiationTick; // Радиация.
         [Tooltip("v1.23: реплика «Гелиос» на старте экспедиции (Assets/Audio/Voice/intro_helios.wav).")]
         public AudioClip introHelios; // Вступительное сообщение станции «Гелиос».

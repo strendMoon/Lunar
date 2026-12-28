@@ -32,6 +32,13 @@ namespace LunarVan // Пространство имён игры.
         int _coopSaveUiTick; // v1.12: обновление строки кооп-сейва раз в ~1 с (не читаем файл каждый тик лобби).
         readonly Text[] _slotTexts = new Text[4]; // Тексты 4 слотов лобби.
         Button _joinCancelButton, _copyIpButton, _startHostButton, _joinConnectButton; // Кнопки.
+        RectTransform _disconnectPanel; // v1.44: модальное окно «Соединение разорвано: хост завершил сессию».
+        Text _disconnectText; // Текст уведомления.
+        Button _disconnectOkButton; // Кнопка «ОК».
+        public RectTransform DisconnectNoticePanel => _disconnectPanel; // Доступ для тестов.
+        public Text DisconnectNoticeText => _disconnectText; // Текст для тестов.
+        public Button DisconnectNoticeOkButton => _disconnectOkButton; // Кнопка «ОК» для тестов.
+        public bool IsDisconnectNoticeOpen => _disconnectPanel != null && _disconnectPanel.gameObject.activeSelf; // Открыто ли уведомление.
         float _lobbyUiTimer; // Таймер обновления лобби.
         public RectTransform RoomPanel => _roomPanel; // Доступ для тестов.
         public RectTransform JoinPanel => _joinPanel; // Доступ для тестов.
@@ -54,12 +61,57 @@ namespace LunarVan // Пространство имён игры.
         {
             Time.timeScale = 1f; AudioListener.pause = false; // v1.14: снимаем возможную паузу времени и слушателя.
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // В меню курсор виден.
-            GameSettings.Load(); // Читаем настройки.
+            GameSettings.Load(); // Читаем настройки (сохранённый QualityIndex игрока не меняем).
             CharacterProfile.Load(); // v0.26: загружаем профиль персонажа (ник, внешность, одежда) из PlayerPrefs.
-            GameSettings.ApplyAll(); // Применяем звук/графику/управление.
+            GameSettings.MenuUltraOverride = true; // v1.36: главное меню всегда на Ультра — Bloom/Emission метеорита независимо от настроек игрока.
+            GameSettings.ApplyAll(); // Применяем звук/графику/управление (графика — профиль Ультра).
             if (HasMaterializedScene()) { BindMaterializedScene(); MainMenuBackdropBuilder.EnsureRuntimeEffects(transform); } // v0.58: в сцене уже есть готовый Canvas/камера/экраны — только привязываем ссылки и обработчики; v0.90: Bloom камеры меню.
             else { BuildBackdrop(); BuildUi(); UiWidgets.EnsureEventSystem(); MainMenuBackdropBuilder.EnsureRuntimeEffects(transform); } // Фолбэк для пустой сцены (старый рантайм-режим).
             RefreshMainContinueButton(); // v1.12: «Продолжить» проверяет и грузит ТОЛЬКО одиночный сейв (save_solo.json).
+            Time.timeScale = 1f; AudioListener.pause = false; // v1.44: меню всегда в реальном времени.
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // v1.44: курсор свободен.
+            EnsureDisconnectNotice(); // v1.44: создаём окно уведомления об обрыве связи.
+            string notice = CoopNetwork.ConsumeMainMenuNotice(); // v1.44: если клиента выбросило из-за отключения хоста — показываем сообщение.
+            if (!string.IsNullOrEmpty(notice)) ShowDisconnectNotice(notice); // Всплывающее окно с кнопкой «ОК».
+        }
+
+        // v1.44: создаёт скрытое модальное окно уведомления о разрыве соединения (поверх всех панелей главного меню).
+        void EnsureDisconnectNotice()
+        {
+            if (_disconnectPanel != null || _canvas == null) return; // Уже создано / нет Canvas.
+            _disconnectPanel = RuntimeKit.UiPanel("DisconnectNoticePanel", _canvas.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение всего экрана.
+            RectTransform box = RuntimeKit.UiPanel("DisconnectNotice", _disconnectPanel, new Color(0.05f, 0.09f, 0.15f, 0.985f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820f, 340f)); // Центральная панель.
+            RuntimeKit.UiPanel("TopAccent", box, Accent, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(-72f, 4f)); // Акцентная линия сверху.
+            RuntimeKit.UiText("Title", box, "LUNAR BOARD · СОЕДИНЕНИЕ", RuntimeKit.UiFont(), 20, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(44f, -64f), new Vector2(-44f, -28f)); // Заголовок.
+            _disconnectText = RuntimeKit.UiText("Message", box, CoopNetwork.HostDisconnectedNotice, RuntimeKit.UiFont(), 26, Ink, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(44f, 92f), new Vector2(-44f, -108f)); // Текст уведомления.
+            _disconnectOkButton = UiWidgets.MakeButton(box, "ОК", 300f, 238f, 220f, 58f, CloseDisconnectNotice, 22); // Кнопка «ОК».
+            _disconnectPanel.gameObject.SetActive(false); // Изначально скрыто.
+        }
+
+        // v1.44: показывает модальное окно «Соединение разорвано: хост завершил сессию» с кнопкой «ОК».
+        public void ShowDisconnectNotice(string message)
+        {
+            EnsureDisconnectNotice(); if (_disconnectPanel == null) return; // Нет UI.
+            if (_joinPanel != null) _joinPanel.gameObject.SetActive(false); // Прячем окно подключения.
+            if (_roomPanel != null) _roomPanel.gameObject.SetActive(false); // Прячем лобби.
+            if (_settings != null && _settings.IsOpen) _settings.Close(); // Настройки.
+            if (_character != null && _character.IsOpen) _character.Close(); // Персонажа.
+            if (_mainPanel != null) _mainPanel.gameObject.SetActive(true); if (_leftShade != null) _leftShade.gameObject.SetActive(true); // Основное меню на фоне.
+            if (_disconnectText != null) _disconnectText.text = string.IsNullOrEmpty(message) ? CoopNetwork.HostDisconnectedNotice : message; // Текст.
+            _disconnectPanel.gameObject.SetActive(true); _disconnectPanel.SetAsLastSibling(); // Поверх всего.
+            Time.timeScale = 1f; AudioListener.pause = false; Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Реальное время/курсор.
+        }
+
+        // v1.44: закрывает окно уведомления по кнопке «ОК»/Esc.
+        public void CloseDisconnectNotice()
+        {
+            if (_disconnectPanel != null) _disconnectPanel.gameObject.SetActive(false); // Скрываем.
+            RefreshMainContinueButton(); // Актуализируем кнопки меню.
+        }
+
+        void OnDestroy()
+        {
+            GameSettings.MenuUltraOverride = false; // v1.36: при выходе из меню возвращаем игровой профиль игрока (QualityIndex не менялся).
         }
 
         // v0.58: проверяет, что сцена уже материализована (есть MenuCanvas и MenuCamera, созданные Editor-скриптом запекания).
@@ -380,6 +432,7 @@ namespace LunarVan // Пространство имён игры.
             if (_lobbyUiTimer <= 0f) { _lobbyUiTimer = 0.25f; RefreshMainContinueButton(); RefreshLobbyUi(); RefreshJoinUi(); } // Обновляем 4 раза в секунду (v1.12: + доступность «Продолжить» по наличию save_solo.json).
             if (SettingsPanelEscapeConsumed()) return; // Esc только что отменил переназначение — не закрываем панель.
             bool esc = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame; // Нажат Esc.
+            if (IsDisconnectNoticeOpen) { if (esc) CloseDisconnectNotice(); return; } // v1.44: пока открыто уведомление — Esc закрывает только его.
             if (!esc) return; // Не нажат.
             if (_character != null && _character.IsOpen) { _character.Close(); return; } // Закрываем экран персонажа.
             if (_settings != null && _settings.IsOpen) { _settings.Close(); return; } // Закрываем настройки.

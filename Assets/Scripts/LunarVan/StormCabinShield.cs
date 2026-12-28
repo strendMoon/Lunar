@@ -57,8 +57,9 @@ namespace LunarVan // Пространство имён игры.
                 trig.radiusScale = 1f; // Полный радиус коллайдера.
                 trig.SetCollider(0, col); // Внутренний коллайдер-триггер салона броневика.
                 ParticleSystem.CollisionModule coll = ps.collision; // Модуль столкновений (маска слоёв, по которой работает триггер).
-                coll.collidesWith |= layerBit; // Разрешаем слой коллайдера салона.
-                coll.enabled = false; // Сами столкновения частиц с рельефом не нужны — только триггер.
+                coll.collidesWith = layerBit; // v1.37: только слой коллайдера салона — без столкновений с рельефом/декором.
+                coll.enableDynamicColliders = true; // Триггер движется вместе с броневиком (динамический коллайдер).
+                coll.enabled = true; // v1.37: модуль Triggers в Unity работает только при включённом Collision-модуле (раньше был выключен — частицы пролетали сквозь стёкла).
                 ok = true; // Настроено.
             }
             TriggerModuleConfigured = ok; // Флаг для тестов.
@@ -84,8 +85,10 @@ namespace LunarVan // Пространство имён игры.
                     ParticleSystem.Particle p = _buffer[i]; // Частица.
                     if (p.remainingLifetime <= 0f) continue; // Уже мертва.
                     Vector3 lp = ct.InverseTransformPoint(p.position) - _center; // В локальных координатах салона.
-                    if (Mathf.Abs(lp.x) > _halfExtents.x || Mathf.Abs(lp.y) > _halfExtents.y || Mathf.Abs(lp.z) > _halfExtents.z) continue; // Снаружи — оставляем.
-                    p.remainingLifetime = 0f; p.velocity = Vector3.zero; _buffer[i] = p; changed = true; KilledCount++; // Внутри салона — мгновенно гасим.
+                    // v1.37: учитываем размер билборда — крупная частица (3–6 м) с центром снаружи всё равно пересекала бы корпус/стёкла; гасим и её.
+                    float margin = p.GetCurrentSize(ps) * 0.72f + 0.12f;
+                    if (Mathf.Abs(lp.x) > _halfExtents.x + margin || Mathf.Abs(lp.y) > _halfExtents.y + margin || Mathf.Abs(lp.z) > _halfExtents.z + margin) continue; // Снаружи — оставляем.
+                    p.remainingLifetime = 0f; p.velocity = Vector3.zero; _buffer[i] = p; changed = true; KilledCount++; // Внутри салона (или пересекает его) — мгновенно гасим.
                 }
                 if (changed) ps.SetParticles(_buffer, n); // Применяем.
             }

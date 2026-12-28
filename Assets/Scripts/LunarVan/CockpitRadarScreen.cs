@@ -70,6 +70,7 @@ namespace LunarVan // Пространство имён игры.
         {
             Van = van; MonitorRoot = monitorRoot; ScreenTransform = screenTransform; ScreenRenderer = screenRenderer; // Ссылки.
             CompassArrow = compassArrow; StatusLabel = statusLabel; PowerButton = powerButton; // Компас/подпись/кнопка.
+            if (CompassArrow != null) CompassArrow.gameObject.SetActive(false); // v1.37: стрелка на чекпоинт и точка по центру убраны — на экране чистое изображение с камеры.
             // --- RenderTexture 320×240 с билинейной фильтрацией (мягкая читаемая ретро-картинка) ---
             RenderTexture rt = new RenderTexture(TextureWidth, TextureHeight, 16, RenderTextureFormat.ARGB32); // 320×240.
             rt.name = "RadarNightVisionRT"; rt.filterMode = FilterMode.Bilinear; rt.wrapMode = TextureWrapMode.Clamp; // Билинейная фильтрация/без повторов.
@@ -132,6 +133,7 @@ namespace LunarVan // Пространство имён игры.
         // Переключает питание экрана (вызывается кнопкой на корпусе монитора / кодом).
         public bool Toggle()
         {
+            if (Van != null && Van.NetworkSyncActive) return Van.ToggleRadarScreen(); // v1.42: в коопе — через серверную NetworkVariable<bool> RadarScreenOn.
             return SetOn(!IsOn, false); // Инверсия; звук клика даёт кнопка/вызывающий код.
         }
 
@@ -217,9 +219,11 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Обновляет стрелку-компас на следующий неактивный чекпоинт (или финальный терминал/площадку).
+        // v1.37: стрелка и центральная точка удалены с экрана — метод оставлен совместимости и ничего не рисует.
         void UpdateCompass()
         {
             HasCompassTarget = false; // По умолчанию цели нет.
+            if (CompassArrow == null) return; // Чистое изображение с камеры без наложений (не тратим TryGetNextCheckpointTarget каждый кадр).
             if (Van != null && Van.World != null) // Мир доступен.
             {
                 Vector3 target; if (Van.World.TryGetNextCheckpointTarget(Van.transform.position, out target)) // Нашли следующую цель.

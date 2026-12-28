@@ -17,7 +17,7 @@ namespace LunarVan // Пространство имён игры.
         public const string OverheadResourcePath = "Prototype/Vehicle/OverheadShutterPanel";
         public const string OverheadFbxAssetPath = "Assets/Models/Vehicle/OverheadShutterPanel.fbx";
         // v0.87: потолочная консоль вынесена чуть вперёд на верхнюю перекладину над лобовым стеклом и наклонена вниз-назад под 45° к экипажу.
-        public static readonly Vector3 OverheadLocalPosition = new Vector3(0f, 3.055f, 2.60f); // v0.87: чуть впереди прежнего места (2.42), целиком в салоне под потолком, не на проекции лобового стекла..
+        public static readonly Vector3 OverheadLocalPosition = new Vector3(0f, 3.11f, 2.60f); // v1.37: поднята ближе к потолку (3.11 вместо 3.055), верх панели у кромки потолка 3.25 — не перекрывает верхний обзор лобового стекла..
         public static readonly Vector3 CrtLocalOffset = new Vector3(-0.74f, 0f, 0f); // Смещение ЭЛТ-корпуса радара/камеры бури влево на свободное место торпедо (оси DashboardPanel).
         // v0.63: дополнительный наклон камеры/ЭЛТ вниз-назад к торпедо (вокруг мировой X), чтобы её верхний край лёг в уровень с горизонтом приборной панели.
         public static readonly Vector3 CrtPivotLocal = new Vector3(-0.715f, 0f, 0.10f); // Ось наклона в осях DashboardPanel (центр основания ЭЛТ).

@@ -128,6 +128,18 @@ namespace LunarVan // Пространство имён игры.
             _engineWasDead = !HasPower; // Стартовое состояние блокировки.
         }
 
+        // v1.42: сброс энергосистемы для новой экспедиции (перезапуск сцены переиспользует постоянный сетевой броневик).
+        public void ResetForNewExpedition()
+        {
+            chargePercent = 100f; // Полный заряд.
+            HeadlightsOn = true; InteriorLightsOn = true; // Тумблеры включены по умолчанию.
+            ActiveQuirk = VehicleQuirk.None; QuirkTimeLeft = 0f; QuirkCount = 0; _immunity = 0f; GeneratorGlow = 0f; ConnectionSpark = 0f; // Без сбоев.
+            EngineOn = false; Throttle01 = 0f; DriveSpeed01 = 0f; Uphill01 = 0f; EngineLoad01 = 0f; EngineDrainPerSecond = 0f; LastDrainPerSecond = 0f; // Двигатель.
+            LowBatteryWarning = false; LowBatteryBeepCount = 0; _lowBeepTimer = 0f; // Предупреждение.
+            _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; RechargeCounter = 0; LastRechargeType = 0; // Заправка.
+            _engineWasDead = false; _stormActivePrev = false; _stormQuirkRolled = false; SealingActive = false; _initializedOnce = true; // Флаги.
+        }
+
         // v0.25: задаёт нагрузку двигателя на текущем кадре (вызывается VanRig перед Tick).
         // throttleInput — газ -1..1; forwardSpeed — скорость вперёд, м/с; maxSpeed — максимальная скорость; uphill01 — 0..1 крутизна подъёма; engineOn — зажигание/водитель за рулём.
         public void SetDriveState(float throttleInput, float forwardSpeed, float maxSpeed, float uphill01, bool engineOn = true)
@@ -300,6 +312,33 @@ namespace LunarVan // Пространство имён игры.
             OnCrystalCharged?.Invoke(); // Событие (визуальный импульс).
             if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.95f, 1.22f, 1.5f, 24f, Van.transform); // Энергетический импульс (SFX, 3D).
             return true; // Успех.
+        }
+
+        // v1.43: серверная зарядка энергоприёмника по ServerRpc (клиент списал предмет из своего инвентаря, заряд применяет сервер).
+        public float ServerAddCharge(int kind)
+        {
+            if (kind == 1) // Кристалл: плавно +22% за ~1.2 c.
+            {
+                float room = 100f - chargePercent - _pendingCharge; if (room <= 0.5f) return 0f; // Нет места.
+                float amount = Mathf.Min(Mathf.Max(1f, crystalChargePercent), room); // +22% в пределах 100%.
+                float starter = Mathf.Min(amount * 0.08f, room); // Небольшая стартовая порция сразу.
+                chargePercent = Mathf.Min(100f, chargePercent + starter); // Старт.
+                float rest = amount - starter; _pendingCharge += rest; PendingCharge = _pendingCharge; // Плавный остаток.
+                _rechargeRatePerSecond = Mathf.Max(_rechargeRatePerSecond, crystalChargePercent / Mathf.Max(0.05f, crystalRechargeSeconds)); // Скорость.
+                RechargeCounter++; LastRechargeType = 1; GeneratorGlow = 1f; OnCrystalCharged?.Invoke(); // Счётчик/свечение/событие.
+                if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.85f, 1f, 1.5f, 22f, Van.transform); // Звук.
+                return amount; // Прирост.
+            }
+            if (kind == 2) // Энергоячейка: мгновенно +65%.
+            {
+                if (chargePercent >= 99.5f) return 0f; // Полная.
+                float before = chargePercent; chargePercent = Mathf.Min(100f, chargePercent + Mathf.Max(1f, energyCellChargePercent)); // Мгновенно.
+                if (chargePercent >= 99.5f) { _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; } // Полный бак.
+                RechargeCounter++; LastRechargeType = 2; GeneratorGlow = 1f; OnCrystalCharged?.Invoke(); // Счётчик/свечение/событие.
+                if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.95f, 1.22f, 1.5f, 24f, Van.transform); // Звук.
+                return chargePercent - before; // Прирост.
+            }
+            return 0f; // Неизвестный тип.
         }
 
         // Списывает заряд батареи на дополнительную нагрузку (например, форсаж). Возвращает false, если заряда не хватает.

@@ -204,7 +204,7 @@ namespace LunarVan // Пространство имён игры.
                 if (!_body.gameObject.activeSelf) _body.gameObject.SetActive(true);
                 _body.SetFirstPerson(t > EnterHelmetProgress);
                 Inventory inv = _player.Inventory;
-                _body.SetEquipment(true, inv != null && inv.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), inv != null && inv.HasEquipped((int)EquipmentSlot.Pants, "pants"), inv != null && inv.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), _player.BackpackEquipped);
+                _body.SetEquipment(true, true, true, true, _player.BackpackEquipped);
                 _body.transform.position = _player.transform.position; _body.transform.rotation = _player.transform.rotation;
                 _body.AnimateLocomotion(0f, 0f, 0f, true, false, false, false, Time.deltaTime, false, 0f);
             }

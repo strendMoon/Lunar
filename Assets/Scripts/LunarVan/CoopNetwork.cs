@@ -38,6 +38,7 @@ namespace LunarVan // Пространство имён игры.
         public bool[] mailboxesRead; // Прочитанные почтоматы.
         public string miningJson; // MiningNetworkState в JSON (жилы + мини-буровые).
         public DroppedPickupNet[] droppedPickups; // v0.86: выброшенные из инвентаря предметы (порядок = индексы в _pickups).
+        public DroppedPickupNet[] shards; // v1.43: приземлившиеся осколки кристаллических жил (стабильный ключ, позиция, количество, подобран).
     }
 
     /// <summary>
@@ -52,11 +53,14 @@ namespace LunarVan // Пространство имён игры.
         public const string LastIpPrefKey = "lv_coop_last_ip"; // PlayerPrefs: последний введённый IP хоста.
         public const string SessionPrefabPath = "Prototype/Coop/CoopSession"; // Resources-префаб сетевой сессии.
         public const string PlayerPrefabPath = "Prototype/Coop/CoopPlayer"; // Resources-префаб сетевого игрока.
+        public const string VanPrefabPath = "Prototype/Coop/CoopVan"; // v1.42: Resources-префаб сетевого броневика.
+        public const string HostDisconnectedNotice = "Соединение разорвано: хост завершил сессию"; // v1.44: текст уведомления клиенту после отключения хоста.
         public static float ConnectTimeoutSeconds = 6f; // Таймаут «сервер не найден».
 
         public static NetworkManager Manager { get; private set; } // Сетевой менеджер NGO.
         public static UnityTransport Transport { get; private set; } // UnityTransport (UDP, IPv4, 0.0.0.0).
         public static CoopSessionNetwork Session { get; internal set; } // Сетевая сессия (спавнится хостом, DontDestroyOnLoad).
+        public static VanNetworkSync VanSync { get; internal set; } // v1.42: сетевой броневик сессии (NetworkObject + NetworkTransform + NetworkVariables).
         public static WorldBootstrap World { get; internal set; } // Текущий мир (после загрузки сцены).
         public static CoopConnectionState State { get; private set; } = CoopConnectionState.Offline; // Состояние подключения.
         public static CoopRole Role { get; private set; } = CoopRole.None; // Роль: хост/клиент/нет.
@@ -72,10 +76,17 @@ namespace LunarVan // Пространство имён игры.
         static GameObject _runtimeGo; // DontDestroyOnLoad-объект с NetworkManager/транспортом/раннером.
         static GameObject _sessionTemplate; // Шаблон сессии (неактивный), зарегистрированный как NetworkPrefab.
         static GameObject _playerTemplate; // Шаблон игрока (неактивный), зарегистрированный как NetworkPrefab.
+        static GameObject _vanTemplate; // v1.42: шаблон сетевого броневика (NetworkObject + ClientNetworkTransform + VanNetworkSync).
         static bool _callbacksHooked; // Подписаны ли колбэки менеджера.
         static bool _shuttingDown; // Идёт штатное завершение — не показывать ошибку.
         static float _connectStartedAt; // Время начала подключения (unscaled).
         static bool _worldBound; // Был ли уже привязан мир к сессии.
+        static bool _sceneHookHooked; // v1.41: подписан ли хук загрузки сцен (сброс привязки мира при сетевой перезагрузке).
+        static string _pendingNetworkScene = ""; // v1.41: отложенная сетевая загрузка сцены (если предыдущий scene event ещё не завершён).
+        static bool _pendingReturnToMainMenu; // v1.44: клиент потерял хоста — на следующем кадре остановить сеть и перейти в MainMenu.
+        static int _returnToMainMenuFrame; // v1.44: кадр, с которого можно безопасно вызвать Shutdown/LoadScene.
+        static bool _handlingHostLoss; // v1.44: защита от повторного входа в обработчик обрыва связи.
+        public static string PendingMainMenuNotice { get; private set; } = ""; // v1.44: отложенное уведомление для окна в главном меню.
         static readonly Dictionary<ulong, CoopPlayerNetwork> _proxies = new Dictionary<ulong, CoopPlayerNetwork>(); // Сетевые префабы игроков (clientId → компонент) на этой машине.
 
         public static bool IsCoopActive => Role != CoopRole.None && State != CoopConnectionState.Offline && State != CoopConnectionState.Error; // Активна ли кооп-сессия.
@@ -174,23 +185,25 @@ namespace LunarVan // Пространство имён игры.
             Transport.MaxPayloadSize = 64 * 1024; // Крупные снимки мира/экипировки (по умолчанию 6 КБ).
             Transport.MaxPacketQueueSize = 512; // Очередь пакетов под нагрузкой.
             Manager.NetworkConfig.NetworkTransport = Transport; // Привязываем транспорт.
-            Manager.NetworkConfig.EnableSceneManagement = false; // Сцены грузим сами (MainMenu → игра) без синхронной загрузки NGO.
+            Manager.NetworkConfig.EnableSceneManagement = true; // v1.41: сетевая загрузка сцен через NetworkManager.SceneManager.LoadScene (перезапуск коопа синхронно у всех).
             Manager.NetworkConfig.ConnectionApproval = false; // Прямое подключение по IP (Radmin VPN), без ручного подтверждения.
             Manager.NetworkConfig.ClientConnectionBufferTimeout = 10; // Таймаут буфера подключения.
             Manager.NetworkConfig.TickRate = 30; // Частота сетевых тиков.
             // Регистрируем префабы сессии и игрока (ассеты из Resources, собранные CoopAssetSetup с GlobalObjectIdHash).
             GameObject sessionPrefab = Resources.Load<GameObject>(SessionPrefabPath); // Префаб сессии.
             GameObject playerPrefab = Resources.Load<GameObject>(PlayerPrefabPath); // Префаб игрока.
-            if (sessionPrefab == null || playerPrefab == null) // Ассеты ещё не собраны.
+            GameObject vanPrefab = Resources.Load<GameObject>(VanPrefabPath); // v1.42: префаб сетевого броневика.
+            if (sessionPrefab == null || playerPrefab == null || vanPrefab == null) // Ассеты ещё не собраны.
             {
                 Debug.LogError("[CoopNetwork] Не найдены сетевые префабы в Resources/Prototype/Coop — выполните Lunar Board → Пересобрать ассеты (CoopAssetSetup).");
                 LastError = "Сетевые ассеты не собраны (Prototype/Coop)"; // Понятная ошибка.
                 UnityEngine.Object.Destroy(_runtimeGo); _runtimeGo = null; Manager = null; Transport = null; // Откат.
                 return false; // Не готово.
             }
-            _sessionTemplate = sessionPrefab; _playerTemplate = playerPrefab; // Активные prefab-ассеты (NGO инстанциирует их на клиентах — объект должен быть активным).
+            _sessionTemplate = sessionPrefab; _playerTemplate = playerPrefab; _vanTemplate = vanPrefab; // Активные prefab-ассеты (NGO инстанциирует их на клиентах — объект должен быть активным).
             Manager.NetworkConfig.Prefabs.Add(new NetworkPrefab { Prefab = sessionPrefab }); // Регистрируем сессию.
             Manager.NetworkConfig.Prefabs.Add(new NetworkPrefab { Prefab = playerPrefab }); // Регистрируем игрока.
+            Manager.NetworkConfig.Prefabs.Add(new NetworkPrefab { Prefab = vanPrefab }); // Регистрируем броневик.
             if (!_callbacksHooked) // Колбэки подключения.
             {
                 _callbacksHooked = true; // Флаг.
@@ -199,6 +212,7 @@ namespace LunarVan // Пространство имён игры.
                 Manager.OnTransportFailure += OnTransportFailure; // Ошибка транспорта.
                 Manager.OnClientStopped += OnClientStopped; // Клиент остановлен.
             }
+            if (!_sceneHookHooked) { _sceneHookHooked = true; UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnUnitySceneLoaded; } // v1.41: сброс привязки мира при загрузке новой игровой сцены.
             _runtimeGo.AddComponent<CoopNetworkRunner>(); // Update-раннер (таймаут подключения, HUD).
             _runtimeGo.SetActive(true); // Активируем: Awake/OnEnable NetworkManager с готовым конфигом.
             return true; // Готово.
@@ -211,7 +225,7 @@ namespace LunarVan // Пространство имён игры.
             if (Manager.IsListening) ShutdownInternal(false); // Закрываем прошлую сессию.
             _shuttingDown = false; // Разрешаем обработку событий.
             Port = port == 0 ? DefaultPort : port; // Порт.
-            Manager.NetworkConfig.EnableSceneManagement = false; // Без автоматической смены сцен.
+            Manager.NetworkConfig.EnableSceneManagement = true; // v1.41: сцены грузятся через NGO SceneManager (единый перезапуск коопа).
             Transport.SetConnectionData("127.0.0.1", Port, "0.0.0.0"); // Слушаем все интерфейсы (Radmin VPN 26.x.x.x, LAN, Wi-Fi), локальный клиент — 127.0.0.1.
             bool ok = Manager.StartHost(); // StartHost(): сервер + локальный клиент.
             if (!ok) { LastError = "Не удалось запустить сервер (порт " + Port + " занят?)"; SetState(CoopConnectionState.Error, LastError); return false; } // Ошибка.
@@ -233,7 +247,7 @@ namespace LunarVan // Пространство имён игры.
             _shuttingDown = false; // Разрешаем события.
             Port = parsedPort; JoinAddress = ip; HostIp = ip; // Адрес хоста.
             SaveLastAddress(inputAddress); // Автосохранение последнего IP.
-            Manager.NetworkConfig.EnableSceneManagement = false; // Сцены грузит клиент после команды хоста.
+            Manager.NetworkConfig.EnableSceneManagement = true; // v1.41: клиент принимает сетевую загрузку сцены от хоста через NGO SceneManager.
             Transport.SetConnectionData(ip, Port, "0.0.0.0"); // Подключение к хосту по IPv4; слушаем локально любой интерфейс.
             Role = CoopRole.Client; _worldBound = false; // Роль.
             SetState(CoopConnectionState.Connecting, "Подключение..."); // Статус «Подключение...».
@@ -249,7 +263,7 @@ namespace LunarVan // Пространство имён игры.
             if (clientId != Manager.LocalClientId) return; // Событие своего подключения.
             if (State == CoopConnectionState.Connecting) SetState(CoopConnectionState.Connected); // Подключение успешно.
             Debug.Log("[CoopNetwork] Connected to host as clientId=" + clientId); // Лог.
-            if (Session != null && Session.GameStarted) OnGameStartCommand(); // Хост уже начал игру (поздний вход).
+            if (Session != null && Session.GameStarted && Manager != null && !Manager.NetworkConfig.EnableSceneManagement) OnGameStartCommand(); // Фолбэк без сетевого менеджера сцен.
         }
 
         static void OnClientDisconnected(ulong clientId)
@@ -257,10 +271,16 @@ namespace LunarVan // Пространство имён игры.
             if (_shuttingDown || Manager == null) return; // Штатное закрытие.
             if (Role == CoopRole.Client && clientId == Manager.LocalClientId) // Нас отключило.
             {
-                bool failed = State == CoopConnectionState.Connecting; // Не успели подключиться.
-                Role = CoopRole.None; Session = null; World = null; _worldBound = false; // Сброс.
-                SetState(CoopConnectionState.Error, failed ? "Ошибка: сервер не найден" : "Ошибка: соединение с хостом потеряно"); // Понятная ошибка.
-                Debug.LogWarning("[CoopNetwork] Client disconnected: " + LastError); // Лог.
+                if (State == CoopConnectionState.Connecting) // Не успели подключиться (ошибка в окне подключения, без редиректа).
+                {
+                    Role = CoopRole.None; Session = null; World = null; _worldBound = false; // Сброс.
+                    DestroyVanObject(); // v1.42: убираем постоянный сетевой броневик при неудачном подключении.
+                    SetState(CoopConnectionState.Error, "Ошибка: сервер не найден"); // Понятная ошибка.
+                    Debug.LogWarning("[CoopNetwork] Client connection failed: server not found"); // Лог.
+                    return; // Остаёмся в меню/окне подключения.
+                }
+                HandleHostConnectionLost(HostDisconnectedNotice); // v1.44: хост закрыл лобби/вышел/оборвалась связь → автоматически в главное меню с уведомлением.
+                return; // Готово.
             }
             else if (Role == CoopRole.Host && Manager != null && Manager.IsServer) // Хост: клиент ушёл.
             {
@@ -268,12 +288,64 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
+        // v1.44: единая обработка потери хоста подключённым клиентом (OnClientDisconnectCallback / OnClientStopped / OnTransportFailure).
+        // Немедленно сбрасывает локальное состояние/курсор/время и планирует остановку сети + переход в MainMenu на следующем кадре.
+        internal static void HandleHostConnectionLost(string notice = null)
+        {
+            if (_handlingHostLoss) return; // Уже обрабатываем (несколько колбэков подряд).
+            if (Role != CoopRole.Client && Session == null && World == null) return; // Не клиент и не в сессии (например, хост/соло/повторный колбэк после сброса).
+            _handlingHostLoss = true; // Защита от рекурсии.
+            string message = string.IsNullOrEmpty(notice) ? HostDisconnectedNotice : notice; // Текст уведомления.
+            Debug.LogWarning("[CoopNetwork] Host connection lost on client: " + message); // Лог.
+            Role = CoopRole.None; Session = null; World = null; _worldBound = false; _pendingNetworkScene = ""; // Клиент больше не в сети.
+            PendingMainMenuNotice = message; // Уведомление покажем в главном меню после перехода.
+            LastError = message; // Для диагностики/логов.
+            _pendingReturnToMainMenu = true; _returnToMainMenuFrame = Time.frameCount + 1; // Остановка сети и LoadScene("MainMenu") на следующем кадре (безопасно вне колбэка NGO).
+            SetState(CoopConnectionState.Offline); // Состояние «не в сети» (без ошибки в лобби).
+            LastError = message; // Для диагностики/логов.
+            Time.timeScale = 1f; AudioListener.pause = false; // Снимаем возможную паузу времени/звука.
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Освобождаем курсор мыши.
+            _handlingHostLoss = false; // Разрешаем повторную обработку после сброса (повторные колбэки уже увидят Role=None и выйдут).
+        }
+
+        // v1.44: фактическая остановка клиентской сети и освобождение ресурсов перед переходом в главное меню (вызывается из TickRuntime).
+        static void StopClientAndReturnToMainMenu()
+        {
+            Time.timeScale = 1f; AudioListener.pause = false; // Гарантированно снимаем паузу.
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true; // Курсор виден.
+            _shuttingDown = true; // Колбэки от Shutdown не считаем новой ошибкой.
+            try { if (Manager != null && (Manager.IsListening || Manager.IsConnectedClient)) Manager.Shutdown(); } catch { /* Игнорируем при аварийном выходе. */ } // Останавливаем сетевое подключение (Shutdown).
+            _shuttingDown = false; // Снова разрешаем обработку событий для будущих сессий.
+            DestroySessionObject(); DestroyVanObject(); ClearProxies(); // Убираем сетевую сессию, броневик и прокси.
+            Role = CoopRole.None; Session = null; World = null; _worldBound = false; _pendingNetworkScene = ""; // Чистое оффлайн-состояние.
+            if (State != CoopConnectionState.Offline) SetState(CoopConnectionState.Offline); // Offline.
+            Debug.Log("[CoopNetwork] Client shutdown complete → loading MainMenu"); // Лог.
+            SceneManager.LoadScene("MainMenu"); // Автоматический переход в сцену Главного меню.
+        }
+
+        // v1.44: забирает отложенное уведомление для показа в главном меню (MainMenuController.Awake).
+        public static string ConsumeMainMenuNotice()
+        {
+            string notice = PendingMainMenuNotice ?? ""; // Текст.
+            PendingMainMenuNotice = ""; // Одноразово.
+            return notice; // Готово.
+        }
+
+        // v1.44: ручная установка уведомления (для тестов/внешних сценариев).
+        public static void SetMainMenuNotice(string notice) { PendingMainMenuNotice = notice ?? ""; }
+
         static void OnTransportFailure()
         {
             if (_shuttingDown || Role != CoopRole.Client) return; // Только клиент.
-            Role = CoopRole.None; Session = null; World = null; // Сброс.
-            SetState(CoopConnectionState.Error, "Ошибка: сервер не найден"); // Транспорт не смог подключиться.
-            Debug.LogWarning("[CoopNetwork] Transport failure while connecting"); // Лог.
+            if (State == CoopConnectionState.Connecting) // Ошибка на этапе подключения.
+            {
+                Role = CoopRole.None; Session = null; World = null; // Сброс.
+                DestroyVanObject(); // v1.42: убираем постоянный сетевой броневик при сбое транспорта.
+                SetState(CoopConnectionState.Error, "Ошибка: сервер не найден"); // Транспорт не смог подключиться.
+                Debug.LogWarning("[CoopNetwork] Transport failure while connecting"); // Лог.
+                return; // Остаёмся в окне подключения.
+            }
+            HandleHostConnectionLost(HostDisconnectedNotice); // v1.44: обрыв соединения у подключённого клиента → в главное меню с уведомлением.
         }
 
         static void OnClientStopped(bool wasHost)
@@ -282,15 +354,19 @@ namespace LunarVan // Пространство имён игры.
             if (Role == CoopRole.Client && State == CoopConnectionState.Connecting) // Не подключились.
             {
                 Role = CoopRole.None; Session = null; World = null; // Сброс.
+                DestroyVanObject(); // v1.42: убираем постоянный сетевой броневик.
                 SetState(CoopConnectionState.Error, "Ошибка: сервер не найден"); // Ошибка.
+                return; // Остаёмся в окне подключения.
             }
+            if (!wasHost && Role == CoopRole.Client) HandleHostConnectionLost(HostDisconnectedNotice); // v1.44: OnStopClient после обрыва/закрытия хоста → в главное меню.
         }
 
         // Отмена подключения / сброс ошибки из UI.
         public static void CancelConnect()
         {
+            _pendingReturnToMainMenu = false; // v1.44: отмена ручная — редирект не нужен.
             if (Manager != null && Manager.IsListening) Manager.Shutdown(); // Останавливаем клиент/хост.
-            DestroySessionObject(); ClearProxies(); // Уничтожаем сессию и префабы.
+            DestroySessionObject(); DestroyVanObject(); ClearProxies(); // Уничтожаем сессию, броневик и префабы.
             Role = CoopRole.None; World = null; _worldBound = false; LastError = ""; // Сброс.
             SetState(CoopConnectionState.Offline); // Idle.
         }
@@ -298,8 +374,9 @@ namespace LunarVan // Пространство имён игры.
         // Полное завершение кооп-режима (выход в главное меню/закрытие игры).
         public static void Shutdown()
         {
+            _pendingReturnToMainMenu = false; PendingMainMenuNotice = ""; // v1.44: штатный выход не показывает уведомление об обрыве.
             if (Manager != null && Manager.IsListening) ShutdownInternal(true); // Останавливаем сеть.
-            DestroySessionObject(); ClearProxies(); // Уничтожаем сессию и префабы.
+            DestroySessionObject(); DestroyVanObject(); ClearProxies(); // Уничтожаем сессию, броневик и префабы.
             Role = CoopRole.None; Session = null; World = null; _worldBound = false; LastError = ""; JoinAddress = ""; // Сброс.
             SetState(CoopConnectionState.Offline); // Offline.
         }
@@ -308,7 +385,15 @@ namespace LunarVan // Пространство имён игры.
         {
             _shuttingDown = true; // Не реагируем на колбэки отключения как на ошибку.
             try { if (Manager != null && Manager.IsListening) Manager.Shutdown(); } catch { /* Игнорируем при выходе. */ }
+            DestroyVanObject(); // v1.42: убираем DontDestroyOnLoad-броневик прошлой сессии.
             _shuttingDown = false; // Снова разрешаем.
+        }
+
+        // v1.42: атомарное уничтожение сетевого броневика (DontDestroyOnLoad) при закрытии/смене сессии.
+        static void DestroyVanObject()
+        {
+            VanNetworkSync v = VanSync; VanSync = null; // Сброс ссылки.
+            if (v != null && v.gameObject != null) UnityEngine.Object.Destroy(v.gameObject); // Уничтожаем корень (и его визуал).
         }
 
         static void DestroySessionObject()
@@ -328,6 +413,33 @@ namespace LunarVan // Пространство имён игры.
             no.Spawn(); // Спавним от сервера.
         }
 
+        // v1.42: спавнит сетевой корень броневика (NetworkObject + ClientNetworkTransform + VanNetworkSync) до загрузки игровой сцены.
+        // Клиенты получают CoopVan как NetworkPrefab (DontDestroyOnLoad) и собирают на нём локальный VanRig в WorldBootstrap.
+        internal static bool EnsureNetworkVanSpawned()
+        {
+            if (Manager == null || !Manager.IsServer || !Manager.IsListening) return false; // Только сервер в активной сессии.
+            if (VanSync != null) return true; // Уже заспавнен (переживает перезапуск экспедиции).
+            if (_vanTemplate == null) return false; // Нет шаблона.
+            GameObject go = UnityEngine.Object.Instantiate(_vanTemplate); go.name = "LunarHauler"; go.SetActive(true); // Экземпляр.
+            UnityEngine.Object.DontDestroyOnLoad(go); // Переживает загрузку сцены.
+            NetworkObject no = go.GetComponent<NetworkObject>(); // Сетевой объект.
+            if (no == null) { Debug.LogError("[CoopNetwork] На префабе CoopVan нет NetworkObject"); UnityEngine.Object.Destroy(go); return false; } // Ошибка.
+            no.Spawn(); // Владелец по умолчанию — сервер (0).
+            return VanSync != null; // Успех, если OnNetworkSpawn зарегистрировал компонент.
+        }
+
+        internal static void NotifyVanAvailable(VanNetworkSync van)
+        {
+            if (van == null || van == VanSync) return; // Защита.
+            VanSync = van; // Запоминаем текущий сетевой броневик.
+            Debug.Log("[CoopNetwork] Network van available: owner=" + (van.IsOwner ? "local" : "remote") + ", server=" + van.IsServer); // Лог.
+        }
+
+        internal static void NotifyVanGone(VanNetworkSync van)
+        {
+            if (van != null && VanSync == van) VanSync = null; // Сброс ссылки.
+        }
+
         // Вызывается из WorldBootstrap.Start после постройки мира: привязывает мир к активной кооп-сессии.
         public static void BindWorld(WorldBootstrap world)
         {
@@ -337,7 +449,7 @@ namespace LunarVan // Пространство имён игры.
             world.IsCoopClient = client; // Клиент не активирует чекпоинты сам.
             if (world.AutoSave != null) world.AutoSave.SetHostAuthority(!client); // Автосохранение (каждые 15 минут) — только хост.
             if (Session != null && !_worldBound) { _worldBound = true; Session.BindWorld(world); } // Привязываем сессию (если уже есть).
-            if (client && Session != null && Session.GameStarted && SceneManager.GetActiveScene().name != "LunarVan_Prototype") OnGameStartCommand(); // Поздний вход.
+            if (client && Session != null && Session.GameStarted && Manager != null && !Manager.NetworkConfig.EnableSceneManagement && SceneManager.GetActiveScene().name != "LunarVan_Prototype") OnGameStartCommand(); // Фолбэк позднего входа без NetworkSceneManager.
             Debug.Log($"[CoopNetwork] World bound: role={Role}, isClient={client}, autoSaveHost={!client}"); // Лог.
         }
 
@@ -357,32 +469,79 @@ namespace LunarVan // Пространство имён игры.
         // v1.12: continueCoop=false — новая кооп-экспедиция (чистый save_coop.json, одиночный сейв не трогается); true — продолжить из save_coop.json.
         public static bool StartGameAsHost(bool continueCoop = false)
         {
-            if (Role != CoopRole.Host || Manager == null || !Manager.IsServer) return false; // Только хост.
+            if (Role != CoopRole.Host || Manager == null || !Manager.IsServer || !Manager.IsListening) return false; // Только хост.
             if (continueCoop && !SaveSystem.HasSave(SaveBranch.Multiplayer)) continueCoop = false; // Нет кооп-сейва — стартуем новую экспедицию.
             if (Session == null) SpawnSessionOnHost(); // На всякий случай.
             if (Session == null) return false; // Не удалось.
-            Session.MarkGameStarted(); // NetworkVariable GameStarted = true + RPC клиентам.
-            if (continueCoop) GameSession.ContinueCoopGame(); else GameSession.StartNewCoopGame(); // Локально грузим игровую сцену (хост): продолжить save_coop.json или чистый кооп-сейв.
+            Session.MarkGameStarted(); // NetworkVariable GameStarted = true (клиенты узнают, что игра началась).
+            if (continueCoop) GameSession.PrepareContinueCoopGame(); else GameSession.PrepareNewCoopGame(); // Флаги/сейв без локальной загрузки сцены.
+            EnsureNetworkVanSpawned(); // v1.42: сетевой броневик спавнится до загрузки сцены и приходит клиентам вместе с NetworkPrefab.
+            if (RequestNetworkSceneLoad("LunarVan_Prototype")) return true; // v1.41: сцену грузит NetworkManager.SceneManager для хоста и всех клиентов.
+            // Фолбэк (если сетевой менеджер сцен недоступен): локальная загрузка хоста + RPC клиентам.
+            if (continueCoop) GameSession.ContinueCoopGame(); else GameSession.StartNewCoopGame();
+            if (Session != null) Session.StartGameClientRpc();
             return true; // Успех.
         }
 
-        // v0.53: хост нажал «Начать заново» в меню паузы — сбрасываем мир/прокси и перезапускаем сцену для всей комнаты.
+        // v1.41: единая сетевая загрузка сцены через NetworkManager.SceneManager.LoadScene (хост → все подключённые клиенты остаются в комнате).
+        static bool RequestNetworkSceneLoad(string sceneName)
+        {
+            _pendingNetworkScene = sceneName ?? "";
+            bool started = TryFlushNetworkSceneLoad();
+            return started || !string.IsNullOrEmpty(_pendingNetworkScene); // true — загрузка запущена или поставлена в очередь (SceneEventInProgress).
+        }
+
+        static bool TryFlushNetworkSceneLoad()
+        {
+            if (string.IsNullOrEmpty(_pendingNetworkScene)) return false;
+            if (Manager == null || !Manager.IsListening || !Manager.IsServer) { _pendingNetworkScene = ""; return false; }
+            if (Manager.NetworkConfig == null || !Manager.NetworkConfig.EnableSceneManagement || Manager.SceneManager == null) { _pendingNetworkScene = ""; return false; }
+            SceneEventProgressStatus st = Manager.SceneManager.LoadScene(_pendingNetworkScene, LoadSceneMode.Single);
+            if (st == SceneEventProgressStatus.Started) { Debug.Log("[CoopNetwork] NetworkManager.SceneManager.LoadScene('" + _pendingNetworkScene + "') started"); _pendingNetworkScene = ""; return true; }
+            if (st == SceneEventProgressStatus.SceneEventInProgress) return false; // Повторим в следующем кадре.
+            Debug.LogWarning("[CoopNetwork] NetworkManager.SceneManager.LoadScene('" + _pendingNetworkScene + "') failed: " + st);
+            _pendingNetworkScene = "";
+            return false;
+        }
+
+        static void OnUnitySceneLoaded(UnityEngine.SceneManagement.Scene scene, LoadSceneMode mode)
+        {
+            if (Role == CoopRole.None || !IsCoopActive) return; // Не кооп.
+            if (scene.name != "LunarVan_Prototype") return; // Только игровая сцена.
+            World = null; _worldBound = false; ClearProxies(); // Новый WorldBootstrap.Start заново привяжет мир и заспавнит сетевых игроков.
+            if (Role == CoopRole.Client) GameSession.PrepareClientCoopRestart(); // v1.41: клиент не грузит локальный сейв и стартует без паузы (сцена пришла от NetworkSceneManager).
+        }
+
+        // v0.53/v1.41: хост нажал «Начать заново» (пауза/экран поражения) — сбрасываем мир/прокси и перезапускаем сцену для всей комнаты
+        // строго через NetworkManager.SceneManager.LoadScene, сохраняя кооп-сессию и всех подключённых игроков.
         public static bool RestartExpeditionAsHost()
         {
-            if (Role != CoopRole.Host || Manager == null || !Manager.IsServer) return false; // Только хост.
+            if (Manager == null || !Manager.IsListening || !Manager.IsServer) return false; // Только сервер/хост активной сетевой сессии.
             World = null; _worldBound = false; // Отвязываем старый мир (новый привяжется в WorldBootstrap.Start после загрузки).
-            if (Session != null) Session.RestartExpeditionForAll(); // Команда клиентам + очистка сессии/прокси на хосте.
-            else ClearProxies(); // Нет сессии — просто чистим прокси.
-            GameSession.RestartExpedition(); // Сброс прогресса сессии/сейва хоста и перезагрузка сцены LunarVan_Prototype.
+            if (Session == null && _sessionTemplate != null) SpawnSessionOnHost(); // Страховка: сессия должна пережить перезапуск.
+            if (Session != null) Session.RestartExpeditionForAll(); // Сброс состояния сессии + деспавн старых сетевых игроков на всех.
+            else ClearProxies(); // Нет сессии — чистим прокси.
+            EnsureNetworkVanSpawned(); // v1.42: броневик должен существовать (обычно переживает перезапуск).
+            if (VanSync != null) VanSync.ServerResetForExpedition(); // Сброс кресел/дверей/шторок/света/радио/радара/движения и владения серверу.
+            GameSession.ResetProgressForRestart(); // Сброс только кооп-ветки/сейва, без одиночной загрузки и без вылета в соло.
+            if (!RequestNetworkSceneLoad("LunarVan_Prototype")) // Сетевой scene event для хоста и всех клиентов.
+            {
+                if (Manager != null && Manager.IsListening && Manager.IsServer && (Manager.SceneManager == null || !Manager.NetworkConfig.EnableSceneManagement))
+                {
+                    Debug.LogWarning("[CoopNetwork] NetworkSceneManager недоступен при перезапуске коопа — локальная перезагрузка хоста.");
+                    GameSession.RestartExpedition();
+                    if (Session != null) Session.FallbackRestartClientRpc();
+                }
+            }
             return true; // Готово.
         }
 
-        // v0.53: клиент получил команду хоста «Начать заново» — отвязываем старый мир и грузим свежую сцену (сессия сохраняется).
+        // v1.41: клиент при сетевой перезагрузке сцены — только сбрасываем локальную привязку; саму сцену загружает NetworkManager.SceneManager.
         internal static void PrepareClientForExpeditionRestart()
         {
             World = null; _worldBound = false; // Новый мир привяжется в WorldBootstrap.Start.
             ClearProxies(); // Старые сетевые префабы игроков будут пересозданы после загрузки.
-            GameSession.StartCoopGame(); // LoadOnStart=false, timeScale=1, SceneManager.LoadScene("LunarVan_Prototype").
+            GameSession.PrepareClientCoopRestart(); // LoadOnStart=false, ветка Multiplayer, timeScale=1 (без локального SceneManager.LoadScene).
         }
 
         internal static void ClearProxiesForReload() { ClearProxies(); } // Доступ для CoopSessionNetwork.
@@ -421,6 +580,12 @@ namespace LunarVan // Пространство имён игры.
         // Раннер (DontDestroyOnLoad): таймаут подключения и внутриигровой кооп-HUD с IP/копированием.
         internal static void TickRuntime()
         {
+            if (_pendingReturnToMainMenu && Time.frameCount >= _returnToMainMenuFrame) // v1.44: клиент потерял хоста — останавливаем сеть и уходим в MainMenu.
+            {
+                _pendingReturnToMainMenu = false; // Однократно.
+                StopClientAndReturnToMainMenu(); // Shutdown + Destroy + LoadScene("MainMenu").
+                return; // Кадр завершён (сцена меню загружается).
+            }
             if (Manager == null) return; // Нет менеджера.
             if (State == CoopConnectionState.Connecting && !_shuttingDown) // Ждём подключение.
             {
@@ -429,11 +594,13 @@ namespace LunarVan // Пространство имён игры.
                 {
                     if (Manager.IsListening) { _shuttingDown = true; try { Manager.Shutdown(); } catch { } _shuttingDown = false; } // Останавливаем попытку.
                     Role = CoopRole.None; Session = null; World = null; // Сброс.
+                    DestroyVanObject(); // v1.42: убираем постоянный сетевой броневик при таймауте подключения.
                     SetState(CoopConnectionState.Error, "Ошибка: сервер не найден"); // Понятная ошибка с кнопкой отмены.
                     Debug.LogWarning("[CoopNetwork] Connection timeout: server not found"); // Лог.
                 }
             }
-            if (Role == CoopRole.Client && State == CoopConnectionState.Connected && Session != null && Session.GameStarted && SceneManager.GetActiveScene().name == "MainMenu") OnGameStartCommand(); // Поздний вход/ожидание в лобби.
+            if (!string.IsNullOrEmpty(_pendingNetworkScene) && Manager != null && Manager.IsListening && Manager.IsServer) TryFlushNetworkSceneLoad(); // v1.41: повтор отложенной сетевой загрузки сцены.
+            if (Role == CoopRole.Client && State == CoopConnectionState.Connected && Session != null && Session.GameStarted && Manager != null && !Manager.NetworkConfig.EnableSceneManagement && SceneManager.GetActiveScene().name == "MainMenu") OnGameStartCommand(); // Фолбэк позднего входа без NetworkSceneManager.
         }
 
         static ulong ServerClientIdSafe() => 0UL; // ServerClientId в NGO равен 0.

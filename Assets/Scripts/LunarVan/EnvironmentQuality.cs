@@ -18,8 +18,8 @@ namespace LunarVan // Пространство имён игры.
         public int TerrainLod2Res; // Разрешение сетки LOD2.
         public float SmallDecorDistance; // Дистанция отрисовки мелкого декора (камни, флора, мелкие объекты).
         public float LargeDecorDistance; // Дистанция отрисовки крупного декора (шпили, монолиты, кристальные поля, вехи).
-        public float LayerCullSmall; // v1.11: R_small — радиус отсечения слоя SmallDetails (camera.layerCullDistances), м.
-        public float LayerCullLarge; // v1.11: R_large = R_small * 1.7f — радиус отсечения слоя LargeLandmarks, м.
+        public float LayerCullSmall; // v1.36: радиус отсечения слоя SmallDetails (мелкие детали/кристаллы), м; эффективно не менее 80 м.
+        public float LayerCullLarge; // v1.36: радиус отсечения слоя LargeLandmarks (крупные объекты/ориентиры), м; эффективно не менее 80 м.
         public float DecorDensity; // Плотность инопланетной флоры (0..1).
         public float LodBias; // QualitySettings.lodBias (агрессивность перехода на простые модели).
         public int MaxLODLevel; // QualitySettings.maximumLODLevel (Low = 1: принудительно упрощённый LOD у LODGroup).
@@ -65,8 +65,9 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile Low = new EnvQualityProfile
         {
             Tier = 0, Name = "Низкое", TerrainLod1Radius = 200f, TerrainActiveRadius = 380f, TerrainLod1Res = 12, TerrainLod2Res = 6,
-            // v1.11: R_small = 35 м, R_large = 35 × 1.7 = 59.5 м (+70%); SSAO и объёмный туман выключены; тени 40 м (низкое разрешение, 1 каскад); частицы сокращены.
-            LayerCullSmall = 35f, LayerCullLarge = 59.5f, SmallDecorDistance = 35f, LargeDecorDistance = 59.5f, DecorDensity = 0.30f, LodBias = 0.55f, MaxLODLevel = 1, MeshDetailLevel = 0,
+            // v1.36: 2 ступени дальности: мелкие детали/кристаллы 80 м, крупные/ориентиры 70 м (эффективно не ближе 80 м — без pop-in);
+            // SSAO и объёмный туман выключены; тени 40 м (низкое разрешение, 1 каскад); частицы сокращены.
+            LayerCullSmall = 80f, LayerCullLarge = 70f, SmallDecorDistance = 80f, LargeDecorDistance = 70f, DecorDensity = 0.30f, LodBias = 0.55f, MaxLODLevel = 1, MeshDetailLevel = 0,
             DetailObjectDistance = 25f, DetailObjectDensity = 0.35f, TreeDistance = 75f, TreeBillboardDistance = 30f, HazeStrength = 0f, VolumetricFog = false,
             ShadowQuality = ShadowQuality.HardOnly, ShadowCascades = 1, ShadowResolutionLevel = 0, ShadowDistance = 40f, PixelLightCount = 0,
             SmallDecorShadows = false, SoftShadows = false, PointLightsLevel = 0,
@@ -81,8 +82,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile Medium = new EnvQualityProfile
         {
             Tier = 1, Name = "Среднее", TerrainLod1Radius = 270f, TerrainActiveRadius = 520f, TerrainLod1Res = 14, TerrainLod2Res = 6,
-            // v1.11: R_small = 60 м, R_large = 102 м (+70%); упрощённые тени 80 м (жёсткие, 2 каскада); стандартная плотность декора.
-            LayerCullSmall = 60f, LayerCullLarge = 102f, SmallDecorDistance = 60f, LargeDecorDistance = 102f, DecorDensity = 0.60f, LodBias = 0.80f, MaxLODLevel = 0, MeshDetailLevel = 1,
+            // v1.36: мелкие детали/кристаллы 110 м, крупные/ориентиры 130 м; упрощённые тени 80 м (жёсткие, 2 каскада); стандартная плотность декора.
+            LayerCullSmall = 110f, LayerCullLarge = 130f, SmallDecorDistance = 110f, LargeDecorDistance = 130f, DecorDensity = 0.60f, LodBias = 0.80f, MaxLODLevel = 0, MeshDetailLevel = 1,
             DetailObjectDistance = 55f, DetailObjectDensity = 0.60f, TreeDistance = 140f, TreeBillboardDistance = 55f, HazeStrength = 0.62f, VolumetricFog = false,
             ShadowQuality = ShadowQuality.HardOnly, ShadowCascades = 2, ShadowResolutionLevel = 1, ShadowDistance = 80f, PixelLightCount = 2,
             SmallDecorShadows = false, SoftShadows = false, PointLightsLevel = 1,
@@ -97,8 +98,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile High = new EnvQualityProfile
         {
             Tier = 2, Name = "Высокое", TerrainLod1Radius = 320f, TerrainActiveRadius = 640f, TerrainLod1Res = 16, TerrainLod2Res = 8,
-            // v1.11 (ориентир RTX 3060, 60+ FPS): R_small = 95 м, R_large = 161.5 м (+70%); SSAO вкл., качественные тени 140 м, полная плотность декора.
-            LayerCullSmall = 95f, LayerCullLarge = 161.5f, SmallDecorDistance = 95f, LargeDecorDistance = 161.5f, DecorDensity = 1.0f, LodBias = 1.15f, MaxLODLevel = 0, MeshDetailLevel = 2,
+            // v1.36: мелкие детали/кристаллы 160 м, крупные/ориентиры 180 м; SSAO вкл., качественные тени 140 м, полная плотность декора.
+            LayerCullSmall = 160f, LayerCullLarge = 180f, SmallDecorDistance = 160f, LargeDecorDistance = 180f, DecorDensity = 1.0f, LodBias = 1.15f, MaxLODLevel = 0, MeshDetailLevel = 2,
             DetailObjectDistance = 110f, DetailObjectDensity = 1.0f, TreeDistance = 280f, TreeBillboardDistance = 100f, HazeStrength = 1.0f, VolumetricFog = true,
             ShadowQuality = ShadowQuality.All, ShadowCascades = 4, ShadowResolutionLevel = 2, ShadowDistance = 140f, PixelLightCount = 4,
             SmallDecorShadows = true, SoftShadows = true, PointLightsLevel = 2,
@@ -113,8 +114,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly EnvQualityProfile Ultra = new EnvQualityProfile
         {
             Tier = 3, Name = "Ультра", TerrainLod1Radius = 480f, TerrainActiveRadius = 900f, TerrainLod1Res = 24, TerrainLod2Res = 12,
-            // v1.11: R_small = 135 м, R_large = 229.5 м (+70%); макс. SSAO, тени 200 м (4 каскада), Realtime Reflection Probe в салоне, макс. детализация Terrain.
-            LayerCullSmall = 135f, LayerCullLarge = 229.5f, SmallDecorDistance = 135f, LargeDecorDistance = 229.5f, DecorDensity = 1.0f, LodBias = 1.60f, MaxLODLevel = 0, MeshDetailLevel = 3,
+            // v1.36: мелкие детали/кристаллы 230 м, крупные/ориентиры 350 м; макс. SSAO, тени 200 м (4 каскада), Realtime Reflection Probe в салоне, макс. детализация Terrain.
+            LayerCullSmall = 230f, LayerCullLarge = 350f, SmallDecorDistance = 230f, LargeDecorDistance = 350f, DecorDensity = 1.0f, LodBias = 1.60f, MaxLODLevel = 0, MeshDetailLevel = 3,
             DetailObjectDistance = 200f, DetailObjectDensity = 1.0f, TreeDistance = 520f, TreeBillboardDistance = 180f, HazeStrength = 1.15f, VolumetricFog = true,
             ShadowQuality = ShadowQuality.All, ShadowCascades = 4, ShadowResolutionLevel = 3, ShadowDistance = 200f, PixelLightCount = 8,
             SmallDecorShadows = true, SoftShadows = true, PointLightsLevel = 2,
@@ -125,8 +126,12 @@ namespace LunarVan // Пространство имён игры.
             OcclusionInterval = 0.20f, OcclusionMinDistance = 18f
         };
 
+        public const float MinNoPopDistance = 80f; // v1.36: строгий минимум дальности — ничего не пропадает/не появляется резко ближе 80 м.
+        public static float EffectiveLayerCullSmall(EnvQualityProfile p) => Mathf.Max(MinNoPopDistance, p.LayerCullSmall); // Фактическая дальность мелких деталей/кристаллов.
+        public static float EffectiveLayerCullLarge(EnvQualityProfile p) => Mathf.Max(MinNoPopDistance, p.LayerCullLarge); // Фактическая дальность крупных объектов/ориентиров.
+
         public static readonly EnvQualityProfile[] Profiles = { Low, Medium, High, Ultra }; // Все пресеты по индексу QualityIndex.
-        public static int Tier => Mathf.Clamp(GameSettings.QualityIndex, 0, 3); // Текущий индекс пресета.
+        public static int Tier => GameSettings.EffectiveQualityIndex; // v1.36: фактический индекс пресета (в главном меню — Ультра).
         public static EnvQualityProfile Current => Profiles[Tier]; // Текущий профиль.
         public static EnvQualityProfile Get(int index) => Profiles[Mathf.Clamp(index, 0, 3)]; // Профиль по индексу.
     }
@@ -274,10 +279,10 @@ namespace LunarVan // Пространство имён игры.
         public float PostContrastNow { get; private set; } = 12f; // v0.72: текущий контраст Color Adjustments.
         public float PostSaturationNow { get; private set; } = 8f; // v0.72: текущая насыщенность Color Adjustments.
         public float HazeStrengthNow { get; private set; } // Сила объёмной дымки горизонта на текущем пресете (0.35 Low … 1.15 Ultra).
-        public float LandmarkDrawDistance => _profile.LargeDecorDistance * 1.5f; // Максимальная дальность отрисовки лендмарков (DistanceScale 1.5 у Landmark_*).
+        public float LandmarkDrawDistance => Mathf.Max(EnvironmentQuality.MinNoPopDistance, _profile.LayerCullLarge); // v1.36: ориентиры/лендмарки — по второй ступени дальности, не ближе 80 м.
         // v1.11: двухуровневая дальность отрисовки (Layer Cull Distances) и аудит декора.
-        public float LayerCullSmallNow { get; private set; } // R_small текущего пресета (слой SmallDetails), м.
-        public float LayerCullLargeNow { get; private set; } // R_large = R_small * 1.7f текущего пресета (слой LargeLandmarks), м.
+        public float LayerCullSmallNow { get; private set; } // v1.36: фактическая дальность мелких деталей (слой SmallDetails), м.
+        public float LayerCullLargeNow { get; private set; } // v1.36: фактическая дальность крупных объектов (слой LargeLandmarks), м.
         public int LayerCullCamerasApplied { get; private set; } // Сколько камер игрока получили layerCullDistances.
         public int DecorOnSmallLayer { get; private set; } // Объектов декора на слое SmallDetails.
         public int DecorOnLargeLayer { get; private set; } // Объектов декора на слое LargeLandmarks.
@@ -355,8 +360,8 @@ namespace LunarVan // Пространство имён игры.
             Bounds b = rends[0].bounds; for (int r = 1; r < rends.Length; r++) b.Encapsulate(rends[r].bounds); // Общий AABB.
             item.Center = b.center; // Центр.
             item.State = -1; // Ещё не применяли.
-            // v1.11: слой дистанционного отсечения камеры (Layer Cull Distances). Мелкие детали → SmallDetails (R_small),
-            // крупные объекты → LargeLandmarks (R_large = R_small × 1.7). Рендереры с собственным коллайдером оставляем на Prop (физика).
+            // v1.36: слой дистанционного отсечения камеры (Layer Cull Distances). Мелкие детали/кристаллы → SmallDetails (80/110/160/230 м),
+            // крупные объекты/ориентиры → LargeLandmarks (80/130/180/350 м, не ближе 80 м). Рендереры с коллайдером остаются на Prop (физика).
             int detailLayer = tag.Kind == 0 ? Layers.SmallDetails : Layers.LargeLandmarks; // Целевой слой.
             if (_world != null) for (int r = 0; r < rends.Length; r++) { Renderer rr = rends[r]; if (rr != null) _world.EnqueueRenderLayer(rr.gameObject, detailLayer); } // v1.11: отложенный перенос рендереров (после уничтожения временных коллайдеров примитивов; постоянные коллайдеры остаются на Prop).
             if (tag.Kind == 0) DecorOnSmallLayer++; else DecorOnLargeLayer++; // Статистика по слоям.
@@ -374,10 +379,10 @@ namespace LunarVan // Пространство имён игры.
         // Реакция на смену качества в меню настроек (реальное время).
         void OnQualityChanged(int index) { if (_initialized) ApplyPreset(false); }
 
-        // v1.11: двухуровневая дальность отрисовки на камерах игрока: layerCullDistances[SmallDetails] = R_small, [LargeLandmarks] = R_large, layerCullSpherical = true.
+        // v1.36: двухуровневая дальность отрисовки на камерах игрока: layerCullDistances[SmallDetails]/[LargeLandmarks] по пресету (не ближе 80 м), layerCullSpherical = true.
         void ApplyLayerCullDistances()
         {
-            LayerCullSmallNow = _profile.LayerCullSmall; LayerCullLargeNow = _profile.LayerCullLarge; // Текущие радиусы пресета.
+            LayerCullSmallNow = EnvironmentQuality.EffectiveLayerCullSmall(_profile); LayerCullLargeNow = EnvironmentQuality.EffectiveLayerCullLarge(_profile); // v1.36: фактические радиусы (не ближе 80 м).
             int applied = 0; // Счётчик камер.
             if (_world != null) // Мир готов.
             {
@@ -393,8 +398,8 @@ namespace LunarVan // Пространство имён игры.
             if (cam == null) return false; // Нет камеры.
             if (cam.cullingMask == (1 << Layers.Preview)) return false; // Камера превью рюкзака/кастомизации — только слой Preview.
             float[] d = cam.layerCullDistances; if (d == null || d.Length != 32) d = new float[32]; // Массив дистанций по 32 слоям.
-            d[Layers.SmallDetails] = Mathf.Max(1f, p.LayerCullSmall); // R_small — мелкие детали.
-            d[Layers.LargeLandmarks] = Mathf.Max(d[Layers.SmallDetails] * 1.7f, p.LayerCullLarge); // R_large = R_small × 1.7 (+70%).
+            d[Layers.SmallDetails] = EnvironmentQuality.EffectiveLayerCullSmall(p); // v1.36: мелкие детали/кристаллы — 80/110/160/230 м.
+            d[Layers.LargeLandmarks] = EnvironmentQuality.EffectiveLayerCullLarge(p); // v1.36: крупные объекты/ориентиры — 80/130/180/350 м (не ближе 80 м).
             cam.layerCullDistances = d; cam.layerCullSpherical = true; // Сферическая дистанция вокруг камеры.
             return true; // Применено.
         }
@@ -422,7 +427,7 @@ namespace LunarVan // Пространство имён игры.
             if (!force && _lastTier == _profile.Tier) return; // Уже применён.
             _lastTier = _profile.Tier; // Запоминаем.
             if (_world != null && _world.Planet != null) _world.Planet.SetQuality(_profile); // LOD/дальность рельефа (коллайдеры LOD0 не меняются).
-            ApplyLayerCullDistances(); // v1.11: layerCullDistances (SmallDetails = R_small, LargeLandmarks = R_large = R_small × 1.7) + layerCullSpherical на камерах игрока.
+            ApplyLayerCullDistances(); // v1.36: layerCullDistances (SmallDetails/LargeLandmarks по пресету, не ближе 80 м) + layerCullSpherical на камерах игрока.
             // Декоративные точечные огни: Low — все выкл (только emission), Medium — ключевые, High/Ultra — все.
             ActiveLights = 0; // Счётчик.
             for (int i = 0; i < _lights.Count; i++) // По огням.
@@ -480,7 +485,8 @@ namespace LunarVan // Пространство имён игры.
             float dt = Time.unscaledDeltaTime; // Реальное время (работает и при паузе).
             _occlusionTimer += dt; // Таймер проверки.
             Vector3 focus = FocusPoint(); // Точка обзора (глаза игрока).
-            if (_occlusionTimer >= _profile.OcclusionInterval || (focus - _lastFocus).sqrMagnitude > 16f) // Пора пересчитать.
+            // v1.36: пересчёт декора только по таймеру (не чаще 4 раз/с) — без покадрового обхода тысяч объектов при езде в гору.
+            if (_occlusionTimer >= Mathf.Max(0.25f, _profile.OcclusionInterval)) // Пора пересчитать.
             {
                 _occlusionTimer = 0f; _lastFocus = focus; EvaluateDecor(false); // Обновляем видимость декора (рендереры).
             }
@@ -505,25 +511,27 @@ namespace LunarVan // Пространство имён игры.
             for (int k = 0; k < count; k++) // По декору (в порядке ротации).
             {
                 DecorItem it = _items[(start + k) % count]; if (it.Root == null) continue; // Объект уничтожен.
-                float dist = Vector3.Distance(focus, it.Center); // Дистанция до центра.
-                // v1.11: строгая двухуровневая дальность — мелкие детали ровно до R_small, крупные до R_large (как layerCullDistances камеры).
-                float far = it.Kind == 0 ? _profile.LayerCullSmall : _profile.LayerCullLarge; // R_small / R_large = R_small × 1.7.
-                float mid = far * (0.42f + 0.13f * _profile.MeshDetailLevel); // Граница упрощённого LOD (агрессивнее на Low).
+                float distSq = (it.Center - focus).sqrMagnitude; // v1.36: без sqrt на каждый объект (тысячи проверок за проход).
+                // v1.36: строгая двухуровневая дальность по пресету (мелкие/крупные), но никогда не ближе 80 м — без pop-in.
+                float far = it.Kind == 0 ? EnvironmentQuality.EffectiveLayerCullSmall(_profile) : EnvironmentQuality.EffectiveLayerCullLarge(_profile);
+                float farSq = far * far; float mid = far * (0.42f + 0.13f * _profile.MeshDetailLevel); float midSq = mid * mid; // Границы LOD.
+                float minSq = _profile.OcclusionMinDistance * _profile.OcclusionMinDistance; // Ближняя зона без окклюзии.
                 int state; // Желаемое состояние.
-                bool densityHidden = it.DensityRank < 0.999f && it.DensityRank > _profile.DecorDensity; // Плотность флоры (rank 0..1); объекты с rank=1 (камни, вехи, кристаллы) от плотности не зависят.
+                // Плотность флоры действует только дальше 80 м: ближе 80 м ничего не исчезает и не появляется резко.
+                bool densityHidden = distSq > EnvironmentQuality.MinNoPopDistance * EnvironmentQuality.MinNoPopDistance && it.DensityRank < 0.999f && it.DensityRank > _profile.DecorDensity;
                 if (force) it.Occluded = false; // При смене качества/регистрации окклюзию считаем заново.
-                if (densityHidden || dist > far) { state = 2; it.Occluded = false; } // Скрыт по плотности или дистанции (слой-отсечение камеры тоже отсекает его на R_small/R_large).
-                else if (dist <= _profile.OcclusionMinDistance || dist >= 130f || rays >= OcclusionRayBudget) state = dist > mid ? 1 : 0; // Близко/далеко/бюджет лучей исчерпан — без проверки окклюзии (v1.11: ≤ 48 Linecast за проход, без микрофризов).
+                if (densityHidden || distSq > farSq) { state = 2; it.Occluded = false; } // Скрыт по плотности (дальше 80 м) или дистанции.
+                else if (distSq <= minSq || distSq >= 130f * 130f || rays >= OcclusionRayBudget) state = distSq > midSq ? 1 : 0; // Близко/далеко/бюджет лучей — без окклюзии (v1.11: ≤ 48 Linecast за проход, без микрофризов).
                 else // Проверяем окклюзию рельефом (скалы, гребни, каньоны) в пределах бюджета.
                 {
                     rays++; // Учтён луч.
                     if (_worldRoot != null && _worldRoot.gameObject.activeInHierarchy) // Мир активен.
                     {
-                        RaycastHit hit; Vector3 dir = it.Center - focus; float d = dir.magnitude; // Луч к центру объекта.
+                        RaycastHit hit; float d = Mathf.Sqrt(distSq); // Дистанция до центра объекта (только для 48 лучей за проход).
                         if (d > 0.5f && Physics.Linecast(focus, it.Center, out hit, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore) && hit.distance < d - 3f) it.Occluded = true; // Рельеф перекрывает объект.
                         else it.Occluded = false; // Виден.
                     }
-                    if (it.Occluded) state = 3; else state = dist > mid ? 1 : 0; // Окклюзия или LOD по дистанции.
+                    if (it.Occluded) state = 3; else state = distSq > midSq ? 1 : 0; // Окклюзия или LOD по дистанции.
                 }
                 if (state != it.State || force) ApplyDecorState(it, state); // Применяем (только рендереры).
                 if (state == 0) visible++; else if (state == 1) simplified++; else { culled++; if (state == 3) occluded++; } // Счётчики.
@@ -727,7 +735,7 @@ namespace LunarVan // Пространство имён игры.
             ApplyStormLayerLimits(); // Лимиты по текущему пресету.
             // v0.49: триггер-модуль Inside=Kill на всех слоях бури + Bounds-фильтр частиц внутри салона (коллайдер StormCabinTrigger броневика).
             _stormCabinShield = gameObject.AddComponent<StormCabinShield>(); // Компонент защиты салона.
-            _stormCabinShield.Configure(() => _world != null && _world.Van != null ? _world.Van.StormCabinTrigger : null, new[] { _storm, _stormClouds, _stormStreaks, _stormHeadlight, _stormSparks }); // Слои бури.
+            _stormCabinShield.Configure(() => _world != null && _world.Van != null ? _world.Van.StormCabinTrigger : null, new[] { _storm, _stormClouds, _stormStreaks, _stormHeadlight, _stormSparks, _calmSpores, _calmDust }); // v1.37: все слои частиц, включая спокойную пыльцу/споры — внутрь салона не попадают.
             _stormCabinShield.SyncTrigger(); // Сразу привязываем коллайдер салона (если фургон уже создан).
         }
 
@@ -864,7 +872,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_world == null || _world.Planet == null) return 0f; // Нет мира.
             _biomeTickTimer -= Time.unscaledDeltaTime; // Таймер.
-            if (_biomeTickTimer <= 0f || (focus - _biomeFocus).sqrMagnitude > 64f) { _biomeTickTimer = 0.25f; _biomeFocus = focus; _cachedBiomeArc = _world.Planet.NearestRouteArc(focus); } // Пересчёт.
+            if (_biomeTickTimer <= 0f) { _biomeTickTimer = 0.25f; _biomeFocus = focus; _cachedBiomeArc = _world.Planet.NearestRouteArc(focus); } // v1.36: только по таймеру 4 раза/с.
             return _cachedBiomeArc; // Дуга s.
         }
 

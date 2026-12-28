@@ -4,14 +4,15 @@ using UnityEngine; // MonoBehaviour, AudioSource, AudioLowPassFilter, AudioRever
 namespace LunarVan // Пространство имён игры.
 {
     /// <summary>
-    /// Система шагов игрока (FootstepSystem), v1.01: одиночный удар шага (Assets/Audio/Footsteps/Step_Single/step_char.wav)
-    /// проигрывается ТОЛЬКО через AudioSource.PlayOneShot строго по Animation Event "OnFootstep" на клипах Walk*/Run*
+    /// Система шагов игрока (FootstepSystem), v1.40: мягкие поверхностно-специфичные сэмплы (Assets/Audio/Footsteps/Soft/*.wav)
+    /// проигрываются ТОЛЬКО через AudioSource.PlayOneShot строго по Animation Event "OnFootstep" на клипах Walk*/Run*
     /// (левая стопа — начало цикла, правая — середина цикла), с защитой от двойного срабатывания minStepInterval = 0.22 с
     /// и проверкой isGrounded && !isSeated && реального движения. Loop на AudioSource шагов выключен.
     /// Поверхность определяется Raycast-ом вниз:
-    ///  • триггер/пол внутри броневика → кабина: LowPass 1500 Гц + лёгкая реверберация Room + сдвиг питча ×1.05 (металлический резонанс);
-    ///  • слой ступеней/металлические площадки → металл: сдвиг питча ×1.08 + лёгкий резонанс StoneCorridor;
-    ///  • Terrain/реголит → глухой песчаный тембр: LowPass 1800 Гц.
+    ///  • триггер/пол внутри броневика → кабина: мягкий глухой сэмпл, LowPass 1000 Гц, деликатная короткая реверберация, питч ×0.94;
+    ///  • слой ступеней/металлические площадки → металл: мягкий сэмпл, LowPass 2600 Гц, деликатный короткий резонанс, питч ×0.98;
+    ///  • Terrain/реголит → мягкий глухой песчаный сэмпл: LowPass 1500 Гц.
+    /// Громкость шагов по умолчанию снижена на 60% (оставлено 40% от прежних значений).
     /// Звук локального игрока — 2D в группе SFX. Шаги напарников в коопе (Radmin VPN) синхронизируются счётчиком StepCount
     /// и проигрываются в 3D (spatialBlend = 1.0) в точке модели напарника, тоже через PlayOneShot и группу SFX.
     /// </summary>
@@ -20,12 +21,16 @@ namespace LunarVan // Пространство имён игры.
         // --- v1.01: параметры одиночного шага ---
         public const float MinStepInterval = 0.22f; // Защита от двойного срабатывания Animation Event, с.
         public const float WalkPitchMin = 0.93f, WalkPitchMax = 1.07f; // Разброс высоты тона Random.Range(0.93f, 1.07f).
-        public const float WalkVolumeMin = 0.65f, WalkVolumeMax = 0.80f; // Громкость обычной ходьбы.
-        public const float RunVolumeMin = 0.85f, RunVolumeMax = 1.0f; // Громкость бега.
-        public const float CabinPitchShift = 1.05f; // Лёгкий металлический сдвиг питча в салоне броневика.
-        public const float MetalPitchShift = 1.08f; // Сдвиг питча на металлическом полу/площадках.
-        public const float RegolithLowPassHz = 1800f; // Глухой песчаный тембр лунного реголита (LowPass).
-        public const float VanInteriorLowPassHz = 1500f; // Приглушённый металлический пол салона броневика (LowPass).
+        // v1.40: громкость шагов по умолчанию снижена на 60% — оставлено 40% от прежних значений.
+        public const float WalkVolumeMin = 0.26f, WalkVolumeMax = 0.32f; // 40% от 0.65–0.80.
+        public const float RunVolumeMin = 0.34f, RunVolumeMax = 0.40f; // 40% от 0.85–1.00.
+        public const float LandingVolumeMin = 0.344f, LandingVolumeMax = 0.384f; // 40% от 0.86–0.96.
+        public const float WalkVolumeScale = 0.40f; // Коэффициент снижения громкости шагов по умолчанию (60% тише).
+        public const float CabinPitchShift = 0.94f; // v1.40: чуть ниже и мягче в салоне (без звона).
+        public const float MetalPitchShift = 0.98f; // v1.40: мягкий металл без высокого «скрежета».
+        public const float RegolithLowPassHz = 1500f; // Глухой мягкий тембр лунного реголита (LowPass).
+        public const float MetalLowPassHz = 2600f; // v1.40: мягкий металл — срезаем резкие ВЧ.
+        public const float VanInteriorLowPassHz = 1000f; // Глухой мягкий пол салона броневика (LowPass).
         public const float MinMoveSpeed = 0.25f; // Минимальная скорость реального движения (Idle/стоя на месте — тишина).
 
         PlayerRig _player; // Владелец-игрок.
@@ -39,7 +44,7 @@ namespace LunarVan // Пространство имён игры.
         bool _hasLast; // Была ли прошлая позиция.
         float _lastStepTime = -100f; // Время последнего реально проигранного шага (Time.time).
         int _blockedStepCount; // Сколько событий подавлено защитой minStepInterval.
-        AudioClip _stepClip; // Основной одиночный клип шага (step_char.wav).
+        AudioClip _stepClip; // v1.40: мягкий одиночный фолбэк-шаг (step_char_soft.wav).
 
         // --- Публичное состояние (для тестов/отладки/мультиплеера) ---
         public int StepCount { get; private set; } // Сколько шагов реально проиграно локальным игроком (синхронизируется в кооп).
@@ -67,7 +72,7 @@ namespace LunarVan // Пространство имён игры.
         public void Initialize(PlayerRig player)
         {
             _player = player; // Запоминаем игрока.
-            _stepClip = Sfx.GetFootstepSingle(); // v1.01: прикреплённый одиночный удар шага (step_char.wav).
+            _stepClip = Sfx.GetFootstepSingle(); // v1.40: мягкий фолбэк-шаг (step_char_soft.wav).
             GameObject go = new GameObject("FootstepAudio"); // Объект источника.
             go.transform.SetParent(transform, false); // Дочерний игроку.
             _localSource = go.AddComponent<AudioSource>(); // Источник.
@@ -171,39 +176,40 @@ namespace LunarVan // Пространство имён игры.
             return n.IndexOf("Metal", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Bridge", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Pad", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Stairs", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Landing", StringComparison.OrdinalIgnoreCase) >= 0; // Признаки металла.
         }
 
-        // v1.01: выбирает основной одиночный клип шага (step_char.wav); старые банки — только запасной вариант, если он не назначен.
+        // v1.40: поверхностно-специфичные мягкие сэмплы (4 вариации на поверхность) вместо одного резкого клипа для всего.
         AudioClip ResolveStepClip(SurfaceType surface)
         {
-            if (_stepClip == null) _stepClip = Sfx.GetFootstepSingle(); // Основной прикреплённый шаг.
-            if (_stepClip != null) return _stepClip; // Есть — используем его для всех поверхностей (тембр меняют фильтры/питч).
-            return Sfx.RandomFootstep(surface, out int variant); // Запасной вариант из AudioLibrary.
+            AudioClip bankClip = Sfx.RandomFootstep(surface, out int variant); // Случайная мягкая вариация банка поверхности.
+            if (bankClip != null) return bankClip; // Есть банк — используем его.
+            if (_stepClip == null) _stepClip = Sfx.GetFootstepSingle(); // Фолбэк — мягкий одиночный шаг.
+            return _stepClip; // Клип или null.
         }
 
         static AudioClip StaticStepClip(SurfaceType surface)
         {
-            AudioClip single = Sfx.GetFootstepSingle(); // Основной одиночный шаг.
-            if (single != null) return single; // Есть.
-            return Sfx.RandomFootstep(surface, out int variant); // Запасной банк.
+            AudioClip bankClip = Sfx.RandomFootstep(surface, out int variant); // Мягкая вариация банка поверхности.
+            if (bankClip != null) return bankClip; // Есть банк.
+            return Sfx.GetFootstepSingle(); // Мягкий фолбэк.
         }
 
-        // v1.01: настраивает тембр конкретной поверхности на локальных фильтрах источника шагов.
+        // v1.40: мягкий глухой тембр шагов по поверхностям: LowPass для всех, деликатная короткая реверберация без звона.
         void ApplySurfaceTimbre(SurfaceType surface)
         {
             if (_lowPass != null) // Фильтр низких частот.
             {
-                if (surface == SurfaceType.Regolith) { _lowPass.enabled = true; _lowPass.cutoffFrequency = RegolithLowPassHz; _lowPass.lowpassResonanceQ = 1f; } // Улица/реголит: глухой песчаный тембр.
-                else if (surface == SurfaceType.VanInterior) { _lowPass.enabled = true; _lowPass.cutoffFrequency = VanInteriorLowPassHz; _lowPass.lowpassResonanceQ = 1.1f; } // Салон броневика: приглушённый металлический пол.
-                else { _lowPass.enabled = false; _lowPass.cutoffFrequency = 22000f; _lowPass.lowpassResonanceQ = 1f; } // Металл снаружи: полный спектр.
+                if (surface == SurfaceType.Regolith) { _lowPass.enabled = true; _lowPass.cutoffFrequency = RegolithLowPassHz; _lowPass.lowpassResonanceQ = 0.9f; } // Улица/реголит: глухой песчаный тембр.
+                else if (surface == SurfaceType.VanInterior) { _lowPass.enabled = true; _lowPass.cutoffFrequency = VanInteriorLowPassHz; _lowPass.lowpassResonanceQ = 0.9f; } // Салон: приглушённый мягкий пол.
+                else { _lowPass.enabled = true; _lowPass.cutoffFrequency = MetalLowPassHz; _lowPass.lowpassResonanceQ = 0.85f; } // Металл снаружи: убираем резкие ВЧ, оставляем мягкий глухой удар.
             }
-            if (_reverb != null) // Лёгкий резонанс.
+            if (_reverb != null) // Очень деликатный короткий резонанс (без синтетического звона).
             {
-                if (surface == SurfaceType.VanInterior) // Салон броневика — короткая реверберация/металлический резонанс.
+                if (surface == SurfaceType.VanInterior) // Салон броневика.
                 {
-                    _reverb.enabled = true; _reverb.reverbPreset = AudioReverbPreset.Room; _reverb.dryLevel = -2f; _reverb.room = -1400f; _reverb.decayTime = 0.45f; _reverb.reverbLevel = -8f; _reverb.reflectionsLevel = -12f;
+                    _reverb.enabled = true; _reverb.reverbPreset = AudioReverbPreset.Room; _reverb.dryLevel = 0f; _reverb.room = -1900f; _reverb.decayTime = 0.26f; _reverb.reverbLevel = -18f; _reverb.reflectionsLevel = -15f;
                 }
-                else if (surface == SurfaceType.Metal) // Металлические площадки/ступени — лёгкий звонкий резонанс.
+                else if (surface == SurfaceType.Metal) // Металлические площадки/ступени.
                 {
-                    _reverb.enabled = true; _reverb.reverbPreset = AudioReverbPreset.StoneCorridor; _reverb.dryLevel = -1f; _reverb.room = -1100f; _reverb.decayTime = 0.38f; _reverb.reverbLevel = -10f; _reverb.reflectionsLevel = -8f;
+                    _reverb.enabled = true; _reverb.reverbPreset = AudioReverbPreset.Room; _reverb.dryLevel = 0f; _reverb.room = -1700f; _reverb.decayTime = 0.22f; _reverb.reverbLevel = -18f; _reverb.reflectionsLevel = -16f;
                 }
                 else _reverb.enabled = false; // Реголит — без реверберации.
             }
@@ -217,7 +223,7 @@ namespace LunarVan // Пространство имён игры.
             return basePitch; // Реголит: ровно 0.93–1.07, глухость даёт LowPass.
         }
 
-        // v1.01: громкость шага: бег 0.85–1.0, ходьба 0.65–0.80.
+        // v1.40: громкость шага (40% от прежней): бег 0.34–0.40, ходьба 0.26–0.32.
         public static float StepVolume(bool sprint, float roll)
         {
             return sprint ? Mathf.Lerp(RunVolumeMin, RunVolumeMax, Mathf.Clamp01(roll)) : Mathf.Lerp(WalkVolumeMin, WalkVolumeMax, Mathf.Clamp01(roll));
@@ -229,7 +235,7 @@ namespace LunarVan // Пространство имён игры.
             AudioClip clip = ResolveStepClip(surface); // Одиночный клип шага (step_char.wav).
             float basePitch = UnityEngine.Random.Range(WalkPitchMin, WalkPitchMax); // v1.01: строго Random.Range(0.93f, 1.07f).
             float pitch = SurfacePitch(surface, basePitch); // + лёгкий сдвиг для металла/салона.
-            float volume = StepVolume(sprint, UnityEngine.Random.value); // Бег 0.85–1.0; ходьба 0.65–0.80.
+            float volume = StepVolume(sprint, UnityEngine.Random.value); // v1.40: бег 0.34–0.40; ходьба 0.26–0.32 (40% от прежней громкости).
             ApplySurfaceTimbre(surface); // LowPass/резонанс под поверхность.
             if (clip != null && _localSource != null) // Есть клип и источник.
             {
@@ -251,7 +257,7 @@ namespace LunarVan // Пространство имён игры.
             if (clip == null) return; // Нет клипа.
             float basePitch = UnityEngine.Random.Range(0.84f, 0.96f); // Ниже обычного шага — мягкое приземление.
             float pitch = SurfacePitch(surface, basePitch); // С учётом металла/салона.
-            float volume = Mathf.Clamp01(UnityEngine.Random.Range(0.86f, 0.96f)); // Чуть громче ходьбы, но мягко.
+            float volume = Mathf.Lerp(LandingVolumeMin, LandingVolumeMax, UnityEngine.Random.value); // v1.40: 40% от прежней громкости приземления (0.344–0.384).
             ApplySurfaceTimbre(surface); // Тембр поверхности.
             if (_localSource != null) { _localSource.loop = false; _localSource.pitch = Mathf.Clamp(pitch, 0.5f, 2f); _localSource.PlayOneShot(clip, volume); } // Одиночный PlayOneShot в группе SFX.
             LastStepPitch = pitch; LastStepVolume = volume; // Для тестов/отладки.
@@ -270,7 +276,7 @@ namespace LunarVan // Пространство имён игры.
             AudioClip clip = StaticStepClip(surface); // Одиночный клип шага (step_char.wav).
             if (clip == null) return null; // Нет клипа.
             float pitch = SurfacePitch(surface, UnityEngine.Random.Range(0.84f, 0.96f)); // Ниже тоном.
-            float volume = Mathf.Clamp01(UnityEngine.Random.Range(0.86f, 0.96f)); // Громкость.
+            float volume = Mathf.Lerp(LandingVolumeMin, LandingVolumeMax, UnityEngine.Random.value); // v1.40: 40% от прежней громкости приземления.
             GameObject go = new GameObject("RemoteLanding"); go.transform.position = pos; // Объект в точке приземления.
             AudioSource s = go.AddComponent<AudioSource>(); // Источник.
             s.playOnAwake = false; s.loop = false; s.spatialBlend = 1f; s.rolloffMode = AudioRolloffMode.Logarithmic; s.minDistance = 1.4f; s.maxDistance = 28f; s.dopplerLevel = 0f; s.spread = 30f; // 3D.
@@ -295,7 +301,7 @@ namespace LunarVan // Пространство имён игры.
             AudioClip clip = StaticStepClip(surface); // Одиночный клип шага (step_char.wav).
             if (clip == null) return null; // Нет клипа — не создаём пустой источник.
             float pitch = SurfacePitch(surface, UnityEngine.Random.Range(WalkPitchMin, WalkPitchMax)); // v1.01: тон 0.93–1.07 + сдвиг металла/салона.
-            float volume = StepVolume(sprint, UnityEngine.Random.value); // Бег 0.85–1.0; ходьба 0.65–0.80.
+            float volume = StepVolume(sprint, UnityEngine.Random.value); // v1.40: бег 0.34–0.40; ходьба 0.26–0.32 (40% от прежней громкости).
             GameObject go = new GameObject("RemoteFootstep"); // Объект удалённого шага.
             go.transform.position = pos; // В точке модели удалённого игрока.
             AudioSource s = go.AddComponent<AudioSource>(); // Источник.
@@ -310,22 +316,21 @@ namespace LunarVan // Пространство имён игры.
             return s; // Возвращаем источник (для тестов/отладки).
         }
 
-        // v1.01: фильтры тембра для удалённого 3D-источника шага.
+        // v1.40: мягкие фильтры тембра для удалённого 3D-источника шага (все поверхности глухие, без звона).
         static void AddRemoteSurfaceFilters(GameObject go, SurfaceType surface)
         {
             if (go == null) return; // Нет объекта.
-            if (surface == SurfaceType.Regolith) // Глухой песчаный тембр на улице.
+            AudioLowPassFilter lp = go.AddComponent<AudioLowPassFilter>(); // LowPass для всех поверхностей.
+            if (surface == SurfaceType.Regolith) { lp.cutoffFrequency = RegolithLowPassHz; lp.lowpassResonanceQ = 0.9f; lp.enabled = true; }
+            else if (surface == SurfaceType.VanInterior) // Салон броневика: приглушённый пол + деликатная короткая реверберация.
             {
-                AudioLowPassFilter lp = go.AddComponent<AudioLowPassFilter>(); lp.cutoffFrequency = RegolithLowPassHz; lp.lowpassResonanceQ = 1f; lp.enabled = true;
+                lp.cutoffFrequency = VanInteriorLowPassHz; lp.lowpassResonanceQ = 0.9f; lp.enabled = true;
+                AudioReverbFilter rv = go.AddComponent<AudioReverbFilter>(); rv.enabled = true; rv.reverbPreset = AudioReverbPreset.Room; rv.dryLevel = 0f; rv.room = -1900f; rv.decayTime = 0.26f; rv.reverbLevel = -18f; rv.reflectionsLevel = -15f;
             }
-            else if (surface == SurfaceType.VanInterior) // Салон броневика: приглушённый металлический пол + короткая реверберация.
+            else // Металл снаружи: мягкий срез ВЧ + деликатный короткий резонанс.
             {
-                AudioLowPassFilter lp = go.AddComponent<AudioLowPassFilter>(); lp.cutoffFrequency = VanInteriorLowPassHz; lp.lowpassResonanceQ = 1.1f; lp.enabled = true;
-                AudioReverbFilter rv = go.AddComponent<AudioReverbFilter>(); rv.enabled = true; rv.reverbPreset = AudioReverbPreset.Room; rv.dryLevel = -2f; rv.room = -1400f; rv.decayTime = 0.45f; rv.reverbLevel = -8f; rv.reflectionsLevel = -12f;
-            }
-            else // Металл снаружи: лёгкий резонанс.
-            {
-                AudioReverbFilter rv = go.AddComponent<AudioReverbFilter>(); rv.enabled = true; rv.reverbPreset = AudioReverbPreset.StoneCorridor; rv.dryLevel = -1f; rv.room = -1100f; rv.decayTime = 0.38f; rv.reverbLevel = -10f; rv.reflectionsLevel = -8f;
+                lp.cutoffFrequency = MetalLowPassHz; lp.lowpassResonanceQ = 0.85f; lp.enabled = true;
+                AudioReverbFilter rv = go.AddComponent<AudioReverbFilter>(); rv.enabled = true; rv.reverbPreset = AudioReverbPreset.Room; rv.dryLevel = 0f; rv.room = -1700f; rv.decayTime = 0.22f; rv.reverbLevel = -18f; rv.reflectionsLevel = -16f;
             }
         }
     }

@@ -33,21 +33,33 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Переключает состояние этого окна (вызывается PlayerRig по E при наведении на окно).
+        // v1.42: в кооперативе запрос уходит на сервер (VanRig.ToggleArmorWindow → ServerRpc → NetworkVariable<bool>).
         public void Toggle()
         {
-            IsOpen = !IsOpen; // Открыто ↔ закрыто.
-            RefreshLamp(); // Меняем цвет индикатора.
-            Sfx.PlaySpatial(SfxId.Shutter, transform.position, 0.65f, IsOpen ? 1.03f : 0.96f, 1.5f, 24f); // Звук бронешторки (3D, группа SFX).
+            if (Van != null) { Van.ToggleArmorWindow(Index); return; } // Через владельца (соло — локально, кооп — серверная NetworkVariable).
+            SetOpen(!IsOpen, true); // Без владельца — прямое переключение.
         }
 
-        // Принудительно задаёт состояние (для загрузки/тестов); анимация плавно догонит цель.
-        public void SetOpen(bool open)
+        // Принудительно задаёт состояние (для загрузки/сети/тестов); анимация плавно догонит цель.
+        public void SetOpen(bool open, bool playSound = true)
         {
             bool changed = IsOpen != open; // Изменилось ли состояние.
             IsOpen = open; // Состояние.
             RefreshLamp(); // Индикатор.
             if (!open) _anim = Mathf.Min(_anim, 1f); // При закрытии просто анимируем вниз.
-            if (changed) Sfx.PlaySpatial(SfxId.Shutter, transform.position, 0.65f, open ? 1.03f : 0.96f, 1.5f, 24f); // Звук бронешторки (3D, SFX).
+            if (changed && playSound) Sfx.PlaySpatial(SfxId.Shutter, transform.position, 0.65f, open ? 1.03f : 0.96f, 1.5f, 24f); // Звук бронешторки (3D, SFX).
+        }
+
+        // v1.42: мгновенный сброс шторки в базовое положение (новая экспедиция/перезапуск без анимации).
+        public void ResetImmediate(bool open)
+        {
+            IsOpen = open; _anim = open ? 1f : 0f; // Мгновенно.
+            if (Shutter != null)
+            {
+                Shutter.localPosition = Vector3.Lerp(ShutterClosedLocal, ShutterOpenLocal, _anim); // Позиция.
+                Shutter.localScale = Vector3.Lerp(Vector3.one, ShutterOpenScale, _anim); // Масштаб (дверная шторка).
+            }
+            RefreshLamp(); // Индикатор.
         }
 
         // Обновляет цвет индикатора на корпусе окна.

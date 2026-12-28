@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
@@ -16,13 +19,24 @@ namespace LunarVan // Пространство имён игры.
     public class CoopSessionNetwork : NetworkBehaviour
     {
         const float WorldSyncInterval = 0.75f; // Период снимков мира (жилы/предметы/чекпоинты/почтоматы).
-        const float StormSyncInterval = 0.5f; // Период синхронизации таймера бури.
+        const float StormSyncInterval = 0.1f; // v1.43: период публикации таймера/фазы/активности бури в NetworkVariable.
         const float VehicleSystemsInterval = 0.15f; // Период синхронизации систем броневика.
         const float VehicleTransformInterval = 0.05f; // 20 Гц для движения кузова.
         const float ClientActionInterval = 0.25f; // Период проверки действий клиента (чекпоинты/подбор/почтоматы).
 
         NetworkVariable<bool> _gameStarted = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Игра началась (для поздних подключений).
         public bool GameStarted => _gameStarted.Value; // Публичное состояние.
+        // ——— v1.43: сетевая синхронизация песчано-магнитной бури и фиксированной раскладки карты (сервер пишет, все читают) ———
+        public readonly NetworkVariable<bool> StormActiveNet = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Активность пика бури.
+        public readonly NetworkVariable<int> StormPhaseNet = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Фаза: 0 ясно, 1 предупреждение, 2 пик.
+        public readonly NetworkVariable<float> StormExpeditionTimeNet = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Время экспедиции (таймер).
+        public readonly NetworkVariable<float> StormNextStormAtNet = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Момент следующей бури.
+        public readonly NetworkVariable<float> StormPeakStartNet = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Начало текущего/последнего пика.
+        public readonly NetworkVariable<float> StormTimeLeftNet = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Остаток пика, сек.
+        public readonly NetworkVariable<float> StormIntensityNet = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Радиационная интенсивность 0..1.
+        public readonly NetworkVariable<float> StormVisualNet = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Визуальная интенсивность 0..1.
+        public readonly NetworkVariable<int> MapLayoutHashNet = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // Хэш фиксированной раскладки карты сервера.
+        public bool MapLayoutVerified { get; private set; } // Совпал ли хэш раскладки у клиента.
 
         WorldBootstrap _world; // Текущий мир.
         bool _bound; // Мир привязан.
@@ -69,7 +83,79 @@ namespace LunarVan // Пространство имён игры.
         {
             CoopNetwork.NotifySessionAvailable(this); // Регистрируем сессию в статическом менеджере.
             if (IsServer) { _gameStarted.Value = false; HookServerCallbacks(); } // Хост.
+            else HookNetworkWorldVariables(); // v1.43: подписки клиента на NetworkVariable бури/раскладки.
             if (CoopNetwork.World != null) BindWorld(CoopNetwork.World); // Мир уже загружен (клиент/хост после сцены).
+        }
+
+        void HookNetworkWorldVariables()
+        {
+            StormActiveNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Активность бури.
+            StormPhaseNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Фаза.
+            StormExpeditionTimeNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Таймер.
+            StormNextStormAtNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Расписание.
+            StormPeakStartNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Начало пика.
+            StormTimeLeftNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Остаток.
+            StormIntensityNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Интенсивность.
+            StormVisualNet.OnValueChanged += (_, __) => ApplyStormVariablesToWorld(); // Визуал.
+            MapLayoutHashNet.OnValueChanged += (_, __) => VerifyMapLayout(); // Сверка раскладки карты.
+        }
+
+        // v1.43: сервер публикует таймер/фазу/активность/интенсивность бури в NetworkVariable (вызывается периодически и мгновенно при запуске бури).
+        public void PublishStormState(LunarStormManager sm, bool force = false)
+        {
+            if (!IsServer || sm == null) return; // Только сервер.
+            bool active = sm.StormActive; if (force || StormActiveNet.Value != active) StormActiveNet.Value = active; // Активность.
+            int phase = sm.StormPhase; if (force || StormPhaseNet.Value != phase) StormPhaseNet.Value = phase; // Фаза.
+            float et = sm.ExpeditionTime; if (force || Mathf.Abs(StormExpeditionTimeNet.Value - et) > 0.001f) StormExpeditionTimeNet.Value = et; // Время экспедиции.
+            float ns = sm.NextStormAt; if (force || Mathf.Abs(StormNextStormAtNet.Value - ns) > 0.001f) StormNextStormAtNet.Value = ns; // Следующая буря.
+            float ps = sm.StormPeakStart; if (force || Mathf.Abs(StormPeakStartNet.Value - ps) > 0.001f) StormPeakStartNet.Value = ps; // Начало пика.
+            float tl = sm.StormTimeLeft; if (force || Mathf.Abs(StormTimeLeftNet.Value - tl) > 0.001f) StormTimeLeftNet.Value = tl; // Остаток.
+            float ins = sm.StormIntensity; if (force || Mathf.Abs(StormIntensityNet.Value - ins) > 0.001f) StormIntensityNet.Value = ins; // Интенсивность.
+            float vis = sm.StormVisual; if (force || Mathf.Abs(StormVisualNet.Value - vis) > 0.001f) StormVisualNet.Value = vis; // Визуал.
+        }
+
+        // v1.43: мгновенная публикация бури (запуск по таймеру/тестовой кнопке/смена фазы) + уведомление клиентов.
+        public void NotifyStormChangedNow(LunarStormManager sm)
+        {
+            if (!IsServer) return; // Только сервер.
+            LunarStormManager storm = sm != null ? sm : (_world != null ? _world.StormManager : null); // Менеджер бури.
+            if (storm != null) PublishStormState(storm, true); // Пишем NetworkVariable немедленно.
+        }
+
+        // v1.43: клиент применяет серверные NetworkVariable бури к локальному менеджеру (таймер/фаза/активность/интенсивность/визуал).
+        public void ApplyStormVariablesToWorld()
+        {
+            if (IsServer || _world == null || _world.StormManager == null) return; // Только клиент с готовым миром.
+            _world.StormManager.ApplyNetworkState(new LunarStormManager.StormNetworkState
+            {
+                expeditionTime = StormExpeditionTimeNet.Value, nextStormAt = StormNextStormAtNet.Value, stormPeakStart = StormPeakStartNet.Value,
+                stormActive = StormActiveNet.Value, stormTimeLeft = StormTimeLeftNet.Value, stormIntensity = StormIntensityNet.Value, stormVisual = StormVisualNet.Value,
+                phase = StormPhaseNet.Value
+            });
+        }
+
+        // v1.43: запрос клиента на принудительный запуск бури (F9/тестовая кнопка у клиента) — решает и рассылает сервер.
+        [Rpc(SendTo.Server)] public void RequestForceStormServerRpc(float seconds, RpcParams rpcParams = default)
+        {
+            if (!IsServer) return; // Только сервер.
+            WorldBootstrap w = _world != null ? _world : CoopNetwork.World; if (w == null || w.StormManager == null) return; // Нет мира.
+            w.StormManager.ServerForceStorm(seconds); // Сервер запускает пик и публикует NetworkVariable всем.
+        }
+
+        // v1.43: ускоренная публикация систем броневика (заправка у приёмника и т.п.).
+        public void NotifyVehicleSystemsChanged()
+        {
+            if (!IsServer) return; // Только сервер.
+            _vehSysTimer = 0f; _lastHostVehJson = ""; _lastHostVehJson = _lastHostVehJson ?? ""; // Следующий UpdateHost отправит актуальный снимок.
+        }
+
+        public void VerifyMapLayout()
+        {
+            if (IsServer || _world == null) return; // Только клиент с миром.
+            int serverHash = MapLayoutHashNet.Value; if (serverHash == 0) return; // Сервер ещё не прислал.
+            MapLayoutVerified = _world.WorldLayoutHash == serverHash; // Сверка.
+            if (!MapLayoutVerified) Debug.LogError($"[CoopSession] Map layout mismatch: host={serverHash}, client={_world.WorldLayoutHash}"); // Диагностика.
+            else Debug.Log($"[CoopSession] Static map layout verified: hash={serverHash}"); // Успех.
         }
 
         public override void OnNetworkDespawn()
@@ -107,6 +193,7 @@ namespace LunarVan // Пространство имён игры.
             if (!IsServer) return; // Только сервер.
             CoopPlayerNetwork p = CoopNetwork.FindProxy(clientId); // Прокси клиента.
             if (p != null && p.gameObject != null) { CoopNetwork.UnregisterProxy(p); Destroy(p.gameObject); } // Убираем (NGO также уничтожит объект владельца).
+            if (CoopNetwork.VanSync != null) CoopNetwork.VanSync.ServerReleaseSeatsOfClient(clientId); // v1.42: освобождаем кресла водителя/пассажира ушедшего игрока.
             // v1.12: живой снимок клиента убираем, но его инвентарь остаётся в _roster (для повторного входа и save_coop.json).
             _clientProfileIds.Remove(clientId); _clientNicknames.Remove(clientId); _clientVaults.Remove(clientId); _restoredClients.Remove(clientId); _clientVaultReady.Remove(clientId);
         }
@@ -117,8 +204,7 @@ namespace LunarVan // Пространство имён игры.
         public void MarkGameStarted()
         {
             if (!IsServer) return; // Только сервер.
-            _gameStarted.Value = true; // Для поздних подключений.
-            StartGameClientRpc(); // Клиенты грузят сцену.
+            _gameStarted.Value = true; // Для поздних подключений. v1.41: сцену всем грузит NetworkManager.SceneManager.LoadScene (без локального RPC-хака).
         }
 
         [Rpc(SendTo.NotServer)] public void StartGameClientRpc() { CoopNetwork.OnGameStartCommand(); } // Команда клиентам.
@@ -128,7 +214,9 @@ namespace LunarVan // Пространство имён игры.
         {
             if (!IsServer) return; // Только сервер.
             _gameStarted.Value = true; // Игра остаётся начатой.
+            _bound = false; _world = null; // v1.41: старый мир выгружается через NetworkSceneManager — не шлём снимки старого мира в переходный кадр.
             _lastWorldJson = ""; _lastStormJson = ""; _lastHostVehJson = ""; _lastClientVehJson = ""; // Сброс кэша снимков.
+            StormActiveNet.Value = false; StormPhaseNet.Value = 0; StormExpeditionTimeNet.Value = 0f; StormNextStormAtNet.Value = 0f; StormPeakStartNet.Value = 0f; StormTimeLeftNet.Value = 0f; StormIntensityNet.Value = 0f; StormVisualNet.Value = 0f; // v1.43: буря сброшена до привязки нового мира.
             _worldTimer = _stormTimer = _vehSysTimer = _vehXformTimer = _clientActionTimer = 0f; // Таймеры.
             _knownTaken.Clear(); _knownTakenDropped.Clear(); _knownRead.Clear(); // Известные множества.
             _clientProfileIds.Clear(); _clientNicknames.Clear(); _clientVaults.Clear(); _restoredClients.Clear(); _clientVaultReady.Clear(); _roster.Clear(); _localVaultPending = false; // v1.12: новая кооп-экспедиция — чистый ростер инвентарей.
@@ -141,10 +229,11 @@ namespace LunarVan // Пространство имён игры.
                 if (no != null && no.IsSpawned) { try { no.Despawn(true); } catch { Destroy(p.gameObject); } } else Destroy(p.gameObject); // Despawn/уничтожение.
             }
             CoopNetwork.ClearProxiesForReload(); // Чистим локальный словарь прокси.
-            RestartExpeditionClientRpc(); // Команда клиентам загрузить свежую сцену.
+            // v1.41: сцену для хоста и всех клиентов синхронно загружает NetworkManager.SceneManager.LoadScene (вызывает хост).
         }
 
-        [Rpc(SendTo.NotServer)] public void RestartExpeditionClientRpc() { if (IsServer) return; CoopNetwork.PrepareClientForExpeditionRestart(); } // Клиент: свежая сцена, сессия та же.
+        [Rpc(SendTo.NotServer)] public void RestartExpeditionClientRpc() { if (IsServer) return; CoopNetwork.PrepareClientForExpeditionRestart(); } // Совместимость: только сброс локальной привязки (сцену грузит NGO SceneManager).
+        [Rpc(SendTo.NotServer)] public void FallbackRestartClientRpc() { if (IsServer) return; GameSession.StartCoopGame(); } // Крайний фолбэк, если NetworkSceneManager недоступен.
 
         // Привязка мира (вызывается после WorldBootstrap.Start на хосте и клиенте).
         public void BindWorld(WorldBootstrap world)
@@ -161,11 +250,15 @@ namespace LunarVan // Пространство имён игры.
                 LoadCoopRosterFromSave(); // v1.12: подхватываем сохранённые инвентари гостей из save_coop.json (для продолжения экспедиции).
                 SpawnProxy(NetworkManager.LocalClientId); // Свой префаб хоста; префабы клиентов появятся по ClientReadyServerRpc (их мир уже загружен).
                 SendFullSyncToAll(); // Начальные снимки мира/бури/систем броневика для уже подключённых.
+                MapLayoutHashNet.Value = world.WorldLayoutHash; // v1.43: публикуем хэш фиксированной раскладки карты.
+                PublishStormState(world.StormManager, true); // v1.43: начальное состояние бури в NetworkVariable всем клиентам.
             }
             else // Клиент.
             {
                 _clientReadySent = false; // Отправим готовность из Update (после завершения спавна).
                 TryApplyPendingLocalVault(); // v1.12: если vault от хоста уже пришёл до привязки мира — применяем.
+                ApplyStormVariablesToWorld(); // v1.43: применяем актуальные NetworkVariable бури от сервера.
+                VerifyMapLayout(); // v1.43: сверяем фиксированную раскладку карты с хостом.
             }
         }
 
@@ -182,7 +275,7 @@ namespace LunarVan // Пространство имён игры.
             GameObject go = Instantiate(prefab); go.name = $"CoopPlayer_{clientId}"; go.SetActive(true); // Экземпляр.
             DontDestroyOnLoad(go); // Переживает смену сцен/перелёты.
             NetworkObject no = go.GetComponent<NetworkObject>(); if (no == null) { Destroy(go); return; } // Нет NetworkObject.
-            no.SpawnWithOwnership(clientId, false); // Спавн с владельцем-клиентом (его префаб).
+            no.SpawnAsPlayerObject(clientId, false); // v1.41: спавн как PlayerObject клиента (NetworkObject + ClientNetworkTransform + NetworkAnimator + видимое тело).
         }
 
         // ——— v1.12: кооп-ростер инвентарей гостей (save_coop.json) и авто-восстановление при входе ———
@@ -404,8 +497,12 @@ namespace LunarVan // Пространство имён игры.
         }
         [Rpc(SendTo.Server)] public void RequestSummitFinaleServerRpc(RpcParams rpcParams = default) // Клиент активировал терминал с квотой → хост запускает финал для всех.
         {
-            if (!IsServer) return; if (CoopNetwork.World != null) CoopNetwork.World.BeginSummitFinaleHost();
+            if (!IsServer) return; WorldBootstrap w = _world != null ? _world : CoopNetwork.World; if (w == null) return;
+            if (w.Van != null) { w.Van.FuelLoaded = true; ApplyVanFuelClientRpc(true); } // v1.43: топливо/терминал — серверное состояние для всех.
+            w.BeginSummitFinaleHost(); // Синхронный запуск финала для всех.
         }
+        public void BroadcastVanFuel(bool loaded) { if (IsServer) ApplyVanFuelClientRpc(loaded); } // v1.43: хост подтверждает заправку орбитального модуля всем.
+        [Rpc(SendTo.NotServer)] public void ApplyVanFuelClientRpc(bool loaded) { if (IsServer || _world == null || _world.Van == null) return; _world.Van.FuelLoaded = loaded; }
         [Rpc(SendTo.Server)] public void SubmitRunStatsServerRpc(string nickname, int crystals, int samples, RpcParams rpcParams = default) // Вклад клиента в квоту.
         {
             if (!IsServer) return; ulong sender = rpcParams.Receive.SenderClientId; string nm = string.IsNullOrWhiteSpace(nickname) ? "Напарник" : nickname.Trim();
@@ -439,34 +536,158 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        [Rpc(SendTo.Server)] public void RequestPickupServerRpc(int index)
+        // ——— v1.43: серверный контроль подбора/выброса предметов, осколков, жил, буровых, почтоматов и чекпоинтов ———
+        [Rpc(SendTo.Server)] public void RequestPickupServerRpc(int index, RpcParams rpcParams = default)
         {
-            if (!IsServer || !_bound || _world == null) return; // Только сервер.
-            _world.MarkPickupTakenNetwork(index); // Авторитетно помечаем предмет подобранным.
-            _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
+            ServerHandlePickup(rpcParams.Receive.SenderClientId, index, "", true); // Совместимость со старым монитором (клиент уже добавил предмет локально).
         }
 
-        // v0.86: клиент выбросил предмет из инвентаря — хост авторитетно спавнит его в мире и рассылает снимком всем (Radmin VPN/кооп).
+        [Rpc(SendTo.Server)] public void RequestPickupKeyServerRpc(int index, string key, RpcParams rpcParams = default)
+        {
+            ServerHandlePickup(rpcParams.Receive.SenderClientId, index, key, false); // v1.43: новый серверный подбор (с выдачей предмета).
+        }
+
+        // Серверная проверка подбора: предмет не подобран → помечаем у всех + выдаём предмет запросившему.
+        public bool ServerHandlePickup(ulong sender, int index, string key, bool legacyNoGrant)
+        {
+            if (!IsServer || !_bound || _world == null) return false; // Только сервер с готовым миром.
+            WorldPickup p = !string.IsNullOrEmpty(key) ? _world.FindDynamicPickup(key) : _world.GetStaticPickup(index); // Динамический по ключу или статический по индексу.
+            if (p == null) { DenyPickup(sender, "Предмет недоступен"); return false; } // Не найден.
+            if (p.Taken) { DenyPickup(sender, "Предмет уже подобран"); return false; } // Уже подобран другим игроком.
+            string netKey = !string.IsNullOrEmpty(p.NetKey) ? p.NetKey : (p.DropKey ?? ""); // Стабильный ключ.
+            _world.MarkPickupTakenNetwork(p.Index, netKey); // Авторитетно помечаем на сервере.
+            ApplyPickupTakenClientRpc(p.Index, netKey); // Мгновенно скрываем у всех клиентов.
+            if (!legacyNoGrant) // Новая схема: выдаём предмет запросившему после серверного разрешения.
+            {
+                if (sender == NetworkManager.LocalClientId) _world.ApplyLocalPickupGrant(p.Index, netKey, p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Хост — локально.
+                else GrantPickupClientRpc(sender, p.Index, netKey, p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Клиенту адресно.
+            }
+            _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
+            return true; // Успех.
+        }
+
+        void DenyPickup(ulong sender, string message)
+        {
+            if (sender == NetworkManager.LocalClientId) { if (_world != null && _world.UI != null) _world.UI.Toast(message, 2f); return; }
+            PickupDeniedClientRpc(sender, message);
+        }
+
+        [Rpc(SendTo.ClientsAndHost)] public void PickupDeniedClientRpc(ulong targetClientId, string message)
+        {
+            if (NetworkManager == null || NetworkManager.LocalClientId != targetClientId) return; // Только адресату.
+            if (_world != null && _world.UI != null) _world.UI.Toast(message, 2f); // Сообщение.
+        }
+
+        [Rpc(SendTo.NotServer)] public void ApplyPickupTakenClientRpc(int index, string key)
+        {
+            if (IsServer || _world == null) return; // Только клиенты.
+            _world.MarkPickupTakenNetwork(index, key); // Скрываем предмет у всех мгновенно.
+            if (!string.IsNullOrEmpty(key)) _knownTakenDropped.Add(key); else _knownTaken.Add(index); // v1.43: синхронизируем известные множества, чтобы старый монитор не слал повторный запрос.
+        }
+
+        [Rpc(SendTo.ClientsAndHost)] public void GrantPickupClientRpc(ulong targetClientId, int index, string key, string id, string name, int count, int maxStack, bool resource)
+        {
+            if (_world == null || NetworkManager.LocalClientId != targetClientId) return; // Только адресату.
+            _world.ApplyLocalPickupGrant(index, key, id, name, count, maxStack, resource); // Начисляем предмет в инвентарь.
+        }
+
+        public void BroadcastPickupTaken(WorldPickup p)
+        {
+            if (!IsServer || p == null) return; // Только сервер.
+            ApplyPickupTakenClientRpc(p.Index, !string.IsNullOrEmpty(p.NetKey) ? p.NetKey : (p.DropKey ?? "")); // Мгновенное скрытие у клиентов.
+            _worldTimer = 0f; // Снимок мира.
+        }
+
+        // v0.86/v1.43: клиент выбросил предмет — сервер спавнит его и мгновенно рассылает всем (плюс снимок как резерв).
         [Rpc(SendTo.Server)] public void RequestDropPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward)
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
-            _world.SpawnDroppedPickupLocal(id, name, count, pos, forward); // Спавним выброшенный предмет на хосте (уникальный ключ уйдёт клиентам в снимке).
+            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward); // Спавним выброшенный предмет на сервере.
+            if (rec != null) BroadcastDroppedPickup(rec); // Мгновенно создаём копию у всех клиентов.
             _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
         }
 
-        // v0.86: клиент подобрал выброшенный предмет — хост авторитетно помечает его подобранным по стабильному ключу.
-        [Rpc(SendTo.Server)] public void RequestDropTakenServerRpc(string key)
+        public void BroadcastDroppedPickup(WorldPickup rec)
         {
-            if (!IsServer || !_bound || _world == null || string.IsNullOrEmpty(key)) return; // Только сервер.
-            _world.MarkDroppedPickupTakenNetwork(key); // Отмечаем у хоста по ключу (индексы _pickups могли разойтись из-за осколков).
-            _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
+            if (!IsServer || rec == null) return; // Только сервер.
+            SpawnDroppedPickupClientRpc(rec.DropKey ?? "", rec.Id ?? "", rec.Name ?? "", Mathf.Max(1, rec.Count), rec.Pos, rec.DropForward, rec.Taken); // RPC всем клиентам.
         }
 
-        [Rpc(SendTo.Server)] public void RequestMailboxServerRpc(int index)
+        // v1.46: клиент бросил предмет на Q — сервер спавнит с полётом и рассылает всем старт/скорость (одинаковая дуга и попадания).
+        [Rpc(SendTo.Server)] public void RequestThrowPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
+            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, null, velocity); // Спавним брошенный предмет с полётом.
+            if (rec != null) BroadcastThrownPickup(rec, pos, forward, velocity); // Мгновенно запускаем полёт у всех клиентов.
+            _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре (позиция обновится при приземлении).
+        }
+
+        public void BroadcastThrownPickup(WorldPickup rec, Vector3 pos, Vector3 forward, Vector3 velocity)
+        {
+            if (!IsServer || rec == null) return; // Только сервер.
+            SpawnThrownPickupClientRpc(rec.DropKey ?? "", rec.Id ?? "", rec.Name ?? "", Mathf.Max(1, rec.DroppedCount > 0 ? rec.DroppedCount : rec.Count), pos, forward, velocity); // RPC всем клиентам.
+        }
+
+        [Rpc(SendTo.NotServer)] public void SpawnThrownPickupClientRpc(string key, string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
+        {
+            if (IsServer || _world == null || string.IsNullOrEmpty(id)) return; // Только клиенты.
+            _world.ApplyThrownPickupNetwork(key, id, name, count, pos, forward, velocity); // Создаём предмет и запускаем тот же полёт.
+        }
+
+        [Rpc(SendTo.NotServer)] public void SpawnDroppedPickupClientRpc(string key, string id, string name, int count, Vector3 pos, Vector3 forward, bool taken)
+        {
+            if (IsServer || _world == null || string.IsNullOrEmpty(id)) return; // Только клиенты.
+            _world.ApplyDroppedPickupsNetwork(new[] { new DroppedPickupNet { key = key, id = id, name = name, count = count, pos = pos, forward = forward, taken = taken } }); // Создаём/обновляем по ключу.
+        }
+
+        // v0.86/v1.43: резервный запрос подбора выброшенного предмета по ключу (сервер контролирует).
+        [Rpc(SendTo.Server)] public void RequestDropTakenServerRpc(string key, RpcParams rpcParams = default)
+        {
+            ServerHandlePickup(rpcParams.Receive.SenderClientId, -1, key, true); // Совместимость: клиент уже добавил локально.
+        }
+
+        // v1.43: осколки кристаллических жил — серверный спавн/приземление рассылаются всем (единая позиция/импульс/фиксация).
+        public void BroadcastShardSpawned(string key, Vector3 pos, Quaternion rot, Vector3 scale, Vector3 linVel, Vector3 angVel, int count)
+        {
+            if (IsServer && !string.IsNullOrEmpty(key)) SpawnShardClientRpc(key, pos, rot, scale, linVel, angVel, count);
+        }
+
+        [Rpc(SendTo.NotServer)] public void SpawnShardClientRpc(string key, Vector3 pos, Quaternion rot, Vector3 scale, Vector3 linVel, Vector3 angVel, int count)
+        {
+            if (IsServer || _world == null || string.IsNullOrEmpty(key)) return; // Только клиенты.
+            _world.SpawnRemoteShardFlying(key, pos, rot, scale, linVel, angVel, count); // Создаём летящий осколок.
+        }
+
+        public void BroadcastShardLanded(string key, Vector3 pos, int count)
+        {
+            if (IsServer && !string.IsNullOrEmpty(key)) LandShardClientRpc(key, pos, count);
+        }
+
+        [Rpc(SendTo.NotServer)] public void LandShardClientRpc(string key, Vector3 pos, int count)
+        {
+            if (IsServer || _world == null || string.IsNullOrEmpty(key)) return; // Только клиенты.
+            _world.CompleteRemoteShardLanding(key, pos, count); // Фиксируем осколок в серверной точке и регистрируем подбор.
+        }
+
+        [Rpc(SendTo.Server)] public void RequestMailboxServerRpc(int index, RpcParams rpcParams = default)
+        {
+            if (!IsServer || !_bound || _world == null) return; // Только сервер.
+            if (index < 0 || index >= _world.Mailboxes.Count) return; // Неверный индекс.
             _world.MarkMailboxReadNetwork(index); // Почтомат прочитан у всех.
+            ApplyMailboxReadClientRpc(index); // Мгновенно обновляем у клиентов.
             _worldTimer = 0f; // Снимок мира.
+        }
+
+        public void BroadcastMailboxRead(int index)
+        {
+            if (IsServer) ApplyMailboxReadClientRpc(index); // Хост прочитал почтомат.
+        }
+
+        [Rpc(SendTo.NotServer)] public void ApplyMailboxReadClientRpc(int index)
+        {
+            if (IsServer || _world == null) return; // Только клиенты.
+            _world.MarkMailboxReadNetwork(index); // Помечаем прочитанным у всех.
+            _knownRead.Add(index); // v1.43: чтобы старый монитор не дублировал запрос.
         }
 
         [Rpc(SendTo.Server)] public void RequestCheckpointServerRpc(int index)
@@ -476,7 +697,19 @@ namespace LunarVan // Пространство имён игры.
             int next = -1; for (int i = 0; i < flags.Length; i++) if (flags[i] == 0) { next = i; break; } // Следующий по порядку.
             if (index != next) return; // Активируем только следующий (защита от перескока).
             _world.ActivateCheckpointFromNetwork(index); // Штатная активация на хосте (тост + автосохранение чекпоинта).
+            ApplyCheckpointClientRpc(index); // v1.43: мгновенно обновляем маяк у всех клиентов.
             _worldTimer = 0f; // Снимок мира.
+        }
+
+        public void BroadcastCheckpointActivated(int index)
+        {
+            if (IsServer) ApplyCheckpointClientRpc(index); // v1.43: хост активировал чекпоинт — сообщаем клиентам сразу.
+        }
+
+        [Rpc(SendTo.NotServer)] public void ApplyCheckpointClientRpc(int index)
+        {
+            if (IsServer || _world == null) return; // Только клиенты.
+            _world.ActivateCheckpointFromNetwork(index, true); // Тихая активация (без повторного автосохранения/тоста).
         }
 
         static int[] MakeFlag(int[] flags, int index)
@@ -490,7 +723,10 @@ namespace LunarVan // Пространство имён игры.
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
             CrystalVein vein = _world.FindVeinByIndex(veinIndex); if (vein == null || vein.Depleted) return; // Жила.
-            vein.ApplyHit(damage, hitPoint, hitDir, bonusYield, toolId ?? ""); // Авторитетно применяем удар/откол (хост создаёт осколки).
+            string tool = toolId ?? ""; // Инструмент.
+            float serverDamage = MiningTools.IsHandTool(tool) ? MiningTools.Damage(tool) : Mathf.Clamp(damage, 0f, 10f); // v1.43: урон считает сервер по инструменту.
+            bool bonus = MiningTools.IsHandTool(tool) ? MiningTools.BonusYield(tool) : bonusYield; // Бонусный выход — по инструменту.
+            vein.ApplyHit(serverDamage, hitPoint, hitDir, bonus, tool); // Авторитетно применяем удар/откол (сервер создаёт осколки и рассылает RPC).
             _worldTimer = 0f; // Снимок мира клиентам.
         }
 
@@ -500,6 +736,15 @@ namespace LunarVan // Пространство имён игры.
             CrystalDrillNetworkState ds = JsonUtility.FromJson<CrystalDrillNetworkState>(drillJson); // Состояние установки клиента.
             _world.ApplyMiningNetworkState(new MiningNetworkState { veins = null, drills = new[] { ds } }); // Создаём/обновляем удалённую копию у хоста.
             _worldTimer = 0f; // Снимок мира.
+        }
+
+        // v1.43: клиент устанавливает мини-буровую — сервер создаёт авторитетную установку (сама симулирует и шлёт состояние).
+        [Rpc(SendTo.Server)] public void RequestPlaceDrillServerRpc(int veinIndex, Vector3 playerPos, RpcParams rpcParams = default)
+        {
+            if (!IsServer || !_bound || _world == null) return; // Только сервер.
+            CrystalVein vein = _world.FindVeinByIndex(veinIndex); if (vein == null || vein.Depleted) return; // Жила.
+            _world.SpawnDrillAt(vein, playerPos); // Серверная буровая (IsRemote=false) — бурит и рассылает состояние снимками.
+            _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
         }
 
         [Rpc(SendTo.Server)] public void SubmitVehicleSystemsServerRpc(string json)
@@ -514,6 +759,7 @@ namespace LunarVan // Пространство имён игры.
         [Rpc(SendTo.Server)] public void SubmitVehicleTransformServerRpc(VehicleSyncState state)
         {
             if (!IsServer || !_bound || _world == null || _world.Van == null) return; // Только сервер.
+            if (_world.Van.NetworkSyncActive) return; // v1.42: движением кузова управляет NetworkTransform (владелец-водитель), старый снимок не нужен.
             // Если за рулём сам хост — он авторитетен и игнорирует чужие снимки движения.
             bool hostDriving = _world.Player != null && _world.Player.Mode == PlayerMode.Driving && _world.Van.InputEnabled;
             if (hostDriving && state.driverClientId != NetworkManager.LocalClientId) return; // Хост за рулём.
@@ -546,6 +792,7 @@ namespace LunarVan // Пространство имён игры.
         [Rpc(SendTo.ClientsAndHost)] public void ApplyVehicleTransformClientRpc(VehicleSyncState state)
         {
             if (_world == null || _world.Van == null) return; // Нет мира/фургона.
+            if (_world.Van.NetworkSyncActive) return; // v1.42: позиция/поворот кузова синхронизируются ClientNetworkTransform.
             bool localDriving = _world.Player != null && _world.Player.Mode == PlayerMode.Driving && _world.Van.InputEnabled; // Локальный водитель — авторитет.
             if (state.driverClientId == NetworkManager.LocalClientId && localDriving) return; // Свой эхо-снимок водителя игнорируем.
             if (IsServer && localDriving) return; // Хост за рулём игнорирует чужие снимки.
@@ -561,9 +808,10 @@ namespace LunarVan // Пространство имён игры.
             _world.Van.ApplyVehicleNetworkState(st); // Шторки/тумблеры/заряд/сбои/кнопки/дверь/трап/гудок/форсаж.
         }
 
-        [Rpc(SendTo.NotServer)] public void ApplyWorldClientRpc(string json)
+        [Rpc(SendTo.NotServer)] public void ApplyWorldClientRpc(string packedJson)
         {
-            if (IsServer || _world == null || string.IsNullOrEmpty(json)) return; // Только клиент.
+            if (IsServer || _world == null || string.IsNullOrEmpty(packedJson)) return; // Только клиент.
+            string json = UnpackWorldSnapshot(packedJson); if (string.IsNullOrEmpty(json)) return; // v1.41: распаковка сжатого снимка мира.
             CoopWorldSnapshot snap = JsonUtility.FromJson<CoopWorldSnapshot>(json); if (snap == null) return; // Снимок.
             if (!string.IsNullOrEmpty(snap.miningJson)) // Жилы/буровые.
             {
@@ -572,8 +820,9 @@ namespace LunarVan // Пространство имён игры.
             }
             _world.ApplyCheckpointFlags(snap.checkpoints); // Чекпоинты.
             _world.ApplyMailboxReadFlags(snap.mailboxesRead); // Почтоматы.
+            _world.ApplyShardsNetwork(snap.shards); // v1.43: приземлившиеся осколки жил по стабильным ключам.
             _world.ApplyDroppedPickupsNetwork(snap.droppedPickups); // v0.86: создаём/обновляем выброшенные предметы по стабильным ключам (с признаком «подобран»).
-            _world.ApplyTakenPickupIndices(snap.takenPickups); // Подобранные обычные предметы (выброшенные идут отдельно по ключам).
+            _world.ApplyTakenPickupIndices(snap.takenPickups); // Подобранные обычные предметы (в v1.43 — только статические индексы).
             // Синхронизируем локальные множества, чтобы клиент не отправлял запросы по уже применённым объектам.
             _knownTaken.Clear(); int[] taken = _world.CaptureTakenPickupIndices(); for (int i = 0; i < taken.Length; i++) _knownTaken.Add(taken[i]); // Предметы.
             _knownTakenDropped.Clear(); string[] takenDrops = _world.CaptureTakenDroppedKeys(); for (int i = 0; i < takenDrops.Length; i++) _knownTakenDropped.Add(takenDrops[i]); // Выброшенные предметы.
@@ -603,9 +852,9 @@ namespace LunarVan // Пространство имён игры.
             UpdateIntroHost(); // v1.23: синхронный старт вступления, как только все клиенты готовы.
             if (_world == null) return; // Нет мира.
             // Мир: жилы, буровые, предметы, чекпоинты, почтоматы.
-            _worldTimer -= dt; if (_worldTimer <= 0f) { _worldTimer = WorldSyncInterval; string json = BuildWorldJson(); if (json != _lastWorldJson) { _lastWorldJson = json; ApplyWorldClientRpc(json); } }
-            // Буря: единый таймер (20 минут) и фаза у всех.
-            _stormTimer -= dt; if (_stormTimer <= 0f && _world.StormManager != null) { _stormTimer = StormSyncInterval; string json = JsonUtility.ToJson(_world.StormManager.CaptureNetworkState()); if (json != _lastStormJson || true) { _lastStormJson = json; ApplyStormClientRpc(json); } }
+            _worldTimer -= dt; if (_worldTimer <= 0f) { _worldTimer = WorldSyncInterval; string json = BuildWorldJson(); if (json != _lastWorldJson) { _lastWorldJson = json; ApplyWorldClientRpc(PackWorldSnapshot(json)); } }
+            // Буря: v1.43 — таймер/фаза/активность/интенсивность публикуются в серверные NetworkVariable (клиенты применяют мгновенно).
+            _stormTimer -= dt; if (_stormTimer <= 0f && _world.StormManager != null) { _stormTimer = StormSyncInterval; PublishStormState(_world.StormManager); }
             // Системы броневика: хост — авторитетный владелец, рассылает изменения.
             _vehSysTimer -= dt; if (_vehSysTimer <= 0f && _world.Van != null)
             {
@@ -644,6 +893,39 @@ namespace LunarVan // Пространство имён игры.
 
         public void NotifyWorldChanged() { if (IsServer) _worldTimer = 0f; } // v0.86: принудительный внеочередной снимок мира хоста.
 
+        // v1.41: снимок мира может превышать лимит RPC-буфера NGO (64 КБ) — сжимаем GZip+Base64 перед отправкой.
+        static string PackWorldSnapshot(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return "";
+            try
+            {
+                byte[] raw = Encoding.UTF8.GetBytes(json);
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    using (GZipStream gz = new GZipStream(ms, CompressionMode.Compress, true)) gz.Write(raw, 0, raw.Length);
+                    return Convert.ToBase64String(ms.ToArray());
+                }
+            }
+            catch { return json; } // Фолбэк: отправим как есть (если сжатие недоступно).
+        }
+
+        static string UnpackWorldSnapshot(string packed)
+        {
+            if (string.IsNullOrEmpty(packed)) return "";
+            if (packed[0] == '{') return packed; // Совместимость с несжатым JSON.
+            try
+            {
+                byte[] data = Convert.FromBase64String(packed);
+                using (MemoryStream input = new MemoryStream(data))
+                using (GZipStream gz = new GZipStream(input, CompressionMode.Decompress))
+                using (MemoryStream output = new MemoryStream())
+                {
+                    gz.CopyTo(output); return Encoding.UTF8.GetString(output.ToArray());
+                }
+            }
+            catch { return ""; }
+        }
+
         string BuildWorldJson()
         {
             CoopWorldSnapshot snap = new CoopWorldSnapshot // Снимок мира.
@@ -652,7 +934,8 @@ namespace LunarVan // Пространство имён игры.
                 checkpoints = _world.CaptureCheckpointFlags(), // Чекпоинты.
                 mailboxesRead = _world.CaptureMailboxReadFlags(), // Почтоматы.
                 miningJson = JsonUtility.ToJson(_world.CaptureMiningNetworkState()), // Жилы/буровые.
-                droppedPickups = _world.CaptureDroppedPickupsNetwork() // v0.86: выброшенные из инвентаря предметы.
+                droppedPickups = _world.CaptureDroppedPickupsNetwork(), // v0.86: выброшенные из инвентаря предметы.
+                shards = _world.CaptureShardsNetwork() // v1.43: приземлившиеся осколки жил.
             };
             return JsonUtility.ToJson(snap); // JSON.
         }
@@ -660,8 +943,8 @@ namespace LunarVan // Пространство имён игры.
         void SendFullSyncToAll()
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
-            _lastWorldJson = BuildWorldJson(); ApplyWorldClientRpc(_lastWorldJson); // Мир.
-            if (_world.StormManager != null) { _lastStormJson = JsonUtility.ToJson(_world.StormManager.CaptureNetworkState()); ApplyStormClientRpc(_lastStormJson); } // Буря.
+            _lastWorldJson = BuildWorldJson(); ApplyWorldClientRpc(PackWorldSnapshot(_lastWorldJson)); // Мир (v1.41: сжатый снимок).
+            if (_world.StormManager != null) PublishStormState(_world.StormManager, true); // v1.43: буря — через NetworkVariable. Старый JSON-RPC оставлен только для совместимости.
             if (_world.Van != null) { _lastHostVehJson = JsonUtility.ToJson(_world.Van.CaptureVehicleNetworkState()); ApplyVehicleSystemsClientRpc(_lastHostVehJson); } // Системы броневика.
             _lastStormJson = ""; _lastWorldJson = ""; _lastHostVehJson = _lastHostVehJson ?? ""; // Следующие изменения уйдут по таймеру.
         }
@@ -670,6 +953,7 @@ namespace LunarVan // Пространство имён игры.
         void UpdateLocalDriverTransform(float dt)
         {
             if (_world == null || _world.Player == null || _world.Van == null) return; // Нет мира.
+            if (_world.Van.NetworkSyncActive) return; // v1.42: состояние вождения отправляет VanNetworkSync (NetworkVariable + ServerRpc), движение кузова — ClientNetworkTransform.
             bool driving = _world.Player.Mode == PlayerMode.Driving && _world.Van.InputEnabled; // Локальный игрок за рулём.
             if (driving)
             {

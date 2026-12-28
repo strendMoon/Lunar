@@ -19,9 +19,12 @@ namespace LunarVan
         public const float RunHorizontal = 0.021f; // Горизонтальная амплитуда бега.
         public const float WalkRollDegrees = 0.35f; // Микро-наклон по Z на шаге.
         public const float RunRollDegrees = 0.55f; // Микро-наклон по Z на беге.
-        public const float WalkStride = 1.50f; // Длина шага ходьбы (как в FootstepSystem).
-        public const float RunStride = 1.65f; // Длина шага бега.
-        public const float VanStride = 1.05f; // Длина шага в салоне.
+        public const float WalkStride = 1.50f; // Длина шага ходьбы (совместимость; v1.38 фаза привязана к длительности шага анимации).
+        public const float RunStride = 1.65f; // Длина шага бега (совместимость).
+        public const float VanStride = 1.05f; // Длина шага в салоне (совместимость).
+        public const float WalkStepDuration = 0.50f; // v1.38: длительность одного шага Walk-клипа (1.0 с / 2 шага) — фаза качка совпадает с Animation Event OnFootstep.
+        public const float RunStepDuration = 0.30f; // v1.38: длительность одного шага Run-клипа (0.6 с / 2 шага).
+        public const float VanStepDuration = 0.50f; // v1.38: шаг в салоне идёт на Walk-клипе (1.0 с / 2 шага).
         public const float FadeSeconds = 0.22f; // Плавное появление/затухание покачивания.
 
         PlayerRig _player; // Игрок-владелец.
@@ -104,16 +107,20 @@ namespace LunarVan
             bool running = active && _player.Mode == PlayerMode.OnFoot && _player.IsSprinting; // Run на Shift (или высокая скорость бега).
             _runBlend = Mathf.MoveTowards(_runBlend, running ? 1f : 0f, dt * 4f);
             _blend = Mathf.MoveTowards(_blend, active ? 1f : 0f, dt / FadeSeconds);
-            float stride = _player != null && _player.Mode == PlayerMode.InVan ? VanStride : (running ? RunStride : WalkStride);
+            // v1.38: фаза шага идёт строго в темпе анимации (Walk 1.0 с = 2 шага → 0.5 с/шаг; Run 0.6 с = 2 шага → 0.3 с/шаг),
+            // поэтому событие OnFootstep приходит ровно на границе шага (как и в FootstepSystem/анимации), без рассинхрона и рывков камеры.
+            float stepDuration = _player != null && _player.Mode == PlayerMode.InVan ? VanStepDuration : (running ? RunStepDuration : WalkStepDuration);
             if (active)
             {
-                if (_pendingStep) { _pendingStep = false; _phase = 0f; _stepSide = -_stepSide; StepSyncCount++; } // Точная синхронизация: шаг = нижняя точка.
-                else
+                float np = _phase + dt / Mathf.Max(0.05f, stepDuration); // Непрерывное продвижение фазы (без жёсткого сброса в 0).
+                _phase = np - Mathf.Floor(np); // 0..1, гладкое замыкание цикла.
+                if (_pendingStep) // Постановка ноги (Animation Event): переключаем сторону и мягко подтягиваем фазу к границе шага.
                 {
-                    float adv = dt * speed / stride; float np = _phase + adv;
-                    if (np >= 1f) { int wraps = Mathf.FloorToInt(np); _phase = np - wraps; if (wraps > 0) _stepSide = -_stepSide; } else _phase = np;
+                    _pendingStep = false; _stepSide = -_stepSide; StepSyncCount++;
+                    float err = Mathf.Repeat(_phase + 0.5f, 1f) - 0.5f; // Расстояние до ближайшей границы шага (-0.5..0.5).
+                    _phase = Mathf.Repeat(_phase - err * 0.25f, 1f); // Плавная коррекция (25% за шаг) вместо резкого скачка фазы.
                 }
-                LastStepInterval = stride / Mathf.Max(speed, 0.2f);
+                LastStepInterval = stepDuration;
             }
             else _pendingStep = false;
 

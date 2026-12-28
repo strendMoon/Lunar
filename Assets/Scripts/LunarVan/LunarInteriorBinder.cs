@@ -13,6 +13,7 @@ namespace LunarVan // Пространство имён игры.
     {
         public const string ResourceDir = "Prototype/Interior/"; // Префабы модулей в Resources.
         public const string FbxDir = "Assets/Models/Vehicle/Interior/"; // Исходные FBX.
+        public const float SmallCabinDetailScale = 1.05f; // v1.37: мелкие настенные модули салона чуть крупнее — читаются солиднее.
 
         public bool Applied { get; private set; } // Модули подключены.
         public int ModelsApplied { get; private set; } // Сколько моделей реально подключено.
@@ -48,14 +49,14 @@ namespace LunarVan // Пространство имён игры.
             {
                 b.HiddenLegacyCount += HideAllExcept(genRoot, "CrystalCore", "GeneratorLight"); // Оставляем живой кристалл и свет.
                 Transform inst = InstantiateModel("CrystalReactor", genRoot);
-                if (inst != null) { inst.name = "CrystalReactorModel"; b.CrystalReactorModel = inst; b.ModelsApplied++; }
+                if (inst != null) { inst.name = "CrystalReactorModel"; inst.localScale = Vector3.one * SmallCabinDetailScale; b.CrystalReactorModel = inst; b.ModelsApplied++; }
             }
             Transform fuseRoot = van.FusePanelTransform; // Корень щитка предохранителей (коллайдер/Interactable).
             if (fuseRoot != null)
             {
                 b.HiddenLegacyCount += HideAllExcept(fuseRoot, "FuseLed"); // Оставляем функциональный светодиод состояния.
                 Transform inst = InstantiateModel("FuseBox", fuseRoot);
-                if (inst != null) { inst.name = "FuseBoxModel"; b.FuseBoxModel = inst; b.ModelsApplied++; }
+                if (inst != null) { inst.name = "FuseBoxModel"; inst.localScale = Vector3.one * SmallCabinDetailScale; b.FuseBoxModel = inst; b.ModelsApplied++; }
             }
 
             // --- 2. Только два передних кресла: одна модель PilotSeat под каждым существующим корнем ---
@@ -77,12 +78,14 @@ namespace LunarVan // Пространство имён игры.
             b.CassetteDeckRoot = PlaceWallModule(visual, "CassetteDeck", new Vector3(-1.520f, 1.700f, 0.550f)); // Плеер на левой стене, лицом в салон (+X).
             if (b.CassetteDeckRoot != null)
             {
+                b.CassetteDeckRoot.localScale = Vector3.one * SmallCabinDetailScale; // v1.37: мелкий модуль чуть крупнее.
                 b.CassetteDoor = FindDeep(b.CassetteDeckRoot, "CassetteDoor"); // Дочерний пивот крышки.
                 b.ModelsApplied++; // Учтено.
             }
             b.DynamoCrankRoot = PlaceWallModule(visual, "DynamoCrank", new Vector3(-1.520f, 1.660f, 1.400f)); // Динамо на левой стене ближе к кабине.
             if (b.DynamoCrankRoot != null)
             {
+                b.DynamoCrankRoot.localScale = Vector3.one * SmallCabinDetailScale; // v1.37: мелкий модуль чуть крупнее.
                 b.CrankHandle = FindDeep(b.DynamoCrankRoot, "CrankHandle"); // Отдельная дочерняя рукоятка.
                 b.ModelsApplied++; // Учтено.
             }

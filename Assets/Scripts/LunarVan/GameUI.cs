@@ -24,6 +24,8 @@ namespace LunarVan // Пространство имён игры.
         static readonly Color OxygenMid = new Color(1f, 0.72f, 0.30f, 1f); // Кислорода мало.
         static readonly Color OxygenBad = new Color(1f, 0.42f, 0.38f, 1f); // Кислород на нуле / нет баллона.
         Font _font; // Шрифт для всех надписей.
+        static readonly Dictionary<int, Sprite> HudRoundSprites = new Dictionary<int, Sprite>(); // v1.39: кэш скруглённых 9-slice спрайтов HUD.
+        static readonly Dictionary<string, Sprite> HudGlyphSprites = new Dictionary<string, Sprite>(); // v1.39: кэш векторных иконок HUD (сердце/баллон/радиация/фильтр).
 
         // --- Ссылки на HUD ---
         Text _objectiveTitle, _objectiveSub, _prompt, _status, _toast; // Текстовые поля HUD (подсказка управления в правом верхнем углу удалена).
@@ -51,8 +53,25 @@ namespace LunarVan // Пространство имён игры.
         RectTransform _objectiveRoot; CanvasGroup _objectiveGroup; Text _objectiveTitleLegacy; // Корень/группа/старое поле (не используется).
         // --- v1.24: постоянный трекер цели экспедиции (научная квота образцов и маяк-резонатор на вершине) ---
         RectTransform _quotaRoot; Text _quotaHeader, _quotaCrystal, _quotaSample, _quotaGoal; // Панель и строки трекера.
+        // --- v1.45: шкала удержания Q (выброс активного предмета из руки) под центральным прицелом ---
+        RectTransform _dropProgressRoot; Image _dropProgressFill; float _dropProgress01; // Корень/заливка/текущее значение шкалы.
+        public RectTransform DropProgressRoot => _dropProgressRoot; // Корень шкалы (для тестов).
+        public Image DropProgressFill => _dropProgressFill; // Заливка шкалы (для тестов).
+        public bool DropProgressVisible => _dropProgressRoot != null && _dropProgressRoot.gameObject.activeSelf; // Видна ли шкала.
+        public float DropProgress01 => _dropProgress01; // Текущий прогресс 0..1.
+        // --- v1.46: подсказка подъёма из ragdoll внизу экрана («[Пробел] Встать» после 2.0 с) ---
+        RectTransform _ragdollPromptRoot; Text _ragdollPromptText; // Корень и текст подсказки.
+        public RectTransform RagdollPromptRoot => _ragdollPromptRoot; // Корень (для тестов).
+        public bool RagdollPromptVisible => _ragdollPromptRoot != null && _ragdollPromptRoot.gameObject.activeSelf; // Видна ли подсказка.
+        public string RagdollPromptText => _ragdollPromptText != null ? _ragdollPromptText.text : ""; // Текст подсказки.
+        // --- v1.39/v1.45: оверлей сводки задач по удержанию TAB (цель экспедиции, квота и датчик атмосферы/бури) ---
+        RectTransform _tabInfoRoot; CanvasGroup _tabInfoGroup; float _hudInfoAlpha; bool _objectiveLayoutDirty; // Плавное появление/скрытие блоков по удержанию Tab.
+        public bool InfoPanelsVisible => _tabInfoRoot != null && _tabInfoRoot.gameObject.activeInHierarchy && _hudInfoAlpha > 0.01f; // Видны ли информационные блоки сводки (Tab).
+        public float InfoPanelsAlpha => _hudInfoAlpha; // Текущая прозрачность блоков сводки Tab (0..1).
+        public bool WeatherPanelVisible => _weatherPanel != null && _weatherPanel.gameObject.activeInHierarchy; // Виден ли датчик атмосферы/бури.
+        public RectTransform WeatherPanelRoot => _weatherPanel; public RectTransform QuotaTrackerRoot => _quotaRoot; public RectTransform TabInfoRoot => _tabInfoRoot; // Для тестов вёрстки.
         int _quotaShownCrystals = -1, _quotaShownCrystalQuota = -1, _quotaShownSamples = -1, _quotaShownSampleQuota = -1; bool _quotaShownMet, _quotaShownDelivered, _quotaShownBeacon; // Кэш для обновления без лишних аллокаций.
-        public bool QuotaTrackerVisible => _quotaRoot != null && _quotaRoot.gameObject.activeInHierarchy; // Виден ли трекер квоты (в составе HUD).
+        public bool QuotaTrackerVisible => _quotaRoot != null && _quotaRoot.gameObject.activeInHierarchy; // v1.39: трекер квоты виден только в окне инвентаря (TAB).
         public string QuotaTrackerCrystalText => _quotaCrystal != null ? _quotaCrystal.text : ""; // Строка кристаллов (для тестов).
         public string QuotaTrackerSampleText => _quotaSample != null ? _quotaSample.text : ""; // Строка проб грунта/ресурсов.
         public string QuotaTrackerGoalText => _quotaGoal != null ? _quotaGoal.text : ""; // Строка цели «маяк-резонатор на вершине».
@@ -61,11 +80,11 @@ namespace LunarVan // Пространство имён игры.
         float _objectiveUntil, _objectiveShownAt; bool _objectiveInitialized; // Таймер 5 с и время плавного появления.
         LayoutElement _objectiveSubLayout, _assistantLayout; // Элементы авторазмера по высоте текста.
         public bool HudVisible => _hudRoot != null && _hudRoot.gameObject.activeSelf; // Виден ли HUD (v1.20: всегда, шлем постоянный).
-        public bool ObjectiveBannerVisible => _objectiveRoot != null && _objectiveRoot.gameObject.activeSelf; // Виден ли баннер задания.
+        public bool ObjectiveBannerVisible => _objectiveRoot != null && _objectiveRoot.gameObject.activeInHierarchy; // v1.39: виден только в окне инвентаря (TAB).
         public string ObjectiveBannerTitle => _objectiveTitle != null ? _objectiveTitle.text : ""; // Заголовок баннера.
         public string ObjectiveBannerText => _objectiveSub != null ? _objectiveSub.text : ""; // Текст задания.
         public float ObjectiveBannerRemaining => Mathf.Max(0f, _objectiveUntil - Time.unscaledTime); // Остаток 5-секундного показа.
-        public float ObjectiveBannerAlpha => _objectiveGroup != null ? _objectiveGroup.alpha : 0f; // Прозрачность (плавное появление/скрытие).
+        public float ObjectiveBannerAlpha => _objectiveRoot != null && _objectiveRoot.gameObject.activeInHierarchy && _tabInfoGroup != null ? _tabInfoGroup.alpha : 0f; // v1.39: прозрачность блока в оверлее TAB.
         public RectTransform ObjectiveBannerRoot => _objectiveRoot; public RectTransform LeftStackRoot => _leftStack; public RectTransform AssistantRoot => _assistantRoot; // Для тестов вёрстки.
         readonly UiTooltipTrigger[] _slotTooltips = new UiTooltipTrigger[Inventory.SlotCount]; // Тултипы 20 ячеек рюкзака.
         readonly UiTooltipTrigger[] _equipTooltips = new UiTooltipTrigger[EquipmentRules.SlotCount]; // Тултипы 5 слотов экипировки.
@@ -208,9 +227,12 @@ namespace LunarVan // Пространство имён игры.
             BuildQuotaTracker(_hudRoot); // v1.24: постоянный трекер научной квоты и цели на маяк-резонатор в правом верхнем углу.
             BuildHandbrakeHud(canvasGo.transform); // v1.10: плашка [P] Ручник в правом нижнем углу (вне визор-корня — видна за рулём всегда, скрыта вне водительского места).
             BuildInventory(canvasGo.transform); // Строим окно рюкзака.
+            BuildTabInfoOverlay(canvasGo.transform); // v1.39/v1.45: сводка задач по удержанию Tab поверх игры (цель/квота и датчик атмосферы).
             BuildNote(canvasGo.transform); // Строим окно записки.
             BuildMap(canvasGo.transform); // Строим орбитальную карту.
             BuildOverlays(canvasGo.transform); // Строим титр и затемнение.
+            BuildDropProgress(canvasGo.transform); // v1.45: шкала выброса предмета удержанием Q под прицелом (поверх HUD).
+            BuildRagdollPrompt(canvasGo.transform); // v1.46: подсказка «[Пробел] Встать» внизу экрана после 2.0 с ragdoll.
             ShowPrompt(""); // Изначально подсказка пустая.
             HideToast(); // Изначально сообщение скрыто.
         }
@@ -259,42 +281,53 @@ namespace LunarVan // Пространство имён игры.
             _prompt.horizontalOverflow = HorizontalWrapMode.Overflow; _prompt.verticalOverflow = VerticalWrapMode.Overflow; _prompt.lineSpacing = 0.90f; // Одна строка без лишней высоты блока.
             _prompt.raycastTarget = false; // Текст не перехватывает клики.
 
-            // ================= ПАНЕЛЬ ЖИЗНЕОБЕСПЕЧЕНИЯ (слева снизу): HP, O₂, RAD, фильтр, статус =================
-            // Компактная версия v0.16: 400×138 вместо 620×214 (−35% по ширине и высоте), уменьшены отступы, шрифты и иконки.
-            _oxygenPanel = RuntimeKit.UiPanel("VitalsPanel", root, PanelBg, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(22f, 20f), new Vector2(400f, 138f)); // Корень панели (имя _oxygenPanel сохранено для совместимости).
-            TransparentHit(_oxygenPanel); // Панель не перехватывает клики.
-            RectTransform vit = _oxygenPanel; // Ссылка для раскладки.
-            HudRect("VitalsLine", vit, new Color(0.30f, 0.80f, 0.95f, 0.85f), 0f, 135f, 400f, 2f); // Бирюзовая линия сверху.
-            HudRect("VitalsAccent", vit, Accent, 0f, 135f, 78f, 2f); // Оранжевый акцент.
-            HudRect("VitalsCorner", vit, new Color(0.30f, 0.80f, 0.95f, 0.55f), 0f, 0f, 2f, 135f); // Боковая линия.
-            HudText("VitalsHeader", vit, "ЖИЗНЕОБЕСПЕЧЕНИЕ · ЭКСПЕДИЦИЯ", 10, new Color(0.45f, 0.80f, 0.94f, 1f), TextAnchor.UpperLeft, 10f, 119f, 380f, 14f); // Компактный заголовок панели.
-            // --- HP: полоса + число + процент ---
-            HudText("HpLabel", vit, "HP", 14, new Color(0.40f, 0.86f, 1f, 1f), TextAnchor.MiddleLeft, 10f, 94f, 30f, 22f, true); // Метка HP.
-            _hudHpValue = HudText("HpValue", vit, "100 / 100", 13, Ink, TextAnchor.MiddleLeft, 40f, 94f, 94f, 22f, true); // Здоровье числом.
-            _hudHpFill = HudBar("HpBar", vit, 138f, 100f, 190f, 9f, new Color(0.30f, 0.86f, 0.98f, 1f)); // Полоса здоровья.
-            _hudHpPercent = HudText("HpPercent", vit, "100%", 12, Ink, TextAnchor.MiddleRight, 334f, 94f, 56f, 22f, true); // Процент HP.
-            // --- O₂: иконка баллона, подпись, полоса ---
-            _hudO2Icon = HudIcon("O2Icon", vit, "o2_pack", 8f, 61f, 22f); // Компактная иконка баллона.
-            _oxygenText = HudText("OxygenText", vit, "КИСЛОРОД · БАЛЛОН 100%", 10, OxygenGood, TextAnchor.MiddleLeft, 36f, 72f, 354f, 15f, true); // Текст кислорода.
-            _oxygenFill = HudBar("O2Bar", vit, 36f, 62f, 354f, 8f, OxygenGood); // Полоса кислорода.
-            // --- RAD: полоса с отметкой критического порога 25% и подпись ---
-            HudText("RadLabel", vit, "RAD", 12, new Color(1f, 0.72f, 0.30f, 1f), TextAnchor.MiddleLeft, 8f, 38f, 32f, 18f, true); // Метка RAD.
-            _hudRadFill = HudBar("RadBar", vit, 42f, 43f, 206f, 8f, OxygenGood); // Полоса радиации.
+            // ================= v1.39: ПАНЕЛЬ ЖИЗНЕОБЕСПЕЧЕНИЯ (слева снизу): компактный скруглённый sci-fi блок =================
+            // HP / O₂ / RAD: иконка-бейдж + подпись + значение + скруглённая полоса прогресса; фильтр/статус — в нижней строке.
+            const float vitalsW = 348f, vitalsH = 136f;
+            Color vitBorder = new Color(0.26f, 0.70f, 0.90f, 0.42f); // Тонкая скруглённая рамка блока.
+            Color vitBg = new Color(0.028f, 0.046f, 0.078f, 0.93f); // Тёмная полупрозрачная подложка.
+            Color colHp = new Color(0.36f, 0.80f, 1f, 1f); // Акцент здоровья.
+            Color colO2 = OxygenGood; // Акцент кислорода.
+            Color colRad = new Color(1f, 0.72f, 0.30f, 1f); // Акцент радиации.
+            _oxygenPanel = RuntimeKit.UiPanel("VitalsPanel", root, vitBorder, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(22f, 20f), new Vector2(vitalsW, vitalsH)); // Корень панели (имя _oxygenPanel сохранено для совместимости).
+            Image vitOuter = _oxygenPanel.GetComponent<Image>(); vitOuter.raycastTarget = false; vitOuter.sprite = HudRoundedSprite(15); vitOuter.type = Image.Type.Sliced; // Скруглённая рамка.
+            RectTransform vit = RuntimeKit.UiPanel("Bg", _oxygenPanel, vitBg, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-3f, -3f)); // Внутренняя скруглённая подложка.
+            StyleRounded(vit.GetComponent<Image>(), 14);
+            // --- Заголовок блока ---
+            UiRectTL("HeaderDot", _oxygenPanel, colO2, 14f, 9f, 6f, 6f, 3); // Светодиод системы.
+            UiTextTL("VitalsHeader", _oxygenPanel, "ЖИЗНЕОБЕСПЕЧЕНИЕ", _font, 10, new Color(0.50f, 0.83f, 0.96f, 1f), TextAnchor.MiddleLeft, 25f, 4f, 148f, 14f);
+            UiTextTL("VitalsSys", _oxygenPanel, "СИСТЕМА · ОНЛАЙН", _font, 9, new Color(0.42f, 0.58f, 0.70f, 0.95f), TextAnchor.MiddleRight, 180f, 4f, 154f, 14f);
+            UiRectTL("VitalsSepTop", _oxygenPanel, new Color(0.35f, 0.68f, 0.90f, 0.20f), 14f, 19f, 320f, 1f, 1);
+            // --- HP: сердце-иконка, подпись, число/процент, полоса ---
+            RectTransform bpHp; HudBadge(_oxygenPanel, "HpBadge", "heart", colHp, 12f, 22f, 26f, out bpHp);
+            UiTextTL("HpLabel", _oxygenPanel, "ЗДОРОВЬЕ", _font, 10, new Color(0.62f, 0.86f, 1f, 1f), TextAnchor.MiddleLeft, 46f, 22f, 82f, 12f);
+            _hudHpValue = UiTextTL("HpValue", _oxygenPanel, "100 / 100", _font, 10, Ink, TextAnchor.MiddleRight, 132f, 22f, 98f, 12f);
+            _hudHpPercent = UiTextTL("HpPercent", _oxygenPanel, "100%", _font, 11, Ink, TextAnchor.MiddleRight, 234f, 21f, 100f, 13f);
+            _hudHpFill = HudBarRounded("HpBar", _oxygenPanel, 46f, 36f, 288f, 7f, new Color(0.30f, 0.86f, 0.98f, 1f), 4);
+            // --- O₂: иконка баллона, строка состояния и полоса ---
+            RectTransform bpO2; _hudO2Icon = HudBadge(_oxygenPanel, "O2Badge", "oxygen", colO2, 12f, 50f, 26f, out bpO2);
+            _oxygenText = UiTextTL("OxygenText", _oxygenPanel, "КИСЛОРОД · БАЛЛОН 100%", _font, 10, OxygenGood, TextAnchor.MiddleLeft, 46f, 50f, 288f, 12f);
+            _oxygenFill = HudBarRounded("O2Bar", _oxygenPanel, 46f, 64f, 288f, 7f, OxygenGood, 4);
+            // --- RAD: иконка радиации, подпись/статус и полоса с отметкой критического порога 25% ---
+            RectTransform bpRad; HudBadge(_oxygenPanel, "RadBadge", "radiation", colRad, 12f, 78f, 26f, out bpRad);
+            UiTextTL("RadLabel", _oxygenPanel, "РАДИАЦИЯ", _font, 10, new Color(1f, 0.78f, 0.42f, 1f), TextAnchor.MiddleLeft, 46f, 78f, 88f, 12f);
+            _hudRadText = UiTextTL("RadText", _oxygenPanel, "RAD 0% · норма", _font, 10, Ink, TextAnchor.MiddleRight, 138f, 78f, 196f, 12f);
+            _hudRadFill = HudBarRounded("RadBar", _oxygenPanel, 46f, 92f, 288f, 7f, OxygenGood, 4);
             RectTransform radBg = _hudRadFill.transform.parent as RectTransform; // Фон полосы RAD.
             if (radBg != null) // Отметка критического порога (25%) поверх полосы.
             {
-                RectTransform mark = RuntimeKit.UiPanel("RadCriticalMark", radBg, new Color(1f, 0.42f, 0.36f, 0.95f), new Vector2(HealthSystem.CriticalRadiationThreshold, 0f), new Vector2(HealthSystem.CriticalRadiationThreshold, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(2f, 14f));
-                mark.GetComponent<Image>().raycastTarget = false; // Не кликабельна.
+                RectTransform mark = RuntimeKit.UiPanel("RadCriticalMark", radBg, new Color(1f, 0.42f, 0.36f, 0.95f), new Vector2(HealthSystem.CriticalRadiationThreshold, 0f), new Vector2(HealthSystem.CriticalRadiationThreshold, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(2f, 11f));
+                Image mi = mark.GetComponent<Image>(); mi.raycastTarget = false; mi.sprite = HudRoundedSprite(2); mi.type = Image.Type.Sliced;
             }
-            _hudRadText = HudText("RadText", vit, "RAD 0% · норма", 10, Ink, TextAnchor.MiddleRight, 252f, 38f, 140f, 18f, true); // Текст RAD.
-            // --- Активный фильтр от радиации (строка видна только когда фильтр активирован) ---
-            _hudFilterRoot = HudRect("FilterRow", vit, new Color(0.08f, 0.16f, 0.22f, 0.60f), 8f, 17f, 384f, 20f); // Подложка строки фильтра.
-            HudIcon("FilterIcon", _hudFilterRoot, "rad_filter", 3f, 2f, 16f); // Компактная иконка фильтра.
-            _hudFilterText = HudText("FilterText", _hudFilterRoot, "ФИЛЬТР · 100%", 10, OxygenGood, TextAnchor.MiddleLeft, 22f, 2f, 214f, 16f, true); // Текст и ресурс фильтра.
-            _hudFilterFill = HudBar("FilterBar", _hudFilterRoot, 240f, 7f, 136f, 6f, OxygenGood); // Прогресс-бар оставшегося ресурса фильтра.
+            // --- Нижняя строка: разделитель + компактная плашка фильтра (когда активен) ИЛИ строка статуса ---
+            UiRectTL("VitalsSep", _oxygenPanel, new Color(0.35f, 0.65f, 0.85f, 0.16f), 14f, 104f, 320f, 1f, 1);
+            _hudFilterRoot = UiRectTL("FilterRow", _oxygenPanel, new Color(0.07f, 0.17f, 0.22f, 0.82f), 12f, 108f, 324f, 18f, 9);
+            RectTransform fIconRt = UiRectTL("FilterIcon", _hudFilterRoot, OxygenGood, 6f, 3f, 12f, 12f, 0);
+            Image fIcon = fIconRt.GetComponent<Image>(); fIcon.sprite = HudGlyphSprite("filter"); fIcon.type = Image.Type.Simple; fIcon.preserveAspect = true; fIcon.color = OxygenGood;
+            _hudFilterText = UiTextTL("FilterText", _hudFilterRoot, "ФИЛЬТР · 100%", _font, 10, OxygenGood, TextAnchor.MiddleLeft, 22f, 0f, 206f, 18f);
+            _hudFilterFill = HudBarRounded("FilterBar", _hudFilterRoot, 236f, 6f, 82f, 6f, OxygenGood, 3);
             _hudFilterRoot.gameObject.SetActive(false); // Скрыта, пока фильтр не активирован.
-            // --- Строка статуса/предупреждений (БЕЗ ШЛЕМА, БЕЗ КУРТКИ, зона) ---
-            _status = HudText("Status", vit, "", 10, Ink, TextAnchor.MiddleLeft, 10f, 1f, 380f, 14f, true); // Статус внизу панели.
+            _status = UiTextTL("Status", _oxygenPanel, "", _font, 10, Muted, TextAnchor.MiddleLeft, 12f, 108f, 324f, 18f); // Статус внизу панели (скрывается, пока показана плашка фильтра).
 
             // ================= ДАТЧИК ПОГОДЫ / БУРИ (справа сверху) =================
             _weatherPanel = RuntimeKit.UiPanel("WeatherPanel", root, PanelBg, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -22f), new Vector2(440f, 60f)); // Компактный индикатор атмосферы в правом верхнем углу (без лишней текстовой инструкции).
@@ -399,6 +432,140 @@ namespace LunarVan // Пространство имён игры.
                 if (_handbrakeSub != null) { _handbrakeSub.text = on ? (rev ? "ГАЗ · СНЯТЬ [P]" : "ЗАТЯНУТ") : "СНЯТ"; _handbrakeSub.color = on ? new Color(1f, 0.91f, 0.74f, 0.98f) : new Color(0.58f, 0.68f, 0.78f, 0.95f); } // Подпись состояния.
             }
             _handbrakeGroup.alpha = rev ? (0.60f + 0.40f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 7.5f))) : 1f; // Мигание-напоминание снять ручник.
+        }
+
+        // ================= v1.39: скруглённые спрайты, векторные иконки и helper-функции нового HUD =================
+        static Sprite HudRoundedSprite(int radius)
+        {
+            radius = Mathf.Clamp(radius, 2, 32); // Радиус скругления в px (9-slice border).
+            if (HudRoundSprites.TryGetValue(radius, out Sprite cached) && cached != null) return cached;
+            int size = radius * 2 + 4; // Небольшой центр для растяжения 9-slice.
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "HudRound" + radius, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+            Color[] px = new Color[size * size];
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+            {
+                int inside = 0;
+                for (int sy = 0; sy < 4; sy++) for (int sx = 0; sx < 4; sx++)
+                {
+                    float pxX = x + (sx + 0.5f) * 0.25f, pxY = y + (sy + 0.5f) * 0.25f;
+                    float dx = Mathf.Max(radius - pxX, pxX - (size - radius), 0f); float dy = Mathf.Max(radius - pxY, pxY - (size - radius), 0f);
+                    if (dx * dx + dy * dy <= radius * radius + 0.0001f) inside++;
+                }
+                px[y * size + x] = new Color(1f, 1f, 1f, inside / 16f);
+            }
+            tex.SetPixels(px); tex.Apply(false, true);
+            Sprite sp = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
+            sp.name = "HudRoundSprite" + radius; sp.hideFlags = HideFlags.HideAndDontSave; HudRoundSprites[radius] = sp; return sp;
+        }
+
+        static Sprite HudGlyphSprite(string kind)
+        {
+            if (HudGlyphSprites.TryGetValue(kind, out Sprite cached) && cached != null) return cached;
+            const int S = 64, SS = 4; // 64×64 с 4×4 суперсэмплингом — чёткие края иконок.
+            Texture2D tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { name = "HudGlyph_" + kind, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+            Color[] px = new Color[S * S];
+            for (int y = 0; y < S; y++) for (int x = 0; x < S; x++)
+            {
+                int inside = 0;
+                for (int sy = 0; sy < SS; sy++) for (int sx = 0; sx < SS; sx++)
+                {
+                    float u = ((x + (sx + 0.5f) / SS) / S) * 2f - 1f; float v = ((y + (sy + 0.5f) / SS) / S) * 2f - 1f;
+                    if (HudGlyphInside(kind, u, v)) inside++;
+                }
+                px[y * S + x] = new Color(1f, 1f, 1f, inside / (float)(SS * SS));
+            }
+            tex.SetPixels(px); tex.Apply(false, true);
+            Sprite sp = Sprite.Create(tex, new Rect(0f, 0f, S, S), new Vector2(0.5f, 0.5f), 100f); sp.name = "HudGlyphSprite_" + kind; sp.hideFlags = HideFlags.HideAndDontSave; HudGlyphSprites[kind] = sp; return sp;
+        }
+
+        static bool InRoundedRect(float x, float y, float xmin, float xmax, float ymin, float ymax, float r)
+        {
+            if (x < xmin || x > xmax || y < ymin || y > ymax) return false;
+            float cx = Mathf.Clamp(x, xmin + r, xmax - r); float cy = Mathf.Clamp(y, ymin + r, ymax - r);
+            float dx = x - cx, dy = y - cy; return dx * dx + dy * dy <= r * r + 1e-5f;
+        }
+
+        static bool HudGlyphInside(string kind, float x, float y)
+        {
+            switch (kind)
+            {
+                case "heart": // Сердце: два круга + нижний клин.
+                {
+                    if ((x + 0.34f) * (x + 0.34f) + (y - 0.22f) * (y - 0.22f) <= 0.44f * 0.44f) return true;
+                    if ((x - 0.34f) * (x - 0.34f) + (y - 0.22f) * (y - 0.22f) <= 0.44f * 0.44f) return true;
+                    if (y <= 0.16f && y >= -0.82f) { float w = 0.78f * (y + 0.82f) / 0.98f; if (Mathf.Abs(x) <= w) return true; }
+                    return false;
+                }
+                case "oxygen": // Баллон кислорода: корпус с двумя технологическими полосами, горловина и вентиль.
+                {
+                    bool body = InRoundedRect(x, y, -0.38f, 0.38f, -0.80f, 0.26f, 0.18f);
+                    if (body && ((y >= -0.08f && y <= 0.02f) || (y >= -0.52f && y <= -0.42f))) return false;
+                    if (body) return true;
+                    if (InRoundedRect(x, y, -0.16f, 0.16f, 0.20f, 0.52f, 0.05f)) return true;
+                    if (InRoundedRect(x, y, -0.29f, 0.29f, 0.50f, 0.64f, 0.06f)) return true;
+                    if (InRoundedRect(x, y, -0.07f, 0.07f, 0.62f, 0.78f, 0.04f)) return true;
+                    return false;
+                }
+                case "radiation": // Знак радиации: центральный круг + три лепестка.
+                {
+                    float r2 = x * x + y * y; if (r2 <= 0.17f * 0.17f) return true;
+                    if (r2 >= 0.25f * 0.25f && r2 <= 0.86f * 0.86f)
+                    {
+                        float inv = 1f / Mathf.Sqrt(Mathf.Max(r2, 1e-6f));
+                        for (int i = 0; i < 3; i++) { float a = (90f + i * 120f) * Mathf.Deg2Rad; if ((x * Mathf.Cos(a) + y * Mathf.Sin(a)) * inv >= 0.84f) return true; }
+                    }
+                    return false;
+                }
+                case "filter": // Щит-фильтр с тремя вентиляционными прорезями.
+                {
+                    bool shield = false;
+                    if (y >= 0f && InRoundedRect(x, y, -0.62f, 0.62f, 0f, 0.74f, 0.14f)) shield = true;
+                    else if (y < 0f && y >= -0.86f) { float w = 0.62f * (y + 0.86f) / 0.86f; if (Mathf.Abs(x) <= w) shield = true; }
+                    if (!shield) return false;
+                    if (Mathf.Abs(x) <= 0.37f && ((y >= 0.36f && y <= 0.46f) || (y >= 0.14f && y <= 0.24f) || (y >= -0.08f && y <= 0.02f))) return false;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static Image StyleRounded(Image img, int radius) { if (img == null) return null; img.sprite = HudRoundedSprite(radius); img.type = Image.Type.Sliced; img.raycastTarget = false; return img; }
+
+        // Скруглённая панель/ячейка с якорем от верхнего левого угла (yTop — отступ сверху).
+        static RectTransform UiRectTL(string name, Transform parent, Color color, float x, float yTop, float w, float h, int radius = 0)
+        {
+            RectTransform rt = RuntimeKit.UiPanel(name, parent, color, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, -yTop), new Vector2(w, h));
+            Image img = rt.GetComponent<Image>(); img.raycastTarget = false; if (radius > 0) { img.sprite = HudRoundedSprite(radius); img.type = Image.Type.Sliced; img.fillCenter = true; }
+            return rt;
+        }
+
+        static Text UiTextTL(string name, Transform parent, string content, Font font, int fontSize, Color color, TextAnchor anchor, float x, float yTop, float w, float h, bool shadow = false)
+        {
+            Text t = RuntimeKit.UiText(name, parent, content, font, fontSize, color, anchor, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, -(yTop + h)), new Vector2(x + w, -yTop), shadow);
+            t.horizontalOverflow = HorizontalWrapMode.Overflow; t.verticalOverflow = VerticalWrapMode.Overflow; t.raycastTarget = false; return t;
+        }
+
+        // Скруглённая полоса прогресса (v1.39): тёмный трек, цветное заполнение с бликом; возвращает Image заполнения для SetBarFill.
+        Image HudBarRounded(string name, Transform parent, float x, float yTop, float w, float h, Color fillColor, int radius = 4)
+        {
+            RectTransform bg = UiRectTL(name + "Bg", parent, new Color(0.085f, 0.12f, 0.185f, 0.96f), x, yTop, w, h, radius);
+            RectTransform fillRt = RuntimeKit.UiPanel(name + "Fill", bg, fillColor, Vector2.zero, Vector2.one, new Vector2(0f, 0.5f), Vector2.zero, Vector2.zero);
+            Image fill = fillRt.GetComponent<Image>(); fill.raycastTarget = false; fill.sprite = HudRoundedSprite(radius); fill.type = Image.Type.Sliced;
+            RectTransform sheen = RuntimeKit.UiPanel("Sheen", fillRt, new Color(1f, 1f, 1f, 0.16f), new Vector2(0f, 0.52f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image sh = sheen.GetComponent<Image>(); sh.raycastTarget = false; sh.sprite = HudRoundedSprite(Mathf.Max(2, radius - 1)); sh.type = Image.Type.Sliced;
+            SetBarFill(fill, 1f); return fill;
+        }
+
+        // Иконка в скруглённом бейдже (рамка-акцент + тёмная подложка + белый глиф); возвращает Image глифа.
+        Image HudBadge(Transform parent, string name, string glyph, Color accent, float x, float yTop, float size, out RectTransform badgeRoot)
+        {
+            int radius = Mathf.Max(6, Mathf.RoundToInt(size * 0.34f));
+            badgeRoot = UiRectTL(name, parent, new Color(accent.r, accent.g, accent.b, 0.55f), x, yTop, size, size, radius);
+            RectTransform inner = RuntimeKit.UiPanel("Inner", badgeRoot, new Color(0.032f, 0.055f, 0.09f, 0.98f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-2.4f, -2.4f));
+            StyleRounded(inner.GetComponent<Image>(), Mathf.Max(4, radius - 1));
+            GameObject go = new GameObject("Glyph", typeof(RectTransform), typeof(Image)); go.transform.SetParent(badgeRoot, false);
+            RectTransform grt = go.GetComponent<RectTransform>(); grt.anchorMin = grt.anchorMax = new Vector2(0.5f, 0.5f); grt.pivot = new Vector2(0.5f, 0.5f); grt.anchoredPosition = Vector2.zero; grt.sizeDelta = new Vector2(size * 0.64f, size * 0.64f);
+            Image gi = go.GetComponent<Image>(); gi.sprite = HudGlyphSprite(glyph); gi.type = Image.Type.Simple; gi.color = Color.Lerp(accent, Color.white, 0.62f); gi.raycastTarget = false; gi.preserveAspect = true; return gi;
         }
 
         // Панель HUD в координатах от левого нижнего угла родителя (не перехватывает клики).
@@ -522,19 +689,19 @@ namespace LunarVan // Пространство имён игры.
                 _quickSlotNames.Add(quickName); // Запоминаем для обновления.
                 _quickSlotIcons.Add(MakeIcon(cell, 44f, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(6f, 0f), new Vector2(44f, 44f))); // Иконка слева.
             }
-            // --- 5 слотов экипировки вертикально справа от рюкзака, напротив модели персонажа ---
-            for (int e = 0; e < EquipmentRules.SlotCount; e++) // Пять слотов: голова, куртка, штаны, обувь, рюкзак с баллоном.
+            // --- v1.38: 2 рабочих слота экипировки (голова/шлем и рюкзак с баллоном O₂) по центру справа от рюкзака, напротив модели персонажа ---
+            for (int e = 0; e < EquipmentRules.SlotCount; e++) // Два слота: голова (шлем) и рюкзак с баллоном.
             {
                 int slot = e; // Локальная копия.
-                float ex = 1084f, ey = 128f + e * 120f; // Колонка 150×118 с шагом 120 (напротив превью 126…726): больше места под центрированную иконку.
+                float ex = 1084f, ey = 300f + e * 140f; // Колонка 150×118, два слота по центру относительно превью 126…726.
                 RectTransform cell = RuntimeKit.UiPanel($"EquipSlot{e}", panel, EquipSlotBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(ex, -ey), new Vector2(150f, 118f)); // Ячейка слота.
                 _equipBgs[e] = cell.GetComponent<Image>(); // Фон.
                 _equipButtons[e] = MakeSlotButton(cell, _equipBgs[e], () => OnEquipSlotClicked(slot)); // Клик — надеть/снять/вставить фильтр/заправить.
                 UiRightClick rc = cell.gameObject.AddComponent<UiRightClick>(); rc.OnRightClick = () => OnSlotRightClicked(SlotKind.Equip, slot); // v0.86: ПКМ — контекстное меню слота экипировки.
                 _equipTooltips[e] = cell.gameObject.AddComponent<UiTooltipTrigger>(); // v0.19: тултип слота экипировки.
                 BindSlotDrag(cell, SlotKind.Equip, slot); // v0.41: приём предмета перетаскиванием на слот экипировки.
-                // v0.34: заголовок категории ровно по центру в верхней части ячейки (Голова / Куртка / Штаны / Обувь / Рюкзак).
-                string[] equipTitles = { "Голова", "Куртка", "Штаны", "Обувь", "Рюкзак" }; // Точные названия категорий.
+                // v0.34: заголовок категории ровно по центру в верхней части ячейки.
+                string[] equipTitles = { "Голова", "Рюкзак" }; // v1.38: только рабочие слоты (шлем и рюкзак с O₂).
                 RuntimeKit.UiText("Label", cell, equipTitles[Mathf.Clamp(e, 0, equipTitles.Length - 1)], _font, 12, Accent, TextAnchor.UpperCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(4f, -23f), new Vector2(-4f, -5f)); // Центрированный заголовок.
                 _equipIcons[e] = MakeIcon(cell, 60f, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -2f), new Vector2(60f, 60f)); // Увеличенная иконка ровно по центру ячейки (с отступом от заголовка).
                 _equipNames[e] = RuntimeKit.UiText("Name", cell, "", _font, 12, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(4f, 16f), new Vector2(-4f, -24f)); // v0.34: название предмета внутри ячейки скрыто — только в тултипе.
@@ -962,6 +1129,79 @@ namespace LunarVan // Пространство имён игры.
             _quotaGoal.horizontalOverflow = HorizontalWrapMode.Wrap; _quotaGoal.verticalOverflow = VerticalWrapMode.Overflow; _quotaGoal.lineSpacing = 0.95f;
         }
 
+        // v1.39/v1.45: создаёт оверлей сводки задач по удержанию TAB (цель экспедиции, квота, датчик атмосферы/бури).
+        // Показывается только пока зажата клавиша Tab (или в тестовом удержании) и не зависит от открытия инвентаря (I).
+        void BuildTabInfoOverlay(Transform canvas)
+        {
+            _tabInfoRoot = RuntimeKit.UiPanel("TabInfoOverlay", canvas, new Color(0f, 0f, 0f, 0f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            TransparentHit(_tabInfoRoot);
+            _tabInfoGroup = _tabInfoRoot.gameObject.AddComponent<CanvasGroup>(); _tabInfoGroup.alpha = 0f; _tabInfoGroup.blocksRaycasts = false; _tabInfoGroup.interactable = false;
+            if (_objectiveRoot != null) // Баннер цели: верхний левый угол над панелью рюкзака.
+            {
+                _objectiveRoot.SetParent(_tabInfoRoot, false);
+                _objectiveRoot.anchorMin = _objectiveRoot.anchorMax = new Vector2(0f, 1f); _objectiveRoot.pivot = new Vector2(0f, 1f); _objectiveRoot.anchoredPosition = new Vector2(24f, -20f); _objectiveRoot.sizeDelta = new Vector2(520f, 56f);
+                if (_objectiveGroup != null) _objectiveGroup.alpha = 1f;
+            }
+            if (_weatherPanel != null) _weatherPanel.SetParent(_tabInfoRoot, false); // Датчик атмосферы/бури: правый верхний угол.
+            if (_quotaRoot != null) // Трекер цели экспедиции: под датчиком атмосферы.
+            {
+                _quotaRoot.SetParent(_tabInfoRoot, false);
+                _quotaRoot.anchorMin = _quotaRoot.anchorMax = new Vector2(1f, 1f); _quotaRoot.pivot = new Vector2(1f, 1f); _quotaRoot.anchoredPosition = new Vector2(-22f, -92f);
+            }
+            _tabInfoRoot.gameObject.SetActive(false); _hudInfoAlpha = 0f; // В игре блоки скрыты, обзор свободен.
+        }
+
+        // v1.45: создаёт скрытую шкалу выброса предмета (удержание Q) — небольшая горизонтальная полоса прямо под прицелом.
+        void BuildDropProgress(Transform canvas)
+        {
+            _dropProgressRoot = RuntimeKit.UiPanel("DropProgress", canvas, new Color(0.02f, 0.04f, 0.07f, 0.86f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -26f), new Vector2(172f, 12f)); // Подложка шкалы.
+            Image bg = _dropProgressRoot.GetComponent<Image>(); bg.raycastTarget = false; bg.sprite = HudRoundedSprite(6); bg.type = Image.Type.Sliced; // Скруглённая подложка, не ловит клики.
+            RectTransform fill = RuntimeKit.UiPanel("Fill", _dropProgressRoot, Accent, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(3f, 0f), new Vector2(0f, 6f)); // Полоса заполнения.
+            _dropProgressFill = fill.GetComponent<Image>(); _dropProgressFill.raycastTarget = false; _dropProgressFill.sprite = HudRoundedSprite(3); _dropProgressFill.type = Image.Type.Sliced; // Скруглённая заливка.
+            _dropProgressRoot.gameObject.SetActive(false); _dropProgress01 = 0f; // Скрыта до удержания Q.
+        }
+
+        // v1.46: создаёт скрытую подсказку подъёма из ragdoll внизу экрана (появляется ровно через 2.0 с после падения).
+        void BuildRagdollPrompt(Transform canvas)
+        {
+            _ragdollPromptRoot = RuntimeKit.UiPanel("RagdollStandPrompt", canvas, new Color(0.04f, 0.07f, 0.12f, 0.94f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 132f), new Vector2(320f, 54f)); // Плашка внизу по центру (над панелью быстрых слотов).
+            Image bg = _ragdollPromptRoot.GetComponent<Image>(); bg.raycastTarget = false; bg.sprite = HudRoundedSprite(14); bg.type = Image.Type.Sliced; // Скруглённая подложка, не ловит клики.
+            RectTransform accent = RuntimeKit.UiPanel("Accent", _ragdollPromptRoot, Accent, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(4f, 30f)); // Акцентная полоска слева.
+            TransparentHit(accent); // Не перехватывает клики.
+            _ragdollPromptText = RuntimeKit.UiText("Text", _ragdollPromptRoot, "[Пробел] Встать", _font, 24, Ink, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, new Vector2(24f, 0f), new Vector2(-14f, 0f), true); // Текст подсказки.
+            _ragdollPromptText.raycastTarget = false; // Не ловит клики.
+            _ragdollPromptRoot.gameObject.SetActive(false); // Скрыта до истечения 2.0 с.
+        }
+
+        // v1.46: показывает/прячет подсказку подъёма из ragdoll (текст по умолчанию «[Пробел] Встать»).
+        public void SetRagdollPrompt(bool visible, string text = null)
+        {
+            if (_ragdollPromptRoot == null) return; // UI ещё не построен.
+            if (visible)
+            {
+                if (_ragdollPromptText != null && !string.IsNullOrEmpty(text)) _ragdollPromptText.text = text; // Текст подсказки.
+                if (!_ragdollPromptRoot.gameObject.activeSelf) { _ragdollPromptRoot.gameObject.SetActive(true); _ragdollPromptRoot.SetAsLastSibling(); } // Показываем поверх HUD.
+            }
+            else if (_ragdollPromptRoot.gameObject.activeSelf) _ragdollPromptRoot.gameObject.SetActive(false); // Прячем.
+        }
+
+        // v1.45: обновляет шкалу выброса под прицелом (0..1, visible=false — сразу скрыть). Заодно сдвигает подсказку ниже, чтобы не перекрывались.
+        public void SetDropProgress(float progress01, bool visible)
+        {
+            progress01 = Mathf.Clamp01(progress01); // 0..1.
+            _dropProgress01 = visible ? progress01 : 0f; // Запоминаем для тестов.
+            if (_dropProgressRoot != null) // Шкала построена.
+            {
+                if (_dropProgressRoot.gameObject.activeSelf != visible) _dropProgressRoot.gameObject.SetActive(visible); // Вкл/выкл.
+                if (_dropProgressFill != null) _dropProgressFill.rectTransform.sizeDelta = new Vector2(Mathf.Max(0f, 166f * _dropProgress01), 6f); // Ширина заливки по прогрессу.
+            }
+            if (_promptPanel != null) // Подсказка под прицелом не должна перекрывать шкалу.
+            {
+                float py = visible ? -52f : -18f; // Опускаем подсказку на время удержания Q.
+                if (!Mathf.Approximately(_promptPanel.anchoredPosition.y, py)) _promptPanel.anchoredPosition = new Vector2(0f, py); // Применяем при изменении.
+            }
+        }
+
         // v1.24: обновляет трекер квоты (строки пересобираются только при изменении значений).
         public void SetQuotaTracker(int crystals, int crystalQuota, int samples, int sampleQuota, bool beaconFinal, bool fuelLoaded)
         {
@@ -1060,13 +1300,12 @@ namespace LunarVan // Пространство имён игры.
             if (_objectiveTitle != null) _objectiveTitle.text = title; // Заголовок.
             if (_objectiveSub != null) _objectiveSub.text = subtitle; // Подзаголовок.
             if (_objectiveSubLayout != null) _objectiveSubLayout.preferredHeight = MeasureTextHeight(_objectiveSub, 496f); // Авто-высота фона по объёму текста.
-            if (_objectiveRoot != null) // Показываем баннер на 5 секунд с плавным появлением.
+            if (_objectiveRoot != null) // v1.39/v1.45: баннер цели показывается только в сводке по Tab; текст и высота обновляются здесь.
             {
-                _objectiveUntil = Time.unscaledTime + ObjectiveVisibleSeconds; // Таймер скрытия 5 с.
-                _objectiveShownAt = Time.unscaledTime; // Старт плавного появления.
-                if (_objectiveGroup != null) _objectiveGroup.alpha = 0f; // Появится плавно.
-                if (!_objectiveRoot.gameObject.activeSelf) _objectiveRoot.gameObject.SetActive(true); // Включаем.
-                if (_leftStack != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_leftStack); // Пересчёт стека (нижние уведомления сдвигаются).
+                _objectiveUntil = Time.unscaledTime + ObjectiveVisibleSeconds; // Совместимость свойства остатка.
+                _objectiveShownAt = Time.unscaledTime;
+                _objectiveLayoutDirty = true; // Пересчитать высоту при следующем показе по Tab.
+                if (_tabInfoRoot != null && _tabInfoRoot.gameObject.activeSelf && !_objectiveRoot.gameObject.activeSelf) { _objectiveRoot.gameObject.SetActive(true); LayoutRebuilder.ForceRebuildLayoutImmediate(_objectiveRoot); _objectiveLayoutDirty = false; }
             }
         }
 
@@ -1192,6 +1431,7 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             _hudFilterOn = filterActive; _hudFilter01 = Mathf.Clamp01(filterCharge / 100f); // Состояние фильтра для анимации.
+            if (_status != null && _status.gameObject.activeSelf == filterActive) _status.gameObject.SetActive(!filterActive); // v1.39: плашка фильтра и строка статуса делят нижнюю строку.
             if (_hudFilterRoot != null) // Строка фильтра отображается только когда фильтр активирован.
             {
                 if (_hudFilterRoot.gameObject.activeSelf != filterActive) _hudFilterRoot.gameObject.SetActive(filterActive); // Показ/скрытие.
@@ -1219,7 +1459,7 @@ namespace LunarVan // Пространство имён игры.
             int wmode = stormActive ? 2 : (warning ? 1 : 0); int wsecs = stormActive ? Mathf.CeilToInt(Mathf.Max(0f, stormTimeLeft)) : Mathf.CeilToInt(Mathf.Max(0f, secondsUntilStorm));
             if (_shownWeatherMode == wmode && _shownWeatherSeconds == wsecs && _weatherText.text.Length > 0) return; // Ничего не изменилось.
             _shownWeatherMode = wmode; _shownWeatherSeconds = wsecs; // Запоминаем.
-            if (!_weatherPanel.gameObject.activeSelf) _weatherPanel.gameObject.SetActive(true); // Датчик всегда виден.
+            // v1.39: видимость датчика управляется оверлеем TAB (инвентарь), здесь только обновляем данные.
             if (stormActive) // Активная буря.
             {
                 _weatherMode = 2; // Тревожный режим.
@@ -1398,8 +1638,7 @@ namespace LunarVan // Пространство имён игры.
             // --- Превью персонажа: показываем ровно надетую экипировку ---
             if (_previewBody != null) // Модель в рюкзаке.
             {
-                _previewBody.SetEquipment(true, _inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"),
-                    _inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"), _inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), hasPack); // Шлем, куртка, штаны, обувь, рюкзак.
+                _previewBody.SetEquipment(true, true, true, true, hasPack); // v1.38: шлем и скафандр всегда на модели; переключается только рюкзак.
                 _previewBody.ApplyProfile(CharacterProfile.Current, false); // v0.26: актуальный профиль (одежда/причёска/лицо) в превью рюкзака.
             }
         }
@@ -1489,7 +1728,7 @@ namespace LunarVan // Пространство имён игры.
                 float remain = _titleUntil - Time.unscaledTime; // Сколько осталось.
                 _titleGroup.alpha = Mathf.Clamp01(remain / 0.8f); // Плавно исчезает за последние 0,8 с.
             }
-            UpdateObjectiveBanner(); // v0.34: плавное появление/скрытие баннера задания через 5 секунд.
+            UpdateTabInfoPanels(); // v1.39: цель/квота и датчик атмосферы плавно появляются только при открытом инвентаре (TAB).
             UpdateAssistantAndAutoSave(); // v0.19: плавное появление/затухание подсказок ассистента и индикатора «Автосохранение...».
             UpdateVisorVisibility(); // v1.20: HUD всегда виден (шлем постоянный).
             UpdateVoiceHud(); // v1.07: иконка микрофона только в активной кооп-сессии (в одиночной игре объекта нет).
@@ -1497,24 +1736,25 @@ namespace LunarVan // Пространство имён игры.
             UpdateHudAnimations(); // Пульсация HP<25%, виньетка, вспышка урона, мигание O₂ и датчика бури.
         }
 
-        // v0.34: таймер баннера задания — 5 секунд, плавное появление 0.25 с / исчезновение 0.5 с, затем SetActive(false).
-        void UpdateObjectiveBanner()
+        // v1.39/v1.45: плавное появление/скрытие сводки задач (цель экспедиции, квота, датчик атмосферы/бури) по удержанию Tab.
+        void UpdateTabInfoPanels()
         {
-            if (_objectiveRoot == null || !_objectiveRoot.gameObject.activeSelf) return; // Баннер не показан.
-            float now = Time.unscaledTime; float remain = _objectiveUntil - now; // Остаток времени.
-            if (remain <= 0f) // 5 секунд истекли — скрываем баннер (нижние уведомления поднимаются вверх через VerticalLayoutGroup).
+            if (_tabInfoRoot == null) return; // Оверлей ещё не построен.
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f); // Независимо от таймскейла.
+            bool blocked = (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) || (DeathScreen.Instance != null && DeathScreen.Instance.IsShowing) || WakeUpCutscene.BlocksGameplay || SummitFinaleCutscene.BlocksGameplay; // В паузе/катсцене/на экране гибели сводку не показываем.
+            bool tabHeld = GameSettings.TabHeld() && !blocked; // v1.45: Tab — только сводка задач (пока удерживается); инвентарь открывается клавишей I.
+            _hudInfoAlpha = Mathf.MoveTowards(_hudInfoAlpha, tabHeld ? 1f : 0f, dt / 0.12f); // Плавный fade 0.12 с.
+            bool show = tabHeld || _hudInfoAlpha > 0.0005f;
+            if (show)
             {
-                if (_objectiveGroup != null) _objectiveGroup.alpha = 0f; // Прозрачность.
-                _objectiveRoot.gameObject.SetActive(false); // Скрываем.
-                if (_leftStack != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_leftStack); // Пересчёт стека.
-                return;
+                if (!_tabInfoRoot.gameObject.activeSelf) _tabInfoRoot.gameObject.SetActive(true);
+                bool hasObjective = !string.IsNullOrEmpty(_objectiveLastTitle);
+                if (_objectiveRoot != null && _objectiveRoot.gameObject.activeSelf != hasObjective) _objectiveRoot.gameObject.SetActive(hasObjective);
+                if (hasObjective && _objectiveLayoutDirty) { LayoutRebuilder.ForceRebuildLayoutImmediate(_objectiveRoot); _objectiveLayoutDirty = false; }
             }
-            if (_objectiveGroup != null) // Плавная альфа.
-            {
-                float fadeIn = Mathf.Clamp01((now - _objectiveShownAt) / 0.25f); // Появление.
-                float fadeOut = Mathf.Clamp01(remain / 0.5f); // Исчезновение в конце.
-                _objectiveGroup.alpha = Mathf.Min(fadeIn, fadeOut); // Итог.
-            }
+            else if (_tabInfoRoot.gameObject.activeSelf) _tabInfoRoot.gameObject.SetActive(false);
+            if (_tabInfoGroup != null) _tabInfoGroup.alpha = _hudInfoAlpha;
+            if (_objectiveGroup != null) _objectiveGroup.alpha = 1f; // Прозрачностью управляет общий _tabInfoGroup.
         }
 
         // v1.07: индикатор голосового чата в игровом HUD. Создаётся и обновляется ТОЛЬКО при активной кооп-сессии (хост/клиент);
@@ -1658,7 +1898,7 @@ namespace LunarVan // Пространство имён игры.
                 _oxygenText.color = new Color(c.r, c.g, c.b, a); // Применяем.
             }
             // Датчик погоды: в спокойную погоду горит ровно, в предупреждении/бурю — мигает тревожным сигналом.
-            if (_weatherPanel != null && _weatherPanel.gameObject.activeSelf) // Датчик виден.
+            if (_weatherPanel != null && _weatherPanel.gameObject.activeInHierarchy) // Датчик виден (в оверлее TAB).
             {
                 if (_weatherMode == 0) _hudWarnAlpha = 1f; // Спокойно — без мигания.
                 else // Тревожный режим.

@@ -103,7 +103,7 @@ namespace LunarVan // Пространство имён игры.
             return s; // Для тестов/отладки.
         }
 
-        // v1.01: основной одиночный клип шага персонажа (Step_Single/step_char.wav) из AudioLibrary.
+        // v1.40: мягкий одиночный фолбэк-шаг (Footsteps/Soft/step_char_soft.wav) из AudioLibrary.
         public static AudioClip GetFootstepSingle()
         {
             AudioLibrary lib = Library; // Библиотека.
@@ -149,7 +149,7 @@ namespace LunarVan // Пространство имён игры.
         // Звук удушья/вакуума игрока.
         public static AudioClip GetSuffocation() => Library != null ? Library.suffocation : null; // Из библиотеки.
 
-        // Звук радиационного тика игрока.
+        // v1.40: атмосферный звук урона от бури (глухой удар песка + треск скафандра + предупреждающий импульс).
         public static AudioClip GetRadiationTick() => Library != null ? Library.radiationTick : null; // Из библиотеки.
     }
 

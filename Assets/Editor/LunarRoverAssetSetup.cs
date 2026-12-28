@@ -95,7 +95,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             d["RoverBolt"] = MakeMat("RoverBolt", lit, new Color(0.64f, 0.66f, 0.64f), 0.80f, 0.58f, null); // Светлая сталь молдингов (не болты-точки).
             d["RoverChassisDark"] = MakeMat("RoverChassisDark", lit, new Color(0.025f, 0.032f, 0.036f), 0.22f, 0.22f, null); // Шасси/протектор/колёсные ниши.
             d["RoverRubber"] = MakeMat("RoverRubber", lit, new Color(0.022f, 0.025f, 0.028f), 0.0f, 0.06f, null); // Мягкая матовая резина шин.
-            d["RoverGlass"] = MakeGlass("RoverGlass", new Color(0.24f, 0.38f, 0.43f, 0.30f)); // Тёплое ретро-стекло.
+            d["RoverGlass"] = MakeGlass("RoverGlass", new Color(0.62f, 0.78f, 0.86f, 0.10f)); // v1.37: заметно прозрачнее (alpha 0.10 вместо 0.30), лёгкий холодный оттенок не затемняет обзор.
             d["RoverHeadlight"] = MakeMat("RoverHeadlight", lit, new Color(1.0f, 0.90f, 0.70f), 0.0f, 0.25f, new Color(2.2f, 1.45f, 0.72f)); // v0.65: 4 тёплые круглые фары — ярче emission, чтобы линзы читались как 4 светящихся круга без объёмного столба.
             d["RoverAccent"] = MakeMat("RoverAccent", lit, new Color(0.90f, 0.40f, 0.09f), 0.12f, 0.45f, new Color(0.05f, 0.018f, 0.0f)); // Янтарно-оранжевая полоса вдоль борта.
             d["RoverHazard"] = MakeMat("RoverHazard", lit, new Color(0.97f, 0.66f, 0.16f), 0.08f, 0.45f, new Color(0.32f, 0.18f, 0.02f)); // Тёплые янтарные маркеры.

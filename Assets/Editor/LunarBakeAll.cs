@@ -54,6 +54,7 @@ namespace LunarVan.EditorTools
             BakeMainMenu(); // Полная материализация главного меню.
             BakeRoverPrefab(); // Префаб броневика.
             BakePlayerPrefab(); // Префаб игрока.
+            CoopAssetSetup.EnsureAssets(); // v1.41: сетевые префабы CoopPlayer/CoopSession с NetworkTransform/NetworkAnimator/видимым телом.
             BakeGameScene(); // Материализованная игровая сцена.
             EnsureBuildSettings(); // File → Build Settings: MainMenu, GameScene, LunarVan_Prototype.
             AssetDatabase.SaveAssets(); AssetDatabase.Refresh();

@@ -162,11 +162,11 @@ namespace LunarVan // Пространство имён игры.
             if (!RestartAllowed) { RefreshRestartAvailability(); return; } // Клиент коопа не может перезапускать.
             Hide(); // Прячем экран.
             Time.timeScale = 1f; AudioListener.pause = false; // Реальное время и звук для новой сцены.
-            bool coop = PauseMenu.IsMultiplayerListening; // Активна ли сетевая сессия.
-            if (coop) // Кооператив: только сервер/хост.
+            bool listening = PauseMenu.IsMultiplayerListening; // v1.41: активная сетевая сессия (NetworkManager.IsListening), а не только флаг роли.
+            if (listening) // Кооператив: перезапуск строго через сетевой менеджер сцен, только сервер/хост.
             {
                 if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return; // Защита от вызова на клиенте.
-                if (CoopNetwork.IsHost) CoopNetwork.RestartExpeditionAsHost(); else GameSession.RestartExpedition(); // Штатный перезапуск для всех.
+                CoopNetwork.RestartExpeditionAsHost(); // NetworkManager.SceneManager.LoadScene: все подключённые игроки остаются в комнате и перезагружаются вместе с хостом.
             }
             else GameSession.RestartExpedition(); // Одиночная экспедиция — сброс текущей ветки и перезагрузка сцены.
         }

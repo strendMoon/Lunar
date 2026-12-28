@@ -115,7 +115,8 @@ namespace LunarVan // Пространство имён игры.
             if (_player == null || _player.IsDead || amount <= 0f) return; // Уже мёртв/нет урона.
             _player._hp = Mathf.Clamp(_player._hp - amount, 0f, MaxHp); // Списываем HP.
             RegisterDamage(cause, amount); // Вспышка/причина/событие.
-            if (_player._hp <= 0f) TriggerDeath(cause); // Финальная гибель без респавна.
+            if (_player._hp <= 0f) { TriggerDeath(cause); return; } // Финальная гибель без респавна (ragdoll не запускаем).
+            if (cause == DamageCause.Fall) _player.NotifyFallDamage(amount); // v1.46: несмертельный урон от падения — комедийный ragdoll.
         }
 
         // v1.15: мгновенная окончательная гибель (падение ниже killY, токсичный океан, скриптовые события).
@@ -155,7 +156,7 @@ namespace LunarVan // Пространство имён игры.
             int openWindows = van != null ? van.OpenWindowCount : 0; // Открытых шторок.
             bool stormActive = world.StormActive; // Идёт ли буря.
             float stormIntensity = world.StormIntensity; // Интенсивность бури 0..1.
-            bool hasJacket = inv == null || inv.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Куртка надета (нет инвентаря — считаем надетой).
+            bool hasJacket = true; // v1.38: скафандр — неотъемлемая часть модели (как шлем), всегда защищает от радиации.
             bool hasBackpack = inv != null && EquipmentRules.IsBackpack(inv.EquippedId((int)EquipmentSlot.Backpack)); // Рюкзак с баллоном.
             InVan = inVan; DoorClosed = doorClosed; HasJacket = hasJacket; HasBackpack = hasBackpack; // Состояние для HUD/тестов (шлем всегда надет).
 
@@ -250,7 +251,7 @@ namespace LunarVan // Пространство имён игры.
                     _player._hp = Mathf.Max(0f, _player._hp - dmg); // Наносим урон.
                     RadiationTicks++; // Счётчик.
                     RegisterDamage(DamageCause.Radiation, dmg); // Вспышка/событие.
-                    _player.PlayRadiationTick(); // Звук счётчика Гейгера.
+                    _player.PlayRadiationTick(); // v1.40: мягкий атмосферный звук урона от бури.
                 }
             }
             else _radTickTimer = 0f; // Ниже порога/фильтр защищает — таймер сброшен.

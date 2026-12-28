@@ -131,7 +131,7 @@ namespace LunarVan.EditorTools
                 bool dirty = false;
                 // v1.17.1: Generic-импорт с кожей (скиннинг) — нужен только чтобы Unity отдал SkinnedMeshRenderer и корректные
                 // позиции костей пальцев. Humanoid/Avatar НЕ используется (он перестраивал скелет и ломал тело).
-                if (mi.animationType != ModelImporterAnimationType.Generic) { mi.animationType = ModelImporterAnimationType.Generic; dirty = true; }
+                if (mi.animationType != ModelImporterAnimationType.Human) { mi.animationType = ModelImporterAnimationType.Human; dirty = true; }
                 if (mi.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel) { mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel; dirty = true; }
                 if (mi.importAnimation) { mi.importAnimation = false; dirty = true; }
                 if (mi.importCameras) { mi.importCameras = false; dirty = true; }
@@ -147,6 +147,32 @@ namespace LunarVan.EditorTools
                 if (mi.normalSmoothingAngle < 179.5f) { mi.normalSmoothingAngle = 180f; dirty = true; }
                 if (!mi.weldVertices) { mi.weldVertices = true; dirty = true; }
                 if (dirty) { mi.SaveAndReimport(); AssetDatabase.Refresh(); }
+                // v1.33: Humanoid-аватар Unity. Авто-маппинг по нестандартным именам не находит кости, поэтому явно
+                // назначаем стандартные Humanoid-кости (Hips→Spine→Chest→Neck→Head, руки, ноги, стопы, 30 фаланг пальцев).
+                mi = AssetImporter.GetAtPath(FbxPath) as ModelImporter;
+                if (mi != null && mi.animationType == ModelImporterAnimationType.Human)
+                {
+                    HumanDescription hd = mi.humanDescription;
+                    bool mapped = hd.human != null && hd.human.Length > 0;
+                    if (mapped) { bool hasHips = false; for (int i = 0; i < hd.human.Length; i++) if (hd.human[i].humanName == "Hips" && !string.IsNullOrEmpty(hd.human[i].boneName)) { hasHips = true; break; } mapped = hasHips; }
+                    if (!mapped)
+                    {
+                        GameObject srcGo = AssetDatabase.LoadAssetAtPath<GameObject>(FbxPath);
+                        if (srcGo != null)
+                        {
+                            HashSet<string> names = new HashSet<string>(); Transform[] allT = srcGo.GetComponentsInChildren<Transform>(true); for (int i = 0; i < allT.Length; i++) names.Add(allT[i].name);
+                            List<HumanBone> hb = new List<HumanBone>();
+                            string[] traitNames = HumanTrait.BoneName;
+                            for (int i = 0; i < traitNames.Length; i++) { string hn = traitNames[i]; string bn = hn.Replace(" ", ""); if (names.Contains(bn)) hb.Add(new HumanBone { humanName = hn, boneName = bn, limit = new HumanLimit { useDefaultValues = true } }); }
+                            if (hb.Count > 0)
+                            {
+                                hd.human = hb.ToArray(); hd.rootMotionBoneName = "Hips"; hd.hasTranslationDoF = false;
+                                List<SkeletonBone> sk = new List<SkeletonBone>(); for (int i = 0; i < allT.Length; i++) sk.Add(new SkeletonBone { name = allT[i].name, position = allT[i].localPosition, rotation = allT[i].localRotation, scale = allT[i].localScale }); hd.skeleton = sk.ToArray();
+                                mi.humanDescription = hd; mi.SaveAndReimport(); AssetDatabase.Refresh();
+                            }
+                        }
+                    }
+                }
             }
             Dictionary<string, Material> mats = EnsureMaterials();
             GameObject fbx = AssetDatabase.LoadAssetAtPath<GameObject>(FbxPath);
@@ -189,12 +215,13 @@ namespace LunarVan.EditorTools
                     && srcMesh.boneWeights.Length == sv.Length && smr.bones != null && smr.bones.Length == srcMesh.bindposes.Length && smr.bones.Length > 0)
                 {
                     bool isLeft = partName.StartsWith("ArmL");
-                    string handBoneName = isLeft ? "HandL" : "HandR";
+                    string handBoneName = isLeft ? "HandL" : "HandR"; // имя логической кости в префабе (Animator/PlayerBody)
+                    string fbHandBoneName = isLeft ? "LeftHand" : "RightHand"; // стандартное имя Humanoid-кости в FBX
                     string[] fNames = { "Thumb", "Index", "Middle", "Ring", "Little" }; string[] fSegs = { "Proximal", "Intermediate", "Distal" };
                     string[] boneNames = new string[smr.bones.Length]; for (int bi = 0; bi < boneNames.Length; bi++) boneNames[bi] = smr.bones[bi] != null ? smr.bones[bi].name : "";
                     Dictionary<string, Transform> built = new Dictionary<string, Transform>(); Dictionary<string, Vector3> builtPos = new Dictionary<string, Vector3>();
                     System.Func<string, int> indexOf = (nm) => { for (int bi = 0; bi < boneNames.Length; bi++) if (boneNames[bi] == nm) return bi; return -1; };
-                    int hi = indexOf(handBoneName);
+                    int hi = indexOf(fbHandBoneName);
                     if (hi >= 0)
                     {
                         // v1.29d: кисть в Play Mode висит на логическом пивоте ArmLElbow (PlayerBody), который в позе покоя
@@ -257,7 +284,7 @@ namespace LunarVan.EditorTools
                     Matrix4x4 tLegR = Matrix4x4.TRS(new Vector3(0.14f, 0.95f, 0f), Quaternion.Euler(0f, 0f, 2f), Vector3.one);
                     Matrix4x4 tKneeR = tLegR * Matrix4x4.Translate(new Vector3(0f, -0.45f, 0f));
                     // v1.31: кости кистей в скелете SuitBody — для кольца запястья с весом 50% HandL/HandR.
-                    Transform hlNode = FindDeep(inst.transform, "HandL"); Transform hrNode = FindDeep(inst.transform, "HandR");
+                    Transform hlNode = FindDeep(inst.transform, "LeftHand"); Transform hrNode = FindDeep(inst.transform, "RightHand");
                     Vector3 handLPos = hlNode != null ? hlNode.position : new Vector3(-0.462f, 0.868f, 0.03f);
                     Vector3 handRPos = hrNode != null ? hrNode.position : new Vector3(0.462f, 0.868f, 0.03f);
                     Matrix4x4 tHandL = Matrix4x4.TRS(handLPos, tElbowL.rotation, Vector3.one);
