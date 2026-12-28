@@ -44,13 +44,23 @@ namespace LunarVan // Пространство имён игры.
         RectTransform _assistantRoot; CanvasGroup _assistantGroup; Text _assistantText; float _assistantUntil; float _assistantShownAt; string _assistantId = ""; // «Бортовой ассистент».
         // --- v0.34: единый контейнер визор-HUD, динамический баннер заданий и стек уведомлений ---
         public const float ObjectiveVisibleSeconds = 5f; // Баннер чекпоинта/задания виден 5 секунд после старта/обновления текста.
-        RectTransform _hudRoot; // Корень всего игрового HUD (скрывается при снятом шлеме; подсказки прицела — вне него).
+        RectTransform _hudRoot; // Корень всего игрового HUD (v1.20: виден всегда, шлем постоянный; подсказки прицела — вне него).
+        CanvasGroup _hudCanvasGroup; // v1.23: прозрачность всего HUD для плавного включения визора/HUD после вступительной микрокатсцены.
+        public float HudAlpha => _hudCanvasGroup != null ? _hudCanvasGroup.alpha : 1f; // Текущая прозрачность HUD (0 — скрыт визуально, 1 — полностью виден).
         RectTransform _leftStack; // Вертикальный контейнер (VerticalLayoutGroup) баннера заданий и подсказок ассистента.
         RectTransform _objectiveRoot; CanvasGroup _objectiveGroup; Text _objectiveTitleLegacy; // Корень/группа/старое поле (не используется).
+        // --- v1.24: постоянный трекер цели экспедиции (научная квота образцов и маяк-резонатор на вершине) ---
+        RectTransform _quotaRoot; Text _quotaHeader, _quotaCrystal, _quotaSample, _quotaGoal; // Панель и строки трекера.
+        int _quotaShownCrystals = -1, _quotaShownCrystalQuota = -1, _quotaShownSamples = -1, _quotaShownSampleQuota = -1; bool _quotaShownMet, _quotaShownDelivered, _quotaShownBeacon; // Кэш для обновления без лишних аллокаций.
+        public bool QuotaTrackerVisible => _quotaRoot != null && _quotaRoot.gameObject.activeInHierarchy; // Виден ли трекер квоты (в составе HUD).
+        public string QuotaTrackerCrystalText => _quotaCrystal != null ? _quotaCrystal.text : ""; // Строка кристаллов (для тестов).
+        public string QuotaTrackerSampleText => _quotaSample != null ? _quotaSample.text : ""; // Строка проб грунта/ресурсов.
+        public string QuotaTrackerGoalText => _quotaGoal != null ? _quotaGoal.text : ""; // Строка цели «маяк-резонатор на вершине».
+
         string _objectiveLastTitle = "", _objectiveLastSub = ""; // Последние тексты задания (повтор каждым кадром не перезапускает таймер).
         float _objectiveUntil, _objectiveShownAt; bool _objectiveInitialized; // Таймер 5 с и время плавного появления.
         LayoutElement _objectiveSubLayout, _assistantLayout; // Элементы авторазмера по высоте текста.
-        public bool HudVisible => _hudRoot != null && _hudRoot.gameObject.activeSelf; // Виден ли визор-HUD (шлем надет).
+        public bool HudVisible => _hudRoot != null && _hudRoot.gameObject.activeSelf; // Виден ли HUD (v1.20: всегда, шлем постоянный).
         public bool ObjectiveBannerVisible => _objectiveRoot != null && _objectiveRoot.gameObject.activeSelf; // Виден ли баннер задания.
         public string ObjectiveBannerTitle => _objectiveTitle != null ? _objectiveTitle.text : ""; // Заголовок баннера.
         public string ObjectiveBannerText => _objectiveSub != null ? _objectiveSub.text : ""; // Текст задания.
@@ -166,7 +176,7 @@ namespace LunarVan // Пространство имён игры.
         public static GameUI Instance { get; private set; } // v0.41: глобальный доступ к UI для проверки модальных окон.
         // v0.41: глобальный флаг любого открытого модального UI (рюкзак, записка, карта, верстак, пауза/настройки).
         // Пока он true, курсор свободен/виден, а обзор и машина не перехватывают мышь и не ставят CursorLockMode.Locked.
-        public static bool IsAnyUIOpen => Instance != null && (Instance.InventoryOpen || Instance.NoteOpen || Instance.MapOpen || Instance.CraftOpen || (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) || (DeathScreen.Instance != null && DeathScreen.Instance.IsShowing));
+        public static bool IsAnyUIOpen => Instance != null && (Instance.InventoryOpen || Instance.NoteOpen || Instance.MapOpen || Instance.CraftOpen || (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) || (DeathScreen.Instance != null && DeathScreen.Instance.IsShowing) || (SummitFinaleCutscene.Instance != null && SummitFinaleCutscene.Instance.SummaryOpen));
 
         void Awake() { Instance = this; } // v0.41: регистрируем единственный экземпляр UI.
         void OnDestroy() { if (Instance == this) Instance = null; } // Сброс ссылки.
@@ -193,7 +203,9 @@ namespace LunarVan // Пространство имён игры.
             scaler.matchWidthOrHeight = 0.5f; // Компромисс между шириной и высотой.
             _hudRoot = RuntimeKit.UiPanel("HudRoot", canvasGo.transform, new Color(0f, 0f, 0f, 0f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // v0.34: единый корень визор-HUD (датчики/баннеры/слоты) — скрывается без шлема.
             TransparentHit(_hudRoot); // Не перехватывает клики.
+            _hudCanvasGroup = _hudRoot.gameObject.AddComponent<CanvasGroup>(); _hudCanvasGroup.alpha = 1f; _hudCanvasGroup.blocksRaycasts = false; _hudCanvasGroup.interactable = false; // v1.23: управляемая прозрачность HUD (микрокатсцена).
             BuildHud(_hudRoot); // Строим HUD внутри визор-корня (подсказка прицела остаётся вне него).
+            BuildQuotaTracker(_hudRoot); // v1.24: постоянный трекер научной квоты и цели на маяк-резонатор в правом верхнем углу.
             BuildHandbrakeHud(canvasGo.transform); // v1.10: плашка [P] Ручник в правом нижнем углу (вне визор-корня — видна за рулём всегда, скрыта вне водительского места).
             BuildInventory(canvasGo.transform); // Строим окно рюкзака.
             BuildNote(canvasGo.transform); // Строим окно записки.
@@ -561,6 +573,8 @@ namespace LunarVan // Пространство имён игры.
                 : (index >= 0 && index < EquipmentRules.SlotCount ? _inventory.Equipment[index] : null); // Предмет слота.
             if (stack == null || stack.Count <= 0) return; // Пустой слот — меню не открываем.
             ItemCatalog.Apply(stack); // Канонический id/название/лимит.
+            if (kind == SlotKind.Equip && index == (int)EquipmentSlot.Head) return; // v1.20: шлем не снимается/не выбрасывается — ПКМ по слоту «Голова» без меню.
+            if (ItemCatalog.NormalizeId(stack.Id) == "helmet") return; // v1.20: шлем не является переносимым предметом рюкзака — без ПКМ-меню.
             ClearContextButtons(); // Убираем кнопки прошлого меню.
             _ctxKind = kind; _ctxIndex = index; // Запоминаем слот.
             int idx = index; // Локальные копии для замыканий.
@@ -673,7 +687,6 @@ namespace LunarVan // Пространство имён игры.
         void OnEquipSlotClicked(int slot)
         {
             if (_inventory == null || Player == null) return; // Не готово.
-            if (Player.IsHelmetAnimating && slot == (int)EquipmentSlot.Head) return; // v0.36: клики по слоту шлема во время анимации шлема полностью игнорируются.
             Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок слота экипировки.
             ItemStack sel = _selectedSlot >= 0 && _selectedSlot < Inventory.SlotCount ? _inventory.Slots[_selectedSlot] : null; // Выбранный предмет в рюкзаке.
             if (sel != null && sel.Id == "rad_filter" && (slot == (int)EquipmentSlot.Head || slot == (int)EquipmentSlot.Backpack)) // Вставка фильтра в связке со шлемом/рюкзаком.
@@ -688,6 +701,10 @@ namespace LunarVan // Пространство имён игры.
             if (sel != null) // Надеть выбранный предмет.
             {
                 if (Player.TryEquipFromInventory(_selectedSlot, slot)) _selectedSlot = -1; // Успех — выбор сбрасываем.
+            }
+            else if (slot == (int)EquipmentSlot.Head) // v1.20: шлем — несъёмная часть скафандра.
+            {
+                Toast("Шлем — несъёмная часть скафандра"); if (Player != null) Player.TryUnequipEquipment(slot); // Внутри — защита и тост.
             }
             else if (_inventory.Equipment[slot] != null) // Без выбора — снять надетое (если позволяют условия).
             {
@@ -863,7 +880,6 @@ namespace LunarVan // Пространство имён игры.
         void OnQuickSlotClicked(int i)
         {
             if (_inventory == null || i < 0 || i >= Inventory.QuickCount) return; // Защита.
-            if (Player != null && Player.IsHelmetAnimating) return; // v0.36: во время анимации шлема быстрые слоты не переключаются (предмет вернётся в запомненный слот).
             Sfx.PlayUi(SfxId.UiClick, 0.5f); // Щелчок быстрого слота.
             if (_selectedSlot >= 0 && _inventory.Slots[_selectedSlot] != null) // В рюкзаке выбран предмет — переносим его в этот быстрый слот.
             {
@@ -922,6 +938,47 @@ namespace LunarVan // Пространство имён игры.
             _mapChecklist.lineSpacing = 1.25f; // Интервал.
             _mapHint = RuntimeKit.UiText("Hint", panel, "", _font, 17, Muted, TextAnchor.LowerRight, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(40f, 28f), new Vector2(-40f, 68f)); // Подсказка внизу.
             _mapRoot.gameObject.SetActive(false); // Изначально скрыто.
+        }
+
+        // v1.23: задаёт визуальную прозрачность HUD (0 — выключен на время вступления, 1 — штатный режим). Активность корня не меняется.
+        public void SetHudAlpha(float alpha)
+        {
+            if (_hudCanvasGroup == null && _hudRoot != null) { _hudCanvasGroup = _hudRoot.GetComponent<CanvasGroup>(); if (_hudCanvasGroup == null) _hudCanvasGroup = _hudRoot.gameObject.AddComponent<CanvasGroup>(); _hudCanvasGroup.blocksRaycasts = false; _hudCanvasGroup.interactable = false; }
+            if (_hudCanvasGroup != null) _hudCanvasGroup.alpha = Mathf.Clamp01(alpha);
+        }
+
+        // v1.24: постоянная панель в правом верхнем углу (под датчиком погоды): текущая цель экспедиции — научная квота
+        // (10 кристаллов и 5 проб грунта/ресурсов) и выход к главному маяку-резонатору на вершине Горы.
+        void BuildQuotaTracker(Transform root)
+        {
+            _quotaRoot = RuntimeKit.UiPanel("QuotaTracker", root, PanelBg, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -92f), new Vector2(440f, 158f)); // Верхний правый угол под погодой.
+            TransparentHit(_quotaRoot); // Не перехватывает клики.
+            RectTransform top = RuntimeKit.UiPanel("QuotaLine", _quotaRoot, new Color(0.30f, 0.80f, 0.95f, 0.85f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 2f)); top.GetComponent<Image>().raycastTarget = false; // Бирюзовая линия сверху.
+            RectTransform acc = RuntimeKit.UiPanel("QuotaAccent", _quotaRoot, Accent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), Vector2.zero, new Vector2(96f, 2f)); acc.GetComponent<Image>().raycastTarget = false; // Оранжевый акцент.
+            _quotaHeader = HudText("QuotaHeader", _quotaRoot, "ЦЕЛЬ ЭКСПЕДИЦИИ · НАУЧНАЯ КВОТА", 11, new Color(0.45f, 0.80f, 0.94f, 1f), TextAnchor.UpperLeft, 14f, 134f, 412f, 16f); // Заголовок панели.
+            _quotaCrystal = HudText("QuotaCrystal", _quotaRoot, "◆ Кристаллы: 0 / 10", 16, Ink, TextAnchor.MiddleLeft, 14f, 98f, 412f, 24f, true); // Кристаллы.
+            _quotaSample = HudText("QuotaSample", _quotaRoot, "◆ Пробы грунта/ресурсы: 0 / 5", 16, Ink, TextAnchor.MiddleLeft, 14f, 72f, 412f, 24f, true); // Пробы грунта/ресурсы.
+            _quotaGoal = HudText("QuotaGoal", _quotaRoot, "➤ Добраться до главного маяка-резонатора на вершине Горы", 13, Muted, TextAnchor.UpperLeft, 14f, 14f, 412f, 50f); // Цель выхода.
+            _quotaGoal.horizontalOverflow = HorizontalWrapMode.Wrap; _quotaGoal.verticalOverflow = VerticalWrapMode.Overflow; _quotaGoal.lineSpacing = 0.95f;
+        }
+
+        // v1.24: обновляет трекер квоты (строки пересобираются только при изменении значений).
+        public void SetQuotaTracker(int crystals, int crystalQuota, int samples, int sampleQuota, bool beaconFinal, bool fuelLoaded)
+        {
+            int c = Mathf.Clamp(crystals, 0, crystalQuota), s = Mathf.Clamp(samples, 0, sampleQuota); bool met = crystals >= crystalQuota && samples >= sampleQuota;
+            if (_quotaRoot == null) return; // HUD ещё не построен.
+            if (c == _quotaShownCrystals && crystalQuota == _quotaShownCrystalQuota && s == _quotaShownSamples && sampleQuota == _quotaShownSampleQuota && met == _quotaShownMet && beaconFinal == _quotaShownBeacon && fuelLoaded == _quotaShownDelivered) return; // Ничего не изменилось.
+            _quotaShownCrystals = c; _quotaShownCrystalQuota = crystalQuota; _quotaShownSamples = s; _quotaShownSampleQuota = sampleQuota; _quotaShownMet = met; _quotaShownBeacon = beaconFinal; _quotaShownDelivered = fuelLoaded;
+            Color done = new Color(0.42f, 0.90f, 0.55f, 1f), need = Ink;
+            if (_quotaCrystal != null) { _quotaCrystal.text = $"{(crystals >= crystalQuota ? "✓" : "◆")} Кристаллы: {c} / {crystalQuota}"; _quotaCrystal.color = crystals >= crystalQuota ? done : need; }
+            if (_quotaSample != null) { _quotaSample.text = $"{(samples >= sampleQuota ? "✓" : "◆")} Пробы грунта/ресурсы: {s} / {sampleQuota}"; _quotaSample.color = samples >= sampleQuota ? done : need; }
+            if (_quotaGoal != null)
+            {
+                if (fuelLoaded) { _quotaGoal.text = "✓ Образцы сданы · маяк-резонатор активирован"; _quotaGoal.color = done; }
+                else if (met && beaconFinal) { _quotaGoal.text = "✓ Квота набрана · сдайте образцы на терминале маяка-резонатора (E)"; _quotaGoal.color = done; }
+                else if (met) { _quotaGoal.text = "✓ Квота набрана · доберитесь до главного маяка-резонатора на вершине Горы"; _quotaGoal.color = done; }
+                else { _quotaGoal.text = "➤ Добраться до главного маяка-резонатора на вершине Горы и сдать образцы"; _quotaGoal.color = Muted; }
+            }
         }
 
         // Создаёт крупный титр и чёрный экран затемнения.
@@ -1079,16 +1136,17 @@ namespace LunarVan // Пространство имён игры.
         public void SetStatus(float hp, bool helmetOn, bool inVan, bool doorClosed, bool jacketOn = true)
         {
             if (_status == null) return; // UI не готов.
+            helmetOn = true; // v1.20: шлем всегда надет — предупреждений «БЕЗ ШЛЕМА» нет.
             // v1.11: строка статуса пересобирается только при смене состояния (0 аллокаций в обычном кадре).
-            int key = (hp < 99.5f ? 1 : 0) | (!helmetOn ? 2 : 0) | (inVan ? 4 : 0) | (doorClosed ? 8 : 0) | (!jacketOn ? 16 : 0) | (hp < 50f ? 32 : 0) | (Mathf.CeilToInt(hp) << 8);
+            int key = (hp < 99.5f ? 1 : 0) | (inVan ? 4 : 0) | (doorClosed ? 8 : 0) | (!jacketOn ? 16 : 0) | (hp < 50f ? 32 : 0) | (Mathf.CeilToInt(hp) << 8);
             if (key == _shownStatusKey) return; // Ничего не изменилось.
             _shownStatusKey = key; // Запоминаем.
-            bool show = hp < 99.5f || !helmetOn || !jacketOn; // Показывать ли статус.
-            if (!show) { _status.text = "✓ СКАФАНДР ГЕРМЕТИЧЕН · " + (!inVan ? "ВНЕ ФУРГОНА" : (doorClosed ? "САЛОН ГЕРМЕТИЧЕН" : "ДВЕРЬ ОТКРЫТА")); _status.color = Muted; return; } // Всё в порядке — нейтральная строка зоны.
+            bool show = hp < 99.5f || !jacketOn; // Показывать ли статус.
+            if (!show) { _status.text = "✓ СКАФАНДР ГЕРМЕТИЧЕН · " + (!inVan ? "ВНЕ ФУРГОНА" : (doorClosed ? "САЛОН ГЕРМЕТИЧЕН" : "ДВЕРЬ ОТКРЫТА")); _status.color = Muted; return; }
             string zone = !inVan ? "ВНЕ ФУРГОНА" : (doorClosed ? "САЛОН ГЕРМЕТИЧЕН" : "ДВЕРЬ ОТКРЫТА"); // Где мы и герметичен ли салон.
-            string warn = (!helmetOn ? "⚠ БЕЗ ШЛЕМА · " : "") + (!jacketOn ? "⚠ БЕЗ КУРТКИ · " : ""); // Предупреждения о снятом снаряжении.
+            string warn = (!jacketOn ? "⚠ БЕЗ КУРТКИ · " : ""); // Предупреждение о снятой куртке.
             _status.text = warn + $"HP {Mathf.CeilToInt(hp)} / 100 · {zone}"; // Формируем строку.
-            _status.color = (!helmetOn || !jacketOn || hp < 50f) ? new Color(1f, 0.55f, 0.42f) : Ink; // Красноватый оттенок при опасности.
+            _status.color = (!jacketOn || hp < 50f) ? new Color(1f, 0.55f, 0.42f) : Ink; // Красноватый оттенок при опасности.
         }
 
         // Обновляет индикатор кислорода на панели жизнеобеспечения (иконка, подпись, полоса).
@@ -1240,7 +1298,7 @@ namespace LunarVan // Пространство имён игры.
             }
             else // Снаружи.
             {
-                _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · наденьте шлем, укройтесь в фургоне и закройте все бронешторки ({openWindows}/{totalWindows} открыто)" + (filterWorks ? $" · фильтр: {Mathf.RoundToInt(filterCharge)}%" : ""); // Совет.
+                _stormText.text = $"ПЛАНЕТАРНАЯ БУРЯ · укройтесь в фургоне и закройте все бронешторки ({openWindows}/{totalWindows} открыто)" + (filterWorks ? $" · фильтр: {Mathf.RoundToInt(filterCharge)}%" : ""); // Совет.
                 _stormText.color = new Color(1f, 0.72f, 0.40f); // Янтарный.
             }
             UpdateStormBannerLayout(); // v0.85: компактная ширина по тексту + перенос строк, центрирование сверху сохраняется.
@@ -1340,7 +1398,7 @@ namespace LunarVan // Пространство имён игры.
             // --- Превью персонажа: показываем ровно надетую экипировку ---
             if (_previewBody != null) // Модель в рюкзаке.
             {
-                _previewBody.SetEquipment(_inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"), _inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"),
+                _previewBody.SetEquipment(true, _inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"),
                     _inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"), _inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), hasPack); // Шлем, куртка, штаны, обувь, рюкзак.
                 _previewBody.ApplyProfile(CharacterProfile.Current, false); // v0.26: актуальный профиль (одежда/причёска/лицо) в превью рюкзака.
             }
@@ -1433,7 +1491,7 @@ namespace LunarVan // Пространство имён игры.
             }
             UpdateObjectiveBanner(); // v0.34: плавное появление/скрытие баннера задания через 5 секунд.
             UpdateAssistantAndAutoSave(); // v0.19: плавное появление/затухание подсказок ассистента и индикатора «Автосохранение...».
-            UpdateVisorVisibility(); // v0.34: весь игровой HUD виден только при надетом шлеме скафандра (подсказка прицела — отдельно).
+            UpdateVisorVisibility(); // v1.20: HUD всегда виден (шлем постоянный).
             UpdateVoiceHud(); // v1.07: иконка микрофона только в активной кооп-сессии (в одиночной игре объекта нет).
             UpdateHandbrakeHud(); // v1.10: плашка [P] Ручник в правом нижнем углу — только за рулём; цвет/мигание по состоянию ручника.
             UpdateHudAnimations(); // Пульсация HP<25%, виньетка, вспышка урона, мигание O₂ и датчика бури.
@@ -1494,7 +1552,7 @@ namespace LunarVan // Пространство имён игры.
         // v1.07: создаёт компактную панель «ГОЛОС · …» с иконкой микрофона в правом верхнем углу (под датчиком погоды).
         void BuildVoiceHud()
         {
-            Transform parent = _hudRoot != null ? (Transform)_hudRoot : transform; // Внутри визор-HUD (скрывается вместе с ним без шлема).
+            Transform parent = _hudRoot != null ? (Transform)_hudRoot : transform; // Внутри HUD (v1.20: всегда виден).
             _voiceHudRoot = RuntimeKit.UiPanel("VoiceChatHud", parent, new Color(0.04f, 0.07f, 0.12f, 0.84f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -90f), new Vector2(320f, 36f)); // Панель под WeatherPanel.
             TransparentHit(_voiceHudRoot); // Не перехватывает клики.
             Color ic = new Color(0.55f, 0.85f, 1f, 1f); // Базовый цвет иконки.
@@ -1506,16 +1564,11 @@ namespace LunarVan // Пространство имён игры.
             if (_voiceHudText != null) _voiceHudText.raycastTarget = false; // Не кликабелен.
         }
 
-        // v0.34: визор-режим — весь HUD (датчики, баннеры, слоты, тосты, прицел) виден только при надетом шлеме в слоте «Голова».
+        // v1.20: шлем всегда надет; HUD (и 2D-оверлей визора) больше не скрывается и не переключается по шлему — HUD виден всегда.
         void UpdateVisorVisibility()
         {
             if (_hudRoot == null) return; // HUD не построен.
-            bool helmetOn = Player == null || Player.HelmetEquipped; // Шлем надет (до привязки игрока не прячем).
-            if (_hudRoot.gameObject.activeSelf != helmetOn) // Состояние изменилось.
-            {
-                _hudRoot.gameObject.SetActive(helmetOn); // Скрываем/показываем весь игровой HUD; меню, рюкзак, верстак и _promptPanel — вне него.
-                if (helmetOn && _leftStack != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_leftStack); // При возврате шлема пересчитываем стек.
-            }
+            if (!_hudRoot.gameObject.activeSelf) _hudRoot.gameObject.SetActive(true); // HUD всегда активен.
         }
 
         // Показывает ненавязчивый индикатор «Автосохранение...» в углу экрана на 2–3 секунды (без паузы и фризов).

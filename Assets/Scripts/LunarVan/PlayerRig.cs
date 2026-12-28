@@ -82,17 +82,7 @@ namespace LunarVan // Пространство имён игры.
         public int FilterHost => _filterHost; // Где установлен фильтр (0/1/2/3).
         public float FilterCharge => _filterCharge; // Остаток ресурса фильтра 0..100.
         public bool FilterActive => _filterHost != 0 && _filterCharge > 0f; // Работает ли фильтр сейчас.
-        public bool HelmetEquipped => Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Надет ли шлем-предмет.
-        // --- v0.36: двухручная анимация снятия/надевания шлема ---
-        public const float HelmetAnimSeconds = 0.95f; // Полная длительность анимации шлема (как в AnimatorAssetSetup).
-        public const float HelmetActionMoment = 0.60f; // Момент, когда руки у шлема и шлем меняет состояние (снимается/надевается).
-        public bool isHelmetAnimating { get; private set; } // Жёсткий флаг занятости: повторные нажатия/клики игнорируются до полного завершения.
-        public bool IsHelmetAnimating => isHelmetAnimating; // Алиас для C#-стиля.
-        public int previousActiveSlotIndex { get; private set; } = -1; // Запомненный активный быстрый слот перед анимацией шлема (для автовозврата предмета).
-        public bool HelmetTargetOn { get; private set; } // Цель текущей анимации: true — надеть, false — снять.
-        public int HelmetAnimCounter { get; private set; } // Счётчик запусков анимации шлема (синхронизируется по сети).
-        Coroutine _helmetRoutine; // Текущая корутина двухручной анимации шлема.
-        int _helmetWearFromSlot = -1; // Основная ячейка рюкзака, из которой надевается шлем (для UI-клика).
+        public bool HelmetEquipped => true; // v1.20: шлем — неотъемлемая часть скафандра, всегда надет (визуальный слот «Голова»).
         public bool JacketEquipped => Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Надета ли куртка.
         public bool BackpackEquipped => Inventory != null && EquipmentRules.IsBackpack(Inventory.EquippedId((int)EquipmentSlot.Backpack)); // Надет ли рюкзак с баллоном.
         bool _respawning; // Совместимость (в v1.15 не используется для респавна; всегда false).
@@ -126,6 +116,53 @@ namespace LunarVan // Пространство имён игры.
         const float FuseHoldSeconds = 1.2f; // Сколько держать E для сброса электроники.
         float _driveYaw; // Поворот головы водителя влево-вправо.
         float _drivePitch; // Наклон головы водителя вверх-вниз.
+        // v1.21: вид от третьего лица (L) — пешком (орбитальная камера с коллизией) и в кресле водителя/пассажира (обзорная камера строго в салоне).
+        public const float ThirdPersonDistance = 3.2f; // Дистанция орбитальной камеры пешком, м.
+        public const float ThirdPersonHeightOffset = 1.6f; // Смещение точки орбиты/камеры по высоте от ног, м.
+        public const float ThirdPersonPitchMin = -35f; // Нижний предел наклона камеры 3-го лица, градусы.
+        public const float ThirdPersonPitchMax = 70f; // Верхний предел наклона камеры 3-го лица, градусы.
+        public const float ThirdPersonCollisionRadius = 0.28f; // Радиус SphereCast камеры 3-го лица, м.
+        public const float CabinOrbitRadius = 1.25f; // Малый радиус орбиты камеры в салоне (0.9–1.3 м).
+        public static readonly Vector3 CabinOrbitCenterLocal = new Vector3(0f, 2.10f, 1.75f); // Центр вращения между передними креслами на высоте груди (v1.22: +0.14 м вместе с посадкой).
+        public static readonly Vector3 CabinCameraBoundsMin = new Vector3(-1.30f, 1.18f, -2.25f); // Жёсткие внутренние границы салона (min).
+        public static readonly Vector3 CabinCameraBoundsMax = new Vector3(1.30f, 3.08f, 2.58f); // Жёсткие внутренние границы салона (max).
+        const float CabinDefaultPitch = -15f; // Стартовый наклон обзорной камеры в кресле.
+        static float CabinDefaultYawFor(bool driving) => driving ? 225f : 135f; // Стартовый yaw: спереди-сбоку со стороны противоположного кресла — сидящий персонаж и руль хорошо видны.
+        public static readonly Vector3 SeatedBodyRootLocal = new Vector3(-0.68f, 1.27f, 1.95f); // v1.29: визуальный корень водителя вслед за якорем (+0.03 вверх, +0.07 вперёд от v1.28).
+        public static readonly Vector3 PassengerBodyRootLocal = new Vector3(0.68f, 1.27f, 1.95f); // v1.29: визуальный корень пассажира (зеркально, 1.27 / 1.95).
+        const float DriverRootY = VanFloor + 0.14f; // v1.22: локальная высота посадки водителя поднята на +0.14 м.
+        const float DriverEyeY = 2.89f; // v1.22/v1.28/v1.29: высота глаз водителя/пассажира (2.86 + 0.03) — база посадочной точки.
+        bool _thirdPersonView; // Текущий вид: false — 1-е лицо (по умолчанию), true — 3-е лицо (L).
+        Vector3 _bodyForward = Vector3.forward; // Горизонтальное направление корпуса (в 3-м лице плавно доворачивается к движению/прицелу).
+        float _cabinYaw, _cabinPitch; // Орбита камеры в салоне (yaw 360°, pitch -35..+70).
+        float _emoteUntil; // Короткий показ эмоции (Q) — персонаж виден целиком в скафандре со шлемом.
+        public bool EmoteActive => Time.time < _emoteUntil; // Активна ли эмоция (Q).
+        public bool ThirdPersonView => _thirdPersonView; // Текущий вид (L).
+        public bool ThirdPersonCabin => _thirdPersonView && IsSeated && Van != null; // 3-е лицо в кресле водителя/пассажира.
+        public bool ThirdPersonOnFoot => (_thirdPersonView || EmoteActive) && Mode == PlayerMode.OnFoot; // 3-е лицо пешком.
+        public bool ThirdPersonCameraActive => ThirdPersonOnFoot || ThirdPersonCabin; // Активна ли камера 3-го лица.
+        public float ThirdPersonOrbitPitch => _pitch; // Текущий наклон орбиты пешком.
+        public float CabinOrbitYaw => _cabinYaw; // Текущий yaw кабинной орбиты.
+        public float CabinOrbitPitch => _cabinPitch; // Текущий pitch кабинной орбиты.
+        public void SetThirdPersonView(bool on) { bool was = _thirdPersonView; _thirdPersonView = on; if (on) { if (IsSeated) { _cabinYaw = CabinDefaultYawFor(Mode == PlayerMode.Driving); _cabinPitch = CabinDefaultPitch; } else if (Mode == PlayerMode.OnFoot) { _pitch = Mathf.Clamp(_pitch, ThirdPersonPitchMin, ThirdPersonPitchMax); _bodyForward = _lookForward.sqrMagnitude > 1e-4f ? _lookForward : transform.forward; } } ApplySeatCameraMode(); if (Mode == PlayerMode.Driving && !ThirdPersonCabin) { if (_body != null) { _body.SetFirstPerson(true); if (_body.gameObject.activeSelf) _body.gameObject.SetActive(false); } } UpdateCameraTransform(); if (UI != null && was != on) UI.Toast(on ? "Вид от третьего лица (L)" : "Вид от первого лица (L)", 1.5f); } // Переключение вида (L / тесты).
+        // v1.21: выбор активной камеры для текущей позы (водитель: CockpitCamera в 1-м лице / камера игрока в 3-м; пассажир/пешком — камера игрока).
+        void ApplySeatCameraMode()
+        {
+            if (Van == null) { if (_camera != null) _camera.enabled = true; return; }
+            bool cabinThird = ThirdPersonCabin; // 3-е лицо в кресле.
+            if (Mode == PlayerMode.Driving)
+            {
+                if (Van.CockpitCamera != null) Van.CockpitCamera.enabled = !cabinThird; // Руль/кабина: 1-е лицо — штатная CockpitCamera, 3-е — камера игрока.
+                if (_camera != null) _camera.enabled = cabinThird;
+                if (_listener != null) _listener.enabled = true;
+            }
+            else
+            {
+                if (Van.CockpitCamera != null) Van.CockpitCamera.enabled = false;
+                if (_camera != null) _camera.enabled = true;
+                if (_listener != null) _listener.enabled = true;
+            }
+        }
 
         // Создаёт игрока: корень, камеру, слушатель, компонент логики.
         public static PlayerRig Create(Transform parent, WorldBootstrap world, Inventory inventory)
@@ -196,10 +233,11 @@ namespace LunarVan // Пространство имён игры.
             _pitch = 0f; _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // Сбрасываем скорости.
             _passengerSeated = false; _fuseHoldTime = 0f; // Сброс посадки на кресло пассажира и удержания щитка.
             _jumpAnimPending = false; _landAnimPending = false; // Сброс триггеров анимации прыжка/приземления.
-            _hp = 100f; _dead = false; _respawning = false; _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; // v1.15: новый забег/загрузка — игрок снова жив, полное здоровье, чистый баллон.
+            _hp = 100f; _dead = false; _respawning = false; _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; _warnedOxygenLow = false; _warnedOxygenEmpty = false;
+            _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; // v1.21: старт всегда с 1-го лица. // v1.15: новый забег/загрузка — игрок снова жив, полное здоровье, чистый баллон.
             RestoreDeathVisuals(); // v1.15: возвращаем тело/руки/шаги/эффекты после возможной гибели и снимаем блокировку ввода фургона.
             EnsureSuitOn(); // На новом месте гарантированно надеваем шлем/куртку/штаны/обувь/рюкзак, если они лежат в рюкзаке.
-            _helmetOn = HelmetEquipped; // Шлем надет, если он в слоте головы.
+            _helmetOn = true; // v1.20: шлем всегда надет.
             _grounded = true; // Считаем, что стоим на земле; первый кадр притянет к поверхности.
             if (Physics.Raycast(pos + up * 2f, -up, out RaycastHit snapHit, 4f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) transform.position = snapHit.point + up * 0.03f; // Сразу ставим ноги на реальный меш рельефа (зазор строго по вертикали).
             if (Van != null) { Van.SetDrivingView(false); Van.InputEnabled = false; Van.SetParked(true); } // Выключаем вид из кабины, фургон на стоянке.
@@ -225,6 +263,14 @@ namespace LunarVan // Пространство имён игры.
             GameUI.ApplyCursorState(GameUI.IsAnyUIOpen);
             if (_dead) return; // v1.15: окончательная гибель — PlayerRig больше не управляется; экран поражения/орбитальный наблюдатель ведёт DeathSystem.
             if (_respawning) return; // Совместимость.
+            if (WakeUpCutscene.BlocksGameplay || SummitFinaleCutscene.BlocksGameplay) // v1.23/v1.25: вступительная или финальная катсцена (и окно итогов) сами ведут камеру и тело; управление заблокировано.
+            {
+                UI.ShowPrompt(""); // Без подсказок.
+                Vector3 cup = Up; Vector3 cp = transform.position; // Аккуратно прижимаем ноги к рельефу, чтобы после катсцены не было скачка камеры.
+                if (TrySnapToGround(cp, cup, 1.6f, out Vector3 cgp, out Vector3 cgn) && Vector3.Angle(cgn, cup) <= 52f) { transform.position = cgp; _grounded = true; _verticalSpeed = 0f; }
+                UpdateCameraTransform(); // Штатная поза камеры 1-го лица (её использует катсцена как конечную точку).
+                return;
+            }
             float dt = Time.deltaTime; // Шаг кадра.
             if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) // v1.14: меню открыто — локальное управление персонажем и камерой заблокировано.
             {
@@ -268,6 +314,10 @@ namespace LunarVan // Пространство имён игры.
 
             // 4. Выбор быстрого слота цифрами 1–5 (работает и пешком, и в фургоне, кроме рюкзака).
             HandleQuickSlots();
+            // v1.21: L (KeyCode.L) — единое переключение 1-е/3-е лицо (пешком и в кресле водителя/пассажира; меню/рюкзак сюда не доходят).
+            if (GameSettings.ViewTogglePressed()) SetThirdPersonView(!_thirdPersonView);
+            // v1.20: Q вне фургона — эмоция: на 2.5 с персонаж показывается целиком в полном скафандре со шлемом (без LocalHeadHidden).
+            if (Mode == PlayerMode.OnFoot && GameSettings.Pressed(GameAction.Radio)) { _emoteUntil = Time.time + 2.5f; UpdateCameraTransform(); }
 
             // 4б. v0.23: добыча жил возможна только пешком; в салоне/за рулём инструмент убираем.
             if (Mode != PlayerMode.OnFoot) StopMining();
@@ -291,7 +341,6 @@ namespace LunarVan // Пространство имён игры.
         // (слой RightArmEquip), повторное нажатие той же цифры убирает предмет обратно в рюкзак тем же движением.
         void HandleQuickSlots()
         {
-            if (isHelmetAnimating) return; // v0.36: обе руки заняты шлемом — переключение слотов игнорируется до конца анимации.
             Keyboard kb = Keyboard.current; if (kb == null) return; // Нет клавиатуры.
             if (!_quickKeysInit) { _quickDigitKeys[0] = kb.digit1Key; _quickDigitKeys[1] = kb.digit2Key; _quickDigitKeys[2] = kb.digit3Key; _quickDigitKeys[3] = kb.digit4Key; _quickDigitKeys[4] = kb.digit5Key; _quickKeysInit = true; } // v1.11: пять клавиш кэшируются один раз (без аллокации массива каждый кадр).
             for (int i = 0; i < 5; i++) // По слотам.
@@ -332,17 +381,38 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             Vector3 up = Up; // Нормаль планеты.
-            // Мышь: вращаем направление взгляда вокруг нормали и меняем наклон (единый контроллер GameSettings.MouseLook*).
+            bool thirdCamera = ThirdPersonOnFoot; // v1.21: 3-е лицо пешком (L; Q-эмоция тоже показывает персонажа целиком).
+            // Мышь: в 1-м лице вращаем взгляд, в 3-м — орбиту камеры (yaw 360°, pitch -35..+70), корпус при этом не вращается.
             Vector2 md = GameSettings.ReadMouseDelta(); // Дельта мыши (единый контроллер).
             _lookForward = Quaternion.AngleAxis(GameSettings.MouseLookYawDelta(md.x), up) * _lookForward; // Поворот влево-вправо (единый контроллер).
             _lookForward = LunarMath.Tangent(_lookForward, up).normalized; // Держим в касательной плоскости.
-            _pitch = Mathf.Clamp(_pitch + GameSettings.MouseLookPitchDelta(md.y), -85f, 85f); // v0.40: тот же знак инверсии, что и в креслах (единый GameSettings.InvertMouse).
-            // Горизонтальное движение.
+            if (thirdCamera) _pitch = Mathf.Clamp(_pitch + GameSettings.MouseLookPitchDelta(md.y), ThirdPersonPitchMin, ThirdPersonPitchMax); // v1.21: орбита -35..+70.
+            else _pitch = Mathf.Clamp(_pitch + GameSettings.MouseLookPitchDelta(md.y), -85f, 85f); // v0.40: тот же знак инверсии, что и в креслах.
+            // Горизонтальное движение относительно камеры (в 3-м лице — относительно горизонтального угла орбиты).
             Vector2 mv = ReadMove(); // WASD (с учётом переназначения).
-            Vector3 fwd = LunarMath.Tangent(_camera.transform.forward, up).normalized; // Куда смотрим (по горизонтали).
+            Vector3 fwd = _lookForward.sqrMagnitude > 0.0001f ? _lookForward.normalized : LunarMath.Tangent(_camera.transform.forward, up).normalized; // Куда смотрит камера (по горизонтали).
             Vector3 right = Vector3.Cross(up, fwd).normalized; // Вправо.
             Vector3 wish = fwd * mv.y + right * mv.x; // Желаемое направление.
             if (wish.sqrMagnitude > 1f) wish.Normalize(); // Диагональ не быстрее.
+            // v1.21: в 3-м лице корпус плавно (Quaternion.Slerp) доворачивается по направлению движения относительно камеры;
+            // при зажатой ЛКМ персонаж плавно доворачивается лицом на прицел (центральный луч экрана).
+            if (thirdCamera)
+            {
+                bool aimHeld = _miningHoldSimulated || (Mouse.current != null && Mouse.current.leftButton != null && Mouse.current.leftButton.isPressed);
+                Vector3 faceTarget = aimHeld ? fwd : (wish.sqrMagnitude > 0.0004f ? wish : Vector3.zero);
+                if (faceTarget.sqrMagnitude > 0.0004f)
+                {
+                    Vector3 cur = LunarMath.Tangent(_bodyForward.sqrMagnitude > 0.0001f ? _bodyForward : transform.forward, up).normalized;
+                    Vector3 tgt = LunarMath.Tangent(faceTarget, up).normalized;
+                    if (cur.sqrMagnitude < 0.5f) cur = tgt;
+                    if (tgt.sqrMagnitude > 0.5f)
+                    {
+                        float k = 1f - Mathf.Exp(-12f * dt);
+                        Quaternion faceRot = Quaternion.Slerp(Quaternion.LookRotation(cur, up), Quaternion.LookRotation(tgt, up), k);
+                        _bodyForward = LunarMath.Tangent(faceRot * Vector3.forward, up).normalized;
+                    }
+                }
+            }
             float speed = GameSettings.Held(GameAction.Sprint) ? SprintSpeed : WalkSpeed; // Бег по назначенной клавише.
             Vector3 targetVel = wish * speed; // Целевая скорость.
             LunarStormManager storm = World != null ? World.StormManager : null; // Менеджер лунной бури.
@@ -491,18 +561,6 @@ namespace LunarVan // Пространство имён игры.
                 else UI.Toast($"Сканер перезаряжается: {_scanCooldown:0.0} с"); // Ещё не готов.
             }
             UpdateMiningTool(dt); // v0.23: ЛКМ ручным инструментом (резак/кирка) по кристаллической жиле под прицелом.
-            // Шлем: на открытом воздухе его можно только надеть (если снят), снять — нельзя.
-            if (GameSettings.Pressed(GameAction.Helmet)) // Клавиша шлема.
-            {
-                if (isHelmetAnimating) { /* v0.36: идёт анимация — нажатие полностью игнорируется (без сброса/очереди). */ }
-                else if (!_helmetOn) // Шлем снят — надеваем из рюкзака (надеть можно везде) двумя руками.
-                {
-                    bool hasHelmet = Inventory != null && (Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet") || Inventory.FindSlot("helmet") >= 0); // Шлем уже на голове (флаг) или лежит в рюкзаке.
-                    if (hasHelmet) BeginHelmetTransition(true, -1, "Шлем надет. Дышим спокойно."); // v0.36: анимация надевания двумя руками.
-                    else UI.Toast("Шлема нет в рюкзаке"); // Нет шлема.
-                }
-                else UI.Toast("Снять шлем можно только в салоне фургона при закрытой боковой двери и шторках"); // Снять снаружи нельзя.
-            }
             // Аварийный возврат к фургону (Backspace, фиксированная клавиша).
             if (Keyboard.current != null && Keyboard.current.backspaceKey.wasPressedThisFrame)
             {
@@ -611,6 +669,7 @@ namespace LunarVan // Пространство имён игры.
             HeadBobController hb = GetHeadBob();
             if (_camera != null)
             {
+                if (ThirdPersonCameraActive) return _camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)); // v1.21: в 3-м лице луч строго из центра экрана камеры игрока (без Head Bobbing).
                 if (hb != null && hb.HasBasePose && hb.CameraComponent == _camera) return new Ray(hb.BasePosition, hb.BaseForward); // Прицел не зависит от качка/наклона камеры.
                 return _camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             }
@@ -740,6 +799,7 @@ namespace LunarVan // Пространство имён игры.
             _lookForward = LunarMath.Tangent(camFwd, up).normalized; // Сохраняем горизонтальный взгляд.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Запасной вариант — вперёд фургона.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; _vanMoveSpeed = 0f; // Сбрасываем скорости.
+            _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; ApplySeatCameraMode(); // v1.21: вход в салон — штатный 1-й лица.
             transform.position = Van.transform.TransformPoint(_vanLocal); // Корень в салоне (пол 0.95).
             _camera.enabled = true; _listener.enabled = true; // Камера игрока.
             UpdateCameraTransform(); // Камера (высота глаз та же, что снаружи — без рывка).
@@ -776,12 +836,20 @@ namespace LunarVan // Пространство имён игры.
         void UpdateInVan(float dt)
         {
             Vector3 up = Van.transform.up; // «Верх» салона — верх фургона.
-            // Мышь: вращаем взгляд в плоскости пола и меняем наклон (как в режиме OnFoot).
             Vector2 md = GameSettings.ReadMouseDelta(); // Дельта мыши (единый контроллер).
-            _lookForward = Quaternion.AngleAxis(GameSettings.MouseLookYawDelta(md.x), up) * _lookForward; // Поворот влево-вправо (единый контроллер).
-            _lookForward = LunarMath.Tangent(_lookForward, up).normalized; // Держим в плоскости пола.
-            if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Защита от вырождения.
-            _pitch = Mathf.Clamp(_pitch + GameSettings.MouseLookPitchDelta(md.y), -VanMaxPitchDownDegrees, PassengerMaxPitchUpDegrees); // v0.87: вверх до 75° (потолочная консоль), вниз до 80°; инверсия мыши как пешком.
+            if (ThirdPersonCabin) // v1.21: в 3-м лице в кресле мышь вращает орбиту строго внутри салона (yaw 360°, pitch -35..+70).
+            {
+                _cabinYaw += GameSettings.MouseLookYawDelta(md.x); if (_cabinYaw > 180f) _cabinYaw -= 360f; else if (_cabinYaw < -180f) _cabinYaw += 360f;
+                _cabinPitch = Mathf.Clamp(_cabinPitch + GameSettings.MouseLookPitchDelta(md.y), ThirdPersonPitchMin, ThirdPersonPitchMax);
+            }
+            else
+            {
+                // Мышь: вращаем взгляд в плоскости пола и меняем наклон (как в режиме OnFoot).
+                _lookForward = Quaternion.AngleAxis(GameSettings.MouseLookYawDelta(md.x), up) * _lookForward; // Поворот влево-вправо (единый контроллер).
+                _lookForward = LunarMath.Tangent(_lookForward, up).normalized; // Держим в плоскости пола.
+                if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Защита от вырождения.
+                _pitch = Mathf.Clamp(_pitch + GameSettings.MouseLookPitchDelta(md.y), -VanMaxPitchDownDegrees, PassengerMaxPitchUpDegrees); // v0.87: вверх до 75° (потолочная консоль), вниз до 80°; инверсия мыши как пешком.
+            }
             // WASD: вперёд — туда, куда смотрит камера; вправо — вправо относительно камеры (как снаружи, а не по осям фургона).
             Vector2 mv = ReadMove(); // WASD (с учётом переназначения).
             Vector3 fwd = LunarMath.Tangent(_lookForward, up).normalized; // Горизонтальное направление взгляда.
@@ -803,7 +871,7 @@ namespace LunarVan // Пространство имён игры.
             _vanLocal.y = VanFloor; // Ноги на полу.
             // Выход: дверь открыта кнопкой изнутри, игрок дошёл вправо до проёма — бесшовно оказываемся на площадке.
             if (canExit && _vanLocal.x > 1.24f) { ExitVan(); return; } // Выход через открытую дверь.
-            bool nearDriver = _vanLocal.x < -0.18f && _vanLocal.x > -1.15f && _vanLocal.z > 1.66f && _vanLocal.z < 2.86f; // У водительского сиденья (резервная зона).
+            bool nearDriver = _vanLocal.x < -0.18f && _vanLocal.x > -1.15f && _vanLocal.z > 1.42f && _vanLocal.z < 2.62f; // У водительского сиденья (резервная зона). // v1.28: зона кресла сдвинута на 0.24 м назад.
             bool nearDoor = inDoorZ && _vanLocal.x > 0.10f; // Около двери (кнопка двери).
             // Если игрок сидит на пассажирском кресле — движение заблокировано, E возвращает на ноги.
             if (_passengerSeated) // v0.51: сидим справа впереди строго в зеркальной точке посадки PassengerSeatAnchor.
@@ -812,7 +880,6 @@ namespace LunarVan // Пространство имён игры.
                 transform.position = Van.transform.TransformPoint(_vanLocal); // Корень.
                 UpdateCameraTransform(); // Камера в точке глаз пассажира (без самопроизвольного смещения/наклона).
                 if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
-                if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем.
                 // v0.39: выход из кресла пассажира — строго F; E и ЛКМ в кресле работают с кнопками/тумблерами/монитором приборки и лобовыми шторками.
                 CockpitInteractiveButton aimedCockpit = Van.FindAimedCockpitButton(_camera, 4f); // Кнопка/тумблер под центром экрана.
                 FrontArmorShutter paxFront = FindAimedFrontShutter(); // v0.51: лобовые бронешторки под прицелом пассажира.
@@ -836,15 +903,14 @@ namespace LunarVan // Пространство имён игры.
                         if (click || interactE) paxFront.Toggle(); // Открыть/закрыть лобовые шторки, не вставая с кресла.
                     }
                 }
-                else UI.ShowPrompt("F — встать с кресла пассажира · Q — радио · H — шлем"); // Обычная подсказка: выход только F.
-                if (GameSettings.SeatPressed()) { _passengerSeated = false; _vanLocal = new Vector3(0.55f, VanFloor, 1.35f); } // Встаём в проход строго по F.
+                else UI.ShowPrompt("F — встать с кресла пассажира · Q — радио · L — вид"); // Обычная подсказка: выход только F.
+                if (GameSettings.SeatPressed()) { _passengerSeated = false; _vanLocal = new Vector3(0.55f, VanFloor, 1.35f); _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; UpdateCameraTransform(); } // v1.21: встаём строго по F — камера возвращается в штатный 1-й вид.
                 return; // Выходим из кадра.
             }
             transform.position = Van.transform.TransformPoint(_vanLocal); // Ставим корень игрока в салоне.
             UpdateCameraTransform(); // Камера = корень + 1.62 м вверх (или чуть ниже на кресле пассажира).
             // Клавиши в салоне.
             if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
-            if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери и шторках).
             string key = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия.
             CockpitInteractiveButton standingCockpit = Van.FindAimedCockpitButton(_camera, 4f); // v0.68: кнопки/тумблеры приборки под прицелом пешком (как в креслах).
             ArmorWindow aimedWindow = FindAimedWindow(); // Окно под прицелом (Raycast от камеры игрока).
@@ -1000,93 +1066,10 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        // Снять или надеть шлем внутри фургона. Снять можно только в герметичной кабине (дверь и шторки закрыты); шлем убирается в рюкзак.
-        // v0.36: запускает двухручную анимацию (флаг isHelmetAnimating блокирует повторные нажатия до полного завершения).
-        void ToggleHelmetInVan()
-        {
-            if (isHelmetAnimating) return; // v0.36: анимация уже идёт — полностью игнорируем повторное нажатие (не сбрасываем/не перезапускаем).
-            if (_helmetOn) // Шлем надет — хотим снять.
-            {
-                if (!Van.SideDoorClosed) { UI.Toast("Закройте боковую дверь, чтобы снять шлем"); return; } // Нельзя при открытой двери.
-                if (Van.OpenWindowCount > 0) { UI.Toast("Закройте все бронешторки — боковые и лобовые (E), чтобы снять шлем: открытые шторки нарушают герметичность кабины."); return; } // v0.24: герметичность только при закрытых боковых и лобовых шторках.
-                if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet") && !Inventory.HasAnySpace()) { UI.Toast("В рюкзаке нет места, чтобы снять шлем"); return; } // Нет места в рюкзаке.
-                BeginHelmetTransition(false, -1, "Шлем снят и убран в рюкзак. В салоне с закрытой дверью безопасно; не выходите без шлема."); // v0.36: анимация снятия двумя руками.
-            }
-            else // Шлем снят — надеваем.
-            {
-                bool hasHelmet = Inventory != null && (Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet") || Inventory.FindSlot("helmet") >= 0); // Шлем в рюкзаке или уже в слоте головы.
-                if (!hasHelmet) { UI.Toast("Шлема нет в рюкзаке"); return; } // Нечего надевать.
-                BeginHelmetTransition(true, -1, "Шлем надет."); // v0.36: анимация надевания двумя руками.
-            }
-        }
-
-        // v0.36: запускает двухручное снятие/надевание шлема. Повторный вызов во время анимации игнорируется.
-        bool BeginHelmetTransition(bool wear, int fromSlot, string toast)
-        {
-            if (isHelmetAnimating) return false; // Жёсткая блокировка повторных нажатий/кликов.
-            previousActiveSlotIndex = Inventory != null ? Inventory.SelectedQuick : -1; // Запоминаем активный слот с предметом в правой руке.
-            _helmetWearFromSlot = fromSlot; // Откуда надеть (если клик из рюкзака).
-            HelmetTargetOn = wear; // Цель анимации.
-            if (HandItems != null) HandItems.SuspendForHelmet(); // Временно скрываем активный предмет — обе руки свободны.
-            isHelmetAnimating = true; // Флаг занятости: все повторные H/клики по шлему игнорируются.
-            HelmetAnimCounter++; // Счётчик для сетевой синхронизации анимации.
-            _helmetWearToast = toast ?? (wear ? "Шлем надет." : "Шлем снят."); // Тост в момент смены состояния.
-            if (_body != null) // Запуск клипа двумя руками поверх базовой анимации.
-            {
-                _body.SetHelmetLayerWeight(1f); // Слой HelmetHands активен.
-                _body.PlayHelmetState(Animator.StringToHash(wear ? "HelmetWear" : "HelmetRemove"), 0f); // С нулевого кадра.
-            }
-            if (_helmetRoutine != null) StopCoroutine(_helmetRoutine); // На всякий случай (не должен быть активен из-за флага).
-            _helmetRoutine = StartCoroutine(HelmetTransitionRoutine(wear)); // Фазы: подъём рук → смена шлема → опускание рук.
-            return true; // Анимация запущена.
-        }
-        string _helmetWearToast = "Шлем надет."; // Текст сообщения по завершении смены шлема.
-
-        // Фазы двухручной анимации шлема: 0.60 с руки у шлема (смена состояния) → 0.35 с руки опускаются → разблокировка и возврат предмета.
-        System.Collections.IEnumerator HelmetTransitionRoutine(bool wear)
-        {
-            yield return new WaitForSeconds(HelmetActionMoment); // Руки поднялись к шлему/визору.
-            ApplyHelmetStateChange(wear); // Шлем снимается/надевается: инвентарь, _helmetOn, визуал тела, HUD, превью, тост.
-            yield return new WaitForSeconds(HelmetAnimSeconds - HelmetActionMoment); // Руки опускаются обратно (анимация доигрывает до конца).
-            if (_body != null) { _body.PlayHelmetState(Animator.StringToHash("HelmetIdle"), 0f); _body.SetHelmetLayerWeight(0f); } // Слой шлема выключен.
-            isHelmetAnimating = false; // Разблокировка только после полного завершения анимации.
-            _helmetRoutine = null; // Корутина завершена.
-            if (Inventory != null && previousActiveSlotIndex >= 0) Inventory.SelectedQuick = Mathf.Clamp(previousActiveSlotIndex, 0, Inventory.QuickCount - 1); // Возвращаем запомненный активный слот.
-            if (HandItems != null) HandItems.RestoreAfterHelmet(); // Строго после завершения: предмет возвращается обратно в RightHandSocket (и синхронизируется по сети сменой handItemId).
-            RefreshEquipmentUI(); // Обновляем HUD/рюкзак после возврата предмета/смены шлема.
-        }
-
-        // Применяет фактическую смену шлема в момент, когда руки у шлема (0.60 с от старта).
-        void ApplyHelmetStateChange(bool wear)
-        {
-            if (wear) // Надеваем шлем.
-            {
-                if (Inventory != null && !Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Надеваем предмет из рюкзака (из выбранной ячейки или ищем).
-                {
-                    int hi = -1; // Ячейка со шлемом.
-                    if (_helmetWearFromSlot >= 0 && _helmetWearFromSlot < Inventory.SlotCount && Inventory.Slots[_helmetWearFromSlot] != null && Inventory.Slots[_helmetWearFromSlot].Id == "helmet") hi = _helmetWearFromSlot; // Выбранная ячейка ещё содержит шлем.
-                    else hi = Inventory.FindSlot("helmet"); // Иначе ищем шлем в рюкзаке.
-                    if (hi >= 0) Inventory.TryEquipFromSlot(hi, (int)EquipmentSlot.Head); // Надеваем в слот «Голова».
-                }
-                _helmetOn = true; // Шлем надет.
-                _helmetWearFromSlot = -1; // Сброс.
-                if (UI != null) UI.Toast(_helmetWearToast); // Сообщение.
-            }
-            else // Снимаем шлем.
-            {
-                if (Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // Шлем надет как предмет экипировки.
-                    Inventory.TryUnequip((int)EquipmentSlot.Head, out _); // Убираем в рюкзак (место проверено до старта).
-                _helmetOn = false; // Шлем снят.
-                if (_filterHost == 2) DiscardFilter("Фильтр отсоединён вместе со шлемом"); // Фильтр был в снятом шлеме.
-                if (UI != null) UI.Toast(_helmetWearToast); // Сообщение.
-            }
-            RefreshEquipmentUI(); // Обновляем окно рюкзака/превью/HUD и визуал шлема на теле (сеть получит equipmentMask).
-        }
-
         // Обновляет окно рюкзака (если открыто) и HUD после смены экипировки/кислорода/фильтра.
         public void RefreshEquipmentUI()
         {
-            if (_body != null && Inventory != null) _body.SetEquipment(_helmetOn, Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
+            if (_body != null && Inventory != null) _body.SetEquipment(true, Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
                 Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), BackpackEquipped); // Сразу обновляем визуал тела (куртка/штаны/обувь/рюкзак), даже пока открыт рюкзак.
             if (UI == null) return; // UI не готов.
             UI.RefreshHotbar(); // Быстрые слоты.
@@ -1102,11 +1085,12 @@ namespace LunarVan // Пространство имён игры.
             return true; // Герметичная кабина.
         }
 
-        // Гарантированно надевает стартовый комплект из рюкзака (шлем, куртку, штаны, обувь, рюкзак с баллоном), если слот пуст.
+        // Гарантированно надевает стартовый комплект из рюкзака (куртка/штаны/обувь/рюкзак); шлем (v1.20) постоянный.
         void EnsureSuitOn()
         {
             if (Inventory == null) return; // Нет инвентаря.
-            for (int slot = 0; slot < EquipmentRules.SlotCount; slot++) // По слотам.
+            Inventory.EquipPermanentHelmet(); // Слот «Голова» всегда шлем, копии шлема из рюкзака удалены.
+            for (int slot = 1; slot < EquipmentRules.SlotCount; slot++) // По остальным слотам.
             {
                 if (Inventory.Equipment[slot] != null) continue; // Уже надето.
                 if (slot == (int)EquipmentSlot.Backpack) // Рюкзак: предпочитаем улучшенный баллон, если он есть, иначе базовый.
@@ -1124,20 +1108,15 @@ namespace LunarVan // Пространство имён игры.
         public bool TryEquipFromInventory(int mainIndex, int equipSlot)
         {
             if (Inventory == null || equipSlot < 0 || equipSlot >= EquipmentRules.SlotCount) return false; // Защита.
-            if (isHelmetAnimating) return false; // v0.36: во время анимации шлема любые клики по слотам экипировки игнорируются.
+            if (equipSlot == (int)EquipmentSlot.Head) { if (UI != null) UI.Toast("Шлем — несъёмная часть скафандра: слот «Голова» всегда надет"); return false; } // v1.20: шлем не снимается/не заменяется.
             if (mainIndex < 0 || mainIndex >= Inventory.SlotCount) return false; // Неверная ячейка.
             ItemStack from = Inventory.Slots[mainIndex]; // Что надеваем.
             if (from == null) return false; // Пусто.
+            if (from.Id == "helmet") { if (UI != null) UI.Toast("Шлем — несъёмная часть скафандра"); return false; } // v1.20
             if (!EquipmentRules.Accepts(equipSlot, from.Id)) { UI.Toast($"«{from.DisplayName}» не подходит для слота «{EquipmentRules.SlotName(equipSlot)}»"); return false; } // Не тот тип.
             bool swapping = Inventory.Equipment[equipSlot] != null; // Слот занят — будет обмен.
             if (swapping && !CanRemoveGearNow()) { UI.Toast("Заменить снаряжение можно только в герметичной кабине броневика (дверь и все шторки закрыты)"); return false; } // Снимать можно только в герметичной кабине.
-            if (equipSlot == (int)EquipmentSlot.Head && from.Id == "helmet") // v0.36: шлем надевается двумя руками (анимация), инвентарь меняется в момент у шлема.
-            {
-                if (_helmetOn && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) { UI.Toast("Шлем уже надет"); return false; } // Уже надет.
-                return BeginHelmetTransition(true, mainIndex, "Шлем надет."); // Запуск анимации; повторные клики игнорируются флагом isHelmetAnimating.
-            }
             if (!Inventory.TryEquipFromSlot(mainIndex, equipSlot)) return false; // Пробуем надеть (обмен местами).
-            if (equipSlot == (int)EquipmentSlot.Head) _helmetOn = Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Синхронизируем шлем.
             if (equipSlot == (int)EquipmentSlot.Backpack) // Сменили рюкзак.
             {
                 if (_filterHost == 3) DiscardFilter("Фильтр отсоединён вместе с рюкзаком"); // Фильтр был в старом рюкзаке.
@@ -1152,16 +1131,10 @@ namespace LunarVan // Пространство имён игры.
         public bool TryUnequipEquipment(int equipSlot)
         {
             if (Inventory == null || equipSlot < 0 || equipSlot >= EquipmentRules.SlotCount) return false; // Защита.
-            if (isHelmetAnimating) return false; // v0.36: во время анимации шлема повторные клики по слотам игнорируются.
-            if (!CanRemoveGearNow()) { UI.Toast("Снять снаряжение можно только в герметичной кабине броневика (закройте дверь и все шторки)"); return false; } // Нельзя в вакууме/при разгерметизации.
-            if (equipSlot == (int)EquipmentSlot.Head && Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet")) // v0.36: шлем снимается двумя руками (анимация).
-            {
-                if (!Inventory.HasAnySpace()) { UI.Toast("В рюкзаке нет свободного места, чтобы снять предмет"); return false; } // Нет места.
-                return BeginHelmetTransition(false, -1, "Шлем снят и убран в рюкзак. В салоне с закрытой дверью безопасно; не выходите без шлема."); // Анимация снятия; инвентарь изменится в момент у шлема.
-            }
+            if (equipSlot == (int)EquipmentSlot.Head) { if (UI != null) UI.Toast("Шлем — несъёмная часть скафандра: его нельзя снять или выбросить"); return false; } // v1.20: слот «Голова» только визуальный.
+            if (!CanRemoveGearNow()) { UI.Toast("Снять снаряжение можно только в герметичной кабине броневика (закройте дверь и все шторки)"); return false; } // Нельзя в вакууме/бурю.
             if (!Inventory.TryUnequip(equipSlot, out ItemStack removed)) { UI.Toast("В рюкзаке нет свободного места, чтобы снять предмет"); return false; } // Нет места.
-            if (equipSlot == (int)EquipmentSlot.Head) _helmetOn = false; // Шлем снят.
-            if ((equipSlot == (int)EquipmentSlot.Head && _filterHost == 2) || (equipSlot == (int)EquipmentSlot.Backpack && _filterHost == 3)) DiscardFilter("Фильтр отсоединён вместе со снаряжением"); // Фильтр был в снятом предмете.
+            if (equipSlot == (int)EquipmentSlot.Backpack && _filterHost == 3) DiscardFilter("Фильтр отсоединён вместе со снаряжением"); // Фильтр был в снятом рюкзаке.
             UI.Toast($"Снято в рюкзак: {removed.DisplayName}"); // Сообщение.
             RefreshEquipmentUI(); // Обновляем окно/превью.
             return true; // Успех.
@@ -1170,7 +1143,6 @@ namespace LunarVan // Пространство имён игры.
         // Вставляет фильтр от радиации в связке со слотом Шлема (0) или Рюкзака (4): фильтр уходит из рюкзака и активируется.
         public bool TryInsertFilterIntoSlot(int equipSlot)
         {
-            if (isHelmetAnimating) return false; // v0.36: во время анимации шлема клики по слотам игнорируются.
             if (Inventory == null || (equipSlot != (int)EquipmentSlot.Head && equipSlot != (int)EquipmentSlot.Backpack)) { if (UI != null) UI.Toast("Фильтр вставляется только в шлем или рюкзак с баллоном"); return false; } // Только голова/рюкзак.
             if (equipSlot == (int)EquipmentSlot.Backpack && !EquipmentRules.IsBackpack(Inventory.EquippedId(4))) { UI.Toast("Сначала наденьте рюкзак с баллоном кислорода"); return false; } // Нужен рюкзак.
             if (equipSlot == (int)EquipmentSlot.Head && Inventory.EquippedId(0) != "helmet") { UI.Toast("Сначала наденьте шлем"); return false; } // Нужен шлем.
@@ -1230,7 +1202,6 @@ namespace LunarVan // Пространство имён игры.
         public bool UseInventorySlot(bool quick, int index)
         {
             if (Inventory == null) return false; // Нет инвентаря.
-            if (isHelmetAnimating) return false; // v0.36: во время анимации шлема действия с предметами игнорируются.
             if (quick)
             {
                 if (index < 0 || index >= Inventory.QuickCount) return false; // Неверный слот.
@@ -1314,11 +1285,11 @@ namespace LunarVan // Пространство имён игры.
         public bool DropInventorySlot(bool quick, int index, bool all)
         {
             if (Inventory == null) return false; // Нет инвентаря.
-            if (isHelmetAnimating) return false; // Анимация шлема занята.
             ItemStack[] arr = quick ? Inventory.Quick : Inventory.Slots; // Массив слотов.
             if (index < 0 || index >= arr.Length) return false;
             ItemStack s = arr[index]; if (s == null || s.Count <= 0) return false; // Пусто.
             ItemCatalog.Apply(s); // Канонический id/лимит.
+            if (s.Id == "helmet") { if (UI != null) UI.Toast("Шлем — несъёмная часть скафандра"); return false; } // v1.20: шлем нельзя выбросить.
             int count = all ? s.Count : Mathf.Min(1, s.Count); if (count <= 0) return false; // Сколько выбрасываем.
             string id = s.Id, name = s.DisplayName; // Данные предмета до изменения стака.
             Vector3 fwd = DropForward(), pos = DropPointInFront(1.25f); // Точка перед игроком (или снаружи у двери, если игрок в броневике).
@@ -1334,7 +1305,7 @@ namespace LunarVan // Пространство имён игры.
         public bool DropEquipmentItem(int equipSlot, bool all)
         {
             if (Inventory == null || equipSlot < 0 || equipSlot >= EquipmentRules.SlotCount) return false;
-            if (isHelmetAnimating) return false;
+            if (equipSlot == (int)EquipmentSlot.Head) { if (UI != null) UI.Toast("Шлем — несъёмная часть скафандра: его нельзя выбросить"); return false; } // v1.20
             ItemStack item = Inventory.Equipment[equipSlot]; if (item == null || item.Count <= 0) return false;
             if (!CanRemoveGearNow()) { UI.Toast("Выбросить снаряжение можно только в герметичной кабине броневика (закройте дверь и все шторки)"); return false; }
             ItemCatalog.Apply(item); int count = all ? item.Count : Mathf.Min(1, item.Count); string id = item.Id, name = item.DisplayName;
@@ -1342,7 +1313,6 @@ namespace LunarVan // Пространство имён игры.
             if (count >= item.Count) // Снимаем предмет со слота экипировки.
             {
                 Inventory.Equipment[equipSlot] = null;
-                if (equipSlot == (int)EquipmentSlot.Head) { _helmetOn = false; if (_filterHost == 2) DiscardFilter("Фильтр отсоединён вместе со шлемом"); }
                 if (equipSlot == (int)EquipmentSlot.Backpack && _filterHost == 3) DiscardFilter("Фильтр отсоединён вместе с рюкзаком");
             }
             else item.Count -= count;
@@ -1382,10 +1352,13 @@ namespace LunarVan // Пространство имён игры.
             Van.SetDrivingView(true); // Камера из кабины и зеркала; дверь и ступени убираются.
             Van.InputEnabled = true; // Управление.
             Van.SetParked(false); // Снимаем фургон со стоянки — физика включается.
-            transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, VanFloor, 2.12f)); // Корень игрока на водительском месте.
+            transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, DriverRootY, VanRig.DriverSeatAnchorLocalPosition.z)); // v1.22: место водителя поднято на +0.14 м.
+            if (HandItems != null) HandItems.SetVehicleWheelHidden(true); // Настоящие руки водителя держат руль — предмет в руке скрыт.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // Сбрасываем скорость игрока.
-            _camera.enabled = false; // Камера игрока выключается (слушатель остаётся).
+            _camera.enabled = false; // Камера игрока выключается в 1-м лице (слушатель остаётся).
             _listener.enabled = true; // Слушатель.
+            if (_thirdPersonView) { _cabinYaw = CabinDefaultYawFor(true); _cabinPitch = CabinDefaultPitch; } // v1.21: если включён 3-й вид — стартуем с обзорной кабиной.
+            ApplySeatCameraMode(); UpdateCameraTransform(); // v1.21: 1-е лицо — CockpitCamera, 3-е — камера игрока в салоне.
             // v0.34: старая дефолтная подсказка «За рулём. W/S — газ и тормоз…» удалена.
         }
 
@@ -1394,12 +1367,15 @@ namespace LunarVan // Пространство имён игры.
         {
             float exitSpeed = Van != null ? Van.SpeedMps : 0f; // Скорость в момент выхода.
             Mode = PlayerMode.InVan; // Снова в салоне.
+            _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; // v1.21: при выходе из кресла на F камера возвращается в штатный 1-й вид.
             Van.SetDrivingView(false); // Выключаем вид из кабины.
+            if (_body != null) _body.SetDrivingWheelIK(false, null, null); // v1.22: выключаем IK рук на руле, Animator возвращает обычную позу.
+            if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // Возвращаем предмет в руку.
             Van.InputEnabled = false; // Управление фургоном недоступно.
             if (exitSpeed > 0.15f) Van.BeginCoast(); else Van.SetParked(true); // v0.40: на любой заметной скорости — плавный накат по инерции (без обнуления velocity и ручника); на месте — стоянка.
             _camera.enabled = true; // Включаем камеру игрока.
             _driveYaw = 0f; _drivePitch = 0f; // Сбрасываем обзор водителя.
-            _vanLocal = new Vector3(-0.20f, VanFloor, 1.60f); // Встаём сразу за водительским сиденьем (не в зоне посадки).
+            _vanLocal = new Vector3(-0.20f, VanFloor, 1.36f); // Встаём сразу за водительским сиденьем (v1.28: кресло отодвинуто, Z=1.36) (не в зоне посадки).
             Vector3 up = Van.transform.up; // Верх фургона.
             _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Смотрим вперёд.
             _pitch = 0f; // Горизонт.
@@ -1410,37 +1386,48 @@ namespace LunarVan // Пространство имён игры.
         // Режим водителя: камера уже в фургоне, здесь — только клавиши выхода/карты/радио и подсказки.
         void UpdateDriving(float dt)
         {
-            transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, VanFloor, 2.12f)); // Корень игрока в кабине (для звука и триггеров).
+            transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, DriverRootY, VanRig.DriverSeatAnchorLocalPosition.z)); // Корень игрока в кабине (v1.22: +0.14 м).
             _lookForward = LunarMath.Tangent(Van.transform.forward, Van.PlanetUp).normalized; // Направление фургона (не используется камерой кабины).
-            // --- Обзор из кабины мышью (без вылетов: все чтения защищены, углы ограничены) ---
-            Camera cock = Van.CockpitCamera; // Камера водителя.
-            if (cock != null && Mouse.current != null && !GameUI.IsAnyUIOpen) // v0.41: можно осматриваться, только если не открыт UI.
+            Camera cock = Van.CockpitCamera; // Камера водителя (1-е лицо).
+            bool cabinThird = ThirdPersonCabin; // v1.21: 3-е лицо в кресле водителя — обзорная камера строго внутри салона.
+            // --- Обзор мышью: 1-е лицо — CockpitCamera; 3-е лицо — орбита в салоне (yaw 360°, pitch -35..+70). ---
+            if (cabinThird)
+            {
+                if (Mouse.current != null && !GameUI.IsAnyUIOpen)
+                {
+                    Vector2 md = GameSettings.ReadMouseDelta();
+                    _cabinYaw += GameSettings.MouseLookYawDelta(md.x); if (_cabinYaw > 180f) _cabinYaw -= 360f; else if (_cabinYaw < -180f) _cabinYaw += 360f;
+                    _cabinPitch = Mathf.Clamp(_cabinPitch + GameSettings.MouseLookPitchDelta(md.y), ThirdPersonPitchMin, ThirdPersonPitchMax);
+                }
+            }
+            else if (cock != null && Mouse.current != null && !GameUI.IsAnyUIOpen) // v0.41: можно осматриваться, только если не открыт UI.
             {
                 Vector2 md = GameSettings.ReadMouseDelta(); // Дельта мыши (единый контроллер).
                 _driveYaw = Mathf.Clamp(_driveYaw + GameSettings.MouseLookYawDelta(md.x), -80f, 80f); // Влево-вправо, не дальше ±80° (единый контроллер).
-                // v0.40: исправлена инверсия на водительском кресле — тот же знак, что пешком и на пассажирском:
-                // камера водителя = Euler(7 - drivePitch, yaw, 0), поэтому неинвертированная мышь вверх (deltaY>0) уменьшает drivePitch → X растёт → взгляд вверх.
-                // v0.87: камера водителя = Euler(7 - drivePitch); чтобы подъём взгляда доходил до 75° над горизонтом, верхний предел drivePitch = 7 + 75 = 82 (низ — 35° вниз).
                 _drivePitch = Mathf.Clamp(_drivePitch + GameSettings.MouseLookPitchDelta(md.y), -28f, 7f + DriverMaxPitchUpDegrees); // Наклон ограничен, настройка InvertMouse общая.
                 cock.transform.localRotation = Quaternion.Euler(7f - _drivePitch, _driveYaw, 0f); // Наклоняем/поворачиваем камеру вокруг головы водителя.
             }
             // Клавиши вождения.
             if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
-            if (GameSettings.Pressed(GameAction.Helmet)) ToggleHelmetInVan(); // Шлем (снять — только при закрытой двери).
             if (GameSettings.Pressed(GameAction.Map)) World.TryOpenMap(this); // Орбитальная карта.
-            if (GameSettings.SeatPressed()) ExitDriving(); // v0.39: выйти из-за руля в салон — строго F (E в кресле не высаживает).
-            // Лёгкая вибрация камеры водителя от порывов бури (аттенюирована в кабине) + базовые позиция/наклон.
-            if (cock != null) // Камера кабины существует.
+            if (GameSettings.SeatPressed()) { ExitDriving(); return; } // v0.39/v1.21: выйти из-за руля в салон — строго F; камера возвращается в штатный 1-й вид.
+            if (cabinThird)
+            {
+                ApplySeatCameraMode(); // Камера игрока включена, CockpitCamera выключена, руки на руле остаются активны (Van.DrivingViewActive).
+                UpdateCameraTransform(); // Обзорная камера строго внутри салона.
+            }
+            else if (cock != null) // Камера кабины существует.
             {
                 Vector3 sp = Vector3.zero, se = Vector3.zero; // По умолчанию без тряски.
                 if (World != null && World.StormManager != null) { sp = World.StormManager.CameraShakePos; se = World.StormManager.CameraShakeEuler; } // Тряска от менеджера.
-                cock.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.12f) + new Vector3(sp.x, sp.y, 0f) * 0.6f; // Голова водителя + микротряска.
+                cock.transform.localPosition = VanRig.DriverEyeAnchorLocalPosition + new Vector3(sp.x, sp.y, 0f) * 0.6f; // v1.28: камера водителя (чуть вперёд/вверх, 2.91, 1.96) + микротряска.
                 cock.transform.localRotation = Quaternion.Euler(7f - _drivePitch, _driveYaw, 0f) * Quaternion.Euler(se * 0.65f); // Взгляд + лёгкий доворот.
             }
             // v0.21: водитель наводит центр экрана на механическую кнопку/тумблер и нажимает ЛКМ через Raycast.
             if (Mode == PlayerMode.Driving && !GameUI.IsAnyUIOpen) // v0.41: не мешаем открытым окнам.
             {
-                CockpitInteractiveButton aimedCockpit = Van.FindAimedCockpitButton(cock, 4f); // Кнопка под прицелом.
+                Camera aimCam = cabinThird ? _camera : cock; // В 3-м лице центральный луч идёт из камеры игрока (ViewportPointToRay(0.5,0.5)).
+                CockpitInteractiveButton aimedCockpit = Van.FindAimedCockpitButton(aimCam, 4f); // Кнопка под прицелом.
                 if (aimedCockpit != null) // Навели на кнопку.
                 {
                     UI.ShowPrompt(aimedCockpit.GetHint()); // Аккуратная подсказка «[ЛКМ] ...».
@@ -1486,6 +1473,8 @@ namespace LunarVan // Пространство имён игры.
             _lookForward = LunarMath.Tangent(camFwd, dir).normalized; // Сохраняем направление взгляда.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.right, dir).normalized; // Запас — наружу от фургона.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; _vanMoveSpeed = 0f; // Скорости.
+            _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; ApplySeatCameraMode(); // v1.21: выход — штатный 1-й лица.
+            if (_body != null) _body.SetDrivingWheelIK(false, null, null); if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // v1.22: сброс IK руля/предмета.
             if (TrySnapToGround(transform.position, dir, 0.8f, out Vector3 snapped, out _)) transform.position = snapped; // Прилипаем к ступени-площадке.
             _camera.enabled = true; _listener.enabled = true; // Камера игрока.
             UpdateCameraTransform(); // Камера (высота глаз та же — переход бесшовный).
@@ -1551,7 +1540,7 @@ namespace LunarVan // Пространство имён игры.
             ps.position = transform.position; // Позиция корня.
             ps.up = Mode == PlayerMode.OnFoot ? Up : Van.transform.up; // Локальная вертикаль.
             ps.lookForward = _lookForward; // Взгляд.
-            ps.hp = _hp; ps.helmetOn = _helmetOn; ps.mode = (int)Mode; // Состояние.
+            ps.hp = _hp; ps.helmetOn = true; ps.mode = (int)Mode; // Состояние (v1.20: шлем всегда надет).
             ps.hasEquipment = true; ps.equipment = SaveSystem.PackEquipment(Inventory); ps.oxygen = _oxygen; ps.filterCharge = _filterCharge; ps.filterHost = _filterHost; ps.filterActive = FilterActive; // Экипировка и выживание.
             ps.radiation = Health != null ? Mathf.Clamp01(Health.RadiationLevel) : 0f; // Показатель радиации (v0.19).
             ps.selectedQuick = Inventory.SelectedQuick; // Выбранный слот.
@@ -1565,9 +1554,11 @@ namespace LunarVan // Пространство имён игры.
         {
             if (ps == null) return; // Нечего восстанавливать.
             _dead = false; RestoreDeathVisuals(); // v1.15: загрузка/продолжение — игрок жив, визуал и системы восстановлены.
+            _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; // v1.21: после загрузки — штатный 1-й вид.
+            if (_body != null) _body.SetDrivingWheelIK(false, null, null); if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // v1.22: сброс перед применением режима.
             SaveSystem.UnpackInventory(Inventory, ps); // Инвентарь.
             UI.RefreshHotbar(); // Обновляем HUD.
-            _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = ps.helmetOn; _respawning = false; // HP и шлем.
+            _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = true; _respawning = false; // HP; шлем всегда надет.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _pitch = 0f; // Сбрасываем скорости.
             Vector3 up = Vector3.up; // Плоская Луна: верх — всегда мировая вертикаль.
             Vector3 look = LunarMath.Tangent(ps.lookForward, up); // Горизонтальный взгляд.
@@ -1577,8 +1568,9 @@ namespace LunarVan // Пространство имён игры.
             {
                 Mode = PlayerMode.Driving; // Режим вождения.
                 van.SetDrivingView(true); van.InputEnabled = true; van.SetParked(false); // Камера кабины, ввод и активная физика.
-                _camera.enabled = false; _listener.enabled = true; // Камера игрока выключена, слушатель работает.
-                transform.position = van.transform.TransformPoint(new Vector3(-0.68f, VanFloor, 2.12f)); // Корень в кабине.
+                ApplySeatCameraMode(); _listener.enabled = true; // v1.21: 1-е лицо за рулём — CockpitCamera (камера игрока выключена).
+                transform.position = van.transform.TransformPoint(new Vector3(-0.68f, DriverRootY, VanRig.DriverSeatAnchorLocalPosition.z)); // Корень в кабине (v1.22: +0.14 м).
+                if (HandItems != null) HandItems.SetVehicleWheelHidden(true); // За рулём предмет в руке скрыт.
                 _driveYaw = 0f; _drivePitch = 0f; // Сброс обзора.
                 if (van.CockpitCamera != null) van.CockpitCamera.transform.localRotation = Quaternion.Euler(7f, 0f, 0f); // Базовый взгляд.
                 _lookForward = look; // Взгляд.
@@ -1599,7 +1591,7 @@ namespace LunarVan // Пространство имён игры.
             else // Пешком.
             {
                 SpawnAt(ps.position, up, look); // Спавним в сохранённой точке (сбрасывает камеру/HP/шлем).
-                _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = ps.helmetOn; // Возвращаем HP и шлем.
+                _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = true; // Возвращаем HP; шлем всегда надет.
                 _grounded = true; _verticalSpeed = 0f; // Прижимаем к земле.
                 if (Physics.Raycast(ps.position + up * 2f, -up, out RaycastHit hit, 4f, 1 << Layers.Terrain, QueryTriggerInteraction.Ignore)) transform.position = hit.point + up * 0.03f; // Прилипаем к рельефу (зазор по вертикали — без самопроизвольного сползания).
                 _camera.enabled = true; _listener.enabled = true; // Камера игрока.
@@ -1615,15 +1607,16 @@ namespace LunarVan // Пространство имён игры.
         {
             if (ps.hasEquipment) // Новое сохранение: восстанавливаем слоты экипировки и ресурсы.
             {
-                SaveSystem.UnpackEquipment(Inventory, ps); // 5 слотов экипировки.
-                _helmetOn = Inventory.HasEquipped((int)EquipmentSlot.Head, "helmet"); // Шлем = слот головы.
+                SaveSystem.UnpackEquipment(Inventory, ps); // 5 слотов экипировки (шлем принудительно в слоте «Голова»).
+                Inventory.EquipPermanentHelmet(); _helmetOn = true; // v1.20: шлем всегда надет.
                 _oxygen = Mathf.Clamp(ps.oxygen, 0f, 100f); // Кислород.
                 _filterHost = Mathf.Clamp(ps.filterHost, 0, 3); _filterCharge = Mathf.Clamp(ps.filterCharge, 0f, 100f); // Фильтр.
                 if (_filterHost != 0 && _filterCharge <= 0f) { _filterHost = 0; _filterCharge = 0f; } // Пустой фильтр не активен.
-                if ((_filterHost == 2 && !_helmetOn) || (_filterHost == 3 && !BackpackEquipped)) { _filterHost = 0; _filterCharge = 0f; } // Нет носителя — фильтр снят.
+                if (_filterHost == 3 && !BackpackEquipped) { _filterHost = 0; _filterCharge = 0f; } // Нет рюкзака — фильтр снят (шлем постоянный, host 2 всегда валиден).
             }
-            else // Старое сохранение: стартовый комплект уже надет, шлем как в ps.helmetOn, баллон полный.
+            else // Старое сохранение: стартовый комплект уже надет, шлем постоянный, баллон полный.
             {
+                Inventory.EquipPermanentHelmet(); _helmetOn = true;
                 _oxygen = 100f; _filterHost = 0; _filterCharge = 0f; // Чистый баллон.
             }
             _warnedOxygenLow = false; _warnedOxygenEmpty = false; // Предупреждения.
@@ -1631,59 +1624,85 @@ namespace LunarVan // Пространство имён игры.
             RefreshEquipmentUI(); // Обновляем HUD/окно.
         }
 
-        // Обновляет видимое тело: в Driving оно скрыто (там руки на руле), в остальных режимах повёрнуто по взгляду и анимировано.
+        // Обновляет видимое тело: 1-е лицо — LocalHeadHidden (ShadowsOnly) и корпус позади камеры; 3-е лицо/кресло — полный скафандр со шлемом.
         void UpdateBody(float dt)
         {
             if (_body == null) return; // Тела нет (например, в старых сохранениях сцены).
             Vector3 up = Mode == PlayerMode.OnFoot ? Up : Van.transform.up; // Нормаль опоры.
             Vector3 flat = LunarMath.Tangent(_lookForward, up); // Горизонтальное направление взгляда.
             if (flat.sqrMagnitude < 0.001f) flat = LunarMath.Tangent(Van != null ? Van.transform.forward : Vector3.forward, up); // Защита от вырождения.
-            if (Mode == PlayerMode.Driving) // За рулём тело заменяют руки на руле.
+            bool cabinThird = ThirdPersonCabin; // 3-е лицо в кресле водителя/пассажира.
+            bool footThird = ThirdPersonOnFoot; // 3-е лицо пешком.
+            if (Mode == PlayerMode.Driving)
             {
-                if (flat.sqrMagnitude > 0.0001f) transform.rotation = Quaternion.LookRotation(flat.normalized, up); // v0.94: корень следует за направлением взгляда/фургона (для сети и сохранений).
-                _body.AnimateLocomotion(0f, 0f, 0f, true, false, false, false, dt, true, 0f); // v0.95: IsSeated=true — Idle/Walk/Run/Jump выключены, для удалённых игроков идёт Seated.
-                if (_body.gameObject.activeSelf) _body.gameObject.SetActive(false); // Прячем тело.
-                return; // Готово.
+                // v1.22: тело водителя видно всегда (в 1-м лице голова/шлем скрыты LocalHeadHidden, видны настоящие руки на руле; в 3-м — полный скафандр).
+                if (!_body.gameObject.activeSelf) _body.gameObject.SetActive(true);
+                _body.SetFirstPerson(!cabinThird); // 1-е лицо — LocalHeadHidden (ShadowsOnly); 3-е лицо — голова/шлем видны.
+                _body.SetEquipment(true, Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
+                    Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), false); // v1.29: за рулём объёмный рюкзак сзади снимается, чтобы не утопал в спинке кресла.
+                Vector3 seatFwd = LunarMath.Tangent(Van.transform.forward, up).normalized;
+                _body.transform.position = Van.transform.TransformPoint(SeatedBodyRootLocal);
+                _body.transform.rotation = Quaternion.LookRotation(seatFwd, up);
+                transform.rotation = Quaternion.LookRotation(seatFwd, up);
+                // v1.22: two-bone IK настоящих рук космонавта к LeftHandGrip/RightHandGrip на вращающемся руле (вес 1.0).
+                _body.SetDrivingWheelIK(Van.LeftHandGrip != null && Van.RightHandGrip != null, Van.LeftHandGrip, Van.RightHandGrip);
+                _body.AnimateLocomotion(0f, 0f, 0f, true, false, false, false, dt, true, 0f);
+                _jumpAnimPending = false; _landAnimPending = false;
+                return;
             }
             if (!_body.gameObject.activeSelf) _body.gameObject.SetActive(true); // В пешем режиме и салоне тело видно.
-            _body.SetFirstPerson(true); // Голова скрыта, чтобы камера не оказалась внутри шлема.
-            _body.SetEquipment(_helmetOn, Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
-                Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), BackpackEquipped); // Визуал надетой экипировки (куртка/штаны/обувь/рюкзак).
-            Vector3 bodyForward = flat.normalized; // Куда смотрит игрок.
-            _body.transform.position = transform.position - bodyForward * (isHelmetAnimating ? 0.20f : 0.40f); // v0.36: на время анимации шлема тело на 0.20 м позади камеры (грудь за камерой, обе руки видны у визора); обычно 0.40 м.
-            _body.transform.rotation = Quaternion.LookRotation(bodyForward, up); // Корпус развёрнут туда же, куда смотрит игрок.
-            transform.rotation = Quaternion.LookRotation(bodyForward, up); // v0.94: корень/контроллер (+Z) синхронизирован с лицом/корпусом/носками — W всегда лицом вперёд, удалённые игроки и сохранения получают верный поворот.
-            // v0.22: Animator Blend Tree (VelocityX/VelocityZ), спринт, прыжок/приземление и процедурный fallback.
-            float vx = 0f, vz = 0f, animSpeed, planarSpeed; bool animGrounded = true, animSprint = false; bool seated = Mode == PlayerMode.InVan && _passengerSeated; // Параметры анимации.
-            if (Mode == PlayerMode.OnFoot) // Пешком — скорость в локальных осях персонажа (вперёд/назад/стрейфы).
+            if (_body.WheelIKActive) _body.SetDrivingWheelIK(false, null, null); // v1.22: вне кресла водителя IK руля выключен.
+            bool thirdPerson = footThird || cabinThird;
+            _body.SetFirstPerson(!thirdPerson); // 3-е лицо — голова/шлем видны; 1-е лицо — LocalHeadHidden (ShadowsOnly).
+            bool inSeatVisual = Mode == PlayerMode.InVan && _passengerSeated; // v1.29: пассажир в кресле — рюкзак тоже временно снимается сзади.
+            _body.SetEquipment(true, Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Jacket, "jacket"), Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Pants, "pants"),
+                Inventory != null && Inventory.HasEquipped((int)EquipmentSlot.Shoes, "shoes"), BackpackEquipped && !inSeatVisual); // Визуал надетой экипировки (куртка/штаны/обувь/рюкзак; в кресле без рюкзака).
+            Vector3 bodyForward;
+            if (cabinThird) // v1.21: пассажир в 3-м лице — сидит в кресле лицом вперёд по фургону.
             {
-                animSpeed = _velocity.magnitude; planarSpeed = animSpeed; animGrounded = _grounded; animSprint = IsSprinting; // Скорость/опора/бег.
-                if (animSpeed > 0.01f) // Есть движение.
+                bodyForward = LunarMath.Tangent(Van.transform.forward, up).normalized;
+                _body.transform.position = Van.transform.TransformPoint(PassengerBodyRootLocal);
+            }
+            else if (Mode == PlayerMode.OnFoot && footThird) // v1.21: 3-е лицо пешком — корпус в корне (ногах) и плавно повёрнут по движению/прицелу.
+            {
+                bodyForward = LunarMath.Tangent(_bodyForward.sqrMagnitude > 0.0001f ? _bodyForward : flat, up).normalized;
+                if (bodyForward.sqrMagnitude < 0.001f) bodyForward = flat.normalized;
+                _bodyForward = bodyForward;
+                _body.transform.position = transform.position;
+            }
+            else // 1-е лицо: корпус на 0.40 м позади камеры (чтобы не перекрывать обзор), лицом по взгляду.
+            {
+                bodyForward = flat.normalized;
+                _bodyForward = bodyForward;
+                _body.transform.position = transform.position - bodyForward * 0.40f;
+            }
+            _body.transform.rotation = Quaternion.LookRotation(bodyForward, up);
+            transform.rotation = Quaternion.LookRotation(bodyForward, up); // Корень/контроллер (+Z) синхронизирован с корпусом — сеть и сохранения.
+            // Animator Blend Tree (VelocityX/VelocityZ), спринт, прыжок/приземление и процедурный fallback.
+            float vx = 0f, vz = 0f, animSpeed, planarSpeed; bool animGrounded = true, animSprint = false; bool seated = Mode == PlayerMode.InVan && _passengerSeated;
+            if (Mode == PlayerMode.OnFoot)
+            {
+                animSpeed = _velocity.magnitude; planarSpeed = animSpeed; animGrounded = _grounded; animSprint = IsSprinting;
+                if (animSpeed > 0.01f)
                 {
-                    float fwdSpeed = Vector3.Dot(_velocity, LunarMath.Tangent(_lookForward, Up).normalized); // Вперёд/назад.
-                    Vector3 fwdDir = LunarMath.Tangent(_lookForward, Up).normalized; Vector3 rightDir = Vector3.Cross(Up, fwdDir).normalized; // Оси персонажа.
+                    Vector3 fwdDir = footThird ? bodyForward : LunarMath.Tangent(_lookForward, Up).normalized; // В 3-м лице анимация бега — вперёд по корпусу.
+                    if (fwdDir.sqrMagnitude < 0.001f) fwdDir = flat.normalized;
+                    Vector3 rightDir = Vector3.Cross(Up, fwdDir).normalized;
                     float mag = animSpeed <= 4.05f ? animSpeed / 4f : 1f + (animSpeed - 4f) / 1.6f; // Нормировка: ходьба 4 м/с → 1, бег 5.6 м/с → 2.
-                    Vector3 vdir = _velocity.normalized; // Направление.
-                    vx = Vector3.Dot(vdir, rightDir) * mag; vz = Vector3.Dot(vdir, fwdDir) * mag; // X — стрейфы, Z — вперёд/назад.
+                    Vector3 vdir = _velocity.normalized;
+                    vx = Vector3.Dot(vdir, rightDir) * mag; vz = Vector3.Dot(vdir, fwdDir) * mag;
                 }
             }
-            else if (seated) // v0.95: пассажир сидит в кресле — только ровная поза Seated, без Idle/Walk/Run/Jump.
-            {
-                animSpeed = 0f; planarSpeed = 0f; vx = 0f; vz = 0f; animGrounded = true; animSprint = false;
-            }
-            else // В салоне стоя/идёт по салону.
-            {
-                animSpeed = _vanMoveSpeed; planarSpeed = _vanMoveSpeed; vx = 0f; vz = Mathf.Clamp(_vanMoveSpeed / 2.2f, 0f, 1f); // Вперёд по салону.
-                animGrounded = true; animSprint = false; // Опора/без бега.
-            }
-            _body.AnimateLocomotion(vx, vz, animSpeed, animGrounded, animSprint, _jumpAnimPending, _landAnimPending, dt, seated, planarSpeed); // Animator/fallback (v0.95: Seated + Speed).
-            _jumpAnimPending = false; _landAnimPending = false; // Триггеры одноразовые.
+            else if (seated) { animSpeed = 0f; planarSpeed = 0f; vx = 0f; vz = 0f; animGrounded = true; animSprint = false; } // Пассажир сидит — поза Seated.
+            else { animSpeed = _vanMoveSpeed; planarSpeed = _vanMoveSpeed; vx = 0f; vz = Mathf.Clamp(_vanMoveSpeed / 2.2f, 0f, 1f); animGrounded = true; animSprint = false; } // В салоне стоя/идёт.
+            _body.AnimateLocomotion(vx, vz, animSpeed, animGrounded, animSprint, _jumpAnimPending, _landAnimPending, dt, seated, planarSpeed);
+            _jumpAnimPending = false; _landAnimPending = false;
         }
 
         // v0.51: посадка пассажира строго в зеркальную точку PassengerSeatAnchor (X = -driverAnchor.x, те же Y/Z, взгляд строго вперёд).
         void SnapPassengerToAnchor()
         {
-            Vector3 anchorLocal = Van != null && Van.PassengerSeatAnchor != null ? Van.PassengerSeatAnchor.localPosition : new Vector3(0.68f, 2.72f, 2.12f); // Точка глаз пассажира в осях фургона.
+            Vector3 anchorLocal = Van != null && Van.PassengerSeatAnchor != null ? Van.PassengerSeatAnchor.localPosition : new Vector3(0.68f, DriverEyeY, VanRig.DriverSeatAnchorLocalPosition.z); // v1.28: точка глаз пассажира (зеркало по X, Z=1.88). в осях фургона.
             _vanLocal = anchorLocal - Vector3.up * VanEyeHeight; // Корень ниже на высоту глаз: камера (+VanEyeHeight) попадает ровно в анкор.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // В кресле не двигаемся.
         }
@@ -1700,19 +1719,78 @@ namespace LunarVan // Пространство имён игры.
             _lookForward = LunarMath.Tangent(fwd, up).normalized; // Горизонтальный взгляд строго вперёд.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van != null ? Van.transform.forward : Vector3.forward, up).normalized; // Защита.
             _pitch = 0f; // Горизонт без наклона/крена.
+            _bodyForward = _lookForward; _cabinYaw = CabinDefaultYawFor(false); _cabinPitch = CabinDefaultPitch; // v1.21: при 3-м виде — обзорная камера спереди-сверху.
         }
 
-        // Ставит камеру относительно корня игрока: снаружи выше, в салоне — ниже (потолок фургона).
+        // v1.21: SphereCast камеры 3-го лица от точки орбиты к желаемой позиции — не проваливается под землю и не уходит в стены/фургон.
+        Vector3 ResolveOrbitCameraCollision(Vector3 origin, Vector3 desired, float radius, int mask, float minDistance)
+        {
+            Vector3 delta = desired - origin; float dist = delta.magnitude; if (dist < 0.001f) return desired;
+            Vector3 dir = delta / dist;
+            if (Physics.SphereCast(origin, radius, dir, out RaycastHit hit, dist, mask, QueryTriggerInteraction.Ignore))
+                return origin + dir * Mathf.Clamp(hit.distance - 0.02f, Mathf.Min(0.05f, dist), dist); // Не проходим сквозь препятствие даже вплотную к персонажу.
+            return desired;
+        }
+
+        // v1.21: орбитальная камера 3-го лица пешком: позади и выше (дистанция 3.2 м, высота 1.6 м), yaw 360°, pitch -35..+70.
+        void ComputeThirdPersonFootCamera(Vector3 up)
+        {
+            Vector3 f = _lookForward.sqrMagnitude > 0.0001f ? _lookForward.normalized : transform.forward;
+            Vector3 viewDir = (Quaternion.LookRotation(f, up) * Quaternion.Euler(-_pitch, 0f, 0f)) * Vector3.forward;
+            Vector3 pivot = transform.position + up * ThirdPersonHeightOffset;
+            Vector3 desired = pivot - viewDir * ThirdPersonDistance;
+            Vector3 camPos = ResolveOrbitCameraCollision(pivot, desired, ThirdPersonCollisionRadius, MoveMask, 0.35f);
+            _camera.transform.position = camPos;
+            _camera.transform.rotation = Quaternion.LookRotation(viewDir.normalized, up); // Центральный луч = ViewportPointToRay(0.5,0.5).
+        }
+
+        // v1.21: обзорная камера 3-го лица в кресле водителя/пассажира строго внутри салона: орбита вокруг центра между креслами (радиус ~1.05 м),
+        // SphereCast по внутренним препятствиям + жёсткий clamp позиции в локальном объёме кабины (крыша/стены/двери/пол).
+        void ComputeThirdPersonCabinCamera()
+        {
+            Quaternion localView = Quaternion.Euler(-_cabinPitch, _cabinYaw, 0f);
+            Vector3 viewDirLocal = localView * Vector3.forward;
+            Vector3 desiredLocal = CabinOrbitCenterLocal - viewDirLocal * CabinOrbitRadius;
+            Vector3 centerW = Van.transform.TransformPoint(CabinOrbitCenterLocal);
+            Vector3 desiredW = Van.transform.TransformPoint(desiredLocal);
+            Vector3 delta = desiredW - centerW; float dist = delta.magnitude;
+            if (dist > 0.001f)
+            {
+                int interiorMask = (1 << Layers.Prop) | (1 << Layers.WheelBody); // Внутренние препятствия (внешний корпус не мешает старту из центра).
+                if (Physics.SphereCast(centerW, 0.10f, delta / dist, out RaycastHit hit, dist, interiorMask, QueryTriggerInteraction.Ignore))
+                {
+                    float d = Mathf.Clamp(hit.distance - 0.02f, Mathf.Min(0.05f, dist), dist); desiredW = centerW + (delta / dist) * d;
+                }
+            }
+            Vector3 local = Van.transform.InverseTransformPoint(desiredW);
+            local.x = Mathf.Clamp(local.x, CabinCameraBoundsMin.x, CabinCameraBoundsMax.x);
+            local.y = Mathf.Clamp(local.y, CabinCameraBoundsMin.y, CabinCameraBoundsMax.y);
+            local.z = Mathf.Clamp(local.z, CabinCameraBoundsMin.z, CabinCameraBoundsMax.z);
+            Vector3 camW = Van.transform.TransformPoint(local);
+            _camera.transform.position = camW;
+            Vector3 targetW = Van.transform.TransformPoint(CabinOrbitCenterLocal + new Vector3(0f, 0.05f, 0f));
+            Vector3 look = targetW - camW; if (look.sqrMagnitude < 0.0001f) look = Van.transform.forward;
+            _camera.transform.rotation = Quaternion.LookRotation(look.normalized, Van.transform.up); // Всегда смотрит в центр между креслами.
+        }
+
+        // Ставит камеру относительно корня игрока: 1-е лицо (снаружи/в салоне) или 3-е лицо (пешком/в кресле).
         void UpdateCameraTransform()
         {
             Vector3 up = Mode == PlayerMode.OnFoot ? Up : Van.transform.up; // Нормаль: планета или фургон.
             _lookForward = LunarMath.Tangent(_lookForward, up).normalized; // Держим направление в касательной плоскости.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van != null ? Van.transform.forward : Vector3.forward, up).normalized; // Если выродилось — берём вперёд фургона.
-            float eye = Mode == PlayerMode.OnFoot ? EyeHeight : VanEyeHeight; // v0.51: в салоне/на кресле пассажира единая высота глаз 1.62 от корня (пассажир — ровно в анкоре).
-            if (Mode != PlayerMode.OnFoot && _passengerSeated && Van != null && Van.PassengerSeatAnchor != null) _camera.transform.position = Van.PassengerSeatAnchor.position; // Пассажир: камера ровно в PassengerSeatAnchor.
-            else _camera.transform.position = transform.position + up * eye; // Позиция камеры.
-            _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
-            if (World != null && World.StormManager != null) // Лёгкая реалистичная тряска камеры от порывов бури.
+            bool thirdFoot = ThirdPersonOnFoot; // v1.21: 3-е лицо пешком.
+            bool thirdCabin = ThirdPersonCabin; // v1.21: 3-е лицо в кресле водителя/пассажира.
+            if (thirdFoot) ComputeThirdPersonFootCamera(up);
+            else if (thirdCabin) ComputeThirdPersonCabinCamera();
+            else
+            {
+                float eye = Mode == PlayerMode.OnFoot ? EyeHeight : VanEyeHeight; // v0.51: в салоне/на кресле пассажира единая высота глаз 1.62 от корня.
+                if (Mode != PlayerMode.OnFoot && _passengerSeated && Van != null && Van.PassengerSeatAnchor != null) _camera.transform.position = Van.PassengerSeatAnchor.position; // Пассажир: камера ровно в PassengerSeatAnchor.
+                else _camera.transform.position = transform.position + up * eye; // Позиция камеры.
+                _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
+            }
+            if (!ThirdPersonCameraActive && World != null && World.StormManager != null) // Лёгкая реалистичная тряска камеры от порывов бури (только 1-е лицо; в 3-м камера строго в коллизии/салоне).
             {
                 Vector3 sp = World.StormManager.CameraShakePos; Vector3 se = World.StormManager.CameraShakeEuler; // Смещение и доворот.
                 if (sp.sqrMagnitude > 0.0000001f || se.sqrMagnitude > 0.0000001f)
@@ -1721,7 +1799,7 @@ namespace LunarVan // Пространство имён игры.
                     _camera.transform.rotation *= Quaternion.Euler(se); // Микродоворот.
                 }
             }
-            HeadBobController hb = GetHeadBob(); if (hb != null) hb.ApplyToCamera(_camera); // v0.98: мягкий Head Bobbing поверх базовой позы; прицел берёт BasePosition/BaseForward.
+            HeadBobController hb = GetHeadBob(); if (hb != null && !ThirdPersonCameraActive) hb.ApplyToCamera(_camera); // Head Bobbing только в 1-м лице; прицел 3-го лица — строго ViewportPointToRay(0.5,0.5).
         }
 
         // Здоровье, кислород, радиация, фильтр и безопасная зона: делегируем в HealthSystem (он же обновляет HUD).
@@ -1764,10 +1842,6 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_dead) return; // Уже мертв — повторно не обрабатываем.
             _dead = true; _respawning = false; LastDeathCause = cause; // Финальная гибель в текущем забеге.
-            if (_helmetRoutine != null) { StopCoroutine(_helmetRoutine); _helmetRoutine = null; } // Прерываем анимацию шлема.
-            isHelmetAnimating = false; // Сбрасываем флаг занятости.
-            if (_body != null) _body.StopHelmetMotion(); // Слой шлема выключен.
-            if (HandItems != null) HandItems.RestoreAfterHelmet(); // Возвращаем временно скрытый предмет.
             StopMining(); // Гасим лазер/искры/звук добычи.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _pitch = 0f; _miningHoldSimulated = false; // Гасим скорости/ввод.
             bool wasDriving = Mode == PlayerMode.Driving; // Погиб за рулём?
@@ -1801,7 +1875,7 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // ——— v0.22: сетевой снимок параметров Animator (VelocityX/Z, Sprint, IsGrounded, Jump/Land) и предмета в руках ———
-        int _netLastJump = -1, _netLastLand = -1, _netLastHelmetAnim = -1; // Последние полученные счётчики прыжков/приземлений/анимации шлема.
+        int _netLastJump = -1, _netLastLand = -1; // Последние полученные счётчики прыжков/приземлений/анимации шлема.
 
         public PlayerNetworkState CaptureNetworkState()
         {
@@ -1814,7 +1888,7 @@ namespace LunarVan // Пространство имён игры.
                 handItemId = HandItems != null ? HandItems.CurrentItemId : "", // Активный/целевой предмет в руках (SyncVar/NetworkVariable).
                 handUseCounter = HandItems != null ? HandItems.UseCounter : 0, // Счётчик использования (анимация удара/работы).
                 handEquipCounter = HandItems != null ? HandItems.EquipCounter : 0, // v0.35: счётчик переключения слота/доставания из-за спины.
-                helmetAnimCounter = HelmetAnimCounter, helmetAnimating = isHelmetAnimating, helmetTargetOn = HelmetTargetOn, // v0.36: синхронизация анимации шлема.
+                handHoldPose = HandItems != null ? (int)HandItems.HoldPose : 0, // v1.19: тип хвата в правой кисти для удалённого игрока.
                 profile = CharacterProfile.Current.Clone(), profileSynced = true // v0.26: никнейм, внешность и одежда (CharacterProfile).
             };
         }
@@ -1827,12 +1901,7 @@ namespace LunarVan // Пространство имён игры.
             bool land = _netLastLand >= 0 && s.landCounter > _netLastLand; // Новое приземление.
             _netLastJump = s.jumpCounter; _netLastLand = s.landCounter; // Запоминаем счётчики.
             if (_body != null) _body.AnimateLocomotion(s.seated ? 0f : s.velocityX, s.seated ? 0f : s.velocityZ, s.seated ? 0f : Mathf.Max(Mathf.Abs(s.velocityX), Mathf.Abs(s.velocityZ)) * 4f, s.isGrounded, s.sprint, jump, land, Time.deltaTime, s.seated, s.seated ? 0f : Mathf.Max(Mathf.Abs(s.velocityX), Mathf.Abs(s.velocityZ)) * 4f); // Animator (v0.95: Seated + Speed).
-            if (s.helmetAnimCounter != _netLastHelmetAnim) // v0.36: анимация снятия/надевания шлема у удалённого игрока.
-            {
-                _netLastHelmetAnim = s.helmetAnimCounter; // Запоминаем счётчик.
-                if (s.helmetAnimating && _body != null) { _body.PlayHelmetMotion(s.helmetTargetOn, HelmetAnimSeconds); if (HandItems != null) HandItems.ApplyNetworkHelmetStart(); } // Двумя руками + скрываем предмет на время анимации.
-            }
-            if (HandItems != null) HandItems.ApplyNetworkEquip(s.handItemId, s.handEquipCounter, s.handUseCounter); // v0.35: предмет + анимация доставания из-за спины/возврат после шлема по сети.
+            if (HandItems != null) HandItems.ApplyNetworkEquip(s.handItemId, s.handEquipCounter, s.handUseCounter, s.handHoldPose); // v0.35/v1.19: предмет + анимация с пояса + HoldPoseType по сети.
             if (jump) JumpCount = Mathf.Max(JumpCount, s.jumpCounter); // Счётчики для последующих снимков.
             if (land) { LandCount = Mathf.Max(LandCount, s.landCounter); if (Footsteps != null) FootstepSystem.PlayRemoteLanding(Body != null ? Body.transform : transform, LastLandingSurface); } // Звук приземления удалённого игрока.
             if (s.profileSynced && s.profile != null && _body != null) // v0.26: профиль (никнейм, внешность, одежда) применяется к телу.
@@ -1865,9 +1934,7 @@ namespace LunarVan // Пространство имён игры.
         public string handItemId; // Активный/целевой предмет в руках (ID для HandItemVisualizer).
         public int handUseCounter; // Счётчик использования предмета (анимация удара/работы).
         public int handEquipCounter; // v0.35: счётчик переключения быстрого слота/анимации доставания из-за спины.
-        public int helmetAnimCounter; // v0.36: счётчик запусков анимации снятия/надевания шлема.
-        public bool helmetAnimating; // v0.36: идёт ли анимация шлема.
-        public bool helmetTargetOn; // v0.36: цель анимации (true — надеть, false — снять).
+        public int handHoldPose; // v1.19: HoldPoseType в правой кисти (0 PistolGrip, 1 PalmHold, 2 CylinderGrip, 3 FlatHold).
         public CharacterProfile profile; // v0.26: никнейм, внешность и одежда игрока (SyncVar/NetworkVariable).
         public bool profileSynced; // v0.26: заполнено ли поле profile (совместимость со старыми снимками).
     }

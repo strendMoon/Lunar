@@ -3,13 +3,23 @@ using UnityEngine; // Mathf.
 
 namespace LunarVan // Пространство имён игры.
 {
-    /// <summary>Единое описание предмета: канонический id, название, лимит стака и признак ресурса (v0.83).</summary>
+    /// <summary>v1.19: 4 типа хвата предмета в правой кисти (RightHandSocket → слой UpperBodyEquip).</summary>
+    public enum HoldPoseType
+    {
+        PistolGrip = 0, // Инструменты (резак/мультитул/сканер): обхват рукояти, указательный палец на курке.
+        PalmHold = 1, // Кристаллы/лёд/электроника/полимеры/кассеты: лежит сверху на открытой ладони «чашей».
+        CylinderGrip = 2, // Энергоячейки/фильтры/баллоны: ладонь внутрь, пальцы обхватывают корпус снаружи.
+        FlatHold = 3 // Доски/металлолом/плоские материалы: большой палец сверху, 4 пальца поддерживают снизу.
+    }
+
+    /// <summary>Единое описание предмета: канонический id, название, лимит стака, признак ресурса и тип хвата (v1.19).</summary>
     public struct ItemDef
     {
         public string Id; // Строгий канонический itemId (нижний регистр).
         public string DisplayName; // Единое отображаемое название.
         public int MaxStack; // Лимит стака: 50 для ресурсов/расходников, 1 для инструментов/экипировки.
         public bool IsResource; // Ресурс/материал (для цвета ячейки и логики).
+        public HoldPoseType HoldPose; // v1.19: тип хвата/позы удержания в правой кисти (синхронизируется по сети).
     }
 
     /// <summary>
@@ -29,11 +39,11 @@ namespace LunarVan // Пространство имён игры.
             Dictionary<string, ItemDef> d = new Dictionary<string, ItemDef>(); // Результат.
             void Stack(string id, string name, bool resource) // Стакающийся предмет (лимит 50).
             {
-                d[id] = new ItemDef { Id = id, DisplayName = name, MaxStack = ResourceMaxStack, IsResource = resource };
+                d[id] = new ItemDef { Id = id, DisplayName = name, MaxStack = ResourceMaxStack, IsResource = resource, HoldPose = HoldPoseFor(id) };
             }
             void Unique(string id, string name) // Инструмент/экипировка (лимит 1).
             {
-                d[id] = new ItemDef { Id = id, DisplayName = name, MaxStack = EquipmentMaxStack, IsResource = false };
+                d[id] = new ItemDef { Id = id, DisplayName = name, MaxStack = EquipmentMaxStack, IsResource = false, HoldPose = HoldPoseFor(id) };
             }
             // --- Ресурсы и материалы (maxStack = 50) ---
             Stack("metal_scrap", "Металлолом", true); Stack("ice", "Лёд", true); Stack("planks", "Доска", true);
@@ -51,6 +61,25 @@ namespace LunarVan // Пространство имён игры.
             Unique("helmet", "Шлем скафандра"); Unique("jacket", "Куртка скафандра"); Unique("pants", "Штаны скафандра");
             Unique("shoes", "Ботинки скафандра"); Unique("o2_pack", "Рюкзак с баллоном кислорода"); Unique("oxygen_tank", "Улучшенный баллон кислорода");
             return d;
+        }
+
+        // v1.19: тип хвата по категории предмета. PistolGrip — инструменты; PalmHold — кристаллы/лёд/электроника/
+        // полимеры/кассеты; CylinderGrip — энергоячейки/фильтры/баллоны; FlatHold — доски/металлолом/плоские материалы.
+        public static HoldPoseType HoldPoseFor(string id)
+        {
+            string k = NormalizeId(id);
+            switch (k)
+            {
+                case "scanner": case "multitool": case "laser_cutter": case "reinforced_cutter": case "pickaxe": case "minidrill":
+                    return HoldPoseType.PistolGrip;
+                case "energy_cell": case "power_battery": case "rad_filter": case "air_filter": case "oxygen_tank": case "o2_pack": case "sealant":
+                    return HoldPoseType.CylinderGrip;
+                case "planks": case "metal_scrap": case "alloy": case "repair_kit": case "helmet": case "jacket": case "pants": case "shoes":
+                    return HoldPoseType.FlatHold;
+                case "crystal": case "ice": case "electronics": case "polymer": case "cassette": case "tape": case "beacon": case "wiring": case "crystal_dust":
+                default:
+                    return HoldPoseType.PalmHold;
+            }
         }
 
         // Канонический itemId: обрезка пробелов, нижний регистр, старые псевдонимы → единый id.
@@ -73,7 +102,7 @@ namespace LunarVan // Пространство имён игры.
             string k = NormalizeId(id);
             if (Defs.TryGetValue(k, out ItemDef def)) return def;
             string name = !string.IsNullOrEmpty(fallbackName) ? fallbackName : k;
-            return new ItemDef { Id = k, DisplayName = name, MaxStack = ResourceMaxStack, IsResource = fallbackResource ?? true };
+            return new ItemDef { Id = k, DisplayName = name, MaxStack = ResourceMaxStack, IsResource = fallbackResource ?? true, HoldPose = HoldPoseFor(k) };
         }
 
         public static int MaxStack(string id) => Get(id).MaxStack; // Лимит стака по каноническому id.
@@ -89,6 +118,7 @@ namespace LunarVan // Пространство имён игры.
             s.DisplayName = !string.IsNullOrEmpty(def.DisplayName) ? def.DisplayName : s.Id;
             s.MaxStack = def.MaxStack;
             s.IsResource = def.IsResource;
+            s.HoldPose = def.HoldPose; // v1.19: тип хвата всегда из каталога (синхронизируется по сети).
         }
 
         // Совместимы ли два стака для объединения (один и тот же стакающийся itemId).

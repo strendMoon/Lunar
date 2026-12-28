@@ -6,6 +6,9 @@
 #  • Jump (0.65 с): толчок/присед → вынос вверх → полёт с поджатыми ногами → подготовка к приземлению.
 #  • Land (0.38 с): мягкая амортизация коленями и возврат в стойку.
 #  • Seated (4.0 с, loop): ровная сидячая поза в кресле (без переваливания), ноги на полу, руки на бёдрах/коленях.
+#  • v1.17: анимация всех 30 фаланг пальцев (5 пальцев × 3 фаланги × 2 руки): в Idle/Walk/Run пальцы естественно
+#    полусогнуты и чуть «дышат», в Driving — плотный обхват обода руля, в ToolHold — обжим рукояти с указательным
+#    пальцем на спусковом крючке, при снятии шлема (HelmetRemove/Wear в AnimatorAssetSetup) — раскрытая кисть.
 # В Blender создаются Actions с F-кривыми BEZIER (auto-clamped handles) + CYCLES для зацикленных клипов;
 # для Unity экспортируются те же Bezier-ключи в Assets/Resources/Prototype/Anim/CrewBaseAnimations.json (локальные оси CharacterBody).
 import bpy, math, json, os
@@ -77,11 +80,57 @@ P_TORSO = Vector((0.0, 1.30, 0.0)); P_HEAD = Vector((0.0, 1.55, 0.0))
 P_ARML = Vector((-0.35, 1.45, 0.0)); P_ARMR = Vector((0.35, 1.45, 0.0))
 P_LEGL = Vector((-0.14, 0.95, 0.0)); P_LEGR = Vector((0.14, 0.95, 0.0))
 
+# ---------------- v1.17: пальцы (30 фаланг) — пресеты сжатия в градусах [prox, inter, dist] ----------------
+HAND_FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Little']
+HAND_SEGS = ['Proximal', 'Intermediate', 'Distal']
+HAND_SIDE = [('Left', 'L', -1.0, '%s'), ('Right', 'R', 1.0, '%s')]  # (префикс кости, буква кисти, знак flex вокруг Z, шаблон)
+
+def finger_path(side_left, fname, seg):
+    # Путь Transform относительно CharacterBody: кисть ArmL_Hand прикреплена к ArmLElbow, HandL — её дочерняя кость.
+    arm = 'ArmL' if side_left else 'ArmR'; elbow = 'ArmLElbow' if side_left else 'ArmRElbow'
+    hand = 'HandL' if side_left else 'HandR'
+    pre = 'Left' if side_left else 'Right'
+    path = f"{arm}/{elbow}/{arm + '_Hand'}/{hand}/{pre}{fname}Proximal"
+    if seg >= 1: path += f"/{pre}{fname}Intermediate"
+    if seg >= 2: path += f"/{pre}{fname}Distal"
+    return path
+
+FINGER_TRACKS = [finger_path(sl, fn, seg) for sl in (True, False) for fn in HAND_FINGERS for seg in range(3)]
+# v1.17.2: кости кистей HandL/HandR — Animator сбрасывает их в identity каждый кадр базового слоя (предмет в HandSocket следует за кистью).
+HAND_WRIST_TRACKS = ['ArmL/ArmLElbow/ArmL_Hand/HandL', 'ArmR/ArmRElbow/ArmR_Hand/HandR']
+
+def fset(thumb, index, middle, ring, little):
+    return {'Thumb': tuple(thumb), 'Index': tuple(index), 'Middle': tuple(middle), 'Ring': tuple(ring), 'Little': tuple(little)}
+
+def fscale(f, k):
+    return {fn: tuple(v * k for v in ang) for fn, ang in f.items()}
+
+def fbreath(f, deg):
+    # Дыхательная микроподвижность пальцев: плавно добавляет deg градусов к proximal/intermediate.
+    return {fn: (ang[0] + deg * (1.0 if fn != 'Thumb' else 0.6), ang[1] + deg * (1.0 if fn != 'Thumb' else 0.6), ang[2] + deg * 0.4) for fn, ang in f.items()}
+
+F_RELAXED = fset((5.0, 7.0, 5.0), (7.0, 10.0, 8.0), (9.0, 12.0, 9.0), (11.0, 14.0, 10.0), (13.0, 16.0, 12.0))   # Idle/Walk: естественно полусогнуты
+F_RUN = fscale(F_RELAXED, 1.25)        # Run: чуть плотнее сжаты в такт бегу
+F_JUMP = fscale(F_RELAXED, 0.55)       # Jump: пальцы чуть раскрыты в полёте
+F_LAND = fscale(F_RELAXED, 1.25)       # Land: амортизирующий обжим
+F_DRIVING = fset((22.0, 26.0, 18.0), (30.0, 36.0, 28.0), (32.0, 38.0, 30.0), (32.0, 38.0, 30.0), (32.0, 38.0, 30.0))  # Driving: плотный обхват обода руля
+F_TOOL = fset((8.0, 10.0, 8.0), (12.0, 10.0, 8.0), (30.0, 36.0, 28.0), (32.0, 38.0, 30.0), (32.0, 38.0, 30.0))         # v1.17.2 ToolHold: обжим рукояти (большой прижат), указательный на спусковом крючке
+
+def build_finger_tracks(fingerL=None, fingerR=None):
+    out = {}
+    for sl, flex in ((True, fingerL or F_RELAXED), (False, fingerR or F_RELAXED)):
+        sign = 1.0 if sl else -1.0  # Unity: левая кисть сжимается +Z, правая (зеркало) −Z.
+        for fn in HAND_FINGERS:
+            ang = flex.get(fn, (0.0, 0.0, 0.0))
+            for seg in range(3):
+                out[finger_path(sl, fn, seg)] = {'rot': q_axis((0, 0, 1), sign * ang[seg]), 'pos': None}
+    return out
+
 def build_pose(pelvis=(0,0,0), torso_lift=0.0, torso_euler=(0,0,0), head_euler=(0,0,0),
                armL_swing=(0,0,0), armR_swing=(0,0,0), armL_base=-6.0, armR_base=6.0,
                elbowL_x=0.0, elbowR_x=0.0, legL_swing=(0,0,0), legR_swing=(0,0,0),
                kneeL_x=0.0, kneeR_x=0.0,
-               armL_extra=(0,0,0), armR_extra=(0,0,0), head_extra=(0,0,0)):
+               armL_extra=(0,0,0), armR_extra=(0,0,0), head_extra=(0,0,0), fingerL=None, fingerR=None):
     pel = Vector(pelvis); Qt = euler_q(*torso_euler); d = pel + Vector((0.0, torso_lift, 0.0))
     def upper(rest, extra):
         r = q_rot(Qt, (rest[0]-P_TORSO.x, rest[1]-P_TORSO.y, rest[2]-P_TORSO.z))
@@ -107,6 +156,8 @@ def build_pose(pelvis=(0,0,0), torso_lift=0.0, torso_euler=(0,0,0), head_euler=(
         'LegR': {'rot': limb_q(2.0, legR_swing[0], legR_swing[1], legR_swing[2]), 'pos': legR_pos},
         'LegRKnee': {'rot': q_norm(q_axis((1, 0, 0), kneeR_x)), 'pos': None},
         'Backpack': {'rot': Qt, 'pos': back_pos},
+        **{wt: {'rot': (0.0, 0.0, 0.0, 1.0), 'pos': None} for wt in HAND_WRIST_TRACKS},
+        **build_finger_tracks(fingerL, fingerR),
     }
 
 # ---------------- IDLE (4.0 с): дыхание + перенос веса + расслабленные руки ----------------
@@ -129,7 +180,8 @@ def pose_idle(t):
                       armL_base=-6.0 + 1.2 * weight, armR_base=6.0 + 1.2 * weight,
                       elbowL_x=elbowL, elbowR_x=elbowR,
                       legL_swing=legL, legR_swing=legR, kneeL_x=kneeL, kneeR_x=kneeR,
-                      armL_extra=(0, 0.0045 * breath, 0), armR_extra=(0, 0.0045 * breath, 0), head_extra=(0, 0.0025 * breath, 0))
+                      armL_extra=(0, 0.0045 * breath, 0), armR_extra=(0, 0.0045 * breath, 0), head_extra=(0, 0.0025 * breath, 0),
+                      fingerL=fbreath(F_RELAXED, 1.4 * breath_lag), fingerR=fbreath(F_RELAXED, 1.4 * breath_lag))
 
 # ---------------- WALK (1.0 с) / RUN (0.60 с) вперёд-назад и стрейфы ----------------
 KNEE_WALK = [(0.00, 4.0), (0.08, 15.0), (0.22, 7.0), (0.40, 11.0), (0.50, 27.0), (0.62, 50.0), (0.78, 35.0), (0.90, 10.0), (1.00, 4.0)]
@@ -166,7 +218,8 @@ def pose_walk(t, dir=1.0, run=False):
                       armL_base=-6.0 - (3.0 if run else 0.0), armR_base=6.0 + (3.0 if run else 0.0),
                       elbowL_x=elbowL, elbowR_x=elbowR,
                       legL_swing=(legL_x, 0.0, 0.6 * s), legR_swing=(legR_x, 0.0, 0.6 * s),
-                      kneeL_x=kneeL, kneeR_x=kneeR)
+                      kneeL_x=kneeL, kneeR_x=kneeR,
+                      fingerL=fbreath(F_RUN if run else F_RELAXED, 1.0 * math.sin(a - 0.8)), fingerR=fbreath(F_RUN if run else F_RELAXED, 1.0 * math.sin(a - 0.8)))
 
 def pose_strafe(t, side=1.0, run=False):
     dur = 0.60 if run else 1.0; p = (t / dur) % 1.0; a = 2.0 * math.pi * p
@@ -188,7 +241,8 @@ def pose_strafe(t, side=1.0, run=False):
                       elbowL_x=elbowL, elbowR_x=elbowR,
                       legL_swing=(4.0 * s * side if run else 2.0 * s * side, 0.0, legL_z),
                       legR_swing=(-4.0 * s * side if run else -2.0 * s * side, 0.0, legR_z),
-                      kneeL_x=kneeL, kneeR_x=kneeR)
+                      kneeL_x=kneeL, kneeR_x=kneeR,
+                      fingerL=fbreath(F_RUN if run else F_RELAXED, 0.8 * s), fingerR=fbreath(F_RUN if run else F_RELAXED, 0.8 * s))
 
 # ---------------- JUMP (0.65 с, не loop): толчок → вынос → полёт → подготовка к посадке ----------------
 def pose_jump(t):
@@ -213,7 +267,8 @@ def pose_jump(t):
     return build_pose(pelvis=(0.0, pel_y, 0.0), torso_euler=(torso, 0.0, 0.0), head_euler=(head, 0.0, 0.0),
                       armL_swing=(arm, 0.0, 2.0), armR_swing=(arm * 0.92, 0.0, -2.0),
                       armL_base=-7.0, armR_base=7.0, elbowL_x=elbow, elbowR_x=elbow - 2.0,
-                      legL_swing=(hip, 0.0, -2.0), legR_swing=(hip, 0.0, 2.0), kneeL_x=knee, kneeR_x=knee)
+                      legL_swing=(hip, 0.0, -2.0), legR_swing=(hip, 0.0, 2.0), kneeL_x=knee, kneeR_x=knee,
+                      fingerL=F_JUMP, fingerR=F_JUMP)
 
 # ---------------- LAND (0.38 с, не loop): мягкая амортизация коленями и выпрямление ----------------
 def pose_land(t):
@@ -226,7 +281,8 @@ def pose_land(t):
     return build_pose(pelvis=(0.0, pel_y, 0.0), torso_euler=(torso, 0.0, 0.0), head_euler=(-torso * 0.45, 0.0, 0.0),
                       armL_swing=(arm, 0.0, 3.0), armR_swing=(arm * 0.92, 0.0, -3.0),
                       armL_base=-7.0, armR_base=7.0, elbowL_x=-14.0 - abs(arm) * 0.22, elbowR_x=-16.0 - abs(arm) * 0.22,
-                      legL_swing=(hip, 0.0, -3.0), legR_swing=(hip, 0.0, 3.0), kneeL_x=knee, kneeR_x=knee)
+                      legL_swing=(hip, 0.0, -3.0), legR_swing=(hip, 0.0, 3.0), kneeL_x=knee, kneeR_x=knee,
+                      fingerL=fscale(F_LAND, 1.0 - 0.5 * clamp01(t / 0.38)), fingerR=fscale(F_LAND, 1.0 - 0.5 * clamp01(t / 0.38)))
 
 # ---------------- SEATED (4.0 с, loop): ровная сидячая поза в кресле, без переваливания корпуса ----------------
 SEAT_DROP = -0.55
@@ -240,7 +296,34 @@ def pose_seated(t):
                       elbowL_x=-48.0, elbowR_x=-48.0,
                       legL_swing=(-82.0, 0.0, -3.0), legR_swing=(-82.0, 0.0, 3.0),
                       kneeL_x=82.0, kneeR_x=82.0,
-                      armL_extra=(0, 0.0012 * breath, 0), armR_extra=(0, 0.0012 * breath, 0), head_extra=(0, 0.001 * breath, 0))
+                      armL_extra=(0, 0.0012 * breath, 0), armR_extra=(0, 0.0012 * breath, 0), head_extra=(0, 0.001 * breath, 0),
+                      fingerL=fbreath(F_RELAXED, 1.0 * breath), fingerR=fbreath(F_RELAXED, 1.0 * breath))
+
+# ---------------- v1.17: DRIVING (4.0 с, loop): за рулём — все 5 пальцев плотно обхватывают обод руля ----------------
+def pose_driving(t):
+    dur = 4.0; p = (t / dur) % 1.0; breath = math.sin(2.0 * math.pi * p)
+    # Корпус слегка наклонён к рулю, руки вынесены вперёд и согнуты в локтях, кисти на ободе; пальцы — плотный обхват.
+    return build_pose(pelvis=(0.0, SEAT_DROP, 0.0), torso_lift=0.0015 * breath, torso_euler=(-7.0 - 0.25 * breath, 0.0, 0.0), head_euler=(5.0 + 0.2 * breath, 0.0, 0.0),
+                      armL_swing=(-34.0 + 0.5 * breath, 0.0, -3.0), armR_swing=(-34.0 + 0.5 * breath, 0.0, 3.0), armL_base=5.0, armR_base=-5.0,
+                      elbowL_x=-58.0 - 0.4 * breath, elbowR_x=-58.0 - 0.4 * breath,
+                      legL_swing=(-82.0, 0.0, -3.0), legR_swing=(-82.0, 0.0, 3.0),
+                      kneeL_x=82.0, kneeR_x=82.0,
+                      armL_extra=(0, 0.0012 * breath, 0), armR_extra=(0, 0.0012 * breath, 0), head_extra=(0, 0.001 * breath, 0),
+                      fingerL=fbreath(F_DRIVING, 0.7 * breath), fingerR=fbreath(F_DRIVING, 0.7 * breath))
+
+# ---------------- v1.17: TOOLHOLD (2.0 с, loop): инструмент в правой руке — обжим рукояти, указательный на крючке ----------------
+def pose_tool_hold(t):
+    dur = 2.0; p = (t / dur) % 1.0; a = 2.0 * math.pi * p; breath = math.sin(a)
+    # Правая рука вынесена вперёд с инструментом; пальцы плотно обжимают рукоять, указательный лежит на спусковом крючке.
+    # Левая рука свободна и расслаблена. Микро-дыхание кисти/пальцев — доли градуса.
+    return build_pose(pelvis=(0.0, 0.0, 0.0), torso_lift=0.003 * breath, torso_euler=(-1.2 - 0.3 * breath, 1.2 * math.sin(a - 0.6), 0.0), head_euler=(0.4 * breath, -1.0 * math.sin(a - 0.6), 0.0),
+                      armL_swing=(1.2 * breath - 1.0, 0.0, 0.0), armR_swing=(-24.0 + 0.5 * breath, 5.0, 0.0),
+                      armL_base=-6.0, armR_base=6.0, elbowL_x=-10.0 - 1.4 * breath, elbowR_x=-68.0 - 0.6 * breath,
+                      legL_swing=(-0.3 * math.sin(a - 0.85), 0.0, 0.5 * math.sin(a - 0.85)), legR_swing=(0.3 * math.sin(a - 0.85), 0.0, 0.5 * math.sin(a - 0.85)),
+                      kneeL_x=2.2, kneeR_x=2.2,
+                      armL_extra=(0, 0.002 * breath, 0), armR_extra=(0, 0.0022 * breath, 0), head_extra=(0, 0.0015 * breath, 0),
+                      fingerL=fbreath(F_RELAXED, 1.0 * math.sin(a - 0.4)),
+                      fingerR=fbreath(F_TOOL, 1.2 * math.sin(a - 0.2) if True else 0.0))
 
 # ---------------- Дискретизация клипов и экспорт ключей ----------------
 CLIP_SPECS = [
@@ -256,8 +339,10 @@ CLIP_SPECS = [
     ('Jump', pose_jump, 0.65, 13, False),
     ('Land', pose_land, 0.38, 10, False),
     ('Seated', pose_seated, 4.0, 9, True),
+    ('Driving', pose_driving, 4.0, 17, True),
+    ('ToolHold', pose_tool_hold, 2.0, 17, True),
 ]
-TRACK_ORDER = ['Torso', 'HeadRoot', 'ArmL', 'ArmLElbow', 'ArmR', 'ArmRElbow', 'LegL', 'LegLKnee', 'LegR', 'LegRKnee', 'Backpack']
+TRACK_ORDER = ['Torso', 'HeadRoot', 'ArmL', 'ArmLElbow', 'ArmR', 'ArmRElbow', 'LegL', 'LegLKnee', 'LegR', 'LegRKnee', 'Backpack'] + HAND_WRIST_TRACKS + FINGER_TRACKS
 PATH_MAP = {'ArmLElbow': 'ArmL/ArmLElbow', 'ArmRElbow': 'ArmR/ArmRElbow', 'LegLKnee': 'LegL/LegLKnee', 'LegRKnee': 'LegR/LegRKnee'}  # Полные пути Transform относительно CharacterBody (как в PlayerBody/Animator).
 PATH_REV = {v: k for k, v in PATH_MAP.items()}
 
@@ -287,7 +372,7 @@ def sample_clip(name, fn, dur, n, loop):
 clips = [sample_clip(n, f, d, k, lp) for (n, f, d, k, lp) in CLIP_SPECS]
 os.makedirs(os.path.dirname(OUT_JSON), exist_ok=True)
 with open(OUT_JSON, 'w', encoding='utf-8') as f:
-    json.dump({'version': 95, 'clips': clips}, f, ensure_ascii=False)
+    json.dump({'version': 117, 'clips': clips}, f, ensure_ascii=False)
 print('[CrewAnim] JSON written:', OUT_JSON, 'clips=', len(clips), 'keys_per_track=', [len(c['tracks'][0]['rot']) for c in clips])
 
 # ---------------- Blender: Actions с BEZIER + CYCLES для предпросмотра/хранения (review .blend) ----------------
@@ -324,7 +409,8 @@ PARENT = {'Torso': None, 'HeadRoot': 'Torso', 'ArmL': 'Torso', 'ArmLElbow': 'Arm
           'LegL': None, 'LegLKnee': 'LegL', 'LegR': None, 'LegRKnee': 'LegR', 'Backpack': 'Torso'}
 # Пустой превью-риг: эмпти в позициях логических пивотов + простые капсулы-конечности для наглядного контроля кривых.
 objs = {}
-for name in TRACK_ORDER:
+PREVIEW_TRACKS = [n for n in TRACK_ORDER if n not in FINGER_TRACKS and n not in HAND_WRIST_TRACKS]  # v1.17: эмпти превью-рига только для базовых костей (кисти/пальцы — в JSON/клипах).
+for name in PREVIEW_TRACKS:
     e = bpy.data.objects.new('Rig_' + name, None); scene.collection.objects.link(e); e.empty_display_size = 0.06
     par = PARENT[name]
     if par is None:
@@ -362,7 +448,7 @@ attach_mesh('Backpack', 'Backpack', (0.40, 0.50, 0.20), (0, 1.35, -0.28))
 
 # Привязка эмпти друг к другу в соответствии с логической иерархией Unity (пивоты — мировые позиции из build_pose).
 # В preview-риге удобнее держать все эмпти независимыми (как в PlayerBody): parent=None, координаты локальные от CharacterBody.
-for name in TRACK_ORDER: objs[name].parent = None
+for name in PREVIEW_TRACKS: objs[name].parent = None
 
 def ensure_fcurve(act, ob, data_path, index, group):
     # Blender 4.4+/5.x: layered actions (fcurve_ensure_for_datablock), с откатом на legacy API.

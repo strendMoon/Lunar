@@ -38,6 +38,15 @@ namespace LunarVan // Пространство имён игры.
         public AudioClip suffocation; // Удушье.
         [Tooltip("Звук радиационного тика игрока (Assets/Audio/Vehicle/radiation_tick.ogg).")]
         public AudioClip radiationTick; // Радиация.
+        [Tooltip("v1.23: реплика «Гелиос» на старте экспедиции (Assets/Audio/Voice/intro_helios.wav).")]
+        public AudioClip introHelios; // Вступительное сообщение станции «Гелиос».
+        [Tooltip("v1.23: перехваченная радиореплика «Гелиос» (Assets/Audio/Voice/radio_intercept.wav).")]
+        public AudioClip radioIntercept; // Радиоперехват.
+        [Tooltip("v1.23: финальная реплика «Гелиос» (Assets/Audio/Voice/outro_helios.wav).")]
+        public AudioClip outroHelios; // Финальное сообщение станции «Гелиос».
+
+        // v1.23: клип радиореплики «Гелиоса» по типу линии.
+        public AudioClip GetRadioLine(RadioLine line) => line == RadioLine.IntroHelios ? introHelios : (line == RadioLine.RadioIntercept ? radioIntercept : outroHelios);
 
         // Возвращает клип по идентификатору SFX (или null, если не назначен).
         public AudioClip Get(SfxId id)

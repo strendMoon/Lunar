@@ -4,7 +4,7 @@ using UnityEngine.Audio; // AudioMixer, AudioMixerGroup.
 namespace LunarVan // Пространство имён игры.
 {
     /// <summary>Аудиоканалы микшера MainAudioMixer.</summary>
-    public enum AudioChannel { Sfx = 0, Music = 1, VoiceChat = 2 }
+    public enum AudioChannel { Sfx = 0, Music = 1, VoiceChat = 2, Dialogue = 3 }
 
     /// <summary>
     /// Центральный доступ к MainAudioMixer (Resources/Audio/MainAudioMixer): группы SFX, Music, VoiceChat,
@@ -18,6 +18,7 @@ namespace LunarVan // Пространство имён игры.
         public const string ParamSfx = "SFXVolume"; // Спецэффекты.
         public const string ParamMusic = "MusicVolume"; // Музыка/радио.
         public const string ParamVoiceChat = "VoiceChatVolume"; // Голосовой чат / мультиплеер.
+        public const string ParamDialogue = "DialogueVolume"; // v1.23: реплики/радиопереговоры (группа Dialogue вложена в SFX).
         public const float MinLinearVolume = 0.0001f; // Минимальное значение ползунка (соответствует -80 дБ = полная тишина).
         const float FloorDb = -80f; // Нижний предел в дБ.
 
@@ -27,7 +28,8 @@ namespace LunarVan // Пространство имён игры.
         public static AudioMixerGroup SfxGroup { get; private set; } // Группа «Спецэффекты».
         public static AudioMixerGroup MusicGroup { get; private set; } // Группа «Музыка».
         public static AudioMixerGroup VoiceChatGroup { get; private set; } // Группа «Голосовой чат / мультиплеер».
-        public static bool MixerReady { get { EnsureInitialized(); return Mixer != null && SfxGroup != null && MusicGroup != null && VoiceChatGroup != null; } } // Готов ли микшер.
+        public static AudioMixerGroup DialogueGroup { get; private set; } // v1.23: группа «Реплики/радио» (вложена в SFX).
+        public static bool MixerReady { get { EnsureInitialized(); return Mixer != null && SfxGroup != null && MusicGroup != null && VoiceChatGroup != null && DialogueGroup != null; } } // Готов ли микшер (включая Dialogue).
 
         // Ленивая загрузка микшера из Resources и поиск групп (безопасно вызывать откуда угодно).
         public static void EnsureInitialized()
@@ -40,6 +42,8 @@ namespace LunarVan // Пространство имён игры.
             SfxGroup = FindGroup("SFX"); // SFX.
             MusicGroup = FindGroup("Music"); // Музыка.
             VoiceChatGroup = FindGroup("VoiceChat"); // Голосовой чат.
+            DialogueGroup = FindGroup("Dialogue"); // v1.23: реплики/радиопереговоры (вложена в SFX).
+            if (DialogueGroup == null) DialogueGroup = SfxGroup; // Совместимость со старым микшером без группы Dialogue — идём в SFX.
         }
 
         // Ищет группу по точному имени среди найденных микшером.
@@ -66,6 +70,8 @@ namespace LunarVan // Пространство имён игры.
         public static float MusicDecibels => LinearToDecibels(GameSettings.MusicVolume); // Музыка.
         public static float VoiceChatDecibels => LinearToDecibels(GameSettings.VoiceVolume); // Голосовой чат.
         public static float VoiceChatVolumeLinear => Mathf.Clamp01(GameSettings.VoiceVolume); // Линейная громкость голоса.
+        public static float DialogueDecibels => LinearToDecibels(GameSettings.DialogueVolume); // v1.27: громкость диалогов/радиопереговоров в дБ.
+        public static float DialogueVolumeLinear => Mathf.Clamp01(GameSettings.DialogueVolume); // v1.27: линейная громкость диалогов (0..1).
 
         // Применяет громкости из GameSettings к группам MainAudioMixer (вызывается из GameSettings.ApplyAudioAndControls и при старте).
         public static void ApplyVolumes()
@@ -77,6 +83,7 @@ namespace LunarVan // Пространство имён игры.
                 SetMixerParam(ParamSfx, SfxDecibels); // SFX.
                 SetMixerParam(ParamMusic, MusicDecibels); // Music.
                 SetMixerParam(ParamVoiceChat, VoiceChatDecibels); // VoiceChat.
+                SetMixerParam(ParamDialogue, DialogueDecibels); // v1.27: отдельная группа Dialogue (сюжетные радиопереговоры/озвучка).
                 AudioListener.volume = 1f; // Общая громкость полностью через мастер-группу микшера.
             }
             else AudioListener.volume = Mathf.Clamp01(GameSettings.MasterVolume); // Запасной вариант без микшера.
@@ -92,6 +99,7 @@ namespace LunarVan // Пространство имён игры.
         // Публичный API для сетевого войс-чата: группа, в которую направляется входящий голос других игроков.
         public static AudioMixerGroup VoiceChatOutput { get { EnsureInitialized(); return VoiceChatGroup; } } // Группа VoiceChat.
         public static AudioMixerGroup SfxOutput { get { EnsureInitialized(); return SfxGroup; } } // Группа SFX.
+        public static AudioMixerGroup DialogueOutput { get { EnsureInitialized(); return DialogueGroup != null ? DialogueGroup : SfxGroup; } } // v1.23: группа Dialogue (fallback SFX).
         public static AudioMixerGroup MusicOutput { get { EnsureInitialized(); return MusicGroup; } } // Группа Music.
 
         // Направляет AudioSource входящего голоса (сетевой войс-чат) в группу VoiceChat.
@@ -112,7 +120,7 @@ namespace LunarVan // Пространство имён игры.
         public static void Route(AudioSource source, AudioChannel channel)
         {
             if (source == null) return; // Нет источника.
-            AudioMixerGroup g = channel == AudioChannel.Music ? MusicOutput : (channel == AudioChannel.VoiceChat ? VoiceChatOutput : SfxOutput); // Нужная группа.
+            AudioMixerGroup g = channel == AudioChannel.Music ? MusicOutput : (channel == AudioChannel.VoiceChat ? VoiceChatOutput : (channel == AudioChannel.Dialogue ? DialogueOutput : SfxOutput)); // Нужная группа.
             if (g != null) source.outputAudioMixerGroup = g; // Назначаем.
         }
     }

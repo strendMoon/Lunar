@@ -35,19 +35,24 @@ namespace LunarVan // Пространство имён игры.
         public Slider BuildSlider { get; private set; } // Ползунок телосложения.
         public Slider SkinSlider { get; private set; } // Ползунок оттенка кожи.
         public Slider HairColorSlider { get; private set; } // Ползунок цвета волос.
-        public Slider ClothColorSlider { get; private set; } // Ползунок цвета ткани.
+        public Slider ClothColorSlider { get; private set; } // Ползунок цвета гражданской ткани.
+        // v1.17.3: 4 ползунка цветов слотов скафандра (Mat_Helmet_Body, Mat_Suit_Jacket, Mat_Suit_Pants, Mat_Suit_Boots).
+        public Slider HelmetColorSlider { get; private set; } public Slider JacketColorSlider { get; private set; } public Slider PantsColorSlider { get; private set; } public Slider BootsColorSlider { get; private set; }
+        public bool PreviewSuit => _previewSuit; // Показывать в превью скафандр целиком (шлем/куртка/штаны/сапоги/рюкзак) — для живой покраски слотов.
+        public Button PreviewModeButton { get; private set; } // Кнопка переключения «скафандр / гражданская одежда».
         public Text HairstyleValue { get; private set; } // Надпись выбранной причёски.
         public Text FaceValue { get; private set; } // Надпись выбранного лица/деталей.
         public Text OutfitValue { get; private set; } // Надпись выбранного комплекта одежды.
         public Text SavedHint { get; private set; } // Подсказка о сохранении.
 
-        Text _buildValue, _skinValue, _hairColorValue, _clothColorValue; // Подписи значений ползунков.
+        Text _buildValue, _skinValue, _hairColorValue, _clothColorValue, _helmetColorValue, _jacketColorValue, _pantsColorValue, _bootsColorValue; // Подписи значений ползунков.
         Action _onClose; // Колбэк закрытия (для главного меню).
         RectTransform _root, _panel, _previewRawRect; // UI-корень, панель, область превью.
         RawImage _previewRaw; // Картинка 3D-превью.
         CharacterProfile _profile; // Рабочая копия профиля.
         Transform _stage; // 3D-сцена превью (далеко от меню).
         bool _dragging; // Тянем мышь для вращения модели.
+        bool _previewSuit = true; // v1.17.3: показывать скафандр в превью (иначе гражданская одежда).
 
         // Создаёт экран внутри Canvas главного меню; worldParent — объект меню для отдельной 3D-сцены превью.
         public void Build(Transform canvasParent, Transform worldParent, Action onClose)
@@ -58,21 +63,27 @@ namespace LunarVan // Пространство имён игры.
             _root = RuntimeKit.UiPanel("CharacterRoot", canvasParent, new Color(0f, 0f, 0f, 0.76f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение на весь экран.
             _panel = RuntimeKit.UiPanel("CharacterPanel", _root, PanelBg, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1640f, 920f)); // Центральная панель.
             RuntimeKit.UiText("Title", _panel, "ПЕРСОНАЖ · КАСТОМИЗАЦИЯ ЭКИПАЖА", RuntimeKit.UiFont(), 30, Accent, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(40f, -70f), new Vector2(-40f, -20f)); // Заголовок (offsetMin/offsetMax: верх 20..70).
-            RuntimeKit.UiText("Subtitle", _panel, "Внешность и гражданская одежда видны под скафандром — когда в герметичной кабине сняты шлем и скафандр.", RuntimeKit.UiFont(), 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(42f, -104f), new Vector2(-40f, -70f)); // Подзаголовок (верх 70..104).
+            RuntimeKit.UiText("Subtitle", _panel, "Шлем — неотъемлемая часть герметичного скафандра: персонаж всегда в полном скафандре; цвета слотов применяются сразу и передаются по сети.", RuntimeKit.UiFont(), 16, Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(42f, -104f), new Vector2(-40f, -70f)); // Подзаголовок (верх 70..104).
             // --- Левая панель настроек ---
-            AddLabel("Позывной (никнейм)", 40f, 116f, 150f, 40f, 18, Ink, TextAnchor.MiddleLeft); // Подпись ника.
-            NicknameInput = BuildInputField(190f, 110f, 360f, 46f); // Поле ввода ника.
-            BuildSlider = BuildSliderRow("Телосложение", 172f, CharacterProfile.BuildMin, CharacterProfile.BuildMax, 0.01f, v => { _profile.build = v; OnProfileEdited(false); }, v => v.ToString("0.00"), out _buildValue); // 0.85..1.15.
-            SkinSlider = BuildSliderRow("Оттенок кожи", 228f, 0f, 1f, 0.01f, v => { _profile.skinTone = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _skinValue); // Кожа.
-            HairColorSlider = BuildSliderRow("Цвет волос", 284f, 0f, 1f, 0.01f, v => { _profile.hairColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _hairColorValue); // Волосы.
-            ClothColorSlider = BuildSliderRow("Цвет ткани", 340f, 0f, 1f, 0.01f, v => { _profile.clothColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _clothColorValue); // Гражданская ткань.
-            HairstyleValue = BuildCyclerRow("Причёска", 404f, d => CycleHairstyle(d), out Button _); // 5 причёсок.
-            FaceValue = BuildCyclerRow("Лицо / детали", 458f, d => CycleFaceStyle(d), out Button _); // 4 варианта.
-            OutfitValue = BuildCyclerRow("Одежда (гражд.)", 512f, d => CycleOutfit(d), out Button _, 16); // 4 комплекта.
-            AddLabel("Профиль сохраняется автоматически в PlayerPrefs и передаётся\nпо сети в мультиплеере (Radix VPN/кооп): никнейм, внешность и одежда.", 40f, 580f, 480f, 70f, 15, Muted, TextAnchor.UpperLeft); // Пояснение.
-            SavedHint = AddLabel("", 40f, 660f, 480f, 32f, 16, new Color(0.55f, 0.95f, 0.7f), TextAnchor.MiddleLeft); SavedHint.name = "SavedHint"; // Статус сохранения.
-            UiWidgets.MakeButton(_panel, "СОХРАНИТЬ", 40f, 844f, 220f, 48f, SaveProfile, 19); // Явное сохранение.
-            UiWidgets.MakeButton(_panel, "← НАЗАД", 274f, 844f, 190f, 48f, Close, 19); // Назад.
+            AddLabel("Позывной (никнейм)", 40f, 100f, 150f, 36f, 18, Ink, TextAnchor.MiddleLeft); // Подпись ника.
+            NicknameInput = BuildInputField(190f, 96f, 360f, 44f); // Поле ввода ника.
+            BuildSlider = BuildSliderRow("Телосложение", 148f, CharacterProfile.BuildMin, CharacterProfile.BuildMax, 0.01f, v => { _profile.build = v; OnProfileEdited(false); }, v => v.ToString("0.00"), out _buildValue);
+            SkinSlider = BuildSliderRow("Оттенок кожи", 196f, 0f, 1f, 0.01f, v => { _profile.skinTone = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _skinValue);
+            HairColorSlider = BuildSliderRow("Цвет волос", 244f, 0f, 1f, 0.01f, v => { _profile.hairColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _hairColorValue);
+            // v1.17.3: 4 независимых цвета слотов скафандра.
+            HelmetColorSlider = BuildSliderRow("Цвет шлема", 292f, 0f, 1f, 0.01f, v => { _profile.helmetColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _helmetColorValue);
+            JacketColorSlider = BuildSliderRow("Цвет куртки", 340f, 0f, 1f, 0.01f, v => { _profile.jacketColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _jacketColorValue);
+            PantsColorSlider = BuildSliderRow("Цвет штанов", 388f, 0f, 1f, 0.01f, v => { _profile.pantsColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _pantsColorValue);
+            BootsColorSlider = BuildSliderRow("Цвет сапог", 436f, 0f, 1f, 0.01f, v => { _profile.bootsColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _bootsColorValue);
+            ClothColorSlider = BuildSliderRow("Цвет ткани", 484f, 0f, 1f, 0.01f, v => { _profile.clothColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%", out _clothColorValue);
+            HairstyleValue = BuildCyclerRow("Причёска", 536f, d => CycleHairstyle(d), out Button _);
+            FaceValue = BuildCyclerRow("Лицо / детали", 584f, d => CycleFaceStyle(d), out Button _);
+            OutfitValue = BuildCyclerRow("Одежда (гражд.)", 632f, d => CycleOutfit(d), out Button _, 16);
+            AddLabel("Цвета скафандра (шлем, куртка, штаны, сапоги) применяются к 3D-модели сразу\nи передаются по сети (Radmin VPN) в JSON-профиле.", 40f, 690f, 480f, 48f, 15, Muted, TextAnchor.UpperLeft);
+            SavedHint = AddLabel("", 40f, 742f, 480f, 30f, 16, new Color(0.55f, 0.95f, 0.7f), TextAnchor.MiddleLeft); SavedHint.name = "SavedHint";
+            PreviewModeButton = UiWidgets.MakeButton(_panel, "Вид: скафандр (всегда)", 40f, 780f, 424f, 42f, TogglePreviewMode, 17); PreviewModeButton.gameObject.name = "Btn_PreviewMode"; PreviewModeButton.gameObject.SetActive(false); // v1.20: без переключателя на «голову без шлема»/гражданскую одежду в превью.
+            UiWidgets.MakeButton(_panel, "СОХРАНИТЬ", 40f, 844f, 220f, 48f, SaveProfile, 19);
+            UiWidgets.MakeButton(_panel, "← НАЗАД", 274f, 844f, 190f, 48f, Close, 19);
             // --- Правая область 3D-превью ---
             RuntimeKit.UiPanel("PreviewBg", _panel, new Color(0.03f, 0.055f, 0.095f, 0.96f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(566f, -92f), new Vector2(1034f, 812f)); // Подложка превью.
             RuntimeKit.UiPanel("PreviewFrame", _panel, new Color(0.12f, 0.26f, 0.36f, 0.9f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(777f, -96f), new Vector2(612f, 756f)); // Рамка вокруг экрана превью.
@@ -80,7 +91,7 @@ namespace LunarVan // Пространство имён игры.
             rawGo.transform.SetParent(_panel, false); // В панель.
             _previewRawRect = rawGo.GetComponent<RectTransform>(); _previewRawRect.anchorMin = _previewRawRect.anchorMax = new Vector2(0f, 1f); _previewRawRect.pivot = new Vector2(0f, 1f); _previewRawRect.anchoredPosition = new Vector2(793f, -104f); _previewRawRect.sizeDelta = new Vector2(PreviewTexWidth, PreviewTexHeight); // Позиция/размер.
             _previewRaw = rawGo.GetComponent<RawImage>(); _previewRaw.texture = PreviewTexture; _previewRaw.raycastTarget = true; // Текстура и приём мыши.
-            AddLabel("Поворот модели — зажмите ЛКМ на превью · без шлема и скафандра видны гражданская одежда и причёска", 580f, 860f, 1006f, 36f, 15, Muted, TextAnchor.MiddleCenter); // Подсказка.
+            AddLabel("Поворот модели — зажмите ЛКМ на превью · персонаж всегда в полном скафандре со шлемом", 580f, 860f, 1006f, 36f, 15, Muted, TextAnchor.MiddleCenter); // Подсказка.
             _root.gameObject.SetActive(false); // Скрыт до открытия.
         }
 
@@ -93,6 +104,8 @@ namespace LunarVan // Пространство имён игры.
             _panel = _root != null ? _root.Find("CharacterPanel") as RectTransform : null; // Панель.
             if (_root == null || _panel == null) { Debug.LogWarning("[LunarVan] CharacterCustomizationPanel.BindExisting: CharacterRoot/CharacterPanel не найдены в сцене."); return; }
             _profile = CharacterProfile.Load().Clone(); // Рабочий профиль.
+            Transform subT = _panel.Find("Subtitle"); Text subText = subT != null ? subT.GetComponent<Text>() : null;
+            if (subText != null) subText.text = "Шлем — неотъемлемая часть герметичного скафандра: персонаж всегда в полном скафандре; цвета слотов применяются сразу и передаются по сети."; // v1.20: актуальная подпись и в материализованной сцене.
             // --- 3D-сцена превью: уже стоит в сцене (CharacterPreviewStage) ---
             _stage = worldParent != null ? worldParent.Find("CharacterPreviewStage") : null; // Сцена превью.
             if (_stage != null) // Нашли сцену.
@@ -101,7 +114,7 @@ namespace LunarVan // Пространство имён игры.
                 PreviewBody = _stage.GetComponentInChildren<PlayerBody>(true); // Модель персонажа.
                 if (PreviewBody != null) // Модель есть — восстанавливаем её ссылки на дочерние FBX-части и материалы.
                 {
-                    PreviewBody.RebindExisting(true); PreviewBody.transform.localRotation = Quaternion.Euler(0f, 180f, 0f); PreviewBody.SetWorld(null); PreviewBody.SetFirstPerson(false); PreviewBody.SetEquipment(false, false, false, false, false); PreviewBody.ApplyProfile(CharacterProfile.Current, false);
+                    PreviewBody.RebindExisting(true); PreviewBody.transform.localRotation = Quaternion.Euler(0f, 180f, 0f); PreviewBody.SetWorld(null); PreviewBody.SetFirstPerson(false); _previewSuit = true; ApplyPreviewEquipment(); PreviewBody.ApplyProfile(CharacterProfile.Current, false);
                 }
                 Transform camT = _stage.Find("CharacterPreviewCamera"); PreviewCamera = camT != null ? camT.GetComponent<Camera>() : null; // Камера превью.
                 // RenderTexture — рантайм-ресурс: пересоздаём и привязываем к камере и RawImage.
@@ -120,11 +133,17 @@ namespace LunarVan // Пространство имён игры.
             SkinSlider = BindSlider("Оттенок кожи", out _skinValue, v => { _profile.skinTone = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%"); // Кожа.
             HairColorSlider = BindSlider("Цвет волос", out _hairColorValue, v => { _profile.hairColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%"); // Волосы.
             ClothColorSlider = BindSlider("Цвет ткани", out _clothColorValue, v => { _profile.clothColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%"); // Ткань.
+            // v1.17.3: 4 ползунка слотов скафандра.
+            HelmetColorSlider = BindSlider("Цвет шлема", out _helmetColorValue, v => { _profile.helmetColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%");
+            JacketColorSlider = BindSlider("Цвет куртки", out _jacketColorValue, v => { _profile.jacketColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%");
+            PantsColorSlider = BindSlider("Цвет штанов", out _pantsColorValue, v => { _profile.pantsColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%");
+            BootsColorSlider = BindSlider("Цвет сапог", out _bootsColorValue, v => { _profile.bootsColor = v; OnProfileEdited(false); }, v => Mathf.RoundToInt(v * 100f) + "%");
             HairstyleValue = BindCycler("Причёска", CycleHairstyle); // Причёска.
             FaceValue = BindCycler("Лицо / детали", CycleFaceStyle); // Лицо.
             OutfitValue = BindCycler("Одежда (гражд.)", CycleOutfit); // Одежда.
             Transform hint = _panel.Find("SavedHint"); SavedHint = hint != null ? hint.GetComponent<Text>() : SavedHint; // Подсказка сохранения.
             BindButton(SaveProfile, "Btn_СОХРАНИТЬ"); BindButton(Close, "Btn_← НАЗАД"); // Кнопки.
+            Transform pmb = _panel.Find("Btn_PreviewMode"); PreviewModeButton = pmb != null ? pmb.GetComponent<Button>() : PreviewModeButton; if (PreviewModeButton != null) PreviewModeButton.gameObject.SetActive(false); // v1.20: переключатель вида превью отключён.
             Transform rawT = _panel.Find("PreviewRawImage"); _previewRawRect = rawT as RectTransform; _previewRaw = rawT != null ? rawT.GetComponent<RawImage>() : null; if (_previewRaw != null) { _previewRaw.texture = PreviewTexture; _previewRaw.raycastTarget = true; } // Картинка превью.
             _root.gameObject.SetActive(false); IsOpen = false; // Скрыт до открытия.
         }
@@ -169,7 +188,7 @@ namespace LunarVan // Пространство имён игры.
             PreviewBody.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             PreviewBody.SetWorld(null); // Явно без мира (в меню).
             PreviewBody.SetFirstPerson(false); // Полная модель с головой.
-            PreviewBody.SetEquipment(false, false, false, false, false); // Без шлема и скафандра — видна гражданская одежда/причёска/лицо.
+            _previewSuit = true; ApplyPreviewEquipment(); // v1.17.3: по умолчанию показываем скафандр целиком (видны 4 слота покраски).
             PreviewBody.ApplyProfile(CharacterProfile.Current, false); // Текущий профиль.
             // Подиум и кольцо (слой Preview — видны только камере превью).
             RuntimeKit.Primitive(PrimitiveType.Cylinder, "PreviewPedestal", _stage, new Vector3(0f, -0.07f, 0f), new Vector3(0.92f, 0.07f, 0.92f), RuntimeKit.Lit("CharPrevPedestal", new Color(0.09f, 0.13f, 0.19f), 0.4f, 0.35f), Layers.Preview, false); // Подиум.
@@ -200,7 +219,7 @@ namespace LunarVan // Пространство имён игры.
             _root.gameObject.SetActive(true); _root.SetAsLastSibling(); // Показываем поверх.
             PreviewYaw = 0f; if (PreviewModelRoot != null) PreviewModelRoot.localRotation = Quaternion.identity; // Сброс поворота.
             if (PreviewCamera != null) PreviewCamera.enabled = true; // Включаем рендер превью.
-            if (PreviewBody != null) { PreviewBody.ApplyProfile(_profile, false); PreviewBody.SetEquipment(false, false, false, false, false); } // Без шлема и скафандра.
+            if (PreviewBody != null) { PreviewBody.ApplyProfile(_profile, false); ApplyPreviewEquipment(); } // v1.17.3: скафандр/гражданская одежда по переключателю.
             RefreshControls(); // Заполняем поля/ползунки.
             SavedHint.text = "Профиль загружен"; // Статус.
         }
@@ -217,6 +236,16 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Сохраняет профиль в PlayerPrefs (кнопка «СОХРАНИТЬ» или автосохранение при изменении).
+        // v1.17.3: переключение вида превью «скафандр ↔ гражданская одежда» (чтобы ползунки слотов были видны сразу).
+        // v1.20: переключатель «скафандр/гражданская одежда» удалён — в Главном меню персонаж всегда в полном скафандре со шлемом.
+        public void TogglePreviewMode() { _previewSuit = true; ApplyPreviewEquipment(); }
+        void ApplyPreviewEquipment()
+        {
+            _previewSuit = true;
+            if (PreviewBody != null) PreviewBody.SetEquipment(true, true, true, true, true);
+            if (PreviewModeButton != null) { Text t = PreviewModeButton.GetComponentInChildren<Text>(); if (t != null) t.text = "Вид: скафандр (всегда)"; }
+        }
+
         public void SaveProfile() { SaveProfile(true); }
         void SaveProfile(bool showHint)
         {
@@ -248,10 +277,14 @@ namespace LunarVan // Пространство имён игры.
             if (SkinSlider != null) SkinSlider.SetValueWithoutNotify(_profile.skinTone); // Кожа.
             if (HairColorSlider != null) HairColorSlider.SetValueWithoutNotify(_profile.hairColor); // Волосы.
             if (ClothColorSlider != null) ClothColorSlider.SetValueWithoutNotify(_profile.clothColor); // Ткань.
+            if (HelmetColorSlider != null) HelmetColorSlider.SetValueWithoutNotify(_profile.helmetColor); if (JacketColorSlider != null) JacketColorSlider.SetValueWithoutNotify(_profile.jacketColor);
+            if (PantsColorSlider != null) PantsColorSlider.SetValueWithoutNotify(_profile.pantsColor); if (BootsColorSlider != null) BootsColorSlider.SetValueWithoutNotify(_profile.bootsColor);
             if (_buildValue != null) _buildValue.text = _profile.build.ToString("0.00"); // Подпись телосложения.
             if (_skinValue != null) _skinValue.text = Mathf.RoundToInt(_profile.skinTone * 100f) + "%"; // Подпись кожи.
             if (_hairColorValue != null) _hairColorValue.text = Mathf.RoundToInt(_profile.hairColor * 100f) + "%"; // Подпись волос.
             if (_clothColorValue != null) _clothColorValue.text = Mathf.RoundToInt(_profile.clothColor * 100f) + "%"; // Подпись ткани.
+            if (_helmetColorValue != null) _helmetColorValue.text = Mathf.RoundToInt(_profile.helmetColor * 100f) + "%"; if (_jacketColorValue != null) _jacketColorValue.text = Mathf.RoundToInt(_profile.jacketColor * 100f) + "%";
+            if (_pantsColorValue != null) _pantsColorValue.text = Mathf.RoundToInt(_profile.pantsColor * 100f) + "%"; if (_bootsColorValue != null) _bootsColorValue.text = Mathf.RoundToInt(_profile.bootsColor * 100f) + "%";
             if (HairstyleValue != null) HairstyleValue.text = CharacterProfile.HairstyleNames[_profile.hairstyle]; // Причёска.
             if (FaceValue != null) FaceValue.text = CharacterProfile.FaceStyleNames[_profile.faceStyle]; // Лицо.
             if (OutfitValue != null) OutfitValue.text = CharacterProfile.OutfitStyleNames[_profile.outfitStyle]; // Одежда.

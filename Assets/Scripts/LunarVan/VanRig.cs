@@ -42,10 +42,14 @@ namespace LunarVan // Пространство имён игры.
         public Camera CockpitCamera => _cockpitCamera; // Камера водителя.
         // v0.51: точки посадки (глаз) водителя и переднего пассажира. DriverSeatAnchor — эталон (точка глаз водителя, строго вперёд);
         // PassengerSeatAnchor — зеркальный: X = -driverAnchor.localPosition.x, те же Y (высота глаз) и Z (вынос вперёд), localRotation = identity.
-        public static readonly Vector3 DriverSeatAnchorLocalPosition = new Vector3(-0.68f, 2.72f, 2.12f); // Эталон: глаза водителя в осях броневика.
-        public static readonly Vector3 DriverSeatLocalPosition = new Vector3(-0.68f, 1.345f, 2.05f); // Корень водительского кресла (PilotSeat) на полу 0.96 (низ кресла +0.005).
-        public static readonly Vector3 PassengerSeatLocalPosition = new Vector3(0.68f, 1.345f, 2.05f); // Зеркально водительскому: X = -(-0.68) = +0.68 (центр кресла пассажира).
+        public const float SeatBackShift = 0.24f; // v1.28: кресла водителя/пассажира отодвинуты назад от торпедо на 0.24 м (в диапазоне 0.22–0.28).
+        public static readonly Vector3 DriverSeatAnchorLocalPosition = new Vector3(-0.68f, 2.89f, 1.95f); // v1.29: точка посадки/глаз водителя: +0.03 вверх и +0.07 вперёд от v1.28 (2.86, 1.88) — рюкзак и бёдра не проваливаются в спинку/подушку.
+        public static readonly Vector3 DriverSeatLocalPosition = new Vector3(-0.68f, 1.345f, 1.81f); // v1.28: корень водительского кресла (PilotSeat) на полу 0.96; Z 2.05 − 0.24 = 1.81.
+        public static readonly Vector3 PassengerSeatLocalPosition = new Vector3(0.68f, 1.345f, 1.81f); // v1.28: зеркально водительскому (X=+0.68, Z=1.81) — проход между креслами сохранён.
+        public static readonly Vector3 DriverEyeAnchorOffset = new Vector3(0f, 0.05f, 0.08f); // v1.28: камера водителя чуть вперёд (+0.08 м) и вверх (+0.05 м) перед воротником скафандра.
+        public static readonly Vector3 DriverEyeAnchorLocalPosition = DriverSeatAnchorLocalPosition + DriverEyeAnchorOffset; // v1.28: (-0.68, 2.91, 1.96) — точка глаз/камеры водителя (CockpitCamera).
         public Transform DriverSeatAnchor => _driverSeatAnchor; // Точка посадки/глаз водителя (эталон).
+        public Transform DriverEyeAnchor => _driverEyeAnchor; // v1.28: точка камеры водителя (чуть вперёд/вверх от посадочной точки, перед воротником).
         public Transform PassengerSeatAnchor => _passengerSeatAnchor; // Зеркальная точка посадки/глаз пассажира (смотрит строго вперёд).
         public Light[] Headlights => _headlights; // v0.65: четыре реальных Spot Light в круглых фарах на решётке — пробиваются сквозь пыльную бурю.
         public Vector3 PlanetUp => LunarMath.Up(transform.position, World.Planet.Center); // Нормаль планеты.
@@ -150,8 +154,6 @@ namespace LunarVan // Пространство имён игры.
         Transform _steeringWheel; // Пивот руля (вращается вокруг локальной Z).
         Transform _steeringColumn; // v0.74: удлинённый кожух рулевой колонки до новой ступицы.
         Transform _wheelTilt; // Наклонный узел рулевой колонки (в его локальных осях считаются точки хвата).
-        Transform _driveArmsRoot; // Контейнер рук водителя на руле (виден только за рулём).
-        readonly DriveArm[] _driveArms = new DriveArm[2]; // Левая и правая руки водителя.
         // --- Бронированные окна и открытая подвеска ---
         readonly List<ArmorWindow> _armorWindows = new List<ArmorWindow>(); // Все интерактивные боковые окна (по 3 на борт).
         FrontArmorShutter _frontShutter; // v0.24: подвижные бронешторки лобового стекла.
@@ -211,7 +213,7 @@ namespace LunarVan // Пространство имён игры.
         readonly Transform[] _shockRings = new Transform[12]; // Пружинные кольца на амортизаторах (по 3 на колесо).
         Mesh _shockRingMesh; // Общий меш кольца пружины.
         Camera _cockpitCamera; // Камера водителя.
-        Transform _driverSeatAnchor, _passengerSeatAnchor; // v0.51: точки посадки/глаз водителя и пассажира.
+        Transform _driverSeatAnchor, _passengerSeatAnchor, _driverEyeAnchor; // v0.51: точки посадки/глаз водителя и пассажира; v1.28: + точка камеры водителя.
         readonly Light[] _headlights = new Light[4]; // v0.65: 4 круглые фары (внешняя/внутренняя слева и справа) — реальные Spot Lights из линз FBX-решётки.
         // Локальные координаты центров 4 круглых фар FBX-модели (Hull_Headlights: x ±1.245 / ±0.845, y 1.50, линза z≈4.94) — свет строго из линз.
         static readonly Vector3[] HeadlightLensLocalPositions = { new Vector3(-1.245f, 1.50f, 4.955f), new Vector3(-0.845f, 1.50f, 4.955f), new Vector3(0.845f, 1.50f, 4.955f), new Vector3(1.245f, 1.50f, 4.955f) };
@@ -220,14 +222,8 @@ namespace LunarVan // Пространство имён игры.
         Mesh[] _mirrorScreenMeshes = new Mesh[3]; // Меши экранов зеркал (с развёрнутыми по X UV).
         Material[] _mirrorScreenMats = new Material[3]; // Материалы экранов зеркал.
 
-        // Рука водителя на руле: сегменты, кисть и состояние перехвата (hand-over-hand).
-        class DriveArm
-        {
-            public Transform Upper, Forearm, Elbow, Cuff, Hand; // Верхняя часть, предплечье, локоть, манжета, кисть.
-            public bool UnitMesh; // v0.66: используются Blender-меши DriverHand/DriverSleeve (единичная длина рукава, подробная перчатка).
-            public float Offset; // Текущее угловое смещение хвата от базового положения (для перехвата).
-            public float ReGripFrom, ReGripTo, ReGripT, ReGripDur; // Анимация перехвата: от/к, прогресс 0..1, длительность.
-        }
+        public Transform LeftHandGrip { get; private set; } // v1.22: точка хвата левой руки на вращающемся руле (дочерняя SteeringWheel).
+        public Transform RightHandGrip { get; private set; } // v1.22: точка хвата правой руки на вращающемся руле.
         bool _drivingViewActive; // Активен ли вид из кабины.
         public bool DrivingViewActive => _drivingViewActive; // Публичное чтение.
 
@@ -720,7 +716,7 @@ namespace LunarVan // Пространство имён игры.
             _steeringWheel = wheelPivot; // Пивот руля.
             _wheelTilt = wheelTilt; // Наклонный узел для хвата.
             BuildSteeringColumnExtension(visual, wheelTilt); // v0.74: кожух колонки дотянут от FBX-торпедо до новой ступицы руля.
-            BuildDriveArms(visual, seatMat, hullLight, yellow, armor); // Руки водителя на руле (IK + перехват; цели следуют за смещённым _wheelTilt).
+            BuildSteeringGripTargets(wheelPivot); // v1.22: точки хвата LeftHandGrip/RightHandGrip — дочерние к вращающемуся рулю (для настоящих рук космонавта).
 
             // --- v0.52: складная двухсекционная боковая дверь-гармошка (UpperDoorPanel + LowerDoorPanel) ---
             // SideDoor — неподвижный корень проёма (старый сдвиг вбок по Z удалён). Верхняя створка висит на верхней петле у потолка
@@ -793,7 +789,7 @@ namespace LunarVan // Пространство имён игры.
             // --- Камера водителя: высота и положение прежние, дорога хорошо видна сквозь прозрачное лобовое стекло ---
             GameObject camGo = new GameObject("CockpitCamera"); // Камера.
             camGo.transform.SetParent(transform, false); // Дочерняя.
-            camGo.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.12f); // Голова водителя.
+            camGo.transform.localPosition = DriverEyeAnchorLocalPosition; // v1.28: голова/камера водителя (2.91, 1.96) — впереди воротника скафандра.
             camGo.transform.localRotation = Quaternion.Euler(7f, 0f, 0f); // Лёгкий взгляд вниз на приборы.
             _cockpitCamera = camGo.AddComponent<Camera>(); // Камера.
             _cockpitCamera.fieldOfView = 78f; // Обзор.
@@ -864,6 +860,8 @@ namespace LunarVan // Пространство имён игры.
             Vector3 d = _driverSeatAnchor.localPosition; // Локальные координаты эталона.
             _passengerSeatAnchor = RuntimeKit.Child("PassengerSeatAnchor", transform, new Vector3(-d.x, d.y, d.z)); // X = -driverAnchor.x, те же Y (высота глаз) и Z (вынос вперёд).
             _passengerSeatAnchor.localRotation = Quaternion.identity; // Смотрит строго вперёд, без наклона/крена.
+            _driverEyeAnchor = RuntimeKit.Child("DriverEyeAnchor", transform, DriverEyeAnchorLocalPosition); // v1.28: камера водителя: +0.08 м вперёд и +0.05 м вверх от посадочной точки, перед воротником.
+            _driverEyeAnchor.localRotation = Quaternion.identity; // Строго вперёд.
         }
 
         // Грубый сварной шов: выступающая полоса + «капли» металла вдоль неё (декор, без коллайдеров).
@@ -1146,82 +1144,28 @@ namespace LunarVan // Пространство имён игры.
             collar.transform.localRotation = Quaternion.FromToRotation(Vector3.up, towardDriver); // Вдоль оси колонки.
         }
 
-        // v0.66: создаёт две руки водителя из Blender-моделей DriverSleeve (гладкие рукава) и DriverHand (тактическая перчатка с 5 пальцами,
-        // обхватывающая обод). Fallback — прежние примитивы, если префабы ещё не собраны. Каждый кадр UpdateDriveArms ставит их по IK.
-        void BuildDriveArms(Transform visual, Material sleeve, Material glove, Material cuff, Material joint)
+        // v1.22: целевые точки хвата настоящих рук космонавта — дочерние объекты вращающегося меша руля (SteeringWheel / wheelPivot).
+        // Локальные оси совпадают с рулём: X/Y — плоскость обода, Z — ось руля; при повороте руля точки вращаются вместе с ободом.
+        void BuildSteeringGripTargets(Transform wheelPivot)
         {
-            _driveArmsRoot = RuntimeKit.Child("DriverArms", visual, Vector3.zero); // Контейнер рук в локальных координатах фургона.
-            GameObject sleevePrefab = Resources.Load<GameObject>("Prototype/Vehicle/DriverSleeve"); // Гладкий рукав единичной длины/диаметра.
-            GameObject handPrefab = Resources.Load<GameObject>("Prototype/Vehicle/DriverHand"); // Перчатка, обхватывающая обод.
-            Material gloveMat = RuntimeKit.Lit("CharGlove", new Color(0.20f, 0.23f, 0.27f), 0.20f, 0.30f); // Тёмная тактическая перчатка (PBR-резина/ткань).
-            for (int i = 0; i < 2; i++) // Левая (0) и правая (1) руки.
-            {
-                string s = i == 0 ? "L" : "R"; // Суффикс имени.
-                DriveArm a = new DriveArm(); // Новая рука.
-                a.UnitMesh = sleevePrefab != null && handPrefab != null; // Есть детализированные меши.
-                if (a.UnitMesh)
-                {
-                    a.Upper = SpawnDriveSleeve(sleevePrefab, "DriveUpper" + s, sleeve, cuff, joint); // Верхняя часть рукава.
-                    a.Forearm = SpawnDriveSleeve(sleevePrefab, "DriveForearm" + s, sleeve, cuff, joint); // Предплечье.
-                    a.Hand = SpawnDriveHand(handPrefab, i == 0 ? "LeftHandIK" : "RightHandIK", gloveMat, cuff, joint); // Кисть-перчатка (LeftHandIK/RightHandIK).
-                    a.Elbow = null; a.Cuff = null; // Отдельные шары-локти и грубые манжеты не нужны: рукав гладкий с вшитой манжетой.
-                }
-                else
-                {
-                    a.Upper = RuntimeKit.Primitive(PrimitiveType.Cylinder, "DriveUpper" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.12f, 0.35f, 0.12f), sleeve, Layers.Van, false, 0.35f).transform;
-                    a.Forearm = RuntimeKit.Primitive(PrimitiveType.Cylinder, "DriveForearm" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.10f, 0.35f, 0.10f), sleeve, Layers.Van, false, 0.35f).transform;
-                    a.Elbow = RuntimeKit.Primitive(PrimitiveType.Sphere, "DriveElbow" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.135f, 0.13f, 0.135f), joint, Layers.Van, false, 0.3f).transform;
-                    a.Cuff = RuntimeKit.Primitive(PrimitiveType.Cylinder, "DriveCuff" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.13f, 0.03f, 0.13f), cuff, Layers.Van, false, 0.4f).transform;
-                    a.Hand = RuntimeKit.Primitive(PrimitiveType.Sphere, "DriveHand" + s, _driveArmsRoot, Vector3.zero, new Vector3(0.15f, 0.12f, 0.16f), glove, Layers.Van, false, 0.32f).transform;
-                }
-                _driveArms[i] = a; // Запоминаем руку.
-                if (i == 0 && a.Upper != null) a.Upper.gameObject.SetActive(false); // v0.64: левое плечо/рукав не перекрывает левый нижний край экрана локальной камеры водителя (предплечье и кисть на руле остаются).
-            }
-            _driveArmsRoot.gameObject.SetActive(false); // Пока водитель не за рулём — рук на руле не видно.
-        }
-
-        // v0.66: экземпляр Blender-рукава с ремапом материалов (рукав/складки/манжета).
-        Transform SpawnDriveSleeve(GameObject prefab, string name, Material sleeve, Material cuff, Material joint)
-        {
-            GameObject go = Instantiate(prefab, _driveArmsRoot, false); go.name = name; RuntimeKit.SetLayer(go, Layers.Van); // Экземпляр в контейнере рук.
-            foreach (Renderer r in go.GetComponentsInChildren<Renderer>(true))
-            {
-                if (r == null) continue; string rn = r.gameObject.name; // Имя части.
-                r.sharedMaterial = rn.StartsWith("SleeveTrim") ? cuff : (rn.StartsWith("SleeveFolds") ? joint : sleeve); // Манжета/складки/рукав.
-            }
-            return go.transform; // Готово.
-        }
-
-        // v0.66: экземпляр Blender-перчатки с ремапом материалов (перчатка/тёмные накладки/жёлтая пряжка).
-        Transform SpawnDriveHand(GameObject prefab, string name, Material glove, Material cuff, Material joint)
-        {
-            GameObject go = Instantiate(prefab, _driveArmsRoot, false); go.name = name; RuntimeKit.SetLayer(go, Layers.Van); // Экземпляр в контейнере рук.
-            foreach (Renderer r in go.GetComponentsInChildren<Renderer>(true))
-            {
-                if (r == null) continue; string rn = r.gameObject.name; // Имя части.
-                r.sharedMaterial = rn.StartsWith("Glove") ? glove : (rn.StartsWith("CuffAccent") ? cuff : joint); // Перчатка/накладки/пряжка.
-            }
-            return go.transform; // Готово.
-        }
-
-        // Сбрасывает руки в исходный хват (10 и 2 часа) — вызывается при каждой посадке за руль.
-        void ResetDriveArms()
-        {
-            for (int i = 0; i < _driveArms.Length; i++) // По обеим рукам.
-            {
-                DriveArm a = _driveArms[i]; // Текущая рука.
-                if (a == null) continue; // Не создана.
-                a.Offset = 0f; a.ReGripFrom = 0f; a.ReGripTo = 0f; a.ReGripT = 0f; a.ReGripDur = 0f; // Исходное состояние без перехвата.
-            }
-        }
-
-        // Запускает перехват: кисть отпускает обод, по дуге переходит в новую точку и снова берётся за руль.
-        static void StartReGrip(DriveArm a, float targetOffset)
-        {
-            a.ReGripFrom = a.Offset; // Откуда едем.
-            a.ReGripTo = targetOffset; // Куда перехватываем.
-            a.ReGripT = 0f; // Прогресс в начале.
-            a.ReGripDur = 0.22f; // Длительность перехвата, с.
+            const float gripRadius = SteeringWheelRadius + 0.040f; // v1.29: строго на внешний обод (0.23 + 0.028 трубы + запас перчатки ≈ 0.270) — кисти разведены шире, не упираются в ступицу.
+            const float towardDriverZ = -0.025f; // Смещение к водителю от плоскости обода (ладонь ложится на внешний обод сбоку).
+            // v1.29: хват строго по бокам внешнего обода — «9 часов» (левый край) и «3 часа» (правый край).
+            LeftHandGrip = RuntimeKit.Child("LeftHandGrip", wheelPivot, new Vector3(-gripRadius, 0f, towardDriverZ)); // Левая рука (9 часов).
+            RightHandGrip = RuntimeKit.Child("RightHandGrip", wheelPivot, new Vector3(gripRadius, 0f, towardDriverZ)); // Правая рука (3 часа).
+            // v1.29: локальные оси точек хвата задают естественный хват внешнего обода сбоку:
+            // базис LookRotation(up, back) — большой палец вверх вдоль обода, ладонь внутрь к центру, запястье к водителю;
+            // поворот вокруг вертикали руля (yaw ±22°) разворачивает кисти внутрь (пальцы обхватывают внешний круг сбоку),
+            // наклон вокруг оси руля (pitch −28°) приподнимает кисть, чтобы она продолжала линию предплечья без залома в запястье.
+            Quaternion baseRot = Quaternion.LookRotation(Vector3.up, Vector3.back);
+            // v1.30: ладонь смотрит внутрь к ступице, большой палец — вверх вдоль обода, четыре пальца уходят вперёд
+            // (к торпедо) и обхватывают обод с тыльной, обращённой к приборной панели стороны; без наклона кисти,
+            // который раньше разворачивал пальцы по диагонали и ломал хват.
+            // v1.30b: лёгкий наклон кисти к линии предплечья (локти внизу у корпуса) — пальцы обхватывают обод с обратной
+            // стороны, большой палец на ободе; без сильного наклона v1.29, который разворачивал пальцы по диагонали.
+            LeftHandGrip.localRotation = Quaternion.AngleAxis(14f, Vector3.up) * Quaternion.AngleAxis(-22f, Vector3.right) * baseRot;
+            RightHandGrip.localRotation = Quaternion.AngleAxis(-14f, Vector3.up) * Quaternion.AngleAxis(-22f, Vector3.right) * baseRot;
+            LeftHandGrip.localScale = Vector3.one; RightHandGrip.localScale = Vector3.one;
         }
 
         // Ставит цилиндрический сегмент руки между точками a и b (в локальных координатах фургона).
@@ -1234,92 +1178,6 @@ namespace LunarVan // Пространство имён игры.
             segment.localPosition = (a + b) * 0.5f; // Середина отрезка.
             segment.localRotation = Quaternion.FromToRotation(Vector3.up, delta / len); // Ось Y рукава — вдоль руки.
             segment.localScale = unitMesh ? new Vector3(thickness, len, thickness) : new Vector3(thickness, len * 0.5f + thickness * 0.35f, thickness); // v0.66: единичный меш рукава (длина 1, диаметр 1) vs Unity-цилиндр (высота 2).
-        }
-
-        // Каждый кадр рассчитывает хват рук на ободе с перехватом (hand-over-hand) и двухзвенную IK рук от плеч к кистям.
-        // v0.74: цели LeftHandIK/RightHandIK (rimLocal → _wheelTilt.TransformPoint) привязаны к текущему смещённому _wheelTilt
-        // (Y 2.12, Z 2.52), поэтому кисти автоматически следуют за приподнятым и отодвинутым к водителю ободом.
-        void UpdateDriveArms(float dt)
-        {
-            if (_driveArmsRoot == null || _wheelTilt == null || !_driveArmsRoot.gameObject.activeInHierarchy) return; // Руки видны только за рулём.
-            const float phiDeg = 140f; // Полный угол поворота руля в градусах (совпадает с _steeringWheel.localRotation).
-            const float gripRadius = 0.240f; // Радиус хвата на ободе (чуть снаружи центра обода).
-            const float regripShift = 115f; // На сколько градусов кисть перехватывает при достижении предела.
-            const float upperLen = 0.35f, foreLen = 0.35f; // Длины звеньев руки для IK.
-            const float wristZ = -0.086f; // Локальная Z центра запястья в модели DriverHand (перчатка обхватывает обод в (0,0,+0.025)).
-            float spinDeg = -_steer * phiDeg; // Текущий угол поворота руля: вправо — по часовой стрелке (минус вокруг Z).
-            for (int i = 0; i < 2; i++) // Левая и правая руки.
-            {
-                DriveArm a = _driveArms[i]; // Текущая рука.
-                if (a == null || a.Hand == null) continue; // Не создана.
-                float baseAngle = i == 0 ? 145f : 35f; // Исходный хват: левая на 10 часов, правая на 2 часа.
-                float minAngle = i == 0 ? 70f : -25f; // Нижний предел угла хвата.
-                float maxAngle = i == 0 ? 205f : 110f; // Верхний предел угла хвата.
-                // 1) Анимация уже идущего перехвата.
-                if (a.ReGripDur > 0f) // Перехват активен.
-                {
-                    a.ReGripT += dt / a.ReGripDur; // Прогресс.
-                    if (a.ReGripT >= 1f) { a.ReGripT = 1f; a.ReGripDur = 0f; a.Offset = a.ReGripTo; } // Перехват завершён — кисть снова на ободе.
-                    else { float k = a.ReGripT * a.ReGripT * (3f - 2f * a.ReGripT); a.Offset = Mathf.Lerp(a.ReGripFrom, a.ReGripTo, k); } // Плавная дуга.
-                }
-                else // Перехват не идёт — проверяем, не пора ли перехватить.
-                {
-                    float raw = baseAngle + spinDeg + a.Offset; // Текущий угол хвата на ободе.
-                    if (raw > maxAngle) StartReGrip(a, a.Offset - regripShift); // Ключ ушёл слишком далеко — перехватываем ниже.
-                    else if (raw < minAngle) StartReGrip(a, a.Offset + regripShift); // Ключ ушёл слишком далеко — перехватываем выше.
-                }
-                float angle = baseAngle + spinDeg + a.Offset; // Итоговый угол хвата.
-                float lift = a.ReGripDur > 0f ? Mathf.Sin(Mathf.PI * Mathf.Clamp01(a.ReGripT)) * 0.085f : 0f; // Во время перехвата кисть приподнимается к водителю (локальная -Z руля).
-                float rad = angle * Mathf.Deg2Rad; // Угол в радианах.
-                Vector3 rimLocal = new Vector3(Mathf.Cos(rad) * gripRadius, Mathf.Sin(rad) * gripRadius, -lift); // Точка на ободе в осях wheelTilt.
-                Vector3 handPos = _driveArmsRoot.InverseTransformPoint(_wheelTilt.TransformPoint(rimLocal)); // Точка хвата в локальных осях контейнера рук (не мировых!).
-                Vector3 towardDriver = _driveArmsRoot.InverseTransformVector(_wheelTilt.TransformDirection(new Vector3(0f, 0f, -0.025f))); // Смещение origin кисти к водителю (обод в локальном z=+0.025 модели).
-                // 2) Плечо водителя (чуть ниже и позади камеры, по краям сиденья).
-                Vector3 shoulder = new Vector3(-0.68f + (i == 0 ? -0.28f : 0.28f), 2.22f, 2.09f); // Левое/правое плечо (v0.20: чуть ближе к опущенному рулю).
-                // 3) Ориентация кисти: локальная Y — касательная к ободу, пальцы обхватывают обод вокруг локального центра (0,0,+0.025);
-                //    локальная -Z (запястье) доворачивается вокруг касательной Y к локтю, чтобы предплечье входило в манжету естественно.
-                Quaternion baseRot = _wheelTilt.rotation * Quaternion.Euler(0f, 0f, angle); // Базовый разворот по точке обода.
-                Vector3 handOrigin = handPos + towardDriver; // Origin модели кисти (на 0.025 к водителю от оси обода).
-                Vector3 wristLocal = a.UnitMesh ? new Vector3(-0.002f, 0f, wristZ) : Vector3.zero; // Центр запястья в локальных осях кисти.
-                Vector3 bendHint = new Vector3(i == 0 ? -0.75f : 0.75f, -0.65f, 0f); // Локти наружу и вниз.
-                Vector3 elbow = ComputeDriveElbow(shoulder, handOrigin + _driveArmsRoot.InverseTransformVector(baseRot * wristLocal), upperLen, foreLen, bendHint); // Первичная оценка локтя.
-                float rollDeg = 0f; // Доворот вокруг касательной обода.
-                if (a.UnitMesh)
-                {
-                    Vector3 eLocal = Quaternion.Inverse(baseRot) * (elbow - handOrigin); // Направление на локоть в локальных осях кисти.
-                    rollDeg = Mathf.Clamp(-Mathf.Atan2(eLocal.x, -eLocal.z) * Mathf.Rad2Deg, -36f, 36f); // Совмещаем локальную -Z (запястье) с направлением к локтю.
-                }
-                Quaternion handRot = baseRot * Quaternion.AngleAxis(rollDeg, Vector3.up); // Итоговый поворот кисти (Y остаётся касательной к ободу).
-                Vector3 wristTarget = a.UnitMesh ? handOrigin + _driveArmsRoot.InverseTransformVector(handRot * wristLocal) : handOrigin; // Цель IK — запястье (или центр кисти в fallback).
-                elbow = ComputeDriveElbow(shoulder, wristTarget, upperLen, foreLen, bendHint); // Финальный локоть под запястье.
-                if (a.UnitMesh) { Vector3 e2 = Quaternion.Inverse(baseRot) * (elbow - handOrigin); rollDeg = Mathf.Clamp(-Mathf.Atan2(e2.x, -e2.z) * Mathf.Rad2Deg, -36f, 36f); handRot = baseRot * Quaternion.AngleAxis(rollDeg, Vector3.up); wristTarget = handOrigin + _driveArmsRoot.InverseTransformVector(handRot * wristLocal); elbow = ComputeDriveElbow(shoulder, wristTarget, upperLen, foreLen, bendHint); } // Уточнение после доворота.
-                // 4) Ставим рукава, локоть-fallback, манжету-fallback и кисть.
-                SetArmSegment(a.Upper, shoulder, elbow, a.UnitMesh ? 0.135f : 0.12f, a.UnitMesh); // Верхняя часть рукава (гладкий меш или цилиндр fallback).
-                SetArmSegment(a.Forearm, elbow, wristTarget, a.UnitMesh ? 0.112f : 0.105f, a.UnitMesh); // Предплечье до запястья/кисти.
-                if (a.Elbow != null) { a.Elbow.localPosition = elbow; a.Elbow.localRotation = Quaternion.identity; } // Локтевой сустав только в fallback.
-                Vector3 foreDir = (wristTarget - elbow).normalized; // Направление предплечья.
-                if (a.Cuff != null) { a.Cuff.localPosition = Vector3.Lerp(elbow, wristTarget, 0.82f); a.Cuff.localRotation = Quaternion.FromToRotation(Vector3.up, foreDir); a.Cuff.localScale = new Vector3(0.135f, 0.035f, 0.135f); } // Манжета-fallback.
-                if (a.Hand != null)
-                {
-                    a.Hand.localPosition = handOrigin; // Origin кисти (на 0.025 к водителю от оси обода; модель обхватывает обод в z=+0.025).
-                    a.Hand.rotation = handRot; // Касательная Y + доворот запястья к локтю.
-                    a.Hand.localScale = a.UnitMesh ? Vector3.one : new Vector3(0.15f, 0.12f, 0.16f); // Детализированный Blender-меш уже в метрах.
-                }
-            }
-        }
-
-        // v0.66: двухзвенная IK-оценка локтя (плечо → цель), локоть отводится наружу/вниз по bendHint.
-        static Vector3 ComputeDriveElbow(Vector3 shoulder, Vector3 target, float upperLen, float foreLen, Vector3 bendHint)
-        {
-            Vector3 toTarget = target - shoulder; float dist = toTarget.magnitude; // Вектор и расстояние.
-            float d = Mathf.Clamp(dist, Mathf.Abs(upperLen - foreLen) + 0.04f, upperLen + foreLen - 0.015f); // Ограничиваем достижимостью.
-            Vector3 dir = toTarget / Mathf.Max(dist, 1e-4f); // Единичное направление.
-            float along = (upperLen * upperLen - foreLen * foreLen + d * d) / (2f * d); // Проекция локтя на направление.
-            float height = Mathf.Sqrt(Mathf.Max(0f, upperLen * upperLen - along * along)); // Высота изгиба.
-            Vector3 bend = Vector3.ProjectOnPlane(bendHint, dir); // Перпендикулярно направлению руки.
-            if (bend.sqrMagnitude < 1e-4f) bend = Vector3.ProjectOnPlane(Vector3.down, dir); // Запасной вариант.
-            bend.Normalize(); // Нормируем.
-            return shoulder + dir * along + bend * height; // Позиция локтя.
         }
 
         // Строит гладкий тор (обод руля) в плоскости XY с осью Z: majorR — радиус обода, tubeR — толщина, segU/segV — сегменты.
@@ -2866,7 +2724,7 @@ namespace LunarVan // Пространство имён игры.
         void BuildRearViewMonitor()
         {
             Vector3 monitorPos = new Vector3(1.06f, 2.66f, 2.68f); // Справа у стойки A над торпедой (внутри стекла), не пересекается с потолочной панелью по центру крыши.
-            Vector3 driverEye = new Vector3(-0.68f, 2.72f, 2.12f); // Глаза водителя (позиция CockpitCamera).
+            Vector3 driverEye = DriverEyeAnchorLocalPosition; // v1.28: глаза водителя (позиция CockpitCamera/DriverEyeAnchor).
             Quaternion monitorRot = Quaternion.LookRotation((monitorPos - driverEye).normalized, Vector3.up); // Экран (нормаль -Z) развёрнут к водителю.
             Transform monitor = RuntimeKit.Child("CabinRearMonitor", _visual, monitorPos, monitorRot); // Корень монитора в кабине (имя не совпадает с LegacyPrefixes).
             Material caseMat = RuntimeKit.Lit("RearMonCase", new Color(0.11f, 0.13f, 0.16f), 0.45f, 0.30f); // Металлический корпус.
@@ -3040,8 +2898,7 @@ namespace LunarVan // Пространство имён игры.
             _drivingViewActive = active; // Флаг.
             if (_cockpitCamera != null) _cockpitCamera.enabled = active; // Камера водителя.
             for (int i = 1; i < _mirrorCameras.Length; i++) if (_mirrorCameras[i] != null) _mirrorCameras[i].enabled = active; // Боковые зеркала (v0.49: индекс 0 — камера заднего вида, рендерится вручную RearViewMonitor).
-            if (_driveArmsRoot != null) _driveArmsRoot.gameObject.SetActive(active); // Руки на руле видны только за рулём.
-            if (active) { _manualDoorOpen = false; SideDoorClosed = true; _doorHold = 0f; ResetDriveArms(); } // За рулём дверь и ступени убираются, руки в исходном хвате.
+            if (active) { _manualDoorOpen = false; SideDoorClosed = true; _doorHold = 0f; } // За рулём дверь и ступени убираются.
         }
 
         // v0.32: применение движения кузова от водителя (хост или клиент за рулём) с плавной интерполяцией у остальных.
@@ -3341,7 +3198,7 @@ namespace LunarVan // Пространство имён игры.
         {
             OnBridge = false; CurrentBridgeIndex = -1; BridgeShakeAmount = 0f; _bridgeCreakTimer = 0f; // Сброс.
             if (_bridgeRumbleSource != null) _bridgeRumbleSource.volume = 0f; // Тишина.
-            if (_bridgeCameraOffsetApplied && _cockpitCamera != null) { _cockpitCamera.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.12f); _bridgeCameraOffsetApplied = false; } // Камера на место.
+            if (_bridgeCameraOffsetApplied && _cockpitCamera != null) { _cockpitCamera.transform.localPosition = DriverEyeAnchorLocalPosition; _bridgeCameraOffsetApplied = false; } // Камера на место.
         }
 
         // Физика: гравитация, подвеска, тяга, сцепление, стабилизация.
@@ -3469,7 +3326,6 @@ namespace LunarVan // Пространство имён игры.
                 _wheels[i].rotation = Quaternion.LookRotation(wheelForward, up) * Quaternion.Euler(_spin[i] * Mathf.Rad2Deg, 0f, 0f); // Вращение колеса (ограниченный угол руля).
             }
             UpdateSuspension(); // Рычаги и амортизаторы следуют за фактическим положением колёс.
-            UpdateDriveArms(Time.deltaTime); // Руки водителя на руле: хват, перехват и IK (после поворота руля в Update).
             // v1.13: лёгкая тряска камеры водителя при проезде по мосту (только визуал; базовую позицию камеры не меняем вне моста).
             if (_cockpitCamera != null) // Камера водителя существует.
             {
@@ -3477,11 +3333,11 @@ namespace LunarVan // Пространство имён игры.
                 {
                     float t = Time.time; // Время анимации.
                     Vector3 jitter = new Vector3(Mathf.Sin(t * 47f) * 0.012f, Mathf.Sin(t * 61f + 0.7f) * 0.018f + Mathf.Sin(t * 29f) * 0.008f, 0f) * BridgeShakeAmount; // Мелкая вибрация кресла.
-                    _cockpitCamera.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.12f) + jitter; _bridgeCameraOffsetApplied = true; // Смещение камеры.
+                    _cockpitCamera.transform.localPosition = DriverEyeAnchorLocalPosition + jitter; _bridgeCameraOffsetApplied = true; // Смещение камеры.
                 }
                 else if (_bridgeCameraOffsetApplied) // Только что съехали с моста.
                 {
-                    _cockpitCamera.transform.localPosition = new Vector3(-0.68f, 2.72f, 2.12f); _bridgeCameraOffsetApplied = false; // Возврат камеры.
+                    _cockpitCamera.transform.localPosition = DriverEyeAnchorLocalPosition; _bridgeCameraOffsetApplied = false; // Возврат камеры.
                 }
             }
         }

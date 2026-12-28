@@ -22,6 +22,8 @@ namespace LunarVan // Пространство имён игры.
         public static float MusicVolume = 0.8f; // Музыка/радио.
         public static float SfxVolume = 0.9f; // Эффекты (задел).
         public static float VoiceVolume = 1f; // v1.07: громкость голоса напарников (входящий VoiceChat, 0..1, ползунок 0–100%).
+        public const float DefaultDialogueVolume = 0.85f; // v1.27: громкость сюжетных радиопереговоров/озвучки по умолчанию — 85%.
+        public static float DialogueVolume = DefaultDialogueVolume; // v1.27: громкость всех реплик RadioVoiceProcessor (группа Dialogue), 0..1, ползунок «Диалоги» 0–100%.
         public static bool VoicePushToTalk = true; // v1.07: Push-to-Talk (Вкл по умолчанию); Выкл — постоянная передача с порогом активации.
         public static float MicGain = 1f; // v1.07: усиление микрофона 0..2 (ползунок «Громкость микрофона (усиление)» 0–200%).
         public static float VoiceActivationThreshold = 0.03f; // v1.07: порог отсечения фоновой тишины (RMS 0..1) в режиме постоянной передачи.
@@ -35,7 +37,7 @@ namespace LunarVan // Пространство имён игры.
         public static float CameraShake = 1f; // v0.98: сила покачивания камеры (Head Bobbing), 0 — полностью выключено, 1 — 100%.
         public const string CameraShakePrefKey = "lv_camera_shake"; // Ключ PlayerPrefs.
         public static string SettingsProfilePath => Path.Combine(Application.persistentDataPath, "settings_profile.json"); // Файл профиля настроек.
-        [Serializable] public class SettingsProfileData { public double masterVolume, musicVolume, sfxVolume, voiceVolume, mouseSensitivity, cameraShake; public bool invertMouse; public int resolutionIndex, qualityIndex, fpsIndex; public bool voicePushToTalk; public double micGain, voiceActivationThreshold; public int voiceKey; } // v0.98/v1.03/v1.07: профиль настроек для файла (double — чистые значения).
+        [Serializable] public class SettingsProfileData { public double masterVolume, musicVolume, sfxVolume, voiceVolume, dialogueVolume, mouseSensitivity, cameraShake; public bool invertMouse; public int resolutionIndex, qualityIndex, fpsIndex; public bool voicePushToTalk; public double micGain, voiceActivationThreshold; public int voiceKey; } // v0.98/v1.03/v1.07: профиль настроек для файла (double — чистые значения).
 
         // --- Графика ---
         public static int ResolutionIndex = -1; // Индекс выбранного разрешения (-1 = текущее).
@@ -61,7 +63,7 @@ namespace LunarVan // Пространство имён игры.
         public static readonly GameAction[] Actions =
         {
             GameAction.Forward, GameAction.Back, GameAction.Left, GameAction.Right, GameAction.Jump, GameAction.Sprint,
-            GameAction.Interact, GameAction.Inventory, GameAction.Helmet, GameAction.Radio, GameAction.Map, GameAction.SelfRight
+            GameAction.Interact, GameAction.Inventory, GameAction.Radio, GameAction.Map, GameAction.SelfRight // v1.20: действие Helmet отключено (шлем всегда надет).
         };
 
         // Русские подписи действий для меню настроек.
@@ -77,7 +79,7 @@ namespace LunarVan // Пространство имён игры.
                 case GameAction.Sprint: return "Бег";
                 case GameAction.Interact: return "Взаимодействие (E)";
                 case GameAction.Inventory: return "Рюкзак";
-                case GameAction.Helmet: return "Шлем";
+                case GameAction.Helmet: return "Шлем (отключено)"; // v1.20: клавиша снятия шлема удалена.
                 case GameAction.Door: return "Боковая дверь";
                 case GameAction.Radio: return "Радио";
                 case GameAction.Map: return "Орбитальная карта";
@@ -99,7 +101,7 @@ namespace LunarVan // Пространство имён игры.
                 case GameAction.Sprint: return Key.LeftShift;
                 case GameAction.Interact: return Key.E;
                 case GameAction.Inventory: return Key.Tab;
-                case GameAction.Helmet: return Key.H;
+                case GameAction.Helmet: return Key.None; // v1.20: H больше не снимает/надевает шлем.
                 case GameAction.Door: return Key.G;
                 case GameAction.Radio: return Key.Q;
                 case GameAction.Map: return Key.M;
@@ -117,6 +119,7 @@ namespace LunarVan // Пространство имён игры.
             MusicVolume = PlayerPrefs.GetFloat("lv_vol_music", 0.8f);
             SfxVolume = PlayerPrefs.GetFloat("lv_vol_sfx", 0.9f);
             VoiceVolume = Mathf.Clamp01(PlayerPrefs.GetFloat("lv_vol_voice", 1f)); // Громкость голоса напарников (VoiceChat).
+            DialogueVolume = Mathf.Clamp01(PlayerPrefs.GetFloat("lv_vol_dialogue", ReadDialogueVolumeFromProfile(DefaultDialogueVolume))); // v1.27: громкость диалогов/радиопереговоров (PlayerPrefs, запасной вариант — файл профиля, иначе 85%).
             VoicePushToTalk = PlayerPrefs.GetInt("lv_voice_ptt", 1) == 1; // v1.07: Push-to-Talk включён по умолчанию.
             MicGain = Mathf.Clamp(PlayerPrefs.GetFloat("lv_voice_gain", 1f), 0f, 2f); // v1.07: усиление микрофона 0–200%.
             VoiceActivationThreshold = Mathf.Clamp01(PlayerPrefs.GetFloat("lv_voice_threshold", 0.03f)); // v1.07: порог отсечения тишины.
@@ -130,7 +133,7 @@ namespace LunarVan // Пространство имён игры.
             FpsIndex = Mathf.Clamp(PlayerPrefs.GetInt("lv_fps", 2), 0, FpsOptions.Length - 1); // Лимит FPS.
             _keys = new Key[Enum.GetValues(typeof(GameAction)).Length]; // Массив по числу значений enum (индексы = (int)GameAction, включая неиспользуемую Door).
             for (int i = 0; i < _keys.Length; i++) _keys[i] = Key.None; // По умолчанию — без клавиши.
-            foreach (GameAction a in Actions) _keys[(int)a] = (Key)PlayerPrefs.GetInt("lv_key_" + a, (int)DefaultKey(a)); // Читаем настройку или default.
+            foreach (GameAction a in Actions) { Key kk = (Key)PlayerPrefs.GetInt("lv_key_" + a, (int)DefaultKey(a)); if (kk == Key.None) kk = DefaultKey(a); _keys[(int)a] = kk; } // Читаем настройку или default; v1.28: битый/пустой Key.None не допускаем.
             if (_keys[(int)GameAction.Door] == Key.None) _keys[(int)GameAction.Door] = DefaultKey(GameAction.Door); // Неиспользуемое действие — на всякий случай.
         }
 
@@ -141,6 +144,7 @@ namespace LunarVan // Пространство имён игры.
             PlayerPrefs.SetFloat("lv_vol_music", MusicVolume);
             PlayerPrefs.SetFloat("lv_vol_sfx", SfxVolume);
             PlayerPrefs.SetFloat("lv_vol_voice", Mathf.Clamp01(VoiceVolume));
+            PlayerPrefs.SetFloat("lv_vol_dialogue", Mathf.Clamp01(DialogueVolume)); // v1.27: громкость диалогов/радиопереговоров.
             PlayerPrefs.SetInt("lv_voice_ptt", VoicePushToTalk ? 1 : 0);
             PlayerPrefs.SetFloat("lv_voice_gain", Mathf.Clamp(MicGain, 0f, 2f));
             PlayerPrefs.SetFloat("lv_voice_threshold", Mathf.Clamp01(VoiceActivationThreshold));
@@ -161,7 +165,7 @@ namespace LunarVan // Пространство имён игры.
         {
             try
             {
-                SettingsProfileData d = new SettingsProfileData { masterVolume = Math.Round((double)Mathf.Clamp01(MasterVolume), 3), musicVolume = Math.Round((double)MusicVolume, 3), sfxVolume = Math.Round((double)SfxVolume, 3), voiceVolume = Math.Round((double)Mathf.Clamp01(VoiceVolume), 3), mouseSensitivity = Math.Round((double)MouseSensitivity, 4), cameraShake = Math.Round((double)Mathf.Clamp01(CameraShake), 3), invertMouse = InvertMouse, resolutionIndex = ResolutionIndex, qualityIndex = QualityIndex, fpsIndex = FpsIndex, voicePushToTalk = VoicePushToTalk, micGain = Math.Round((double)Mathf.Clamp(MicGain, 0f, 2f), 3), voiceActivationThreshold = Math.Round((double)Mathf.Clamp01(VoiceActivationThreshold), 3), voiceKey = SanitizeVoiceKey(VoiceKeyCode) }; // v1.03/v1.07: чистые значения в settings_profile.json.
+                SettingsProfileData d = new SettingsProfileData { masterVolume = Math.Round((double)Mathf.Clamp01(MasterVolume), 3), musicVolume = Math.Round((double)MusicVolume, 3), sfxVolume = Math.Round((double)SfxVolume, 3), voiceVolume = Math.Round((double)Mathf.Clamp01(VoiceVolume), 3), dialogueVolume = Math.Round((double)Mathf.Clamp01(DialogueVolume), 3), mouseSensitivity = Math.Round((double)MouseSensitivity, 4), cameraShake = Math.Round((double)Mathf.Clamp01(CameraShake), 3), invertMouse = InvertMouse, resolutionIndex = ResolutionIndex, qualityIndex = QualityIndex, fpsIndex = FpsIndex, voicePushToTalk = VoicePushToTalk, micGain = Math.Round((double)Mathf.Clamp(MicGain, 0f, 2f), 3), voiceActivationThreshold = Math.Round((double)Mathf.Clamp01(VoiceActivationThreshold), 3), voiceKey = SanitizeVoiceKey(VoiceKeyCode) }; // v1.03/v1.07: чистые значения в settings_profile.json.
                 File.WriteAllText(SettingsProfilePath, JsonUtility.ToJson(d, true));
             }
             catch (Exception) { }
@@ -190,6 +194,27 @@ namespace LunarVan // Пространство имён игры.
                 return d != null ? Mathf.Clamp01((float)d.cameraShake) : fallback;
             }
             catch (Exception) { return fallback; }
+        }
+
+        // v1.27: запасное чтение громкости диалогов из файла профиля (если PlayerPrefs очищен, но профиль сохранён).
+        static float ReadDialogueVolumeFromProfile(float fallback)
+        {
+            try
+            {
+                if (!File.Exists(SettingsProfilePath)) return fallback; // Профиля нет — 85%.
+                string json = File.ReadAllText(SettingsProfilePath); // Текст профиля.
+                if (json.IndexOf("\"dialogueVolume\"", StringComparison.Ordinal) < 0) return fallback; // В старом профиле нет поля — не глушим диалоги, берём 85%.
+                SettingsProfileData d = JsonUtility.FromJson<SettingsProfileData>(json); // Разбор.
+                return d != null ? Mathf.Clamp01((float)d.dialogueVolume) : fallback; // Сохранённый пользователем уровень (включая 0% и 100%).
+            }
+            catch (Exception) { return fallback; }
+        }
+
+        // v1.27: мгновенно задаёт громкость диалогов/радиопереговоров (0..1) и применяет её к группе Dialogue микшера.
+        public static void SetDialogueVolume(float value01)
+        {
+            DialogueVolume = Mathf.Clamp01(value01); // Запоминаем.
+            AudioManager.ApplyVolumes(); // Сразу применяем к микшеру (группа Dialogue).
         }
 
         // v0.98: мгновенно применяет силу покачивания камеры (0..1) без перезапуска сцены.
@@ -260,6 +285,7 @@ namespace LunarVan // Пространство имён игры.
         // Назначает новую клавишу действию и сохраняет настройки.
         public static void SetKey(GameAction a, Key key)
         {
+            if (a == GameAction.Helmet) return; // v1.20: действие шлема отключено и не переназначается.
             if (_keys == null) Load();
             _keys[(int)a] = key;
             Save();
@@ -270,6 +296,16 @@ namespace LunarVan // Пространство имён игры.
         public static System.Collections.Generic.HashSet<GameAction> SimPressed; // Виртуально нажатые в этом кадре действия.
         public static bool SimSeatPressed; // v0.39: тестовое нажатие фиксированной клавиши посадки/выхода из кресла (F).
         public static bool SimHandbrakePressed; // v1.10: тестовое нажатие ручника (физическая клавиша P / KeyCode.P).
+        public static bool SimViewPressed; // v1.21: тестовое нажатие фиксированной клавиши L (переключение 1-е/3-е лицо).
+        // v1.21: фиксированная клавиша L (KeyCode.L / Key.L) — переключение вида от первого/третьего лица.
+        public static bool ViewTogglePressed()
+        {
+            if (SimViewPressed) return true; // Тестовое нажатие.
+            Keyboard k = Keyboard.current; // Текущая клавиатура.
+            if (k == null) return false; // Нет клавиатуры.
+            KeyControl l = k.lKey; // Физическая клавиша L (Key.L = KeyCode.L).
+            return l != null && l.wasPressedThisFrame; // Нажата в этом кадре.
+        }
 
         // v1.10: клавиша ручника — физическая P (KeyCode.P; на русской раскладке — «З»), только когда игрок за рулём.
         public static bool HandbrakePressed()
@@ -334,7 +370,8 @@ namespace LunarVan // Пространство имён игры.
             if (SimPressed != null && SimPressed.Contains(a)) return true; // Тестовое нажатие.
             Keyboard k = Keyboard.current; // Текущая клавиатура.
             if (k == null) return false;
-            KeyControl ctrl = k[KeyFor(a)]; // Контрол нужной клавиши.
+            Key key = KeyFor(a); if (key == Key.None) return false; // v1.28: неактивное действие не читает Keyboard[Key.None] (иначе исключение).
+            KeyControl ctrl = k[key]; // Контрол нужной клавиши.
             return ctrl != null && ctrl.wasPressedThisFrame;
         }
 
@@ -344,7 +381,8 @@ namespace LunarVan // Пространство имён игры.
             if (SimHeld != null && SimHeld.Contains(a)) return true; // Тестовое удержание.
             Keyboard k = Keyboard.current;
             if (k == null) return false;
-            KeyControl ctrl = k[KeyFor(a)];
+            Key key = KeyFor(a); if (key == Key.None) return false; // v1.28: неактивное действие не читает Keyboard[Key.None].
+            KeyControl ctrl = k[key];
             return ctrl != null && ctrl.isPressed;
         }
 
@@ -374,10 +412,10 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Применяет звук и управление (вызывается при загрузке и изменении ползунков «Настройки -> Аудио»).
-        // Громкости Master / Music / SFX / VoiceChat пересчитываются в дБ (20·log10) и идут в группы MainAudioMixer.
+        // Громкости Master / Music / SFX / VoiceChat / Dialogue пересчитываются в дБ (20·log10) и идут в группы MainAudioMixer.
         public static void ApplyAudioAndControls()
         {
-            AudioManager.ApplyVolumes(); // Микшер: Master, SFX, Music, VoiceChat (логарифмический пересчёт в децибелы; 0.0001 → -80 дБ).
+            AudioManager.ApplyVolumes(); // Микшер: Master, SFX, Music, VoiceChat, Dialogue (логарифмический пересчёт в децибелы; 0.0001 → -80 дБ).
         }
 
         // Применяет лимит FPS.

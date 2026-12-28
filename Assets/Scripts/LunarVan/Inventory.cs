@@ -11,6 +11,7 @@ namespace LunarVan // Пространство имён игры.
         public int Count; // Сколько предметов в стаке.
         public int MaxStack; // Максимум в ячейке: 50 для ресурсов/расходников, 1 для инструментов/экипировки (v0.83: единый каталог ItemCatalog).
         public bool IsResource; // true — сырьё/материал, false — инструмент/расходник/экипировка.
+        public HoldPoseType HoldPose; // v1.19: тип хвата в правой кисти (ItemData/ItemCatalog: PistolGrip/PalmHold/CylinderGrip/FlatHold).
         public ItemStack(string id, string displayName, int count, int maxStack, bool isResource)
         {
             Id = id; DisplayName = displayName; Count = count; MaxStack = maxStack; IsResource = isResource; // Сохраняем параметры.
@@ -35,8 +36,9 @@ namespace LunarVan // Пространство имён игры.
             Add("metal_scrap", "Металлолом", 4, ItemCatalog.ResourceMaxStack, true); // Немного металлолома на старт (стак 50).
             Add("ice", "Лёд", 2, ItemCatalog.ResourceMaxStack, true); // Немного льда (стак 50).
             Add("planks", "Доска", 2, ItemCatalog.ResourceMaxStack, true); // v0.83: доски стакаются в один стак (2/50), а не занимают две ячейки.
-            // Стартовый комплект экипировки кладём в рюкзак; при старте игры он автоматически надевается в 5 слотов (EquipStarterGear).
-            for (int i = 0; i < EquipmentRules.StarterIds.Length; i++) Add(EquipmentRules.StarterIds[i], EquipmentRules.StarterNames[i], 1, 1, false); // Шлем, куртка, штаны, ботинки, рюкзак с баллоном.
+            // Стартовый комплект экипировки кладём в рюкзак; шлем (v1.20) — неотъемлемая часть скафандра и всегда в слоте «Голова».
+            for (int i = 0; i < EquipmentRules.StarterIds.Length; i++) { if (EquipmentRules.StarterIds[i] == "helmet") continue; Add(EquipmentRules.StarterIds[i], EquipmentRules.StarterNames[i], 1, 1, false); }
+            EquipPermanentHelmet();
         }
 
         // v1.12: сбрасывает инвентарь к чистому стартовому набору (первый вход друга в кооп-комнату — выдаёт сервер).
@@ -51,20 +53,31 @@ namespace LunarVan // Пространство имён игры.
             Add("metal_scrap", "Металлолом", 4, ItemCatalog.ResourceMaxStack, true); // Стартовые ресурсы.
             Add("ice", "Лёд", 2, ItemCatalog.ResourceMaxStack, true);
             Add("planks", "Доска", 2, ItemCatalog.ResourceMaxStack, true);
-            for (int i = 0; i < EquipmentRules.StarterIds.Length; i++) Add(EquipmentRules.StarterIds[i], EquipmentRules.StarterNames[i], 1, 1, false); // Стартовый комплект в рюкзак.
-            EquipStarterGear(); // И сразу надеваем его.
+            for (int i = 0; i < EquipmentRules.StarterIds.Length; i++) { if (EquipmentRules.StarterIds[i] == "helmet") continue; Add(EquipmentRules.StarterIds[i], EquipmentRules.StarterNames[i], 1, 1, false); } // Стартовый комплект в рюкзак (без шлема).
+            EquipStarterGear(); // И сразу надеваем его (шлем — постоянный).
         }
 
         // Надевает стартовый комплект из рюкзака в слоты экипировки (вызывается при старте новой игры).
         public void EquipStarterGear()
         {
+            EquipPermanentHelmet(); // v1.20: шлем всегда надет (визуальный слот «Голова», не предмет рюкзака).
             for (int i = 0; i < EquipmentRules.StarterIds.Length; i++) // По стартовым предметам.
             {
-                int slot = EquipmentRules.SlotForItem(EquipmentRules.StarterIds[i]); // Нужный слот.
-                if (Equipment[slot] != null) continue; // Уже надето.
-                int idx = FindSlot(EquipmentRules.StarterIds[i]); // Где лежит в рюкзаке.
+                string id = EquipmentRules.StarterIds[i]; if (id == "helmet") continue; // Шлем не берём из рюкзака.
+                int slot = EquipmentRules.SlotForItem(id); // Нужный слот.
+                if (slot < 0 || Equipment[slot] != null) continue; // Уже надето.
+                int idx = FindSlot(id); // Где лежит в рюкзаке.
                 if (idx >= 0) TryEquipFromSlot(idx, slot); // Надеваем.
             }
+        }
+
+        // v1.20: шлем — неотъемлемая часть скафандра. Слот «Голова» всегда содержит шлем; любые копии шлема в рюкзаке/быстрых слотах удаляются.
+        public void EquipPermanentHelmet()
+        {
+            if (Equipment.Length > 0 && (Equipment[0] == null || Equipment[0].Id != "helmet" || Equipment[0].Count <= 0))
+                Equipment[0] = new ItemStack("helmet", "Шлем скафандра", 1, 1, false);
+            for (int i = 0; i < Slots.Length; i++) if (Slots[i] != null && ItemCatalog.NormalizeId(Slots[i].Id) == "helmet") Slots[i] = null;
+            for (int i = 0; i < Quick.Length; i++) if (Quick[i] != null && ItemCatalog.NormalizeId(Quick[i].Id) == "helmet") Quick[i] = null;
         }
 
         // Ищет первую основную ячейку с предметом id (или -1).
@@ -94,6 +107,7 @@ namespace LunarVan // Пространство имён игры.
         public bool TryEquipFromSlot(int mainIndex, int equipSlot)
         {
             if (mainIndex < 0 || mainIndex >= Slots.Length || equipSlot < 0 || equipSlot >= Equipment.Length) return false; // Индексы.
+            if (equipSlot == (int)EquipmentSlot.Head) return false; // v1.20: шлем постоянно надет, слот «Голова» не надевается из рюкзака.
             ItemStack from = Slots[mainIndex]; // Что надеваем.
             if (from == null || from.Count <= 0) return false; // Пусто.
             if (!EquipmentRules.Accepts(equipSlot, from.Id)) return false; // Предмет не для этого слота.
@@ -109,6 +123,7 @@ namespace LunarVan // Пространство имён игры.
         {
             removed = null; // По умолчанию ничего не сняли.
             if (equipSlot < 0 || equipSlot >= Equipment.Length) return false; // Неверный слот.
+            if (equipSlot == (int)EquipmentSlot.Head) return false; // v1.20: шлем нельзя снять.
             ItemStack eq = Equipment[equipSlot]; // Что снимаем.
             if (eq == null) return false; // Слот пуст.
             for (int i = 0; i < Slots.Length; i++) // Ищем свободную ячейку.
@@ -123,6 +138,7 @@ namespace LunarVan // Пространство имён игры.
         public void ForceEquip(int equipSlot, ItemStack item)
         {
             if (equipSlot < 0 || equipSlot >= Equipment.Length) return; // Неверный слот.
+            if (equipSlot == (int)EquipmentSlot.Head) { EquipPermanentHelmet(); return; } // v1.20: слот «Голова» всегда шлем.
             if (item == null) { Equipment[equipSlot] = null; return; } // Пусто.
             if (!EquipmentRules.Accepts(equipSlot, item.Id)) return; // Не подходит.
             Equipment[equipSlot] = item; // Ставим.
@@ -132,6 +148,7 @@ namespace LunarVan // Пространство имён игры.
         // Вызывается при загрузке сохранения, открытии рюкзака и перед каждым добавлением предмета.
         public void Normalize()
         {
+            EquipPermanentHelmet(); // v1.20: слот «Голова» всегда шлем; копии шлема в рюкзаке/быстрых слотах удаляются.
             // 1) Канонизируем метаданные всех слотов по единому каталогу (Id, DisplayName, MaxStack=50/1, IsResource).
             for (int i = 0; i < Slots.Length; i++)
             {
@@ -195,6 +212,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (count <= 0) return 0; // Нечего добавлять.
             string cid = ItemCatalog.NormalizeId(id); if (string.IsNullOrEmpty(cid)) return count; // Нет id — ничего не кладём.
+            if (cid == "helmet") { EquipPermanentHelmet(); return 0; } // v1.20: шлем нельзя положить в рюкзак — он всегда надет.
             ItemDef def = ItemCatalog.Get(cid, displayName, maxStack, isResource); // Единый itemId/название/лимит стака (ресурсы — 50).
             Normalize(); // v0.83: сначала чиним/схлопываем разорванные стаки (например, старые сохранения с maxStack=1).
             int remaining = count; // Сколько ещё нужно положить.

@@ -274,6 +274,7 @@ namespace LunarVan // Пространство имён игры.
         // Каждый кадр обрабатывает Esc: настройки → пауза → открытие паузы.
         void Update()
         {
+            if (WakeUpCutscene.BlocksGameplay || SummitFinaleCutscene.BlocksGameplay) return; // v1.23/v1.25: на вступительной/финальной катсцене и в окне итогов пауза недоступна.
             if (DeathScreen.Instance != null && DeathScreen.Instance.IsShowing) return; // v1.15: экран поражения сам обрабатывает кнопки/настройки; пауза поверх него не открывается.
             bool esc = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame; // Нажат Esc.
             if (_settings != null && _settings.IsOpen) // Настройки открыты.

@@ -32,6 +32,21 @@ namespace LunarVan // Пространство имён игры.
         float _checkpointRequestCooldown; // Антиспам запросов чекпоинтов.
         string _lastWorldJson = "", _lastStormJson = "", _lastHostVehJson = "", _lastClientVehJson = ""; // Кэш последних снимков.
         bool _wasLocalDriver; // Локальный игрок только что был за рулём (нужен финальный снимок «припаркован»).
+        // --- v1.23: синхронная вступительная микрокатсцена (WakeUpCutscene) для всех участников коопа ---
+        public const double IntroLeadSeconds = 0.25; // Запас на доставку RPC до старта (в единицах серверного времени NGO).
+        bool _introRequested; // Хост: локальный WakeUpCutscene запросил решение о вступлении.
+        bool _introDecided; // Решение принято (хост/клиент).
+        bool _introPlay; // Играть ли вступление.
+        double _introStartServer; // Серверное время NGO начала вступления (общее для всех).
+        double _introDuration = WakeUpCutscene.Duration; // Длительность вступления, с.
+        float _introRequestRealtime; // Момент запроса (для таймаута ожидания готовности клиентов).
+        readonly HashSet<ulong> _introReadyClients = new HashSet<ulong>(); // Клиенты, чей мир уже загружен (ClientReadyServerRpc).
+        // --- v1.25: финальная катсцена вершины и синхронные итоги экспедиции ---
+        bool _finaleStarted; double _finaleStartServer; float _finaleDuration; string _finaleSummaryJson = ""; // Расписание показа и итоговый JSON.
+        readonly Dictionary<ulong, FinalePlayerStat> _clientRunStats = new Dictionary<ulong, FinalePlayerStat>(); // Вклад клиентов (кристаллы/пробы) для итогового окна.
+        public string FinaleSummaryJson => _finaleSummaryJson; // Последние итоги от хоста (JSON).
+        public bool FinaleStarted => _finaleStarted; // Финальная катсцена уже запущена хостом.
+        public IEnumerable<KeyValuePair<ulong, FinalePlayerStat>> ClientRunStats => _clientRunStats; // Вклад клиентов (для BuildFinaleSummaryHost).
         readonly HashSet<int> _knownTaken = new HashSet<int>(); // Уже известные подобранные предметы (клиент).
         readonly HashSet<string> _knownTakenDropped = new HashSet<string>(); // v0.86: уже известные подобранные выброшенные предметы (по ключу).
         readonly HashSet<int> _knownRead = new HashSet<int>(); // Уже известные прочитанные почтоматы (клиент).
@@ -137,6 +152,8 @@ namespace LunarVan // Пространство имён игры.
             if (world == null) return; // Нет мира.
             if (_bound && _world == world) return; // Уже привязан к этому миру.
             _world = world; _bound = true; // Запоминаем.
+            _introRequested = false; _introDecided = false; _introPlay = false; _introStartServer = 0.0; _introReadyClients.Clear(); // v1.23: новый мир — новое решение о вступлении.
+            _finaleStarted = false; _finaleStartServer = 0.0; _finaleDuration = 0f; _finaleSummaryJson = ""; _clientRunStats.Clear(); // v1.25: новый мир — чистые итоги и финал.
             _knownTaken.Clear(); _knownTakenDropped.Clear(); _knownRead.Clear(); // Сброс известных множеств.
             _lastWorldJson = ""; _lastStormJson = ""; _lastHostVehJson = ""; _lastClientVehJson = ""; // Сброс кэша.
             if (IsServer) // Хост.
@@ -306,13 +323,120 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
+        // ——— v1.23: синхронная вступительная микрокатсцена ———
+        // Хост: запрос от локального WakeUpCutscene (play=true — новая экспедиция, false — продолжение из сохранения).
+        public void HostRequestIntroCutscene(bool play)
+        {
+            if (!IsServer) return; // Только сервер.
+            _introRequested = true; _introDecided = false; _introPlay = play; _introStartServer = 0.0; _introRequestRealtime = Time.unscaledTime; _introReadyClients.Clear(); // Сброс ожидания.
+            if (!play) DecideIntro(false); // Продолжение из сохранения — вступления нет, сразу сообщаем клиентам.
+        }
+
+        // Хост: «Продолжить» без локального вступления — всем клиентам сразу решение «не играть».
+        public void SkipIntroForAll() { HostRequestIntroCutscene(false); }
+
+        // Хост: принимает окончательное решение и рассылает общее серверное время старта всем клиентам.
+        void DecideIntro(bool play)
+        {
+            if (!IsServer) return; // Только сервер.
+            _introDecided = true; _introPlay = play; _introDuration = WakeUpCutscene.Duration; // Фиксируем.
+            _introStartServer = play && NetworkManager != null ? NetworkManager.ServerTime.Time + IntroLeadSeconds : 0.0; // Небольшой запас на доставку RPC.
+            IntroCutsceneDecisionClientRpc(ulong.MaxValue, _introPlay, _introStartServer, _introDuration); // Всем клиентам (0 — признак broadcast).
+            Debug.Log("[CoopSession] Intro cutscene decision: play=" + _introPlay + " startServer=" + _introStartServer.ToString("F2") + " duration=" + _introDuration); // Лог.
+        }
+
+        // Хост: ждём готовности уже подключённых клиентов (или таймаута), затем стартуем вступление синхронно у всех.
+        void UpdateIntroHost()
+        {
+            if (!IsServer || !_introRequested || _introDecided) return; // Нечего решать.
+            if (!_introPlay) { DecideIntro(false); return; } // Вступление не нужно.
+            bool allReady = true; int clients = 0; // Проверяем всех клиентов, кроме хоста.
+            if (NetworkManager != null)
+            {
+                foreach (ulong id in NetworkManager.ConnectedClientsIds)
+                {
+                    if (id == NetworkManager.LocalClientId) continue; // Хост.
+                    clients++; if (!_introReadyClients.Contains(id)) allReady = false; // Клиент ещё не готов.
+                }
+            }
+            if (clients == 0 || allReady || Time.unscaledTime - _introRequestRealtime > 3.0f) DecideIntro(true); // Стартуем (или по таймауту, чтобы не застрять).
+        }
+
+        // Клиент/хост: опубликованное решение о вступлении (используется WakeUpCutscene).
+        public bool TryGetIntroSchedule(out bool decided, out bool play, out double startServer, out double duration)
+        {
+            decided = _introDecided; play = _introPlay; startServer = _introStartServer; duration = _introDuration; return _introDecided; // Снимок.
+        }
+
+        // Сервер → клиентам: решение о вступлении и общее серверное время начала. targetClientId == ulong.MaxValue — всем; иначе персонально (поздний вход).
+        [Rpc(SendTo.NotServer)] public void IntroCutsceneDecisionClientRpc(ulong targetClientId, bool play, double startServer, double duration)
+        {
+            if (IsServer) return; // Только клиенты.
+            if (targetClientId != ulong.MaxValue && (NetworkManager == null || NetworkManager.LocalClientId != targetClientId)) return; // Чужое персональное сообщение.
+            _introDecided = true; _introPlay = play; _introStartServer = startServer; _introDuration = duration > 0.1 ? duration : WakeUpCutscene.Duration; // Запоминаем расписание.
+            Debug.Log("[CoopSession] Intro cutscene schedule from host: play=" + play + " startServer=" + startServer.ToString("F2") + " dur=" + _introDuration + " localServerTime=" + (NetworkManager != null ? NetworkManager.ServerTime.Time.ToString("F2") : "n/a")); // Лог.
+        }
+
+        // ——— v1.26: синхронный пропуск активной радиопередачи/аудио по G для всех участников ———
+        public void HostRadioSkip() // Хост (или одиночка через прямой вызов): локально остановить и разослать RPC всем клиентам.
+        {
+            if (!IsServer) return; RadioVoiceProcessor.SkipAllLocal(); PlayRadioSkipClientRpc(); // Сначала локальный пропуск (и досрочное завершение финала/итоги), затем RPC клиентам.
+        }
+        [Rpc(SendTo.Server)] public void RequestRadioSkipServerRpc(RpcParams rpcParams = default) // Любой клиент нажал G → ServerRpc хосту.
+        {
+            if (!IsServer) return; HostRadioSkip(); // Хост выполняет синхронный пропуск для всех.
+        }
+        [Rpc(SendTo.NotServer)] public void PlayRadioSkipClientRpc() // Хост → всем клиентам: остановить реплику/субтитры в тот же момент.
+        {
+            if (IsServer) return; RadioVoiceProcessor.SkipAllLocal();
+        }
+
+        // ——— v1.25: финальная катсцена вершины и синхронные итоги экспедиции ———
+        public void BroadcastSummitFinale(double startServer, float duration) // Хост → всем клиентам: общее серверное время старта.
+        {
+            if (!IsServer) return; _finaleStarted = true; _finaleStartServer = startServer; _finaleDuration = duration; _finaleSummaryJson = "";
+            StartSummitFinaleClientRpc(startServer, duration);
+        }
+        [Rpc(SendTo.NotServer)] public void StartSummitFinaleClientRpc(double startServer, float duration)
+        {
+            if (IsServer) return; _finaleStarted = true; _finaleStartServer = startServer; _finaleDuration = duration;
+            if (CoopNetwork.World != null) CoopNetwork.World.StartSummitFinaleClient(startServer, duration); // Клиент запускает катсцену по общему времени.
+        }
+        [Rpc(SendTo.Server)] public void RequestSummitFinaleServerRpc(RpcParams rpcParams = default) // Клиент активировал терминал с квотой → хост запускает финал для всех.
+        {
+            if (!IsServer) return; if (CoopNetwork.World != null) CoopNetwork.World.BeginSummitFinaleHost();
+        }
+        [Rpc(SendTo.Server)] public void SubmitRunStatsServerRpc(string nickname, int crystals, int samples, RpcParams rpcParams = default) // Вклад клиента в квоту.
+        {
+            if (!IsServer) return; ulong sender = rpcParams.Receive.SenderClientId; string nm = string.IsNullOrWhiteSpace(nickname) ? "Напарник" : nickname.Trim();
+            _clientRunStats[sender] = new FinalePlayerStat { name = nm, crystals = Mathf.Max(0, crystals), samples = Mathf.Max(0, samples), host = false };
+        }
+        public void HostBroadcastFinaleSummary(FinaleSummaryData data) // Хост → всем: итоговые данные окна «ЭКСПЕДИЦИЯ ЗАВЕРШЕНА».
+        {
+            if (!IsServer || data == null) return; _finaleSummaryJson = JsonUtility.ToJson(data); ShowFinaleSummaryClientRpc(_finaleSummaryJson);
+        }
+        [Rpc(SendTo.NotServer)] public void ShowFinaleSummaryClientRpc(string json)
+        {
+            if (IsServer) return; _finaleSummaryJson = json ?? ""; if (CoopNetwork.World != null) CoopNetwork.World.ApplyFinaleSummaryNetwork(_finaleSummaryJson);
+        }
+
+        // ——— v1.24: сюжетный радиоперехват на серпантине — всем участникам одновременно ———
+        public void BroadcastClimbIntercept() { if (IsServer) PlayClimbInterceptClientRpc(); } // Хост → клиентам.
+        [Rpc(SendTo.NotServer)] public void PlayClimbInterceptClientRpc() { if (IsServer) return; if (CoopNetwork.World != null) CoopNetwork.World.PlayClimbRadioInterceptNetwork(); } // Клиент запускает radio_intercept локально.
+
         // ——— RPC клиента → серверу: запросы действий и готовность ———
         [Rpc(SendTo.Server)] public void ClientReadyServerRpc(RpcParams rpcParams = default)
         {
             if (!IsServer || !_bound) return; // Только сервер с готовым миром.
             ulong sender = rpcParams.Receive.SenderClientId; // Кто прислал готовность.
+            _introReadyClients.Add(sender); // v1.23: мир клиента готов — можно стартовать синхронное вступление.
             SpawnProxy(sender); // Спавним отдельный префаб игрока именно этому клиенту (его сцена уже загружена).
             SendFullSyncToAll(); // Клиент сразу получает актуальное состояние мира/бури/броневика.
+            if (_introDecided) // v1.23: поздний вход/готовность после решения — сообщаем клиенту, играть ли вступление.
+            {
+                bool play = _introPlay && NetworkManager != null && (NetworkManager.ServerTime.Time < _introStartServer + _introDuration - 0.05);
+                IntroCutsceneDecisionClientRpc(sender, play, _introStartServer, _introDuration); // Персонально этому клиенту.
+            }
         }
 
         [Rpc(SendTo.Server)] public void RequestPickupServerRpc(int index)
@@ -476,6 +600,7 @@ namespace LunarVan // Пространство имён игры.
 
         void UpdateHost(float dt)
         {
+            UpdateIntroHost(); // v1.23: синхронный старт вступления, как только все клиенты готовы.
             if (_world == null) return; // Нет мира.
             // Мир: жилы, буровые, предметы, чекпоинты, почтоматы.
             _worldTimer -= dt; if (_worldTimer <= 0f) { _worldTimer = WorldSyncInterval; string json = BuildWorldJson(); if (json != _lastWorldJson) { _lastWorldJson = json; ApplyWorldClientRpc(json); } }

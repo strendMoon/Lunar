@@ -159,7 +159,7 @@ namespace LunarVan // Пространство имён игры.
             UiWidgets.MakeButton(_mainPanel, "НАСТРОЙКИ", 0f, y, 460f, 60f, OpenSettings, 24); // Настройки.
             y += 74f;
             UiWidgets.MakeButton(_mainPanel, "ВЫЙТИ", 0f, y, 460f, 60f, () => Application.Quit(), 24); // Выход.
-            RuntimeKit.UiText("Footer", _mainPanel, "LUNAR BOARD · v1.16.0 · кооп по Radmin VPN (IPv4:7777) · остров 6×10 км · серпантин 12,9 км · 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
+            RuntimeKit.UiText("Footer", _mainPanel, "LUNAR BOARD · v1.17.0 · кооп по Radmin VPN (IPv4:7777) · остров 6×10 км · серпантин 12,9 км · 4 биома", RuntimeKit.UiFont(), 15, Muted, TextAnchor.LowerLeft, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), new Vector2(600f, 40f)); // Подвал.
 
             // Панель «Создать комнату» (лобби хоста, v0.32).
             _roomPanel = RuntimeKit.UiPanel("RoomPanel", canvasGo.transform, new Color(0f, 0f, 0f, 0.72f), Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero); // Затемнение.

@@ -36,6 +36,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             EnsureGameplayMusicImport(); // v0.97: музыка игровой сцены — PCM без пауз на стыке (кроссфейд-петля 3 с в GameplayMusicController).
             EnsureEngineLoopImport(); // v0.99: основной звук двигателя броневика — PCM/моно/DecompressOnLoad, бесшовный Crossfade Loop (loop=true без пауз).
             EnsureFootstepSingleImport(); // v1.01: одиночный шаг персонажа (Step_Single/step_char.wav) — PCM/моно/DecompressOnLoad, без зацикливания, PlayOneShot.
+            EnsureRadioVoiceImport(); // v1.23: три радиореплики «Гелиоса» (Assets/Audio/Voice) — PCM/моно/DecompressOnLoad; DSP-рация применяется в рантайме, исходники не меняются.
             AudioLibrary lib = AssetDatabase.LoadAssetAtPath<AudioLibrary>(LibraryPath); // Существующая библиотека.
             if (lib == null) // Ещё не создана.
             {
@@ -59,7 +60,8 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
                 Entry(SfxId.LowBatteryWarning, "Vehicle/low_battery_beep.wav"), // Предупреждение низкого заряда батареи (v0.25).
                 Entry(SfxId.HandbrakeRatchet, "Vehicle/handbrake_ratchet.wav"), // v1.10: механическая трещотка ручника (группа SFX).
                 Entry(SfxId.BridgeRumble, "Vehicle/bridge_rumble.wav"), Entry(SfxId.BridgeCreak, "Vehicle/bridge_creak.wav"), // v1.13: гул/скрип мостов при проезде (группа SFX).
-                Entry(SfxId.WaterSplash, "Vehicle/water_splash.wav"), Entry(SfxId.SuitShortCircuit, "Vehicle/suit_short_circuit.wav") // v1.16: всплеск токсичной воды и короткое замыкание скафандра.
+                Entry(SfxId.WaterSplash, "Vehicle/water_splash.wav"), Entry(SfxId.SuitShortCircuit, "Vehicle/suit_short_circuit.wav"), // v1.16: всплеск токсичной воды и короткое замыкание скафандра.
+                Entry(SfxId.BeltLatch, "Vehicle/belt_latch.wav") // v1.18: короткая защёлка поясного крепления (смена предмета с пояса).
             };
             lib.sfx = entries.ToArray(); // Записываем таблицу.
             lib.footstepsRegolith = Bank("Footsteps/regolith_", 4); // 4 вариации реголита.
@@ -71,6 +73,9 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             lib.gameplayMusic = Clip("Music/GameplayMusic.wav"); // v0.97: фоновая музыка игровой сцены (GameScene).
             lib.suffocation = Clip("Vehicle/suffocation.ogg"); // Удушье.
             lib.radiationTick = Clip("Vehicle/radiation_tick.ogg"); // Радиационный тик.
+            lib.introHelios = Clip("Voice/intro_helios.wav"); // v1.23: вступление «Гелиоса» на старте экспедиции.
+            lib.radioIntercept = Clip("Voice/radio_intercept.wav"); // v1.23: радиоперехват.
+            lib.outroHelios = Clip("Voice/outro_helios.wav"); // v1.23: финал экспедиции.
             EditorUtility.SetDirty(lib); // Помечаем изменённым.
             AssetDatabase.SaveAssets(); // Сохраняем ассет и метаданные.
             int missing = 0; // Счётчик неназначенных.
@@ -78,6 +83,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             if (lib.footstepsRegolith == null || lib.footstepsMetal == null || lib.footstepsVan == null || lib.footstepsRegolith.Length < 4 || lib.footstepsMetal.Length < 4 || lib.footstepsVan.Length < 4) missing++; // Проверка шагов.
             if (lib.footstepSingle == null) missing++; // v1.01: проверка одиночного шага.
             if (lib.radioTishina == null || lib.radioWave666 == null || lib.suffocation == null || lib.radiationTick == null) missing++; // Проверка радио/игрока.
+            if (lib.introHelios == null || lib.radioIntercept == null || lib.outroHelios == null) missing++; // v1.23: проверка радиореплик «Гелиоса».
             Debug.Log($"[LunarVan] AudioLibrary готова: sfx={lib.sfx.Length}, footsteps=12, footstepSingle={(lib.footstepSingle != null ? lib.footstepSingle.name : "null")}, radio=2, missing={missing}, path={LibraryPath}"); // Лог.
             if (missing > 0) Debug.LogError("[LunarVan] AudioLibrary: часть клипов не назначена — проверьте файлы в Assets/Audio."); // Ошибка.
         }
@@ -110,6 +116,14 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
 
         // v1.01: импорт одиночного шага Assets/Audio/Footsteps/Step_Single/step_char.wav — PCM, mono, DecompressOnLoad, preload (PlayOneShot, без Loop).
         public static void EnsureFootstepSingleImport() { ConfigurePcmMonoClip(AudioRoot + "/Footsteps/Step_Single/step_char.wav"); }
+
+        // v1.23: импорт трёх радиореплик «Гелиоса» Assets/Audio/Voice/*.wav — PCM/моно/DecompressOnLoad (без изменения исходного содержимого).
+        public static void EnsureRadioVoiceImport()
+        {
+            ConfigurePcmMonoClip(AudioRoot + "/Voice/intro_helios.wav"); // Вступление.
+            ConfigurePcmMonoClip(AudioRoot + "/Voice/radio_intercept.wav"); // Радиоперехват.
+            ConfigurePcmMonoClip(AudioRoot + "/Voice/outro_helios.wav"); // Финал.
+        }
 
         static void ConfigurePcmMonoClip(string path)
         {

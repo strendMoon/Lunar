@@ -12,7 +12,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     public static class PrototypeSetup
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
-        public const string BuildVersion = "v1.16.0"; // v1.16.0: актуальная версия Windows-билда (имя zip-архива и документации).
+        public const string BuildVersion = "v1.17.0"; // v1.17.0: актуальная версия Windows-билда (имя zip-архива и документации).
 
         // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
         [MenuItem("Lunar Board/Создать сцену прототипа")]
@@ -32,7 +32,6 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.LaserCutterAssetSetup.EnsureAssets(); // v0.64: детализированный лазерный резак LaserCutter.fbx → prefab в Resources/Prototype/HandItems.
             LunarVan.EditorTools.LunarResourcesAssetSetup.EnsureAssets(); // v0.69: детализированные модели ресурсов/лута Resources/*.fbx → префабы и материалы Res* (GPU Instancing).
             LunarVan.EditorTools.LunarStormAssetSetup.EnsureAssets(); // v0.70: постоянные круглая текстура пыли и Unlit/Transparent/Soft Particles материалы бури.
-            LunarVan.EditorTools.DriverArmAssetSetup.EnsureAssets(); // v0.66: руки водителя DriverHand/DriverSleeve из Blender → префабы для IK на руле.
             LunarVan.EditorTools.StylizedCrewAssetSetup.EnsureAssets(); // v0.55: стилизованный персонаж StylizedCrewMember.fbx (Blender, Armature+веса) → префаб в Resources/Prototype/Character.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Потом сцена.
@@ -57,7 +56,6 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.LaserCutterAssetSetup.EnsureAssets(); // v0.64: детализированный лазерный резак LaserCutter.fbx → prefab в Resources/Prototype/HandItems.
             LunarVan.EditorTools.LunarResourcesAssetSetup.EnsureAssets(); // v0.69: детализированные модели ресурсов/лута Resources/*.fbx → префабы и материалы Res* (GPU Instancing).
             LunarVan.EditorTools.LunarStormAssetSetup.EnsureAssets(); // v0.70: постоянные круглая текстура пыли и Unlit/Transparent/Soft Particles материалы бури.
-            LunarVan.EditorTools.DriverArmAssetSetup.EnsureAssets(); // v0.66: руки водителя DriverHand/DriverSleeve из Blender → префабы для IK на руле.
             LunarVan.EditorTools.StylizedCrewAssetSetup.EnsureAssets(); // v0.55: стилизованный персонаж StylizedCrewMember.fbx (Blender, Armature+веса) → префаб в Resources/Prototype/Character.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             CreateScene(); // Создаём сцену.
@@ -291,7 +289,6 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             LunarVan.EditorTools.LaserCutterAssetSetup.EnsureAssets(); // v0.64: детализированный лазерный резак LaserCutter.fbx → prefab в Resources/Prototype/HandItems.
             LunarVan.EditorTools.LunarResourcesAssetSetup.EnsureAssets(); // v0.69: детализированные модели ресурсов/лута Resources/*.fbx → префабы и материалы Res* (GPU Instancing).
             LunarVan.EditorTools.LunarStormAssetSetup.EnsureAssets(); // v0.70: постоянные круглая текстура пыли и Unlit/Transparent/Soft Particles материалы бури.
-            LunarVan.EditorTools.DriverArmAssetSetup.EnsureAssets(); // v0.66: руки водителя DriverHand/DriverSleeve из Blender → префабы для IK на руле.
             LunarVan.EditorTools.StylizedCrewAssetSetup.EnsureAssets(); // v0.55: стилизованный персонаж StylizedCrewMember.fbx (Blender, Armature+веса) → префаб в Resources/Prototype/Character.
             LunarVan.EditorTools.LunarTerrainAssetSetup.EnsureAssets(); // v0.27 (шаг 1 карты): запечённый Unity Terrain 2000×8000 м.
             LunarGraphicsUpgrade.ApplyAll(); // v0.59: графический апгрейд (PBR-текстуры/материалы/SSAO/тени/Terrain PBR-слои).

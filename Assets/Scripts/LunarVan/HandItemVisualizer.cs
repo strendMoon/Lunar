@@ -93,6 +93,7 @@ namespace LunarVan // Пространство имён игры.
                         case "planks": lp = new Vector3(0f, -0.04f, 0.02f); le = new Vector3(0f, 0f, 8f); sc = 0.28f; break;
                         case "polymer": lp = new Vector3(0f, -0.07f, 0.04f); le = new Vector3(0f, 0f, -8f); sc = 0.27f; break;
                     }
+                    lp = Vector3.zero; // v1.17.2: предмет центрируется в кулаке (сокет = центр хвата на кости HandR), модель направлена вперёд по -Y кисти.
                     inst.transform.localPosition = lp; inst.transform.localRotation = Quaternion.Euler(le); inst.transform.localScale = Vector3.one * sc;
                     RuntimeKit.SetLayer(inst, 0);
                     return root;
@@ -284,11 +285,15 @@ namespace LunarVan // Пространство имён игры.
         public const float MiningVibrationRotAmplitude = 0.85f; // Максимум доворота руки, градусы (0.5–1.0°).
         public const float MiningVibrationFrequency = 26f; // Частота плавного шума Перлина (высокочастотная мягкая вибрация).
         public const float LaserUsePitch = -0.9f, LaserUseYaw = 0.3f, LaserUseRoll = 0.45f; // Импульс резака/сканера: ~1° вместо −28°/10°/14° (в 10+ раз тише).
-        public const float ReachSeconds = 0.22f; // Фаза 1: замах за спину к рюкзаку (0.2–0.25 с).
-        public const float BringSeconds = 0.25f; // Фаза 3: вынос предмета в рабочую стойку.
-        public const float ReturnSeconds = 0.20f; // Возврат пустой руки в Idle.
-        public const float EquipDrawTotalSeconds = ReachSeconds + BringSeconds; // Полное доставание.
-        public const float EquipPutAwayTotalSeconds = ReachSeconds + ReturnSeconds; // Полное убирание.
+        // v1.18: смена предмета с пояса (правого бедра): фаза 1 — опускание к бедру 0.25 с, подмена в нижней точке, фаза 2 — подъём в стойку 0.30 с.
+        public const float ReachSeconds = 0.25f; // Фаза 1 (HolsterToBelt/ReachBelt): рука опускается к правому бедру/поясу.
+        public const float BringSeconds = 0.30f; // Фаза 2 (EquipFromBelt): подъём нового предмета с пояса в рабочую стойку.
+        public const float ReturnSeconds = 0.20f; // Возврат пустой руки с пояса в Idle (ReturnFromBelt).
+        public const float EquipDrawTotalSeconds = ReachSeconds + BringSeconds; // Полная смена предмета 0.55 с (0.45–0.60 с).
+        public const float EquipPutAwayTotalSeconds = ReachSeconds + ReturnSeconds; // Уборка на пояс/в пустой слот 0.45 с.
+        // v1.19: 4 типа хвата (ItemCatalog.HoldPoseFor / ItemStack.HoldPose) + жёсткий зазор от поверхности ладони/перчатки.
+        public const float HoldPoseCrossFadeSeconds = 0.15f; // CrossFade Animator при EquipFromBelt к позе кисти/пальцев под HoldPoseType.
+        public const float HandSurfaceGap = 0.005f; // Минимальный зазор между гранью предмета и поверхностью ладони/пальцев, м.
 
         // --- Публичное состояние (для тестов/сети) ---
         public bool IsLocalPlayer { get; private set; } // Локальный игрок или удалённая модель.
@@ -308,9 +313,9 @@ namespace LunarVan // Пространство имён игры.
         public int EquipCounter { get; private set; } // Счётчик переключений/доставания (синхронизируется по сети; перезапуск анимации у всех).
         public bool IsEquipAnimating => _equipRoutine != null; // Идёт ли сейчас анимация доставания/убирания.
         public EquipPhase Phase { get; private set; } = EquipPhase.Idle; // Текущая фаза (для тестов).
+        public HoldPoseType HoldPose => _holdPoseType; // v1.19: текущий тип хвата в правой кисти (синхронизируется по сети).
+        public bool IsRegripAllowed => _holdPoseType == HoldPoseType.PistolGrip || _holdPoseType == HoldPoseType.CylinderGrip; // v1.19: перехват раз в 28–32 с только для инструментов и цилиндров.
         public bool Stowed => _stowed; // Предмет убран тем же слотом (лежит «за спиной», слот остаётся выбранным).
-        public bool HelmetSuspended => _helmetSuspended; // v0.36: предмет временно скрыт на время анимации шлема (обе руки свободны).
-        public string HelmetSuspendedItemId => _helmetSuspendedItemId; // Какой предмет был скрыт и вернётся после анимации шлема.
         public float Use01 { get; private set; } // Прогресс анимации использования 0..1.
         public Vector3 BobOffset { get; private set; } // v0.40: покачивание при ходьбе/беге (применяется к плечу/руке персонажа, не к модели в кисти).
         public Vector3 SwayEuler { get; private set; } // Текущая инерция от поворота камеры.
@@ -321,13 +326,58 @@ namespace LunarVan // Пространство имён игры.
         public bool MiningVibrationActive { get; private set; } // Идёт ли непрерывная микровибрация резака при добыче (ЛКМ по жиле).
         public Vector3 MiningVibrationOffset { get; private set; } // Текущее микросмещение сокета кисти (м, ≤ 0.005).
         public Vector3 MiningVibrationEuler { get; private set; } // Текущий микродоворот руки (град, ≤ 1.0).
+        // ================= v1.17: дыхание кисти (micro-sway) и периодический перехват предмета (regrip) =================
+        public const float MicroBreathPeriod = 4.0f; // Период спокойного дыхания, с.
+        public const float MicroSwayPosAmplitude = 0.0018f; // Амплитуда едва заметного покачивания кисти/предмета в такт дыханию, м (≤ 2 мм).
+        public const float MicroSwayRotAmplitudeDeg = 0.45f; // Амплитуда микродоворота кисти, градусы.
+        public const float MicroFingerBreathDeg = 1.2f; // Микродыхание пальцев на рукояти, градусы.
+        public const float RegripMinSeconds = 28f; // Минимальная пауза спокойного ношения до перехвата, с.
+        public const float RegripMaxSeconds = 32f; // Максимальная пауза спокойного ношения до перехвата, с.
+        public const float RegripDuration = 1.35f; // Длительность анимации перехвата (1.2–1.5 с).
+        public const float RegripCancelSeconds = 0.05f; // Мгновенный сброс (CrossFade 0.05 с) при использовании/смене слота.
+        public const float RegripLiftMeters = 0.012f; // Лёгкий «подброс» рукояти в ладони, м.
+        public const float RegripWristPitchDeg = 3.0f; // Лёгкий доворот кисти при перехвате, градусы (X).
+        public const float RegripWristRollDeg = 2.2f; // Лёгкий крен кисти при перехвате, градусы (Z).
+        // Пресеты пальцев правой кисти [finger*3 + segment]: базовый хват инструмента (указательный — на спусковом крючке).
+        static readonly float[] GripToolRightBase = { 8f, 10f, 8f, 12f, 10f, 8f, 30f, 36f, 28f, 32f, 38f, 30f, 32f, 38f, 30f }; // v1.17.2: PistolGrip — большой прижат к рукояти, указательный — на спусковом крючке.
+        // v1.19: базовые пресеты пальцев для остальных 3 типов хвата (синхронно с AnimatorAssetSetup.FingerGripPalm/Cylinder/Flat).
+        static readonly float[] GripPalmRightBase = { 10f, 12f, 10f, 18f, 22f, 16f, 20f, 24f, 18f, 22f, 26f, 20f, 24f, 28f, 22f }; // PalmHold: мягкая «чаша» из полусогнутых пальцев.
+        static readonly float[] GripCylinderRightBase = { 16f, 20f, 14f, 26f, 30f, 24f, 30f, 34f, 26f, 32f, 36f, 28f, 32f, 36f, 28f }; // CylinderGrip: обхват корпуса снаружи.
+        static readonly float[] GripFlatRightBase = { 16f, 20f, 14f, -6f, -8f, -6f, -8f, -10f, -8f, -8f, -10f, -8f, -10f, -12f, -8f }; // FlatHold: большой сверху, 4 пальца выпрямлены «полкой» снизу.
+        static float[] FingerBaseFor(HoldPoseType t) => t == HoldPoseType.PalmHold ? GripPalmRightBase : t == HoldPoseType.CylinderGrip ? GripCylinderRightBase : t == HoldPoseType.FlatHold ? GripFlatRightBase : GripToolRightBase;
+        static bool IsRegripType(HoldPoseType t) => t == HoldPoseType.PistolGrip || t == HoldPoseType.CylinderGrip;
+        static readonly float[] RegripOpenRight = { 6f, 6f, 4f, 8f, 8f, 6f, 16f, 16f, 12f, 16f, 16f, 12f, 14f, 14f, 10f }; // Насколько пальцы разжимаются при перехвате.
+        static readonly float[] RegripSqueezeRight = { 4f, 4f, 3f, 2f, 1f, 1f, 4f, 4f, 3f, 4f, 4f, 3f, 4f, 4f, 3f }; // Финальный лёгкий дожим рукояти.
+        public bool IsRegripping => _regripT >= 0f; // Идёт ли сейчас анимация перехвата.
+        public float RegripOpen01 { get; private set; } // 0 — плотный хват, 1 — пальцы максимально разжаты в фазе перехвата.
+        public float RegripProgress01 => _regripT >= 0f ? Mathf.Clamp01(_regripT / RegripDuration) : 0f; // Прогресс перехвата 0..1.
+        public float SecondsToNextRegrip => Mathf.Max(0f, _regripTimer); // Сколько осталось до следующего перехвата, с.
+        public Vector3 MicroSwayOffset { get; private set; } // Текущее дыхательное микросмещение кисти/сокета, м.
+        public Vector3 MicroSwayEuler { get; private set; } // Текущий дыхательный микродоворот кисти, градусы.
+        public int RegripCount { get; private set; } // Сколько перехватов завершено.
+        public int RegripCancelCount { get; private set; } // Сколько перехватов мгновенно сброшено использованием/сменой слота.
+        public float FingerFlexRight(int finger, int segment) { return _heldFlex[Mathf.Clamp(finger, 0, 4) * 3 + Mathf.Clamp(segment, 0, 2)]; } // Текущий flex пальца правой кисти, градусы.
 
         static readonly int HashIdle = Animator.StringToHash("EquipIdle"); // Слой прозрачен, рука в Locomotion.
-        static readonly int HashReachBack = Animator.StringToHash("EquipReachBack"); // Пустая рука → за спину.
-        static readonly int HashPutToBack = Animator.StringToHash("EquipPutToBack"); // С предметом → за спину.
-        static readonly int HashBringForward = Animator.StringToHash("EquipBringForward"); // Из-за спины → рабочая стойка.
-        static readonly int HashHold = Animator.StringToHash("EquipHold"); // Удержание предмета.
-        static readonly int HashReturn = Animator.StringToHash("EquipReturn"); // Из-за спины → пустая стойка.
+        // v1.18: состояния верхнего слоя тела UpperBodyEquip (правая рука/кисть/пальцы).
+        static readonly int HashReachBelt = Animator.StringToHash("ReachBelt"); // Пустая рука → правый бедро/пояс.
+        // v1.19: состояния удержания/убирания/доставания по 4 типам хвата (UpperBodyEquip, индекс 1).
+        static readonly int HashHoldPistol = Animator.StringToHash("EquipHoldPistol");
+        static readonly int HashHoldPalm = Animator.StringToHash("EquipHoldPalm");
+        static readonly int HashHoldCylinder = Animator.StringToHash("EquipHoldCylinder");
+        static readonly int HashHoldFlat = Animator.StringToHash("EquipHoldFlat");
+        static readonly int HashHolsterPistol = Animator.StringToHash("HolsterToBeltPistol");
+        static readonly int HashHolsterPalm = Animator.StringToHash("HolsterToBeltPalm");
+        static readonly int HashHolsterCylinder = Animator.StringToHash("HolsterToBeltCylinder");
+        static readonly int HashHolsterFlat = Animator.StringToHash("HolsterToBeltFlat");
+        static readonly int HashDrawPistol = Animator.StringToHash("EquipFromBeltPistol");
+        static readonly int HashDrawPalm = Animator.StringToHash("EquipFromBeltPalm");
+        static readonly int HashDrawCylinder = Animator.StringToHash("EquipFromBeltCylinder");
+        static readonly int HashDrawFlat = Animator.StringToHash("EquipFromBeltFlat");
+        static int HoldStateHash(HoldPoseType t) => t == HoldPoseType.PalmHold ? HashHoldPalm : t == HoldPoseType.CylinderGrip ? HashHoldCylinder : t == HoldPoseType.FlatHold ? HashHoldFlat : HashHoldPistol;
+        static int HolsterStateHash(HoldPoseType t) => t == HoldPoseType.PalmHold ? HashHolsterPalm : t == HoldPoseType.CylinderGrip ? HashHolsterCylinder : t == HoldPoseType.FlatHold ? HashHolsterFlat : HashHolsterPistol;
+        static int DrawStateHash(HoldPoseType t) => t == HoldPoseType.PalmHold ? HashDrawPalm : t == HoldPoseType.CylinderGrip ? HashDrawCylinder : t == HoldPoseType.FlatHold ? HashDrawFlat : HashDrawPistol;
+        static readonly int HashReturnFromBelt = Animator.StringToHash("ReturnFromBelt"); // Пустая рука: пояс → Idle-стойка.
         static readonly Vector3 ModelBasePosition = Vector3.zero; // Совместимость: базовая точка сокета (смещения инструментов задаются HoldPose ниже).
         // v0.80: прицеливание инструментов в правой руке от первого лица.
         public const float AimConvergenceDistance = 12f; // Дистанция точки сведения в покое вдоль центрального луча камеры, м.
@@ -351,8 +401,9 @@ namespace LunarVan // Пространство имён игры.
         GameObject _socketModelRef; // Единственная модель предмета в кисти.
         string _desiredItemId = ""; // Целевой предмет (логическое состояние, синхронизируется).
         string _socketItemId = ""; // Предмет, реально созданный в кисти.
+        HoldPoseType _holdPoseType = HoldPoseType.PistolGrip; // v1.19: фактический тип хвата в кисти (для позы Animator и пальцев).
+        HoldPoseType _desiredHoldPose = HoldPoseType.PistolGrip; // v1.19: целевой тип хвата (по сети/из ItemCatalog).
         bool _stowed; // Убран тем же слотом (рука пуста, слот активен).
-        bool _helmetSuspended; string _helmetSuspendedItemId = ""; // v0.36: предмет временно скрыт на время двухручной анимации шлема.
         int _lastSlot = -1; // Последний выбранный быстрый слот (для сброса stowed при смене слота).
         Coroutine _equipRoutine; // Текущая корутина доставания/убирания.
         bool _hasNetEquip; int _lastNetEquipCounter; // Первое сетевое состояние и последний применённый счётчик.
@@ -369,6 +420,15 @@ namespace LunarVan // Пространство имён игры.
         Vector3 _aimTargetWorld; bool _hasAimTarget; // v0.80: точная мировая цель Raycast из центра камеры (на время активной резки).
         bool _hasBasePose; // v0.80: задана ли базовая поза модели в сокете.
         Quaternion _aimWorldRotation = Quaternion.identity; bool _hasAimWorldRotation; // v0.80: накопленный мировой поворот инструмента для плавного Slerp между кадрами.
+        // v1.17: состояние дыхания кисти и перехвата предмета.
+        float _breathPhase, _microBlend; // Фаза дыхания (рад) и плавность микродвижений 0..1.
+        float _regripTimer = 30f, _regripT = -1f; // Таймер до перехвата и время текущего перехвата (<0 — не активен).
+        float _regripOpen, _regripSqueeze, _regripLiftEase; // Разжатие пальцев 0..1, финальный дожим 0..1, подброс рукояти 0..1.
+        float _regripCancelLeft, _regripCancelFrom; // Остаток быстрого сброса (0.05 с) и значение разжатия на момент отмены.
+        readonly float[] _heldFlex = new float[15]; // Текущие углы сгибания 15 фаланг правой кисти при удержании предмета.
+        // v1.19: облако вершин ладони (в осях RightHandSocket, rest-поза) для авто-смещения предмета по Bounds с зазором 0.005 м.
+        bool _handCloudBuilt; Vector3[] _palmCloud;
+        bool _vehicleWheelHidden; // v1.22: предмет временно скрыт, пока настоящие руки водителя держат руль.
 
         // Создаёт визуализатор локального игрока: единый сокет в правой кисти родного тела, без руки на камере.
         public void InitializeLocal(PlayerRig player, Camera cam, PlayerBody body)
@@ -407,12 +467,44 @@ namespace LunarVan // Пространство имён игры.
             ThirdPersonSocket.gameObject.SetActive(true); // Сокет всегда активен; видимость определяет наличие модели.
         }
 
+        // v1.22: скрывает предмет в руке на время вождения (настоящие руки космонавта заняты рулём).
+        public void SetVehicleWheelHidden(bool hidden)
+        {
+            _vehicleWheelHidden = hidden; // Флаг.
+            if (_socketModelRef != null) _socketModelRef.SetActive(!hidden); // Модель в кисти видима только вне кресла водителя.
+        }
+
         // v0.56: включает/выключает мягкую микровибрацию резака (вызывается PlayerRig каждый кадр добычи ЛКМ по жиле).
         // Смещение применяется к сокету кисти (≤ 0.0035 м), доворот — к плечу ArmR (≤ 0.85°); без Random и рывков.
         public void SetMiningVibration(bool active)
         {
             _miningVibe = active; MiningVibrationActive = active; // Цель; плавность обеспечивает _miningVibeBlend.
             if (!active) _lastUseNetTime = -99f; // Локальный стоп.
+        }
+
+        // v1.17: сброс таймера перехвата (новый предмет в руке / завершение перехвата). seconds < 0 — случайно 28–32 с.
+        public void ResetRegripTimer(float seconds = -1f)
+        {
+            _regripTimer = !IsRegripType(_holdPoseType) ? 0f : (seconds >= 0f ? seconds : Random.Range(RegripMinSeconds, RegripMaxSeconds)); // v1.19: перехват только PistolGrip/CylinderGrip.
+            _regripT = -1f; _regripOpen = 0f; _regripSqueeze = 0f; _regripLiftEase = 0f; _regripCancelLeft = 0f; RegripOpen01 = 0f;
+        }
+
+        // v1.17: немедленно запустить анимацию перехвата (демо/скриншоты/отладка); в игре срабатывает сама через 28–32 с.
+        public void TriggerRegrip()
+        {
+            if (_socketModelRef == null || _equipRoutine != null || Phase != EquipPhase.Idle) return;
+            if (!IsRegripType(_holdPoseType)) return; // v1.19: PalmHold/FlatHold не перехватываются — только плавное покачивание/дыхание.
+            _regripTimer = 0f;
+        }
+
+        // v1.17: мгновенный сброс перехвата при использовании (ЛКМ/ПКМ), сканировании или смене слота.
+        // CrossFade за RegripCancelSeconds = 0.05 с: пальцы за 50 мс возвращаются в плотный хват, выстрел не задерживается.
+        public void CancelRegrip()
+        {
+            if (_regripCancelLeft > 0f && _regripT < 0f) return; // Уже в фазе быстрого сброса.
+            if (_regripT < 0f && _regripOpen <= 0.0001f) return; // Перехват не активен.
+            _regripCancelFrom = Mathf.Max(RegripOpen01, _regripOpen); _regripCancelLeft = RegripCancelSeconds; _regripT = -1f; _regripOpen = 0f; _regripSqueeze = 0f;
+            RegripCancelCount++;
         }
 
         // Лазерный ли ключ модели (резак/усиленный резак) — для них используется микровибрация вместо замаха.
@@ -423,8 +515,7 @@ namespace LunarVan // Пространство имён игры.
         public void RefreshNow(bool force = false)
         {
             if (!IsLocalPlayer || _player == null || _player.Inventory == null) return; // Только локальный игрок.
-            if (_helmetSuspended) return; // v0.36: на время анимации шлема предмет временно скрыт и не пересоздаётся.
-            Inventory inv = _player.Inventory; // Инвентарь.
+                        Inventory inv = _player.Inventory; // Инвентарь.
             ItemStack sel = inv.SelectedQuickItem(); string selId = sel != null ? sel.Id : ""; // Активный предмет.
             int slot = inv.SelectedQuick; // Активный слот.
             if (force) // Мгновенная синхронизация (старт/расход/установка бура).
@@ -441,51 +532,11 @@ namespace LunarVan // Пространство имён игры.
         // Повторное нажатие той же цифры/слота: убрать предмет за спину или снова достать его из-за спины.
         public bool ToggleStow()
         {
-            if (!IsLocalPlayer || _player == null || _player.Inventory == null || _helmetSuspended) return false; // Только локальный и не во время анимации шлема.
+            if (!IsLocalPlayer || _player == null || _player.Inventory == null) return false; // Только локальный и не во время анимации шлема.
             ItemStack sel = _player.Inventory.SelectedQuickItem(); if (sel == null) return false; // Слот пуст — убирать нечего.
             if (_stowed) { _stowed = false; BeginEquip(sel.Id, true); } // Достаём тот же предмет из-за спины.
             else { _stowed = true; BeginEquip("", true); } // Убираем предмет в рюкзак.
             return true; // Действие выполнено.
-        }
-
-        // v0.36: временно скрывает активный предмет в правой руке перед анимацией шлема (обе руки свободны).
-        // Запоминает, какой предмет был в руке, чтобы вернуть его строго после завершения анимации.
-        public bool SuspendForHelmet()
-        {
-            if (!IsLocalPlayer || _player == null) return false; // Только локальный игрок.
-            string saved = !string.IsNullOrEmpty(_desiredItemId) ? _desiredItemId : _socketItemId; // Активный предмет в руке (целевой/фактический).
-            StopEquipRoutine(); // Любая незавершённая анимация доставания отменяется.
-            DestroySocketModel(); // Мгновенно скрываем/удаляем модель из кисти.
-            _socketItemId = ""; _desiredItemId = ""; VisualKey = ""; _stowed = false; // Руки свободны.
-            _helmetSuspendedItemId = saved ?? ""; _helmetSuspended = !string.IsNullOrEmpty(_helmetSuspendedItemId); // Запоминаем предмет для возврата.
-            PlayEquipState(HashIdle, 0f); // Слой правой руки выключен (вес 0) — работают обе руки шлема.
-            return _helmetSuspended; // true — предмет был и будет возвращён.
-        }
-
-        // v0.36: возвращает запомненный предмет обратно в RightHandSocket сразу после завершения анимации шлема.
-        // Счётчик EquipCounter не меняется: сеть синхронизирует возврат по смене handItemId (снапшот 20 Гц).
-        public bool RestoreAfterHelmet()
-        {
-            if (!IsLocalPlayer || _player == null) return false; // Только локальный.
-            string item = _helmetSuspendedItemId ?? ""; // Что вернуть.
-            _helmetSuspended = false; _helmetSuspendedItemId = ""; // Снимаем временное скрытие.
-            if (string.IsNullOrEmpty(item)) return false; // В руках ничего не было (пустой слот/предмет был убран) — возвращать нечего.
-            StopEquipRoutine(); // На всякий случай.
-            _desiredItemId = item; VisualKey = HandItemModels.ResolveKey(item); // Тот же предмет снова активен.
-            ApplySocketItem(item); // Модель строго в RightHandSocket (единый сокет).
-            PlayEquipState(HashHold, 0f); // Рабочая стойка с предметом (слой правой руки снова активен).
-            _lastSlot = _player.Inventory != null ? _player.Inventory.SelectedQuick : _lastSlot; // Слот не считаем «сменившимся».
-            _stowed = false; // Предмет снова в руках.
-            return true; // Возвращён.
-        }
-
-        // v0.36: у удалённого игрока при старте анимации шлема предмет временно скрывается без анимации убирания.
-        public void ApplyNetworkHelmetStart()
-        {
-            StopEquipRoutine(); // Отменяем старую анимацию руки.
-            DestroySocketModel(); // Прячем модель.
-            _socketItemId = ""; _desiredItemId = ""; VisualKey = ""; _stowed = false; // Руки свободны для шлема.
-            PlayEquipState(HashIdle, 0f); // Слой правой руки выключен.
         }
 
         // Мгновенно выставляет предмет в руке локального игрока (без анимации) — старт, расход, принудительный сброс.
@@ -493,41 +544,43 @@ namespace LunarVan // Пространство имён игры.
         {
             itemId = itemId ?? ""; // Нормализация.
             StopEquipRoutine(); // Любая текущая анимация отменяется.
-            _desiredItemId = itemId; VisualKey = HandItemModels.ResolveKey(itemId); // Запоминаем.
-            ApplySocketItem(itemId); // Мгновенно строим/убираем модель в кисти.
-            PlayEquipState(string.IsNullOrEmpty(itemId) ? HashIdle : HashHold, 0f); // Рука в рабочей стойке (или слой выключен).
+            _desiredItemId = itemId; _desiredHoldPose = ItemCatalog.HoldPoseFor(itemId); VisualKey = HandItemModels.ResolveKey(itemId); // Запоминаем.
+            ApplySocketItem(itemId, _desiredHoldPose); // Мгновенно строим/убираем модель в кисти (+ авто-смещение по Bounds).
+            PlayEquipState(string.IsNullOrEmpty(itemId) ? HashIdle : HoldStateHash(_holdPoseType), 0f); // Рука в рабочей стойке под нужный HoldPoseType.
         }
 
         // Сетевая синхронизация (совместимость v0.22): мгновенно применяет предмет и счётчик использования без анимации.
-        public void ApplyNetworkItem(string itemId, int useCounter = 0)
+        public void ApplyNetworkItem(string itemId, int useCounter = 0, int holdPoseType = -1)
         {
             itemId = itemId ?? ""; // Нормализация.
             StopEquipRoutine(); // Отменяем анимацию.
-            _desiredItemId = itemId; VisualKey = HandItemModels.ResolveKey(itemId); // Запоминаем.
-            ApplySocketItem(itemId); // Мгновенная модель.
-            PlayEquipState(string.IsNullOrEmpty(itemId) ? HashIdle : HashHold, 0f); // Стойка.
+            HoldPoseType hp = holdPoseType >= 0 ? (HoldPoseType)holdPoseType : ItemCatalog.HoldPoseFor(itemId); // v1.19: тип хвата из сети (или из каталога).
+            _desiredItemId = itemId; _desiredHoldPose = hp; VisualKey = HandItemModels.ResolveKey(itemId); // Запоминаем.
+            ApplySocketItem(itemId, hp); // Мгновенная модель + посадка по Bounds.
+            PlayEquipState(string.IsNullOrEmpty(itemId) ? HashIdle : HoldStateHash(_holdPoseType), 0f); // Стойка под HoldPoseType.
             ApplyUseCounter(useCounter); // Анимация использования.
         }
 
         // v0.35: сетевая синхронизация переключения слота/доставания. При новом EquipCounter у всех игроков
         // перезапускается та же анимация руки к рюкзаку с тем же целевым предметом и сменой модели в фазе 2.
-        public void ApplyNetworkEquip(string targetItemId, int equipCounter, int useCounter = 0)
+        public void ApplyNetworkEquip(string targetItemId, int equipCounter, int useCounter = 0, int holdPoseType = -1)
         {
             targetItemId = targetItemId ?? ""; // Нормализация.
+            HoldPoseType hp = holdPoseType >= 0 ? (HoldPoseType)holdPoseType : ItemCatalog.HoldPoseFor(targetItemId); // v1.19: HoldPoseType синхронизируется сетевым снимком.
             if (!_hasNetEquip) // Первое состояние (вход/позднее подключение) — сразу без анимации.
             {
                 _hasNetEquip = true; _lastNetEquipCounter = equipCounter; EquipCounter = Mathf.Max(EquipCounter, equipCounter); // Запоминаем счётчик.
-                ApplyNetworkItem(targetItemId, useCounter); // Мгновенно.
+                ApplyNetworkItem(targetItemId, useCounter, (int)hp); // Мгновенно.
                 return; // Готово.
             }
             if (equipCounter > _lastNetEquipCounter) // Новая смена слота/доставание у напарника.
             {
                 _lastNetEquipCounter = equipCounter; EquipCounter = Mathf.Max(EquipCounter, equipCounter); // Синхронизируем счётчик.
-                BeginEquip(targetItemId, false); // Та же анимация доставания/убирания (без изменения счётчика).
+                BeginEquip(targetItemId, false, hp); // Та же анимация с пояса и та же поза хвата (без изменения счётчика).
             }
-            else if (targetItemId != _desiredItemId && !IsEquipAnimating) // Коррекция без счётчика (совместимость).
+            else if ((targetItemId != _desiredItemId || hp != _desiredHoldPose) && !IsEquipAnimating) // Коррекция без счётчика (совместимость).
             {
-                _desiredItemId = targetItemId; VisualKey = HandItemModels.ResolveKey(targetItemId); ApplySocketItem(targetItemId); PlayEquipState(string.IsNullOrEmpty(targetItemId) ? HashIdle : HashHold, 0f); // Мгновенно.
+                _desiredItemId = targetItemId; _desiredHoldPose = hp; VisualKey = HandItemModels.ResolveKey(targetItemId); ApplySocketItem(targetItemId, hp); PlayEquipState(string.IsNullOrEmpty(targetItemId) ? HashIdle : HoldStateHash(_holdPoseType), 0f); // Мгновенно.
             }
             ApplyUseCounter(useCounter); // Счётчик использования (удар/работа).
         }
@@ -537,6 +590,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (useCounter > UseCounter) // Новый тик использования.
             {
+                CancelRegrip(); // v1.17: использование/выстрел мгновенно сбрасывает перехват.
                 UseCounter = useCounter; _lastUseNetTime = Time.time; // Запоминаем время сетевого тика (для микровибрации у напарника).
                 if (IsLaserKey(VisualKey)) { if (_useTimer <= 0f) _useTimer = UseDuration; } // v0.56: резак не перезапускает замах с нуля посреди импульса.
                 else _useTimer = UseDuration; // Кирка/прочее — полный замах.
@@ -545,37 +599,51 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Запускает анимацию доставания/убирания. local=true — переключение локального игрока (увеличивает EquipCounter).
-        void BeginEquip(string targetItemId, bool local)
+        void BeginEquip(string targetItemId, bool local, HoldPoseType? holdPoseOverride = null)
         {
+            CancelRegrip(); // v1.17: смена слота/переключение предмета мгновенно сбрасывает перехват (CrossFade 0.05 с).
             targetItemId = targetItemId ?? ""; // Нормализация.
-            bool wasBusy = _equipRoutine != null; // Уже шла анимация (спам клавиш/кликов).
+            HoldPoseType targetHold = holdPoseOverride.HasValue ? holdPoseOverride.Value : ItemCatalog.HoldPoseFor(targetItemId); // v1.19: целевой тип хвата.
+            // v1.18: быстрые нажатия 1→2→3, пока рука ещё опускается к поясу (фаза 1) — НЕ сбрасываем таймлайн и не ставим в очередь:
+            // просто меняем конечный предмет и его HoldPoseType, подмена произойдёт в той же нижней точке у пояса.
+            if (local && _equipRoutine != null && Phase == EquipPhase.ReachingBack)
+            {
+                EquipCounter++; _desiredItemId = targetItemId; _desiredHoldPose = targetHold; VisualKey = HandItemModels.ResolveKey(targetItemId);
+                return;
+            }
+            bool wasBusy = _equipRoutine != null; // Уже шла анимация (спам клавиш/кликов в фазе подъёма).
+            HoldPoseType holsterPose = _holdPoseType; // v1.19: из какой позы хвата убираем текущий предмет на пояс.
             StopEquipRoutine(); // Жёсткая отмена: StopCoroutine + ResetTrigger.
             if (wasBusy) { DestroySocketModel(); _socketItemId = ""; } // Спам: старый объект в руке мгновенно удаляется, дублей нет.
-            bool holdingVisual = !string.IsNullOrEmpty(_socketItemId); // В руке визуально есть предмет → сначала уводим его за спину.
-            _desiredItemId = targetItemId; VisualKey = HandItemModels.ResolveKey(targetItemId); // Новый целевой предмет.
+            bool holdingVisual = !string.IsNullOrEmpty(_socketItemId); // В руке визуально есть предмет → сначала убираем его на пояс.
+            _desiredItemId = targetItemId; _desiredHoldPose = targetHold; VisualKey = HandItemModels.ResolveKey(targetItemId); // Новый целевой предмет и поза хвата.
             if (local) EquipCounter++; // Счётчик для сети (перезапуск анимации у всех).
-            PlayEquipState(holdingVisual ? HashPutToBack : HashReachBack, 0f); // Фаза 1: замах за спину с нулевого кадра.
-            Phase = EquipPhase.ReachingBack; // Текущая фаза.
-            _equipRoutine = StartCoroutine(EquipRoutine(targetItemId)); // Фазы 2–3.
+            PlayEquipState(holdingVisual ? HolsterStateHash(holsterPose) : HashReachBelt, 0f); // Фаза 1: рука опускается к правому бедру/поясу (из текущей позы хвата).
+            Phase = EquipPhase.ReachingBack; // Текущая фаза (совместимое имя enum — «движение к поясу вниз»).
+            _equipRoutine = StartCoroutine(EquipRoutine()); // Фазы 2–3.
         }
 
-        // Корутина фаз: 1) рука за спиной → 2) смена объекта в кисти → 3) вынос в рабочую стойку / возврат пустой руки.
-        System.Collections.IEnumerator EquipRoutine(string targetItemId)
+        // v1.19: корутина смены предмета с пояса: 0.25 с вниз к бедру → подмена префаба + SFX защёлки → 0.30 с подъём с CrossFade 0.15 с
+        // в позу кисти/пальцев под HoldPoseType (PistolGrip/PalmHold/CylinderGrip/FlatHold) или 0.20 с возврат пустой руки.
+        System.Collections.IEnumerator EquipRoutine()
         {
-            yield return new WaitForSeconds(ReachSeconds); // Фаза 1: кисть дошла до рюкзака за спиной.
-            ApplySocketItem(targetItemId); // Фаза 2: в кисти появляется выбранный предмет (или старый скрыт/удалён).
-            if (!string.IsNullOrEmpty(targetItemId)) // Фаза 3а: вынос предмета вперёд.
+            yield return new WaitForSeconds(ReachSeconds); // Фаза 1 (0.25 с): кисть в нижней точке у правого бедра/пояса, вне центра экрана.
+            string targetItemId = _desiredItemId ?? ""; // Берём АКТУАЛЬНЫЙ конечный слот (быстрые 1→2→3 не «залипают»).
+            HoldPoseType targetHold = _desiredHoldPose; // v1.19: актуальный HoldPoseType конечного предмета.
+            ApplySocketItem(targetItemId, targetHold); // Момент подмены (~0.25 с): старый предмет скрыт, новый появляется в RightHandSocket у пояса (+ авто-смещение по Bounds).
+            if (IsLocalPlayer) Sfx.PlayUi(SfxId.BeltLatch, 0.62f); // Короткий звук защёлки поясного крепления.
+            if (!string.IsNullOrEmpty(targetItemId)) // Фаза 2 (0.30 с): подъём нового предмета с бедра вперёд в рабочую стойку.
             {
-                Phase = EquipPhase.BringingForward; // Фаза выноса.
-                PlayEquipState(HashBringForward, 0f); // Анимация из-за спины в рабочую стойку.
-                yield return new WaitForSeconds(BringSeconds); // Ждём завершения выноса.
-                PlayEquipState(HashHold, 0f); // Фиксируем рабочую стойку.
+                Phase = EquipPhase.BringingForward;
+                PlayEquipState(DrawStateHash(_holdPoseType), 0f, true, HoldPoseCrossFadeSeconds); // v1.19: Animator CrossFade 0.15 с выставляет кисть и пальцы под HoldPoseType.
+                yield return new WaitForSeconds(BringSeconds); // Ждём завершения подъёма (пальцы обжимают рукоять/поддерживают предмет к концу клипа).
+                PlayEquipState(HoldStateHash(_holdPoseType), 0f, true, 0.08f); // Фиксируем рабочую стойку выбранного типа хвата.
             }
-            else // Фаза 3б: возврат пустой руки в Idle.
+            else // Пустой слот: рука без предмета возвращается с пояса в Idle-стойку (0.20 с).
             {
-                Phase = EquipPhase.Returning; // Фаза возврата.
-                PlayEquipState(HashReturn, 0f); // Анимация возврата.
-                yield return new WaitForSeconds(ReturnSeconds); // Ждём завершения.
+                Phase = EquipPhase.Returning;
+                PlayEquipState(HashReturnFromBelt, 0f);
+                yield return new WaitForSeconds(ReturnSeconds);
                 PlayEquipState(HashIdle, 0f); // Слой выключается — рука снова в Locomotion/Idle.
             }
             _equipRoutine = null; Phase = EquipPhase.Idle; // Анимация завершена.
@@ -590,32 +658,42 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Запускает состояние слоя RightArmEquip с сбросом триггеров (мгновенный перезапуск с нулевого кадра).
-        void PlayEquipState(int stateHash, float normalizedTime)
+        void PlayEquipState(int stateHash, float normalizedTime, bool crossFade = false, float fadeSeconds = 0f)
         {
             if (_body == null) return; // Нет тела.
             if (_body.AnimatorReady) { _body.AnimatorComponent.ResetTrigger("EquipDraw"); _body.AnimatorComponent.ResetTrigger("EquipPutAway"); } // Чистим старые триггеры.
             if (stateHash == HashIdle) { _body.PlayEquipState(HashIdle, 0f); _body.SetEquipLayerWeight(0f); return; } // Покой: рука следует базовому слою.
             _body.SetEquipLayerWeight(1f); // Слой руки активен (перекрывает только правую руку поверх ходьбы/бега/прыжка).
-            _body.PlayEquipState(stateHash, normalizedTime); // Запуск состояния (для спама — с кадра 0).
+            if (crossFade && fadeSeconds > 0.0001f) _body.CrossFadeEquipState(stateHash, fadeSeconds, normalizedTime); // v1.19: плавный CrossFade между позами хвата.
+            else _body.PlayEquipState(stateHash, normalizedTime); // Запуск состояния (для спама — с кадра 0).
         }
 
         // Создаёт/убирает модель в единой точке крепления (RightHandSocket). Старая модель всегда уничтожается.
-        void ApplySocketItem(string itemId)
+        // v1.19: посадка зависит от HoldPoseType (ItemCatalog/ItemStack.HoldPose) и всегда смещается по Bounds так, чтобы
+        // ближайшая к ладони грань предмета лежала снаружи поверхности ладони/перчатки с зазором HandSurfaceGap = 0.005 м.
+        void ApplySocketItem(string itemId, HoldPoseType? holdPoseOverride = null)
         {
             itemId = itemId ?? ""; // Нормализация.
             DestroySocketModel(); // Убираем старую модель (без дублей).
             _socketItemId = itemId; // Запоминаем фактический предмет в кисти.
             if (!MiningTools.IsLaser(itemId)) { _miningVibe = false; MiningVibrationActive = false; } // v0.56: вибрация только у лазерных резаков.
             if (string.IsNullOrEmpty(itemId)) return; // Пустые руки — модели нет.
+            HoldPoseType type = holdPoseOverride.HasValue ? holdPoseOverride.Value : ItemCatalog.HoldPoseFor(itemId); // v1.19: тип хвата (из сети или каталога).
+            _holdPoseType = type; _desiredHoldPose = type; // Текущий/целевой тип хвата.
             if (ThirdPersonSocket == null) return; // Нет сокета.
+            EnsureHandCloud(); // v1.19: облако вершин ладони в осях сокета (rest-поза) для защиты от пересечения.
             _socketModelRef = HandItemModels.Build(itemId, ThirdPersonSocket, "HandItem"); // Строим модель в правой кисти.
             _gripLocal = IsPrefabTool(itemId, VisualKey) ? ToolGripLocal : Vector3.zero; // v0.92: у префабных инструментов рукоятка Grip смещена относительно начала координат модели.
-            Vector3 bp; Quaternion br; HoldPose(itemId, VisualKey, out bp, out br); // v0.92: локальные смещение/поворот так, чтобы рукоятка Grip была точно в ладони правой кисти.
+            float sc = ModelScale(itemId, VisualKey); // Масштаб под руку (единый для 1-го и 3-го лица).
+            _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; _socketModelRef.transform.localScale = Vector3.one * sc; // Базовая поза для обмера Bounds.
+            Vector3 bp; Quaternion br; ComputeHoldPose(itemId, VisualKey, type, sc, out bp, out br); // v1.19: Bounds-посадка с авто-смещением от ладони + ориентация под тип хвата.
             BaseLocalPosition = bp; BaseLocalRotation = br; _hasBasePose = true;
             _socketModelRef.transform.localPosition = bp; _socketModelRef.transform.localRotation = br; // Модель в ладони; дуло смотрит вперёд/к центру, а не вверх в небо.
-            _socketModelRef.transform.localScale = Vector3.one * ModelScale(itemId, VisualKey); // Масштаб под руку.
+            _socketModelRef.transform.localScale = Vector3.one * sc; // Масштаб под руку.
             SetupMuzzlePoint(_socketModelRef, itemId, VisualKey); // v0.81: дочерняя точка MuzzlePoint на кончике ствола (из FBX или создаётся запасная).
             _hasAimTarget = false; AimPointWorld = Vector3.zero; _hasAimWorldRotation = false; _aimWorldRotation = br; // Точная цель/накопленный доворот сбрасываются при смене предмета.
+            if (_vehicleWheelHidden) _socketModelRef.SetActive(false); // v1.22: за рулём предмет в руке скрыт (руки на руле).
+            ResetRegripTimer(); // v1.17/v1.19: новый предмет в руке — отсчёт до первого перехвата (только PistolGrip/CylinderGrip).
         }
 
         // Масштаб модели под размер кисти/кадра (единый для 1-го и 3-го лица).
@@ -630,37 +708,156 @@ namespace LunarVan // Пространство имён игры.
             return 0.82f; // Резак/кристалл/фильтр и остальные (крупнее не перекрывает обзор от 1-го лица).
         }
 
-        // v0.80: базовая поза инструмента в RightHandSocket. Animator в стойке EquipHold поднимает кисть (HoldItemDirection ≈ +11.5° вверх,
-        // yaw ≈ −4° к центру), поэтому локальный поворот компенсирует подъём, а смещение сажает рукоять в ладонь.
-        // Дуло/линза (+Z модели) смотрит вперёд с лёгким сведением к центру экрана, а не вверх в небо.
-        // v0.92: геометрия рукоятки префабов LaserCutter/GeoScanner (центр объекта Grip в осях модели, метры).
-        static readonly Vector3 ToolGripLocal = new Vector3(0f, -0.078f, -0.058f);
-        // v0.92: центр хвата правой перчатки (ArmR_Hand) в локальных осях RightHandSocket (после исправления кистей v0.91).
-        // Ладонь новой правой кисти смещена наружу/вверх относительно старого сокета; рукоятка должна проходить через сжатые пальцы.
-        static readonly Vector3 HandGripPointSocket = new Vector3(0.049f, 0.0445f, -0.036f);
+        // v1.17.2: RightHandSocket — дочерний объект КОСТИ КИСТИ HandR (центр сжатого кулака). Оси сокета = оси кисти:
+        //   X — к тыльной стороне кисти (+X) / ладонь смотрит в −X; Y — к запястью; Z — к указательному/большому пальцу.
+        // Инструмент разворачивается так: рукоять (модельная +Y) идёт вдоль Z кисти (через кулак от мизинца к указательному),
+        // ствол/линза (модельные +Z) — вдоль -Y кисти (из кулака вперёд). При повороте кисти в рабочей стойке (HandR) ствол смотрит вперёд по оси взгляда.
+        static readonly Vector3 ToolGripLocal = new Vector3(0f, -0.078f, -0.058f); // Центр рукоятки Grip в осях префабов LaserCutter/GeoScanner (обмер по bounds).
+        static readonly Quaternion ToolGripRotation = Quaternion.Euler(90f, 0f, 0f); // +Z модели → -Y кисти (ствол вперёд), +Y модели → +Z кисти (рукоять в кулаке).
+        const float GripLoopY = -0.040f; // v1.19: центр рукояти/цилиндра в петле согнутых пальцев (а не на уровне костяшек).
         static bool IsPrefabTool(string itemId, string key)
         {
             return itemId == "scanner" || itemId == "multitool" || key == "laser_cutter" || key == "reinforced_cutter";
         }
 
-        // v1.02: лёгкий угол схождения ствола/линзы к центру экрана в локальном повороте инструмента (отрицательный yaw — влево, к прицелу).
-        public const float ScannerConvergenceYaw = -2.5f; // GeoScanner: лёгкое сведение к центру.
-        public const float CutterConvergenceYaw = -3.5f; // LaserCutter / Мультитул: лёгкое сведение к центру.
-        public const float ToolCompensationPitch = -11.5f; // Компенсация подъёма кисти в стойке EquipHold.
-
-        static void HoldPose(string itemId, string key, out Vector3 pos, out Quaternion rot)
+        // v1.19: жёсткая защита от пересечения с ладонью/перчаткой. Строит облако вершин ладони в осях RightHandSocket
+        // (rest-поза: кость HandR + RightPalmGripLocal; вершины ArmR_Hand уже в осях части, HandR.localPosition — запястье).
+        void EnsureHandCloud()
         {
-            if (IsPrefabTool(itemId, key))
+            if (_handCloudBuilt) return; _handCloudBuilt = true; // Считаем один раз на визуализатор.
+            System.Collections.Generic.List<Vector3> pts = new System.Collections.Generic.List<Vector3>();
+            if (_body != null && _body.RightElbow != null && _body.RightHandBone != null)
             {
-                // v1.02: рукоятка Grip сажается точно в центр хвата ладони; инструмент смотрит вперёд с лёгким углом схождения к центру экрана.
-                // Никакого смещения руки в центр: позицию руки задаёт правая кисть у правого края (ArmR/HoldArmPose), а здесь только localRotation инструмента.
-                float sc = ModelScale(itemId, key);
-                rot = itemId == "scanner" ? Quaternion.Euler(ToolCompensationPitch, ScannerConvergenceYaw, 1.5f) : Quaternion.Euler(ToolCompensationPitch, CutterConvergenceYaw, 0f);
-                pos = HandGripPointSocket - rot * (ToolGripLocal * sc);
-                return;
+                Transform part = _body.RightElbow.Find("ArmR_Hand"); // Часть-перчатка (SMR с костями пальцев).
+                if (part == null) { SkinnedMeshRenderer[] all = _body.RightElbow.GetComponentsInChildren<SkinnedMeshRenderer>(true); for (int i = 0; i < all.Length; i++) if (all[i] != null && all[i].name == "ArmR_Hand") { part = all[i].transform; break; } }
+                SkinnedMeshRenderer smr = part != null ? part.GetComponent<SkinnedMeshRenderer>() : null;
+                if (smr != null && smr.sharedMesh != null && smr.bones != null && _body.RightHandBone.parent == part)
+                {
+                    Mesh mesh = smr.sharedMesh; Vector3[] verts = mesh.vertices; BoneWeight[] bw = mesh.boneWeights; int handIdx = -1;
+                    for (int i = 0; i < smr.bones.Length; i++) if (smr.bones[i] != null && smr.bones[i].name == "HandR") { handIdx = i; break; }
+                    if (handIdx >= 0 && verts != null && bw != null && bw.Length == verts.Length)
+                    {
+                        Vector3 off = _body.RightHandBone.localPosition + PlayerBody.RightPalmGripLocal; // Вершина ArmR_Hand → оси сокета (HandR.local + G).
+                        for (int vi = 0; vi < verts.Length; vi++)
+                        {
+                            BoneWeight w = bw[vi]; float pw = 0f;
+                            if (w.boneIndex0 == handIdx) pw += w.weight0; if (w.boneIndex1 == handIdx) pw += w.weight1; if (w.boneIndex2 == handIdx) pw += w.weight2; if (w.boneIndex3 == handIdx) pw += w.weight3;
+                            if (pw >= 0.55f) pts.Add(verts[vi] - off); // Вершины ладони (не пальцев) — поверхность, на которую опирается предмет.
+                        }
+                    }
+                }
             }
-            if (key == "minidrill") { pos = new Vector3(0f, -0.018f, 0.030f); rot = Quaternion.Euler(-8f, 0f, 0f); return; }
-            pos = Vector3.zero; rot = Quaternion.identity;
+            if (pts.Count < 16) // Запасной калиброванный контакт ладони (по обмеру перчатки), если SMR ещё не готов.
+            {
+                for (int yi = -4; yi <= 4; yi++) for (int zi = -5; zi <= 5; zi++) pts.Add(new Vector3(-0.032f - 0.003f * Mathf.Abs(yi), yi * 0.012f, zi * 0.016f));
+            }
+            _palmCloud = pts.ToArray();
+        }
+
+        // v1.19: AABB каждого Renderer'а модели в локальных осях RightHandSocket. Используем Mesh.bounds (sharedMesh) и
+        // актуальную матрицу Transform (Renderer.bounds может быть не пересчитан в том же кадре после смены localRotation/Scale):
+        // 8 углов локального Mesh.bounds → мир → оси сокета.
+        static Matrix4x4 MatrixRelativeToRoot(Transform t, Transform root)
+        {
+            Matrix4x4 m = Matrix4x4.identity; Transform cur = t; int guard = 0;
+            while (cur != null && cur != root && guard++ < 64) { m = Matrix4x4.TRS(cur.localPosition, cur.localRotation, cur.localScale) * m; cur = cur.parent; } // Локальные TRS без кэша world-матриц.
+            if (cur != root) return root.worldToLocalMatrix * t.localToWorldMatrix; // Запас, если иерархия нестандартная.
+            return Matrix4x4.TRS(root.localPosition, root.localRotation, root.localScale) * m; // Корень модели в осях сокета.
+        }
+
+        static void RendererBoundsInSocket(GameObject model, Transform socket, System.Collections.Generic.List<Bounds> result)
+        {
+            result.Clear(); if (model == null) return; Transform root = model.transform;
+            Renderer[] rs = model.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < rs.Length; i++)
+            {
+                Renderer r = rs[i]; if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                Mesh mesh = null; MeshFilter mf = r.GetComponent<MeshFilter>(); if (mf != null) mesh = mf.sharedMesh; if (mesh == null && r is SkinnedMeshRenderer smr) mesh = smr.sharedMesh;
+                if (mesh == null || mesh.vertexCount == 0 || mesh.bounds.size.sqrMagnitude < 1e-14f) continue;
+                Bounds mb = mesh.bounds; Vector3 mn = mb.min, mx = mb.max; Matrix4x4 lm = MatrixRelativeToRoot(r.transform, root); Bounds lb = new Bounds(); bool first = true;
+                for (int c = 0; c < 8; c++)
+                {
+                    Vector3 lc = new Vector3((c & 1) == 0 ? mn.x : mx.x, (c & 2) == 0 ? mn.y : mx.y, (c & 4) == 0 ? mn.z : mx.z);
+                    Vector3 lp = lm.MultiplyPoint3x4(lc);
+                    if (first) { lb = new Bounds(lp, Vector3.zero); first = false; } else lb.Encapsulate(lp);
+                }
+                result.Add(lb);
+            }
+        }
+
+        static Bounds CombineBounds(System.Collections.Generic.List<Bounds> list)
+        {
+            if (list == null || list.Count == 0) return new Bounds(Vector3.zero, Vector3.zero);
+            Bounds b = list[0]; for (int i = 1; i < list.Count; i++) b.Encapsulate(list[i]); return b;
+        }
+
+        // v1.19: авто-ориентация для PalmHold/FlatHold по локальным габаритам: тонкая ось → нормаль ладони (X),
+        // длинная ось → вдоль пальцев (−Y), средняя → поперёк ладони (Z). Гарантирует, что предмет лежит плашмя, а не ребром.
+        static Quaternion AutoLayRotation(Bounds localBounds)
+        {
+            Vector3 e = localBounds.size; int thin = 0, longAxis = 0;
+            for (int i = 1; i < 3; i++) { if (e[i] < e[thin]) thin = i; if (e[i] > e[longAxis]) longAxis = i; }
+            if (longAxis == thin) longAxis = (thin + 1) % 3; int mid = 3 - thin - longAxis;
+            Vector3[] d = new Vector3[3]; d[thin] = Vector3.right; d[longAxis] = Vector3.back; d[mid] = Vector3.forward; // Тонкая → +X (тыл/ладонь), длинная → −Y (пальцы вперёд).
+            Matrix4x4 m = Matrix4x4.identity; m.SetColumn(0, d[0]); m.SetColumn(1, d[1]); m.SetColumn(2, d[2]);
+            if (m.determinant < 0f) d[mid] = -d[mid]; // Только собственный поворот (det = +1).
+            return Quaternion.LookRotation(d[2], d[1]); // Столбцы матрицы поворота: X→d[0], Y→d[1], Z→d[2].
+        }
+
+        // v1.19: посадка предмета в сокете по HoldPoseType + авто-смещение по Bounds. Возвращает локальные pos/rot корня модели.
+        void ComputeHoldPose(string itemId, string key, HoldPoseType type, float sc, out Vector3 pos, out Quaternion rot)
+        {
+            Transform socket = ThirdPersonSocket; System.Collections.Generic.List<Bounds> rb = new System.Collections.Generic.List<Bounds>(); Bounds b;
+            if (IsPrefabTool(itemId, key)) // Инструменты с готовой рукоятью Grip: рукоять в кулаке, ствол вперёд.
+            {
+                rot = ToolGripRotation; pos = -(rot * (ToolGripLocal * sc)) + new Vector3(0f, GripLoopY, 0f);
+            }
+            else if (key == "minidrill") // Мини-буровая (PistolGrip): рукоять в кулаке, бур вперёд.
+            {
+                rot = ToolGripRotation; pos = -(rot * new Vector3(0f, -0.020f, 0.020f)) + new Vector3(0f, GripLoopY, 0f);
+            }
+            else if (type == HoldPoseType.PalmHold || type == HoldPoseType.FlatHold)
+            {
+                // Авто-ориентация по локальным габаритам (Root-local AABB при identity-повороте): предмет ложится плашмя на ладонь/пальцы.
+                _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; _socketModelRef.transform.localScale = Vector3.one * sc;
+                RendererBoundsInSocket(_socketModelRef, socket, rb); b = CombineBounds(rb);
+                rot = AutoLayRotation(b); _socketModelRef.transform.localRotation = rot;
+                RendererBoundsInSocket(_socketModelRef, socket, rb); b = CombineBounds(rb);
+                float cy = type == HoldPoseType.PalmHold ? -0.020f : -0.050f; // Центр предмета над ладонью / со сдвигом на поддерживающие пальцы.
+                pos = new Vector3(0f, cy - b.center.y, -b.center.z);
+            }
+            else // CylinderGrip и прочие инструменты: ось цилиндра/рукояти вдоль Z кисти, ладонь развёрнута внутрь.
+            {
+                rot = ToolGripRotation; _socketModelRef.transform.localRotation = rot; _socketModelRef.transform.localPosition = Vector3.zero;
+                RendererBoundsInSocket(_socketModelRef, socket, rb); b = CombineBounds(rb);
+                pos = new Vector3(0f, GripLoopY - b.center.y, -b.center.z); // Центр цилиндра — в петле пальцев, по центру ладони.
+            }
+            // Применяем предварительную позу и меряем Bounds каждого Renderer'а в осях сокета для расчёта смещения от ладони.
+            _socketModelRef.transform.localPosition = pos; _socketModelRef.transform.localRotation = rot; _socketModelRef.transform.localScale = Vector3.one * sc;
+            RendererBoundsInSocket(_socketModelRef, socket, rb);
+            if (_palmCloud == null || _palmCloud.Length == 0) { return; }
+            float best = float.PositiveInfinity; const float pad = 0.012f; Bounds all = CombineBounds(rb); // Запас по краю footprint (скругления/швы).
+            for (int i = 0; i < rb.Count; i++)
+            {
+                Bounds r = rb[i]; float contactX = float.PositiveInfinity; bool hit = false;
+                for (int pi = 0; pi < _palmCloud.Length; pi++)
+                {
+                    Vector3 p = _palmCloud[pi];
+                    if (p.y < r.min.y - pad || p.y > r.max.y + pad || p.z < r.min.z - pad || p.z > r.max.z + pad) continue;
+                    if (p.x < contactX) contactX = p.x; hit = true;
+                }
+                if (!hit) continue;
+                float need = contactX - HandSurfaceGap - r.max.x; // Предмет должен лежать в стороне ладони (−X): его грань max.x ≤ поверхность ладони − зазор.
+                if (need < best) best = need;
+            }
+            if (float.IsPositiveInfinity(best)) // Ни один Renderer не пересёк footprint ладони — берём общий footprint предмета.
+            {
+                float contactX = float.PositiveInfinity;
+                for (int pi = 0; pi < _palmCloud.Length; pi++) { Vector3 p = _palmCloud[pi]; if (p.y < all.min.y - pad || p.y > all.max.y + pad || p.z < all.min.z - pad || p.z > all.max.z + pad) continue; if (p.x < contactX) contactX = p.x; }
+                if (float.IsPositiveInfinity(contactX)) contactX = -0.032f; // Калиброванный запас, если предмет вне проекции ладони.
+                best = contactX - HandSurfaceGap - all.max.x;
+            }
+            pos.x += best; // Сдвиг вдоль нормали ладони (−X): ближайшая грань предмета встаёт на поверхность ладони + зазор 0.005 м.
         }
 
         // v0.81: локальная точка дула/линзы в осях модели: дочерняя точка MuzzlePoint из FBX (совместимость: Muzzle), иначе запасные координаты.
@@ -709,39 +906,15 @@ namespace LunarVan // Пространство имён игры.
             target = ray.GetPoint(AimConvergenceDistance); AimPointWorld = target; return true;
         }
 
-        // v0.80: плавный доворот инструмента (Quaternion.Slerp) вокруг точки хвата: дуло/линза (+Z) точно на точку прицела/попадания.
+        // v1.17.2: v0.80-доворот инструмента в мировых осях УДАЛЁН: он перезаписывал position/rotation помимо кисти и отрывал предмет от ладони.
+        // Теперь предмет жёстко закреплён в HandSocket (ребёнок HandR) и повторяет каждое движение кисти; здесь только обновляется AimPointWorld и луч добычи.
         void UpdateToolAim(float dt)
         {
             if (_socketModelRef == null) return;
-            Transform tr = _socketModelRef.transform;
-            if (!IsLocalPlayer || !IsAimableTool) // Удалённые игроки/неприцельные предметы — базовая поза относительно кисти.
-            {
-                _hasAimWorldRotation = false;
-                if (_hasBasePose) { tr.localPosition = BaseLocalPosition; tr.localRotation = BaseLocalRotation; }
-                return;
-            }
-            if (Phase != EquipPhase.Idle || IsEquipAnimating || _helmetSuspended) { _hasAimWorldRotation = false; return; } // Во время доставания/шлема модель в базовой позе в сокете.
+            if (!IsLocalPlayer || !IsAimableTool) return;
+            if (Phase != EquipPhase.Idle || IsEquipAnimating) return;
             Vector3 target;
-            if (!TryGetAimPoint(out target)) return;
-            float sc = Mathf.Abs(tr.localScale.x) > 1e-5f ? tr.localScale.x : 1f; // Модель масштабируется единообразно (ModelScale).
-            Vector3 gripLocal = _gripLocal; // v0.92: доворот строго вокруг центра рукоятки Grip, зажатой в ладони.
-            Vector3 gripWorld = tr.position + tr.rotation * (gripLocal * sc); // Текущая мировая точка хвата.
-            Vector3 muzzleRelGrip = (_muzzleLocal - gripLocal) * sc; // Дуло относительно точки хвата.
-            Quaternion cur = _hasAimWorldRotation ? _aimWorldRotation : tr.rotation; Quaternion desired = cur;
-            for (int i = 0; i < 2; i++) // Два прохода: дуло с учётом его локального смещения точно ложится на цель.
-            {
-                Vector3 muzzle = gripWorld + desired * muzzleRelGrip;
-                Vector3 dir = target - muzzle;
-                if (dir.sqrMagnitude < 1e-8f) break;
-                desired = Quaternion.LookRotation(dir.normalized, Vector3.up);
-            }
-            float sharp = _hasAimTarget ? AimSlerpSharpness : AimSlerpSharpnessIdle;
-            float t = 1f - Mathf.Exp(-sharp * Mathf.Max(0f, dt));
-            Quaternion next = Quaternion.Slerp(cur, desired, t);
-            if (_hasAimTarget && Quaternion.Angle(next, desired) < AimSnapAngle) next = desired; // При активной резке — точно на точке попадания.
-            _aimWorldRotation = next; _hasAimWorldRotation = true; tr.rotation = next;
-            tr.position = gripWorld - next * (gripLocal * sc); // Точка хвата остаётся на месте в ладони при любом довороте.
-            if (_player != null && _player.MiningHeld) _player.RefreshMiningBeamAfterAim(); // Луч пересчитывается из актуального дула после доворота.
+            if (TryGetAimPoint(out target) && _player != null && _player.MiningHeld) _player.RefreshMiningBeamAfterAim(); // Луч пересчитывается из актуального (повёрнутого вместе с кистью) дула.
         }
 
         void DestroySocketModel()
@@ -749,7 +922,11 @@ namespace LunarVan // Пространство имён игры.
             if (_socketModelRef != null) { _socketModelRef.SetActive(false); Destroy(_socketModelRef); _socketModelRef = null; } // Скрываем и удаляем.
             _miningVibe = false; MiningVibrationActive = false; MiningVibrationOffset = Vector3.zero; MiningVibrationEuler = Vector3.zero; _miningVibeBlend = 0f; // v0.56: сброс микровибрации.
             _hasAimTarget = false; AimPointWorld = Vector3.zero; _hasBasePose = false; BaseLocalPosition = Vector3.zero; BaseLocalRotation = Quaternion.identity; _hasAimWorldRotation = false; _aimWorldRotation = Quaternion.identity; MuzzlePointTransform = null; _gripLocal = Vector3.zero; // v0.80/0.81/0.92: сброс прицеливания/позы/точки дула/рукоятки.
-            if (ThirdPersonSocket != null) ThirdPersonSocket.localPosition = Vector3.zero; // Возвращаем сокет в исходную точку кисти.
+            // v1.17: сбрасываем дыхание кисти/перехват и возвращаем сокет и кость кисти в исходную позу.
+            _regripTimer = Random.Range(RegripMinSeconds, RegripMaxSeconds); _regripT = -1f; _regripOpen = 0f; _regripSqueeze = 0f; _regripLiftEase = 0f; _regripCancelLeft = 0f; RegripOpen01 = 0f;
+            _microBlend = 0f; MicroSwayOffset = Vector3.zero; MicroSwayEuler = Vector3.zero;
+            if (ThirdPersonSocket != null) { ThirdPersonSocket.localPosition = Vector3.zero; ThirdPersonSocket.localRotation = Quaternion.identity; } // Сокет в исходной точке кисти.
+            // Кость кисти HandR управляется Animator (базовый слой — identity, слой RightArmEquip — стойка удержания); здесь её не перезаписываем.
         }
 
         // v0.56: мягкая высокочастотная микровибрация (Mathf.PerlinNoise — без Random.insideUnitSphere и резких рывков).
@@ -760,7 +937,6 @@ namespace LunarVan // Пространство имён игры.
             if (_miningVibeBlend <= 0.0001f) // Вибрация выключена.
             {
                 _miningVibeBlend = 0f; MiningVibrationOffset = Vector3.zero; MiningVibrationEuler = Vector3.zero; // Строго ноль.
-                if (ThirdPersonSocket != null) ThirdPersonSocket.localPosition = Vector3.zero; // Сокет в базовой точке.
                 return; // Готово.
             }
             // Шаг фазы ограничен (~1/90 с): на просевшем кадре вибрация не «прыгает» рывком >3 мм, а лишь чуть замедляется.
@@ -776,13 +952,14 @@ namespace LunarVan // Пространство имён игры.
             float rz = Mathf.PerlinNoise(_vibeTime * 0.7f + 31.4f, _vibeTime * 0.8f + 14.6f) * 2f - 1f; // -1..1.
             Vector3 rot = new Vector3(rx, ry, rz); if (rot.sqrMagnitude > 1f) rot.Normalize(); // Ограничиваем длину вектора единицей.
             MiningVibrationEuler = rot * (MiningVibrationRotAmplitude * _miningVibeBlend); // ≤ 0.85° по углу.
-            if (ThirdPersonSocket != null) ThirdPersonSocket.localPosition = MiningVibrationOffset; // Микросмещение привязано к сокету кисти (кость правой руки).
+            // v1.17.2: сокет/предмет жёстко закреплены в кости кисти HandR — позиция сокета не перезаписывается; вибрация идёт через MiningVibrationEuler (плечо/локоть/кисть).
         }
 
         // Запускает анимацию удара/работы (резак/сканер/кирка/буровая) и увеличивает сетевой счётчик.
         // v0.56: для лазерных резаков импульс плавный и не перезапускается с нуля каждый тик (0.16 с) — без хаотичных рывков.
         public void PlayUseAnimation()
         {
+            CancelRegrip(); // v1.17: ЛКМ/ПКМ/использование мгновенно прерывает перехват (CrossFade 0.05 с) — выстрел без задержки.
             UseCounter++; // Счётчик для сети.
             if (IsLaserKey(VisualKey)) { if (_useTimer <= 0f) _useTimer = UseDuration; } // Резак: только мягкий микроимпульс, если предыдущий завершён.
             else _useTimer = UseDuration; // Кирка/сканер/прочее — полный замах.
@@ -803,15 +980,93 @@ namespace LunarVan // Пространство имён игры.
         // поэтому родная рука и зажатый в RightHandSocket предмет двигаются как единое целое (модель не «плавает»).
         void LateUpdate()
         {
-            if (_socketModelRef == null) return; // Нет предмета.
+            if (_socketModelRef == null || _vehicleWheelHidden) return; // Нет предмета / за рулём руки заняты рулём (v1.22).
             float dt = Time.deltaTime;
-            if (_body != null && _body.AnimatorReady && _body.RightArm != null && Phase == EquipPhase.Idle && !IsEquipAnimating && !_helmetSuspended)
+            if (_body != null && _body.AnimatorReady && _body.RightArm != null && Phase == EquipPhase.Idle && !IsEquipAnimating)
             {
-                Quaternion offset = Quaternion.Euler(_armPitch, _armYaw, _armRoll); // Покачивание/инерция/удар в градусах.
+                // v1.17: к покачиванию/инерции/удару добавляем дыхательное микродвижение кисти и лёгкий доворот при перехвате.
+                float regripPitch = -RegripWristPitchDeg * _regripLiftEase; // Лёгкий подъём кисти в фазе «подброса» рукояти.
+                float regripRoll = RegripWristRollDeg * _regripOpen; // Крен кисти при разжимании/перехвате.
+                float p = _armPitch + MicroSwayEuler.x + regripPitch, y = _armYaw + MicroSwayEuler.y, r = _armRoll + MicroSwayEuler.z + regripRoll;
+                Quaternion offset = Quaternion.Euler(p, y, r); // Покачивание/инерция/удар/дыхание/перехват в градусах.
                 _body.RightArm.localRotation = _body.RightArm.localRotation * offset; // Плечо ArmR → вся рука + кисть + предмет в RightHandSocket.
-                if (_body.RightElbow != null) _body.RightElbow.localRotation = _body.RightElbow.localRotation * Quaternion.Euler(_armPitch * 0.25f, 0f, _armRoll * 0.2f); // Лёгкий доворот локтя.
+                if (_body.RightElbow != null) _body.RightElbow.localRotation = _body.RightElbow.localRotation * Quaternion.Euler(p * 0.25f, 0f, r * 0.2f); // Лёгкий доворот локтя.
+                // v1.17.2: ДОБАВОЧНЫЙ микродоворот к кости кисти HandR (Animator уже выставил её позу из клипа): кисть, пальцы и предмет в HandSocket поворачиваются синхронно.
+                if (_body.RightHandBone != null) _body.RightHandBone.localRotation = _body.RightHandBone.localRotation * Quaternion.Euler(MicroSwayEuler.x * 0.6f + regripPitch, MicroSwayEuler.y * 0.6f, MicroSwayEuler.z * 0.6f + regripRoll * 0.6f);
             }
-            UpdateToolAim(dt); // v0.80: после Animator доворачиваем инструмент (Slerp) точно в точку прицела/попадания Raycast.
+            UpdateToolAim(dt); // v1.17.2: только обновляет точку прицела/луч добычи; трансформ предмета не перезаписывается — он жёстко в кости кисти.
+            ApplyHeldFingers(); // v1.17: пальцы правой кисти — плотный хват + дыхание + перехват (поверх слоя RightArmEquip).
+        }
+
+        // v1.17: применяет к 15 фалангам правой кисти хват инструмента с учётом дыхания и перехвата.
+        // Работает только в спокойном удержании (Phase == Idle): во время доставания пальцами управляют клипы Animator.
+        void ApplyHeldFingers()
+        {
+            if (_body == null || !_body.FingerRigReady) return;
+            if (_socketModelRef == null || _vehicleWheelHidden || _equipRoutine != null || IsEquipAnimating || Phase != EquipPhase.Idle) return;
+            _body.SetFingerFlex(1, _heldFlex); // 1 — правая кисть.
+        }
+
+        // v1.17: постоянное деликатное дыхание кисти/пальцев и периодический перехват предмета раз в 28–32 с.
+        // Вызывается каждый кадр из UpdateLocalVisual/UpdateRemoteVisual; при использовании/смене слота перехват сбрасывается за 0.05 с.
+        void UpdateMicroMotion(float dt, bool laserKey)
+        {
+            bool holding = _socketModelRef != null && _equipRoutine == null && Phase == EquipPhase.Idle && !IsEquipAnimating && !_stowed;
+            bool regripAllowed = IsRegripType(_holdPoseType); // v1.19: перехват только PistolGrip/CylinderGrip; PalmHold/FlatHold — только дыхание и покачивание.
+            if (!regripAllowed && (_regripT >= 0f || _regripOpen > 0.0001f)) CancelRegrip(); // Сброс перехвата при смене типа хвата.
+            bool freshNet = laserKey && _lastUseNetTime > 0f && (Time.time - _lastUseNetTime) < 0.28f; // Свежий сетевой тик использования (у напарника).
+            bool busy = _useTimer > 0f || _miningVibe || freshNet; // Атака/сканирование/добыча — перехват не идёт и не запускается.
+            _breathPhase += dt * (2f * Mathf.PI / MicroBreathPeriod); if (_breathPhase > 6283f) _breathPhase -= 6283f; // Фаза дыхания.
+            _microBlend = Mathf.MoveTowards(_microBlend, holding && !busy ? 1f : 0f, dt * 2.5f); // Дыхание только в спокойном удержании без использования.
+            if (_regripCancelLeft > 0f) // Быстрый сброс (CrossFade 0.05 с): разжатие линейно уходит в 0, подброс — в 0.
+            {
+                _regripCancelLeft = Mathf.Max(0f, _regripCancelLeft - dt);
+                float k = RegripCancelSeconds > 0f ? _regripCancelLeft / RegripCancelSeconds : 0f;
+                _regripOpen = _regripCancelFrom * k; _regripSqueeze = 0f; _regripLiftEase = Mathf.MoveTowards(_regripLiftEase, 0f, dt / Mathf.Max(0.001f, RegripCancelSeconds));
+                if (_regripCancelLeft <= 0f) { _regripOpen = 0f; _regripLiftEase = 0f; }
+            }
+            else if (_regripT >= 0f) // Активная анимация перехвата (1.35 с).
+            {
+                if (!holding || busy) CancelRegrip(); // Использование/смена слота/атака — мгновенный сброс.
+                else
+                {
+                    _regripT += dt; float u = _regripT / RegripDuration;
+                    if (u >= 1f) { _regripT = -1f; _regripOpen = 0f; _regripSqueeze = 0f; _regripLiftEase = 0f; RegripCount++; ResetRegripTimer(); } // Перехват завершён — новый отсчёт 28–32 с.
+                    else
+                    {
+                        // 0..0.20 — пальцы разжимаются; 0.20..0.42 — короткая пауза с «подбросом»; 0.42..0.72 — снова обжимают рукоять; 0.70..1.0 — лёгкий финальный дожим.
+                        _regripOpen = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.20f)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.42f) / 0.30f)));
+                        _regripSqueeze = Mathf.Sin(Mathf.Clamp01((u - 0.70f) / 0.30f) * Mathf.PI);
+                        _regripLiftEase = Mathf.Sin(Mathf.PI * Mathf.Clamp01(u / 0.62f)); // Плавный подброс рукояти и возврат в ладонь.
+                    }
+                }
+            }
+            else if (holding && !busy && regripAllowed) // Спокойное ношение: тикает таймер до перехвата (только инструменты/цилиндры).
+            {
+                _regripTimer -= dt;
+                if (_regripTimer <= 0f) { _regripT = 0f; _regripOpen = 0f; _regripSqueeze = 0f; _regripLiftEase = 0f; }
+            }
+            RegripOpen01 = Mathf.Clamp01(_regripOpen);
+            // Дыхательное микросмещение/микродоворот кисти (буквально пара миллиметров и долей градуса).
+            float b = _breathPhase;
+            Vector3 swayPos = new Vector3(Mathf.Sin(b) * 0.0015f, Mathf.Sin(b * 2f + 0.6f) * 0.0005f, Mathf.Cos(b * 0.5f) * 0.0009f) * _microBlend;
+            Vector3 swayEul = new Vector3(Mathf.Sin(b + 0.4f) * 0.30f, Mathf.Sin(b * 0.5f) * 0.12f, Mathf.Sin(b) * 0.22f) * _microBlend;
+            MicroSwayOffset = swayPos; MicroSwayEuler = swayEul;
+            // v1.17.2: сокет и предмет НЕ сдвигаются/не доворачиваются отдельно от кисти — дыхание и «подброс» при перехвате
+            // выполняются поворотом плеча/локтя/кости кисти HandR в LateUpdate, поэтому предмет жёстко следует за ладонью.
+            // Пальцы правой кисти: базовый хват инструмента (указательный на крючке) − разжатие при перехвате + дожим + дыхание.
+            if (holding)
+            {
+                float breath = _microBlend * MicroFingerBreathDeg; float[] baseFlex = FingerBaseFor(_holdPoseType); // v1.19: базовый пресет под тип хвата.
+                for (int i = 0; i < 15; i++)
+                {
+                    int f = i / 3;
+                    float wave = Mathf.Sin(_breathPhase - 0.3f + f * 0.14f) * breath; // Лёгкая волна дыхания по пальцам (для всех 4 типов хвата).
+                    float idx = f == 1 ? Mathf.Sin(_breathPhase * 2f + 0.9f) * breath * 0.45f : 0f; // Указательный на крючке «дышит» чуть иначе.
+                    float open = regripAllowed ? RegripOpenRight[i] * RegripOpen01 : 0f; float squeeze = regripAllowed ? RegripSqueezeRight[i] * _regripSqueeze : 0f;
+                    _heldFlex[i] = baseFlex[i] - open + squeeze + wave + idx; // v1.19: отрицательные углы FlatHold (выпрямленные пальцы) сохраняются.
+                }
+            }
         }
 
         void UpdateLocalVisual(float dt)
@@ -850,6 +1105,7 @@ namespace LunarVan // Пространство имён игры.
                 Use01 = 1f - _useTimer / UseDuration; // Прогресс 0..1.
             }
             else Use01 = 0f; // Покой.
+            UpdateMicroMotion(dt, laserKey); // v1.17: дыхание кисти/пальцев и периодический перехват (28–32 с), сброс при использовании.
             // v0.40: покачивание при ходьбе/беге + инерция камеры + удар → к плечу ArmR; модель в кисти остаётся с нулевым локальным смещением.
             // v0.56: + микровибрация резака (≤ 0.85°) и микросмещение сокета (≤ 3.5 мм) — прицел/камера не трясутся.
             float bobPitch = Mathf.Sin(_bobPhase) * 1.8f * _moveBlend; // Вертикальный мах плеча (градусы).
@@ -857,7 +1113,6 @@ namespace LunarVan // Пространство имён игры.
             _armPitch = bobPitch + SwayEuler.x + _usePitch + MiningVibrationEuler.x; // Итог по X.
             _armYaw = SwayEuler.y + _useYaw + MiningVibrationEuler.y; // Итог по Y.
             _armRoll = bobRoll + SwayEuler.z + _useRoll + MiningVibrationEuler.z; // Итог по Z.
-            if (_socketModelRef != null && _hasBasePose) { _socketModelRef.transform.localPosition = BaseLocalPosition; _socketModelRef.transform.localRotation = BaseLocalRotation; } // v0.80: базовая поза в сокете; прицельный доворот — в LateUpdate.
         }
 
         void UpdateRemoteVisual(float dt)
@@ -875,8 +1130,8 @@ namespace LunarVan // Пространство имён игры.
                 Use01 = 1f - _useTimer / UseDuration;
             }
             else Use01 = 0f;
+            UpdateMicroMotion(dt, laserKey); // v1.17: у напарника — то же дыхание кисти/пальцев и перехват раз в 28–32 с.
             _armPitch = _usePitch + MiningVibrationEuler.x; _armYaw = _useYaw + MiningVibrationEuler.y; _armRoll = _useRoll + MiningVibrationEuler.z; // У удалённого нет камерного боба/sway — только удар и микровибрация.
-            if (_socketModelRef != null && _hasBasePose) { _socketModelRef.transform.localPosition = BaseLocalPosition; _socketModelRef.transform.localRotation = BaseLocalRotation; } // v0.80: базовая поза в кисти (позу руки ведёт Animator + LateUpdate).
         }
     }
 }

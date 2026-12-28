@@ -110,21 +110,23 @@ namespace LunarVan // Пространство имён игры.
         // --- Вкладка «Аудио» ---
         void BuildAudio()
         {
-            AudioRow(0, "Общая громкость", GameSettings.MasterVolume, v => { GameSettings.MasterVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 62f); // Мастер-громкость (по умолчанию 70%).
-            AudioRow(1, "Музыка", GameSettings.MusicVolume, v => { GameSettings.MusicVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 62f); // Музыка (группа Music).
-            AudioRow(2, "Звуки и эффекты", GameSettings.SfxVolume, v => { GameSettings.SfxVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 62f); // SFX (шаги, буря, верстак, броневик, интерфейс).
-            AudioRow(3, "Громкость голоса (напарников)", GameSettings.VoiceVolume, v => { GameSettings.VoiceVolume = Mathf.Clamp01(v); GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 62f); // v1.07: входящий голос (группа VoiceChat) 0–100%.
-            AudioRow(4, "Громкость микрофона (усиление)", GameSettings.MicGain, v => { GameSettings.SetMicGain(v); }, 2f, 62f); // v1.07: усиление микрофона 0–200%.
-            AudioRow(5, "Порог активации микрофона", GameSettings.VoiceActivationThreshold, v => { GameSettings.SetVoiceActivationThreshold(v); }, 1f, 62f); // v1.07: порог отсечения фоновой тишины (режим без PTT).
+            // v1.27: семь компактных строк по 54 px: Общая, Музыка, Звуки, Голос, Диалоги, Микрофон (усиление), Порог микрофона.
+            AudioRow(0, "Общая громкость", GameSettings.MasterVolume, v => { GameSettings.MasterVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // Мастер-громкость (по умолчанию 70%).
+            AudioRow(1, "Музыка", GameSettings.MusicVolume, v => { GameSettings.MusicVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // Музыка (группа Music).
+            AudioRow(2, "Звуки и эффекты", GameSettings.SfxVolume, v => { GameSettings.SfxVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // SFX (шаги, буря, верстак, броневик, интерфейс).
+            AudioRow(3, "Громкость голоса (напарников)", GameSettings.VoiceVolume, v => { GameSettings.VoiceVolume = Mathf.Clamp01(v); GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // v1.07: входящий голос (группа VoiceChat) 0–100%.
+            AudioRow(4, "Диалоги", GameSettings.DialogueVolume, v => { GameSettings.SetDialogueVolume(v); GameSettings.Save(); }, 1f, 54f); // v1.27: сюжетные радиопереговоры и озвучка (группа Dialogue: intro_helios, radio_intercept, outro_helios, щелчки и шум эфира) 0–100%.
+            AudioRow(5, "Громкость микрофона (усиление)", GameSettings.MicGain, v => { GameSettings.SetMicGain(v); }, 2f, 54f); // v1.07: усиление микрофона 0–200%.
+            AudioRow(6, "Порог активации микрофона", GameSettings.VoiceActivationThreshold, v => { GameSettings.SetVoiceActivationThreshold(v); }, 1f, 54f); // v1.07: порог отсечения фоновой тишины (режим без PTT).
             // v1.07: блок голосового чата всегда виден в настройках (даже в одиночной игре — настроить можно заранее).
-            AddLabel(_content, "ГОЛОСОВОЙ ЧАТ · ТОЛЬКО В КООПЕРАТИВЕ (RADMIN VPN)", 0f, 374f, 760f, 24f, 16, Accent, TextAnchor.MiddleLeft); // Заголовок блока.
-            AddLabel(_content, "Push-to-Talk (Нажми и говори)", 0f, 404f, 420f, 40f, 20, Ink, TextAnchor.MiddleLeft); // Подпись переключателя.
-            UiWidgets.MakeButton(_content, GameSettings.VoicePushToTalk ? "ВКЛ" : "ВЫКЛ", 440f, 402f, 140f, 40f, () => { GameSettings.SetVoicePushToTalk(!GameSettings.VoicePushToTalk); Rebuild(); }, 18); // Toggle PTT (по умолчанию ВКЛ).
-            AddLabel(_content, "Клавиша голосового чата", 0f, 450f, 300f, 40f, 20, Ink, TextAnchor.MiddleLeft); // Подпись привязки.
+            AddLabel(_content, "ГОЛОСОВОЙ ЧАТ · ТОЛЬКО В КООПЕРАТИВЕ (RADMIN VPN)", 0f, 384f, 760f, 24f, 16, Accent, TextAnchor.MiddleLeft); // Заголовок блока.
+            AddLabel(_content, "Push-to-Talk (Нажми и говори)", 0f, 410f, 420f, 40f, 20, Ink, TextAnchor.MiddleLeft); // Подпись переключателя.
+            UiWidgets.MakeButton(_content, GameSettings.VoicePushToTalk ? "ВКЛ" : "ВЫКЛ", 440f, 408f, 140f, 36f, () => { GameSettings.SetVoicePushToTalk(!GameSettings.VoicePushToTalk); Rebuild(); }, 18); // Toggle PTT (по умолчанию ВКЛ).
+            AddLabel(_content, "Клавиша голосового чата", 0f, 450f, 300f, 36f, 20, Ink, TextAnchor.MiddleLeft); // Подпись привязки.
             bool waiting = _awaitingVoiceKey; // Ждём назначение?
-            AddLabel(_content, waiting ? "…" : GameSettings.VoiceKeyLabel(), 300f, 450f, 180f, 40f, 20, Accent, TextAnchor.MiddleLeft); // Текущая клавиша/кнопка (V / М по умолчанию).
-            UiWidgets.MakeButton(_content, waiting ? "Нажмите клавишу/мышь…" : "Изменить", 500f, 448f, 300f, 40f, () => { _awaiting = null; _awaitingVoiceKey = true; _voiceBindFrame = Time.frameCount; Rebuild(); }, 17); // Запуск переназначения (клавиатура или мышь).
-            AddLabel(_content, "В одиночной игре голосовой чат отключён: микрофон не захватывается, иконки в HUD нет. PTT: передача только пока зажата клавиша; без PTT — постоянная передача выше порога тишины. По умолчанию V / М; можно назначить любую клавишу клавиатуры или кнопку мыши. Все параметры сохраняются автоматически.", 0f, 498f, 1000f, 72f, 14, Muted, TextAnchor.UpperLeft); // Пояснение.
+            AddLabel(_content, waiting ? "…" : GameSettings.VoiceKeyLabel(), 300f, 450f, 180f, 36f, 20, Accent, TextAnchor.MiddleLeft); // Текущая клавиша/кнопка (V / М по умолчанию).
+            UiWidgets.MakeButton(_content, waiting ? "Нажмите клавишу/мышь…" : "Изменить", 500f, 448f, 300f, 36f, () => { _awaiting = null; _awaitingVoiceKey = true; _voiceBindFrame = Time.frameCount; Rebuild(); }, 17); // Запуск переназначения (клавиатура или мышь).
+            AddLabel(_content, "В одиночной игре голосовой чат отключён: микрофон не захватывается, иконки в HUD нет. PTT: передача только пока зажата клавиша; без PTT — постоянная передача выше порога тишины. По умолчанию V / М; можно назначить любую клавишу или кнопку мыши в разделе «Управление».", 0f, 494f, 1000f, 70f, 14, Muted, TextAnchor.UpperLeft); // Пояснение.
         }
 
         // Одна строка аудио: подпись, слайдер (0..max), числовое значение в процентах (0%..max*100%).

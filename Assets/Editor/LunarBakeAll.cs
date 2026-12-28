@@ -40,7 +40,6 @@ namespace LunarVan.EditorTools
             LaserCutterAssetSetup.EnsureAssets(); // v0.64: prefab лазерного резака из Blender.
             LunarVan.EditorTools.LunarResourcesAssetSetup.EnsureAssets(); // v0.69: детализированные модели ресурсов/лута Resources/*.fbx → префабы и материалы Res* (GPU Instancing).
             LunarVan.EditorTools.LunarStormAssetSetup.EnsureAssets(); // v0.70: постоянные круглая текстура пыли и Unlit/Transparent/Soft Particles материалы бури.
-            DriverArmAssetSetup.EnsureAssets(); // v0.66: руки водителя DriverHand/DriverSleeve из Blender → префабы для IK на руле.
             BakeAllScenesAndPrefabs(); // Материализация всех сцен и префабов.
             ValidateBaked(); // Проверка наличия сцен/префабов и Build Settings.
             AssetDatabase.SaveAssets(); // Сохраняем всё.

@@ -29,7 +29,7 @@ namespace LunarVan // Пространство имён игры.
         CoopVoiceChat _voice; // Голосовой источник (группа VoiceChat).
         bool _remoteBuilt; // Модель построена.
         bool _hasState; // Получено первое состояние.
-        float _sendTimer, _profileTimer, _vaultTimer; // Таймеры владельца (v1.12: + отправка инвентаря/экипировки хосту для save_coop.json).
+        float _sendTimer, _profileTimer, _vaultTimer, _runStatsTimer; // Таймеры владельца (v1.12: + отправка инвентаря/экипировки хосту для save_coop.json; v1.25: + вклад в квоту).
         string _lastSentVault = ""; // Последний отправленный снимок инвентаря (не шлём одинаковый каждый тик).
         bool _vaultAckPending; // v1.12: нужно подтвердить хосту применение восстановленного инвентаря (ack).
         public string LastSentVaultJson => _lastSentVault; // Для тестов/отладки.
@@ -38,8 +38,8 @@ namespace LunarVan // Пространство имён игры.
         string _pendingProfile = ""; // Профиль, полученный до постройки модели.
         // Цели интерполяции удалённого игрока.
         Vector3 _targetWorldPos; Quaternion _targetWorldRot; Vector3 _targetVanLocalPos; Quaternion _targetVanLocalRot; // Цели.
-        float _velX, _velZ, _speed; bool _grounded, _sprint; int _equipmentMask = -1; // Анимация/экипировка.
-        int _lastJump = -1, _lastLand = -1, _lastStep = -1, _lastHandUse = -1, _lastHandEquip = -1, _lastHelmetAnim = -1; bool _pendingJump, _pendingLand; // Счётчики.
+        float _velX, _velZ, _speed; bool _grounded, _sprint, _remoteDriving; int _equipmentMask = -1; // Анимация/экипировка (+ v1.22: удалённый игрок за рулём).
+        int _lastJump = -1, _lastLand = -1, _lastStep = -1, _lastHandUse = -1, _lastHandEquip = -1, _lastHandHoldPose = -1; bool _pendingJump, _pendingLand; // Счётчики (v1.19: + HoldPoseType).
         string _handItem = ""; // Текущий предмет для визуала.
         FixedString64Bytes _handItemFixed; // Последний полученный id.
 
@@ -104,6 +104,12 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkManager == null || !NetworkManager.IsListening) return; // Сеть не активна.
             float udt = Time.unscaledDeltaTime; // Реальное время.
             _sendTimer -= udt; if (_sendTimer <= 0f) { _sendTimer = SendInterval; SubmitStateServerRpc(CaptureLocalState(CoopNetwork.World.Player, CoopNetwork.World)); } // Состояние.
+            _runStatsTimer -= udt; // v1.25: раз в секунду отправляем хосту свой вклад (кристаллы/пробы) для итогового окна.
+            if (_runStatsTimer <= 0f && CoopNetwork.Session != null)
+            {
+                _runStatsTimer = 1f; WorldBootstrap rw = CoopNetwork.World;
+                if (rw != null && rw.Player != null) { rw.RefreshQuotaCounts(); CoopNetwork.Session.SubmitRunStatsServerRpc(rw.LocalPlayerName, Mathf.Max(rw.RunCollectedCrystals, rw.QuotaCrystalCount), Mathf.Max(rw.RunCollectedSamples, rw.QuotaSampleCount)); }
+            }
             _profileTimer -= udt; if (_profileTimer <= 0f) // Профиль (ник, внешность, одежда) — для удалённых моделей.
             {
                 _profileTimer = ProfileInterval; string json = JsonUtility.ToJson(CharacterProfile.Current); // JSON профиля.
@@ -135,7 +141,7 @@ namespace LunarVan // Пространство имён игры.
             s.stepCounter = p.Footsteps != null ? p.Footsteps.StepCount : 0; s.surface = p.Footsteps != null ? (byte)p.Footsteps.LastSurface : (byte)SurfaceType.Regolith; // 3D-шаги.
             s.handUseCounter = p.HandItems != null ? p.HandItems.UseCounter : 0; string item = p.HandItems != null ? p.HandItems.CurrentItemId : ""; // Предмет в руках.
             s.handEquipCounter = p.HandItems != null ? p.HandItems.EquipCounter : 0; // v0.35: счётчик переключения/доставания из-за спины.
-            s.helmetAnimCounter = p.HelmetAnimCounter; s.helmetAnimating = p.isHelmetAnimating; s.helmetTargetOn = p.HelmetTargetOn; // v0.36: анимация шлема и возврат предмета.
+            s.handHoldPose = p.HandItems != null ? (byte)p.HandItems.HoldPose : (byte)0; // v1.19: HoldPoseType для синхронизации позы кисти/пальцев.
             FixedString64Bytes fs = default; if (!string.IsNullOrEmpty(item)) { try { fs = new FixedString64Bytes(item); } catch { fs = default; } } s.handItemId = fs; // id предмета.
             int mask = 0; if (p.Inventory != null) for (int i = 0; i < EquipmentRules.SlotCount; i++) if (p.Inventory.EquippedId(i) != null) mask |= 1 << i; // 5 слотов экипировки.
             s.equipmentMask = mask; // Маска.
@@ -201,25 +207,16 @@ namespace LunarVan // Пространство имён игры.
                 if (leaving || !_hasState || (transform.position - _targetWorldPos).sqrMagnitude > 144f) { transform.position = _targetWorldPos; transform.rotation = _targetWorldRot; } // Выход на поверхность/первый кадр/дальний телепорт — мгновенно.
             }
             // Анимация/экипировка/предмет.
-            _velX = s.velocityX; _velZ = s.velocityZ; _speed = s.speed; _grounded = s.Grounded; _sprint = s.Sprint; _seated = s.Seated || s.Driving; // Параметры Blend Tree + v0.95 Seated.
+            _velX = s.velocityX; _velZ = s.velocityZ; _speed = s.speed; _grounded = s.Grounded; _sprint = s.Sprint; _seated = s.Seated || s.Driving; _remoteDriving = s.Driving; // Параметры Blend Tree + v0.95 Seated (+ v1.22: водитель).
             if (s.equipmentMask != _equipmentMask && _body != null) // 5 слотов экипировки.
             {
                 _equipmentMask = s.equipmentMask; // Запоминаем.
                 _body.SetEquipment((_equipmentMask & 1) != 0, (_equipmentMask & 2) != 0, (_equipmentMask & 4) != 0, (_equipmentMask & 8) != 0, (_equipmentMask & 16) != 0); // Шлем/куртка/штаны/обувь/рюкзак.
             }
-            if (s.helmetAnimCounter != _lastHelmetAnim) // v0.36: напарник снимает/надевает шлем двумя руками.
+            if (s.handEquipCounter != _lastHandEquip || s.handUseCounter != _lastHandUse || _lastHandHoldPose != s.handHoldPose || !s.handItemId.Equals(_handItemFixed)) // v0.35/v1.19: предмет/анимация с пояса/использование/HoldPoseType.
             {
-                _lastHelmetAnim = s.helmetAnimCounter; // Запоминаем счётчик.
-                if (s.helmetAnimating && _body != null) // Новая анимация шлема: та же последовательность двумя руками, предмет временно скрыт.
-                {
-                    _body.PlayHelmetMotion(s.helmetTargetOn, PlayerRig.HelmetAnimSeconds); // Клип HelmetRemove/HelmetWear на время анимации.
-                    if (_hand != null) _hand.ApplyNetworkHelmetStart(); // Обе руки свободны — модель в кисти скрыта без анимации убирания.
-                }
-            }
-            if (s.handEquipCounter != _lastHandEquip || s.handUseCounter != _lastHandUse || !s.handItemId.Equals(_handItemFixed)) // v0.35: предмет/анимация доставания из-за спины/использование/возврат после шлема.
-            {
-                _lastHandEquip = s.handEquipCounter; _lastHandUse = s.handUseCounter; _handItemFixed = s.handItemId; _handItem = s.handItemId.ToString(); // Запоминаем.
-                if (_hand != null) _hand.ApplyNetworkEquip(_handItem, s.handEquipCounter, s.handUseCounter); // Та же анимация руки к рюкзаку и модель в кисти.
+                _lastHandEquip = s.handEquipCounter; _lastHandUse = s.handUseCounter; _lastHandHoldPose = s.handHoldPose; _handItemFixed = s.handItemId; _handItem = s.handItemId.ToString(); // Запоминаем.
+                if (_hand != null) _hand.ApplyNetworkEquip(_handItem, s.handEquipCounter, s.handUseCounter, s.handHoldPose); // Та же анимация с пояса и поза хвата под HoldPoseType (Radmin VPN).
             }
             if (_lastJump < 0) _lastJump = s.jumpCounter; if (_lastLand < 0) _lastLand = s.landCounter; if (_lastStep < 0) _lastStep = s.stepCounter; // Первичная инициализация счётчиков.
             if (s.jumpCounter > _lastJump) { _pendingJump = true; _lastJump = s.jumpCounter; } // Прыжок.
@@ -252,8 +249,21 @@ namespace LunarVan // Пространство имён игры.
             }
             if (_body != null)
             {
-                _body.transform.localPosition = _seated ? new Vector3(0f, 0f, -0.40f) : Vector3.zero; // v0.95: как у локального тела — на 0.40 м позади корня камеры (совпадает с сиденьем пассажира/водителя).
-                _body.AnimateLocomotion(_seated ? 0f : _velX, _seated ? 0f : _velZ, _seated ? 0f : _speed, _grounded, _sprint, _pendingJump, _pendingLand, dt, _seated, _seated ? 0f : _speed); // Animator: Seated или Idle/Walk/Run/Jump.
+                VanRig van = _world != null ? _world.Van : null; // Фургон мира (для точек хвата на руле).
+                if (_remoteDriving && van != null && van.LeftHandGrip != null && van.RightHandGrip != null) // v1.22: напарник за рулём — настоящие руки космонавта держат руль.
+                {
+                    _body.transform.position = van.transform.TransformPoint(PlayerRig.SeatedBodyRootLocal); // v1.22: сидит на поднятом кресле (+0.14 м).
+                    _body.transform.rotation = Quaternion.LookRotation(van.transform.forward, van.transform.up);
+                    _body.SetDrivingWheelIK(true, van.LeftHandGrip, van.RightHandGrip); // Two-bone IK к LeftHandGrip/RightHandGrip (видят друзья в коопе).
+                    _body.AnimateLocomotion(0f, 0f, 0f, true, false, false, false, dt, true, 0f);
+                }
+                else
+                {
+                    if (_body.WheelIKActive) _body.SetDrivingWheelIK(false, null, null); // Вышел из-за руля — сброс IK.
+                    _body.transform.localPosition = _seated ? new Vector3(0f, 0f, -0.40f) : Vector3.zero; // v0.95: как у локального тела — на 0.40 м позади корня камеры.
+                    _body.AnimateLocomotion(_seated ? 0f : _velX, _seated ? 0f : _velZ, _seated ? 0f : _speed, _grounded, _sprint, _pendingJump, _pendingLand, dt, _seated, _seated ? 0f : _speed); // Animator: Seated или Idle/Walk/Run/Jump.
+                }
+                if (_hand != null) _hand.SetVehicleWheelHidden(_remoteDriving); // v1.22: у водителя предмет в руке скрыт (руки на руле).
             }
             _pendingJump = false; _pendingLand = false; // Триггеры одноразовые.
         }

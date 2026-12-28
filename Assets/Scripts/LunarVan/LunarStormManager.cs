@@ -64,6 +64,7 @@ namespace LunarVan // Пространство имён игры.
         public float LightningFlash { get; private set; } // 0..1 — затухающая вспышка молнии для визуала/постобработки.
         public int LightningCount { get; private set; } // Сколько вспышек молний сработало (для тестов).
         public float ExpeditionTime => _expeditionTime; // Время экспедиции.
+        public int StormsSurvived { get; private set; } // v1.25: сколько пиков бури пережито (завершилось) за экспедицию.
         public float NextStormAt => _nextStormAt; // Момент следующего пика.
         public float SecondsUntilStorm => Mathf.Max(0f, _nextStormAt - _expeditionTime); // Секунд до следующего пика.
         public float StormTimeLeft => Mathf.Max(0f, _stormTimeLeft); // Секунд до конца активного пика.
@@ -108,7 +109,7 @@ namespace LunarVan // Пространство имён игры.
         // Сбрасывает расписание и освещение (новая экспедиция/загрузка/перелёт).
         public void ResetStorm()
         {
-            _expeditionTime = 0f; _nextStormAt = StormIntervalSeconds; _stormPeakStart = 0f; _stormTimeLeft = 0f; _stormWarned = false; // Расписание: первый пик через 20 минут.
+            _expeditionTime = 0f; _nextStormAt = StormIntervalSeconds; _stormPeakStart = 0f; _stormTimeLeft = 0f; _stormWarned = false; StormsSurvived = 0; // Расписание: первый пик через 20 минут; v1.25: счётчик пережитых бурь.
             StormActive = false; StormIntensity = 0f; StormVisual = 0f; Approach01 = 0f; Gust01 = 0f; WindStrength01 = 0f; // Спокойно.
             CameraShakeAmplitude = 0f; CameraShakePos = Vector3.zero; CameraShakeEuler = Vector3.zero; // Без тряски.
             LightningFlash = 0f; LightningCount = 0; _lightningTimer = UnityEngine.Random.Range(4f, 9f); _time = 0f; // Молнии.
@@ -181,7 +182,7 @@ namespace LunarVan // Пространство имён игры.
                 _stormTimeLeft -= dt; // Тикает длительность пика.
                 if (_stormTimeLeft <= 0f) // Пик закончился — начинается плавное стихание.
                 {
-                    StormActive = false; _stormTimeLeft = 0f; _nextStormAt = _stormPeakStart + StormIntervalSeconds; _stormWarned = false; // Следующий пик ровно через интервал от начала этого.
+                    StormActive = false; _stormTimeLeft = 0f; _nextStormAt = _stormPeakStart + StormIntervalSeconds; _stormWarned = false; StormsSurvived++; // Следующий пик ровно через интервал от начала этого; v1.25: буря пережита.
                     if (_world != null && _world.UI != null) _world.UI.Toast("Буря стихла. Можно открыть бронешторки для обзора.", 4f); // Тост.
                 }
             }

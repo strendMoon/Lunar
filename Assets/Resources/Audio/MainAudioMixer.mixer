@@ -19,6 +19,25 @@ AudioMixerGroupController:
   m_Mute: 0
   m_Solo: 0
   m_BypassEffects: 0
+--- !u!243 &-3684774606930089048
+AudioMixerGroupController:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Dialogue
+  m_AudioMixer: {fileID: 24100000}
+  m_GroupID: 6cb5f1dc05a064b228a1f66e1368adb9
+  m_Children: []
+  m_Volume: f0a7c9bb96fc84d63ba65159d73c841e
+  m_Pitch: d04ef3aa4f3114a5896bc6ac313f79f1
+  m_Send: 00000000000000000000000000000000
+  m_Effects:
+  - {fileID: 6923661260033305417}
+  m_UserColorIndex: 0
+  m_Mute: 0
+  m_Solo: 0
+  m_BypassEffects: 0
 --- !u!244 &-3300143614410229095
 AudioMixerEffectController:
   m_ObjectHideFlags: 3
@@ -90,6 +109,8 @@ AudioMixerController:
     name: MusicVolume
   - guid: c7e9485d79ecc4efb8d079c3fffd0cb0
     name: VoiceChatVolume
+  - guid: f0a7c9bb96fc84d63ba65159d73c841e
+    name: DialogueVolume
   m_AudioMixerGroupViews: []
   m_CurrentViewIndex: 0
   m_TargetSnapshot: {fileID: 24500006}
@@ -106,6 +127,7 @@ AudioMixerGroupController:
   - {fileID: -639698471559371559}
   - {fileID: -6801590289602576641}
   - {fileID: 1368179898166151920}
+  - {fileID: -3684774606930089048}
   m_Volume: 6ed41b91fa6524700971ce5e5f98aa51
   m_Pitch: 8b7d1f0d148ce42f089ec62ebb179a79
   m_Send: 00000000000000000000000000000000
@@ -142,6 +164,7 @@ AudioMixerSnapshotController:
     6ed41b91fa6524700971ce5e5f98aa51: 0
     19e0f3a2e72fa497299e5ae1550f4935: 0
     186e7dc72c5c54bbb811dd38e97b0180: 0
+    f0a7c9bb96fc84d63ba65159d73c841e: 0
     c7e9485d79ecc4efb8d079c3fffd0cb0: 0
   m_TransitionOverrides: {}
 --- !u!243 &1368179898166151920
@@ -173,6 +196,20 @@ AudioMixerEffectController:
   m_EffectID: 31411102f1a614d4cb306e607221b9d4
   m_EffectName: Attenuation
   m_MixLevel: 99b7ca89cd74c42f9971c767c06b40ea
+  m_Parameters: []
+  m_SendTarget: {fileID: 0}
+  m_EnableWetMix: 0
+  m_Bypass: 0
+--- !u!244 &6923661260033305417
+AudioMixerEffectController:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: 
+  m_EffectID: 21f3df8ea200749f5a85889738fbe1af
+  m_EffectName: Attenuation
+  m_MixLevel: efbc51f11a3974baabd289fca6758ade
   m_Parameters: []
   m_SendTarget: {fileID: 0}
   m_EnableWetMix: 0

@@ -8,7 +8,7 @@ namespace LunarVan // Пространство имён игры.
     {
         None = 0, // Нет причины.
         Suffocation = 1, // Нехватка кислорода (пустой баллон / нет баллона).
-        Vacuum = 2, // Вакуум: снят шлем или куртка вне герметичной кабины.
+        Vacuum = 2, // Устаревшая причина (v1.20: шлем всегда надет; вне кабины действует только нехватка кислорода).
         Radiation = 3, // Сильная радиация (буря снаружи или в салоне с открытыми шторками без фильтра).
         Fall = 4, // v1.15: падение с высоты / в пропасть (окончательная гибель).
         ToxicOcean = 5 // v1.15: падение в токсичный океан/внешнюю зону (окончательная гибель; задел для водных карт).
@@ -17,7 +17,8 @@ namespace LunarVan // Пространство имён игры.
     /// <summary>
     /// Система здоровья и выживания игрока: кислород, радиация вокруг/в кабине, фильтр от радиации,
     /// безопасная зона броневика с регенерацией, периодический радиационный урон, удушье/вакуум и событие гибели.
-    /// Работает с полями PlayerRig (_hp, _oxygen, _filterHost, _filterCharge, _helmetOn) и обновляет HUD через GameUI.
+    /// Работает с полями PlayerRig (_hp, _oxygen, _filterHost, _filterCharge) и обновляет HUD через GameUI.
+    /// v1.20: шлем всегда надет — защита снаружи зависит только от запаса кислорода в баллоне и герметичной кабины.
     /// </summary>
     public class HealthSystem
     {
@@ -156,8 +157,7 @@ namespace LunarVan // Пространство имён игры.
             float stormIntensity = world.StormIntensity; // Интенсивность бури 0..1.
             bool hasJacket = inv == null || inv.HasEquipped((int)EquipmentSlot.Jacket, "jacket"); // Куртка надета (нет инвентаря — считаем надетой).
             bool hasBackpack = inv != null && EquipmentRules.IsBackpack(inv.EquippedId((int)EquipmentSlot.Backpack)); // Рюкзак с баллоном.
-            bool helmet = _player._helmetOn; // Шлем надет.
-            InVan = inVan; DoorClosed = doorClosed; HasJacket = hasJacket; HasBackpack = hasBackpack; // Состояние для HUD/тестов.
+            InVan = inVan; DoorClosed = doorClosed; HasJacket = hasJacket; HasBackpack = hasBackpack; // Состояние для HUD/тестов (шлем всегда надет).
 
             // --- 1. Радиация вокруг/в кабине ---
             // В салоне: доля открытых шторок × интенсивность + утечка при полностью разряженной батарее (защита салона перестаёт работать).
@@ -197,13 +197,13 @@ namespace LunarVan // Пространство имён игры.
                 else radEffective = 0f; // Радиации нет — фильтр защищает, ресурс не тратится.
             }
 
-            // --- 3. Кислород: расходуется вне герметичной кабины (снаружи или при разгерметизации), если надет шлем ---
+            // --- 3. Кислород: расходуется вне герметичной кабины (снаружи или при разгерметизации); шлем всегда надет ---
             bool stormLeak = stormActive && openWindows > 0; // Открытые шторки в бурю разгерметизируют кабину.
             StormLeak = stormLeak; // Для HUD/тестов.
             bool cabinSealedForO2 = inVan && doorClosed && !stormLeak; // Кабина герметична для дыхания.
-            bool draining = helmet && !cabinSealedForO2; // Расход кислорода из баллона.
+            bool draining = !cabinSealedForO2; // v1.20: на улице/при разгерметизации кислород расходуется всегда (шлем — часть скафандра).
             DrainingOxygen = draining; // Для HUD.
-            SprintOxygenDrain = false; CurrentO2DrainPerSecond = 0f; // v0.47: по умолчанию расхода нет (герметичная кабина / без шлема).
+            SprintOxygenDrain = false; CurrentO2DrainPerSecond = 0f; // v0.47: по умолчанию расхода нет (герметичная кабина).
             if (draining) // Дышим из баллона.
             {
                 if (hasBackpack && _player._oxygen > 0f) // Баллон надет и не пуст.
@@ -217,14 +217,12 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             bool noO2 = draining && (!hasBackpack || _player._oxygen <= 0f); // Кислорода нет (пустой баллон или его нет).
-            bool suitSealed = helmet && hasJacket; // Шлем + куртка = скафандр герметичен.
-            bool vacuum = !suitSealed && !safe; // Вакуум вне герметичной кабины без шлема или куртки.
+            bool vacuum = false; // v1.20: проверка «снятого шлема» удалена — шлем всегда надет, вне кабины защищает только кислород баллона.
 
-            // --- 4. Урон от удушья/вакуума: плавно каждый кадр с визуальным/звуковым эффектом ---
+            // --- 4. Урон от удушья при нехватке кислорода: плавно каждый кадр с визуальным/звуковым эффектом ---
             float suffDps = 0f; // Суммарный урон в секунду.
-            if (noO2) suffDps += SuffocationDamagePerSecond; // Пустой баллон / нет баллона.
-            if (vacuum) suffDps += VacuumDamagePerSecond; // Снят шлем или куртка вне кабины.
-            Suffocating = noO2 || vacuum; VacuumExposed = vacuum; // Флаги для HUD/тестов.
+            if (noO2) suffDps += SuffocationDamagePerSecond; // Пустой баллон / нет баллона вне герметичной кабины.
+            Suffocating = noO2; VacuumExposed = false; // Флаги для HUD/тестов.
             if (suffDps > 0f) // Удушье/вакуум.
             {
                 _player._hp = Mathf.Max(0f, _player._hp - suffDps * dt); // Плавное уменьшение здоровья каждую секунду.
@@ -248,7 +246,7 @@ namespace LunarVan // Пространство имён игры.
                 if (_radTickTimer >= RadiationTickInterval) // Раз в секунду — периодический урон.
                 {
                     _radTickTimer -= RadiationTickInterval; // Оставляем остаток.
-                    float dmg = (helmet ? 7f : 11f) * (hasJacket ? 1f : 1.35f) * radEffective; // Урон зависит от шлема/куртки и уровня RAD.
+                    float dmg = 7f * (hasJacket ? 1f : 1.35f) * radEffective; // v1.20: шлем всегда надет — урон зависит только от куртки и уровня RAD.
                     _player._hp = Mathf.Max(0f, _player._hp - dmg); // Наносим урон.
                     RadiationTicks++; // Счётчик.
                     RegisterDamage(DamageCause.Radiation, dmg); // Вспышка/событие.
@@ -278,7 +276,7 @@ namespace LunarVan // Пространство имён игры.
 
             // --- 8. Обновление HUD ---
             ui.SetHealth(_player._hp); // Шкала HP (пульсация <25% и виньетка — в GameUI.Update).
-            ui.SetStatus(_player._hp, helmet, inVan, doorClosed, hasJacket); // Строка статуса/предупреждения.
+            ui.SetStatus(_player._hp, true, inVan, doorClosed, hasJacket); // Строка статуса/предупреждения (шлем всегда надет).
             ui.SetOxygen(_player.OxygenPercent, hasBackpack, draining, filterWorks, _player._filterCharge); // Полоса O₂.
             ui.SetRadiation(RadiationLevel, radHazard, filterWorks, _player._filterCharge, _player._filterHost, CriticalRadiationThreshold); // Шкала RAD + фильтр.
             ui.SetHudEffects(DamageFlash, Suffocating ? 1f : 0f, noO2); // Виньетка/вспышка/удушье.

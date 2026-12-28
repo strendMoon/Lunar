@@ -73,6 +73,8 @@ namespace LunarVan // Пространство имён игры.
         public CraftingSystem Crafting { get; private set; } // Система крафта и верстак в броневике.
         public int ExpeditionIndex { get; private set; } = 1; // Номер экспедиции (1 = Луна).
         public int CurrentSeed { get; private set; } // Сид текущей планеты.
+        public WakeUpCutscene Cutscene { get; private set; } // v1.23: вступительная микрокатсцена новой экспедиции (3.5 с).
+        bool _deferExpeditionTitle; // v1.23: титр экспедиции покажет WakeUpCutscene по завершении вступления (или его пропуска).
         public bool IsLaunching => _launching; // Идёт ли сейчас взлёт/полёт (для паузы и сохранения).
 
         // --- Внутренние объекты ---
@@ -91,6 +93,30 @@ namespace LunarVan // Пространство имён игры.
         // --- POI и подбираемые предметы ---
         Vector3 _padCenter, _padUp; // Центр и нормаль финальной площадки.
         Vector3 _terminalPos; // Позиция топливного терминала.
+        // --- v1.24: научная квота образцов для эвакуации и сюжетный радиоперехват на серпантине ---
+        public const int QuotaCrystals = 10; // Сколько кристаллов нужно собрать для эвакуации.
+        public const int QuotaSamples = 5; // Сколько проб грунта/ресурсов нужно собрать для эвакуации.
+        public int QuotaCrystalCount { get; private set; } // Собрано кристаллов (crystal + crystal_dust) в инвентаре.
+        public int QuotaSampleCount { get; private set; } // Собрано проб грунта/ресурсов (прочие ресурсы) в инвентаре.
+        public int QuotaCrystalsRemaining => Mathf.Max(0, QuotaCrystals - QuotaCrystalCount); // Сколько ещё кристаллов нужно добыть.
+        public int QuotaSamplesRemaining => Mathf.Max(0, QuotaSamples - QuotaSampleCount); // Сколько ещё проб/ресурсов нужно добыть.
+        public bool QuotaMet => QuotaCrystalCount >= QuotaCrystals && QuotaSampleCount >= QuotaSamples; // Набрана ли научная квота.
+        public float ClimbInterceptTriggerArc => Planet != null ? Planet.ClimbStartArc + 26f : 0f; // Дуга первого витка серпантина, на которой срабатывает перехват.
+        public bool ClimbRadioInterceptPlayed => _climbInterceptPlayed; // Был ли уже радиоперехват в этой экспедиции.
+        public RadioVoiceProcessor InterceptRadio { get; private set; } // Радиотракт перехвата (RadioVoiceProcessor, группа Dialogue).
+        bool _climbInterceptPlayed; // Перехват на серпантине уже проигран.
+        // --- v1.25: финальная катсцена вершины, резонатор, магнитный купол и итоги экспедиции ---
+        public SummitFinaleCutscene Finale { get; private set; } // Финальная катсцена/итоговое окно (создаётся при запуске терминала).
+        public ResonatorAntenna Resonator { get; private set; } // Огромная антенна-резонатор на вершине Горы.
+        public Vector3 PadCenter => _padCenter; // Центр финальной площадки (для купола/камеры катсцены).
+        public int RunCollectedCrystals { get; private set; } // v1.25: всего собрано кристаллов за экспедицию (для итогов).
+        public int RunCollectedSamples { get; private set; } // v1.25: всего собрано проб грунта/ресурсов за экспедицию.
+        public bool FinaleTriggered => _finaleTriggered; // Терминал уже запустил финальную катсцену.
+        bool _finaleTriggered; // Финальная катсцена запущена.
+        public string LocalPlayerName // Позывной локального игрока для итогового окна.
+        {
+            get { string n = CharacterProfile.Current != null ? CharacterProfile.Current.nickname : ""; return string.IsNullOrWhiteSpace(n) ? "Пилот" : n.Trim(); }
+        }
         readonly List<WorldMailbox> _mailboxes = new List<WorldMailbox>(); // Почтоматы с письмами вдоль маршрута (на чекпоинтах/стоянках).
         public IReadOnlyList<WorldMailbox> Mailboxes => _mailboxes; // Публичный доступ (тесты/подсказки).
         public IReadOnlyList<WorldPickup> Pickups => _pickups; // v0.86: все подбираемые предметы мира (включая выброшенные из инвентаря).
@@ -208,6 +234,9 @@ namespace LunarVan // Пространство имён игры.
 
         void Start()
         {
+            bool loadedFromSave = GameSession.LoadOnStart; // v1.23: фиксируем до сброса флага — от этого зависит вступление и титр.
+            bool coopClientStart = CoopNetwork.Role == CoopRole.Client; // Клиент коопа всегда ждёт решения хоста о вступлении.
+            _deferExpeditionTitle = coopClientStart || !loadedFromSave; // Титр покажем после микрокатсцены (или сразу при её пропуске).
             if (materializedScene && Application.isPlaying) ClearMaterializedSnapshotForRuntime(); // v0.58: без дублирующего спавна поверх снимка.
             if (Application.isPlaying) routeLength = PlanetTerrain.RouteLengthDefault; // v1.13: в Play — полная карта 12,94 км; при Edit-запекании снимка оставляем короткий маршрут (компактный файл сцены).
             Time.timeScale = 1f; AudioListener.pause = false; // v1.14: старт экспедиции всегда в реальном времени и со звуком.
@@ -253,6 +282,17 @@ namespace LunarVan // Пространство имён игры.
             CoopNetwork.BindWorld(this); // v0.32: если запущены из кооп-лобби — привязываем мир к сетевой сессии (хост/клиент).
             Death = gameObject.AddComponent<DeathSystem>(); Death.Initialize(this); // v1.15: окончательная гибель + экран поражения / орбитальный наблюдатель (создаётся после мира и UI).
             WaterZone = gameObject.AddComponent<WaterKillZone>(); WaterZone.Initialize(this); // v1.16: погружение ниже уровня океана — окончательная смерть «Погружение в токсичные воды сектора».
+            // v1.23: вступительная микрокатсцена 3.5 с — только для новой экспедиции (не для «Продолжить»).
+            // Клиент коопа всегда создаёт компонент и ждёт синхронного решения хоста (играть/пропустить).
+            if (coopClientStart) { Cutscene = gameObject.AddComponent<WakeUpCutscene>(); Cutscene.Initialize(this, true); }
+            else if (!loadedFromSave) { Cutscene = gameObject.AddComponent<WakeUpCutscene>(); Cutscene.Initialize(this, false); }
+            else if (CoopNetwork.Role == CoopRole.Host && CoopNetwork.Session != null) CoopNetwork.Session.SkipIntroForAll(); // Хост продолжает сейв — клиентам вступление не играем.
+        }
+
+        // v1.23: крупный титр текущей экспедиции (показывается после вступительной микрокатсцены или сразу, если её нет).
+        public void ShowExpeditionTitle()
+        {
+            if (UI != null) UI.ShowTitle($"ЭКСПЕДИЦИЯ {ExpeditionIndex}", PlanetNames[Mathf.Clamp(ExpeditionIndex - 1, 0, PlanetNames.Length - 1)], 3.5f); // Титр планеты.
         }
 
         // Создаёт небо: скайбокс со звёздами, Землю, несколько планет, направленный свет и «earthshine».
@@ -459,6 +499,11 @@ namespace LunarVan // Пространство имён игры.
             ExpeditionIndex = index; // Номер экспедиции.
             CurrentSeed = seed; // Сид.
             ResetStorm(); // На новой планете буря ещё не началась.
+            _climbInterceptPlayed = false; // v1.24: на новой планете перехват на серпантине снова доступен.
+            if (InterceptRadio != null) InterceptRadio.Stop(); // Старая реплика перехвата не должна звучать на новом мире.
+            QuotaCrystalCount = 0; QuotaSampleCount = 0; // v1.24: квота считается заново по текущему инвентарю.
+            _finaleTriggered = false; RunCollectedCrystals = 0; RunCollectedSamples = 0; Resonator = null; // v1.25: новая экспедиция — новая антенна и статистика; старая финальная катсцена (если была) пересоздастся.
+            if (Finale != null) { Destroy(Finale.gameObject); Finale = null; }
             UI.CloseAllModals(); // Закрываем модалки.
             // Удаляем старый сгенерированный мир.
             if (_worldRoot != null) Destroy(_worldRoot.gameObject); // Старые чанки, дорога, чекпоинты, декор.
@@ -542,8 +587,8 @@ namespace LunarVan // Пространство имён игры.
             Planet.Refresh(spawnPos); // Первичная потоковая генерация.
             // Активируем стартовый чекпоинт (0) сразу.
             ActivateCheckpoint(0, true); // Без всплывающего сообщения? С сообщением — красиво.
-            UI.ShowTitle($"ЭКСПЕДИЦИЯ {index}", PlanetNames[Mathf.Clamp(index - 1, 0, PlanetNames.Length - 1)], 3.5f); // Титр планеты.
-            UI.Toast("Следуйте по колее и вехам к финальной площадке. На финальном чекпоинте — топливо для перелёта.", 5f); // Стартовая подсказка.
+            if (!_deferExpeditionTitle) ShowExpeditionTitle(); // v1.23: при вступлении титр покажет WakeUpCutscene после микрокатсцены.
+            UI.Toast("Соберите научную квоту (10 кристаллов и 5 проб грунта/ресурсов) и доберитесь до главного маяка-резонатора на вершине Горы.", 6f); // v1.24: стартовая подсказка с целью экспедиции.
             if (Quality != null) Quality.OnWorldRebuilt(_worldRoot); // После перелёта/пересоздания мира заново регистрируем декор и применяем пресет качества.
             BuildOcean(); // v1.16: бескрайний океан вокруг острова (вода до горизонта, пена у берега, отражения) — под _worldRoot, пересоздаётся с миром.
             if (Death != null) Death.OnWorldRebuilt(); // v1.15: новая экспедиция/перелёт — скрываем экран поражения и выключаем наблюдателя.
@@ -855,6 +900,10 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.Kenney("SpaceKit", "barrel", term, new Vector3(2.3f, 0.05f, 1.4f), 0.9f, Quaternion.Euler(0f, 10f, 0f)); // Бочка.
             RuntimeKit.Kenney("SpaceKit", "craft_cargoB", term, new Vector3(-2.4f, 0.05f, 1.2f), 1.2f, Quaternion.Euler(0f, -30f, 0f)); // Грузовой контейнер.
             AssignRenderLayer(term, Layers.LargeLandmarks); // v1.11: топливный терминал — крупный объект (слой LargeLandmarks).
+            // --- v1.25: огромная антенна-резонатор на вершине (слева от площадки, напротив терминала) ---
+            Vector3 resDir = RouteOffsetDir(Planet.RouteActualLength - 1f, -8.2f); // Левая сторона финальной площадки.
+            Transform resFrame = MakeSurfaceFrame("ResonatorFrame", resDir, RoadForwardAt(Planet.RouteActualLength - 1f), _worldRoot); // Фрейм на грунте вершины.
+            Resonator = ResonatorAntenna.Create(resFrame, resFrame.position, resFrame.rotation); // Сложенная антенна; раскроется в финальной катсцене.
         }
 
         // =====================================================================================
@@ -1026,7 +1075,7 @@ namespace LunarVan // Пространство имён игры.
             _checkpointOn[index] = true; // Помечаем.
             if (index >= _lastCheckpoint) _lastCheckpoint = index; // Запоминаем последний.
             if (index < _checkpointTops.Count) _checkpointTops[index].sharedMaterial = RuntimeKit.Lit("CheckpointActive", new Color(0.3f, 0.9f, 0.45f), 0f, 0.25f, new Color(0.4f, 2.2f, 0.6f)); // Зелёный свет.
-            if (!silent) UI.Toast($"Чекпоинт {index + 1}/{_checkpointOn.Count} активирован. {(index == _checkpointOn.Count - 1 ? "Финиш: заправьте фургон у терминала." : "Дорога ведёт дальше.")}", 4f); // Сообщение.
+            if (!silent) UI.Toast($"Чекпоинт {index + 1}/{_checkpointOn.Count} активирован. {(index == _checkpointOn.Count - 1 ? "Финиш: сдайте научную квоту на терминале маяка-резонатора и заправьте фургон." : "Дорога ведёт дальше.")}", 4f); // Сообщение.
             if (!silent) // Автосохранение на чекпоинте (не на стартовом silent-чекпоинте при загрузке/новой игре).
             {
                 if (AutoSave != null) AutoSave.SaveNow("checkpoint"); // JSON-сохранение сессии на хосте + индикатор «Автосохранение...».
@@ -2552,6 +2601,44 @@ namespace LunarVan // Пространство имён игры.
             return best; // Результат.
         }
 
+        // v1.24: пересчитывает научную квоту по инвентарю игрока: кристаллы (crystal + crystal_dust) и пробы грунта/ресурсы (остальные ресурсы).
+        public void RefreshQuotaCounts()
+        {
+            int c = 0, sm = 0; Inventory inv = Inventory != null ? Inventory : (Player != null ? Player.Inventory : null); // Инвентарь локального игрока.
+            if (inv != null)
+            {
+                for (int i = 0; i < inv.Slots.Length; i++) AddQuotaFromStack(inv.Slots[i], ref c, ref sm); // Рюкзак.
+                for (int i = 0; i < inv.Quick.Length; i++) AddQuotaFromStack(inv.Quick[i], ref c, ref sm); // Быстрые слоты.
+            }
+            QuotaCrystalCount = c; QuotaSampleCount = sm; // Сохраняем.
+        }
+
+        // Учитывает один стак ресурса в квоту (кристаллы — crystal/crystal_dust, пробы грунта/ресурсы — все прочие ресурсы).
+        static void AddQuotaFromStack(ItemStack st, ref int crystals, ref int samples)
+        {
+            if (st == null || st.Count <= 0 || string.IsNullOrEmpty(st.Id)) return; // Пусто.
+            string id = ItemCatalog.NormalizeId(st.Id); // Канонический id.
+            if (id == "crystal" || id == "crystal_dust") { crystals += st.Count; return; } // Кристаллы.
+            ItemDef def = ItemCatalog.Get(id, st.DisplayName); if (st.IsResource || def.IsResource) samples += st.Count; // Пробы грунта/ресурсы (любые прочие ресурсы).
+        }
+
+        // Короткая строка о том, чего не хватает для научной квоты (для терминала маяка-резонатора и подсказок).
+        public string QuotaRemainingText()
+        {
+            RefreshQuotaCounts(); // Актуальные значения.
+            if (QuotaMet) return "квота выполнена"; // Всё собрано.
+            if (QuotaCrystalsRemaining > 0 && QuotaSamplesRemaining > 0) return $"осталось добыть: кристаллов {QuotaCrystalsRemaining}, проб грунта/ресурсов {QuotaSamplesRemaining}";
+            if (QuotaCrystalsRemaining > 0) return $"осталось добыть: кристаллов {QuotaCrystalsRemaining}"; // Не хватает только кристаллов.
+            return $"осталось добыть: проб грунта/ресурсов {QuotaSamplesRemaining}"; // Не хватает только проб.
+        }
+
+        // Прогресс сдачи научной квоты на терминале финального маяка: «кристаллы X/10, пробы Y/5».
+        public string QuotaProgressText()
+        {
+            RefreshQuotaCounts(); // Актуальные значения.
+            return $"кристаллы {Mathf.Min(QuotaCrystalCount, QuotaCrystals)}/{QuotaCrystals}, пробы грунта/ресурсов {Mathf.Min(QuotaSampleCount, QuotaSamples)}/{QuotaSamples}";
+        }
+
         // Возвращает подсказку для ближайшего объекта мира (почтомат, терминал, предмет).
         // v0.77: при aimPickup=true (штатный PlayerRig) предмет/осколок выбирается ТОЛЬКО лучом прицела по его коллайдеру, а не по радиусу 2.9 м.
         public string FootPrompt(Vector3 pos, PlayerRig player = null, bool aimPickup = false)
@@ -2559,7 +2646,13 @@ namespace LunarVan // Пространство имён игры.
             if (Planet == null || _launching) return ""; // Мир не готов.
             WorldMailbox mb = NearestMailbox(pos, 4.2f); // Ближайший почтомат.
             if (mb != null) return $"E — открыть почтомат · письмо {mb.Index + 1}"; // Подсказка почтомата.
-            if (Vector3.Distance(pos, _terminalPos) < 3.4f) return Van.FuelLoaded ? "Топливо уже загружено в орбитальный модуль" : "E — заправить орбитальный модуль (1 заряд)"; // Терминал.
+            if (Vector3.Distance(pos, _terminalPos) < 3.4f) // v1.24: терминал маяка-резонатора показывает прогресс сдачи научной квоты.
+            {
+                RefreshQuotaCounts(); // Актуальный прогресс.
+                if (_finaleTriggered) return "Терминал маяка-резонатора · резонатор запущен, идёт эвакуация";
+                if (!QuotaMet) return $"Терминал маяка-резонатора · квота не выполнена · {QuotaRemainingText()}";
+                return $"E — сдать образцы ({QuotaProgressText()}) и запустить резонатор маяка";
+            }
             ItemStack held = Player != null && Player.Inventory != null ? Player.Inventory.SelectedQuickItem() : null; // v0.23: активный предмет в руках.
             if (held != null && held.Id == MiningTools.MiniDrill) // Держим мини-буровую установку.
             {
@@ -2861,12 +2954,14 @@ namespace LunarVan // Пространство имён игры.
                 UI.ShowNote(mb.Title, mb.Author, mb.Body); // Открываем письмо (та же механика записок).
                 return true; // Обработано.
             }
-            if (Vector3.Distance(pos, _terminalPos) < 3.4f) // Терминал.
+            if (Vector3.Distance(pos, _terminalPos) < 3.4f) // v1.24/v1.25: терминал финального маяка — сдача научной квоты, запуск резонатора и финальная катсцена.
             {
-                if (Van.FuelLoaded) { UI.Toast("Топливо уже в баке. Садитесь за руль и нажмите M на финальной площадке."); return true; } // Уже заправлено.
+                RefreshQuotaCounts(); // Актуальный прогресс квоты.
+                if (_finaleTriggered) { UI.Toast("Резонатор уже запущен — идёт финальная эвакуация.", 3f); return true; } // Повторное нажатие во время катсцены.
+                if (!QuotaMet) { UI.Toast($"Терминал маяка-резонатора: квота не выполнена · {QuotaRemainingText()} (сейчас: {QuotaProgressText()})", 5f); return true; } // Квота ещё не набрана — подсказываем, чего не хватает.
                 if (!Van.OrbitalModuleInstalled) { UI.Toast("Сначала установите орбитальный модуль (в прототипе он уже стоит)."); return true; } // Нет модуля.
-                Van.FuelLoaded = true; // Заправляем.
-                UI.Toast("Топливо загружено: 1 заряд. Садитесь за руль и нажмите M для орбитальной карты.", 4f); // Сообщение.
+                if (!Van.FuelLoaded) { Van.FuelLoaded = true; UI.Toast($"Образцы приняты ({QuotaProgressText()}). Резонатор на вершине запускается!", 5f); } // Заправляем и запускаем финальную сцену.
+                RequestSummitFinaleFromTerminal(); // Хост/одиночка стартуют сразу; клиент просит хоста запустить синхронно для всех.
                 return true; // Обработано.
             }
             if (player != null && player.Inventory != null) // v0.23: установка мини-буровой установки по E перед жилой.
@@ -2892,6 +2987,7 @@ namespace LunarVan // Пространство имён игры.
                 if (left == p.Count) { UI.Toast("Рюкзак полон — освободите место"); return true; } // Не поместилось ничего.
                 if (left > 0) { p.Count = left; UI.Toast($"Взято частично, осталось {left}"); return true; } // Поместилось частично.
                 p.Taken = true; // Помечаем подобранным.
+                RecordCollectedFromPickup(p.Id, p.Resource, p.Count); // v1.25: учитываем вклад в квоту/статистику забега.
                 if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
                 if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
                 UI.Toast($"Получено: {p.Name} ×{p.Count}"); // Сообщение.
@@ -2943,8 +3039,11 @@ namespace LunarVan // Пространство имён игры.
             float dPad = Vector3.Distance(Van.transform.position, _padCenter); // Расстояние до финальной площадки.
             if (dPad < 20f) // На финальной площадке.
             {
-                if (!_checkpointOn[_checkpointOn.Count - 1]) return "Финальная площадка. Активируйте чекпоинт и заправьте фургон у терминала."; // Чекпоинт ещё не активирован.
-                if (!Van.FuelLoaded) return "Выйдите из-за руля (F), подойдите к топливному терминалу и нажмите E."; // Нет топлива.
+                if (!_checkpointOn[_checkpointOn.Count - 1]) return "Финальная площадка. Активируйте чекпоинт и сдайте образцы на терминале маяка-резонатора."; // Чекпоинт ещё не активирован.
+                RefreshQuotaCounts();
+                if (!QuotaMet) return $"Выйдите из-за руля (F), сдайте научную квоту на терминале маяка-резонатора · {QuotaRemainingText()}"; // v1.24: квота ещё не набрана.
+                if (!_finaleTriggered) return "Выйдите из-за руля (F), подойдите к терминалу маяка-резонатора и нажмите E — сдать образцы и запустить резонатор."; // v1.25: ждём активации терминала.
+                if (!Van.FuelLoaded) return "Выйдите из-за руля (F), подойдите к терминалу маяка-резонатора и нажмите E."; // Нет топлива.
                 return "M — орбитальная карта и запуск · F — выйти из-за руля в салон"; // Всё готово.
             }
             return Van.SpeedMps > 1f ? "Держитесь колеи и вех — они ведут к финальной площадке · F — выйти из-за руля · мышь — осмотреться" : "F — выйти из-за руля · мышь — осмотреться · следуйте по дороге к финальной площадке"; // В пути (v0.39: выход F).
@@ -2968,10 +3067,12 @@ namespace LunarVan // Пространство имён игры.
             int nextTier = Mathf.Min(2, ExpeditionIndex / 3); // Тир следующей планеты.
             string tierName = nextTier == 0 ? "человеческие спутники" : (nextTier == 1 ? "гибридные обломки" : "нечеловеческие обломки"); // Описание тира.
             string body = $"Цель: {name}\nТип обломков: {tierName}.\nПерелёт расходует 1 топливный заряд. После посадки начнётся новая экспедиция: дорога, чекпоинты и финальная площадка с топливом."; // Описание.
-            string Check(bool ok, string text) => (ok ? "✓ " : "✗ ") + text + "\n"; // Форматирование строки чек-листа.
+RefreshQuotaCounts(); // v1.24: актуальный прогресс научной квоты для чек-листа.
+                        string Check(bool ok, string text) => (ok ? "✓ " : "✗ ") + text + "\n"; // Форматирование строки чек-листа.
             string checklist =
                 Check(Van.OrbitalModuleInstalled, "Орбитальный модуль установлен") +
                 Check(Van.FuelLoaded, "Топливо загружено (1 заряд)") +
+                Check(QuotaMet, $"Научная квота: {QuotaProgressText()}") +
                 Check(Vector3.Distance(Van.transform.position, _padCenter) <= 20f, "Фургон на финальной площадке") +
                 Check(Van.SpeedMps < 1.2f, "Фургон остановлен") +
                 Check(Van.SideDoorClosed, "Боковая дверь закрыта") +
@@ -2991,7 +3092,8 @@ namespace LunarVan // Пространство имён игры.
         // Проверяет все условия запуска прямо сейчас.
         bool CanLaunchNow()
         {
-            return !_launching && Van != null && Player != null && Player.Mode == PlayerMode.Driving && Van.OrbitalModuleInstalled && Van.FuelLoaded &&
+            RefreshQuotaCounts(); // v1.24: эвакуация невозможна без выполненной научной квоты.
+            return !_launching && Van != null && Player != null && Player.Mode == PlayerMode.Driving && Van.OrbitalModuleInstalled && Van.FuelLoaded && QuotaMet &&
                    Van.SideDoorClosed && Van.SpeedMps < 1.2f && Vector3.Distance(Van.transform.position, _padCenter) <= 20f && _checkpointOn.Count > 0 && _checkpointOn[_checkpointOn.Count - 1]; // Все условия из ТЗ.
         }
 
@@ -3038,6 +3140,7 @@ namespace LunarVan // Пространство имён игры.
             UpdateStorm(Time.deltaTime); // Планетарная буря: расписание, интенсивность, тонировка света.
             Planet.UpdateStreaming(Player.transform.position); // Строим/удаляем чанки вокруг игрока.
             UpdateCheckpoints(); // Активация чекпоинтов.
+            UpdateClimbRadioIntercept(); // v1.24: сюжетный радиоперехват при въезде на первый виток горного серпантина.
             UpdateAbyssGuard(); // v1.13: killY = −70 м (ниже стартовой долины −50 м) — возврат фургона/игрока на последний чекпоинт.
             UpdateMarkers(); // Скрываем маркеры сканера по таймеру.
             UpdateObjective(); // Строка цели в HUD.
@@ -3116,21 +3219,118 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
+        // ================= v1.25: финальная катсцена вершины, резонатор, купол и итоги =================
+        // Учитывает подобранный предмет в статистику забега (кристаллы и пробы грунта/ресурсы).
+        public void RecordCollectedFromPickup(string id, bool isResource, int count)
+        {
+            if (count <= 0 || string.IsNullOrEmpty(id)) return; string cid = ItemCatalog.NormalizeId(id);
+            if (cid == "crystal" || cid == "crystal_dust") RunCollectedCrystals += count; // Кристаллы.
+            else if (isResource) RunCollectedSamples += count; // Прочие ресурсы — пробы грунта/ресурсов.
+        }
+
+        // Активация терминала с выполненной квотой: одиночка/хост запускают сцену сразу, клиент просит хоста синхронизировать всех.
+        public void RequestSummitFinaleFromTerminal()
+        {
+            if (_finaleTriggered) return; // Уже запущено.
+            _finaleTriggered = true; // Флаг (на клиенте — до прихода расписания от хоста).
+            if (CoopNetwork.IsCoopActive && !CoopNetwork.IsHost) { if (CoopNetwork.Session != null) CoopNetwork.Session.RequestSummitFinaleServerRpc(); return; } // Клиент → хост.
+            BeginSummitFinaleHost(); // Одиночка или хост.
+        }
+
+        // Длительность финальной катсцены = длина outro_helios + щелчок тангенты + короткий хвост (чтобы окно открылось сразу после аудио).
+        public float FinaleDurationSeconds()
+        {
+            AudioClip c = Sfx.Library != null ? Sfx.Library.outroHelios : null; // Импортированный файл.
+            return (c != null ? c.length : 56.3f) + RadioVoiceProcessor.SquelchLeadSeconds + 0.12f;
+        }
+
+        // Хост/одиночка: создаёт финальную катсцену, рассылает клиентам общее серверное время старта и запускает её у себя.
+        public void BeginSummitFinaleHost()
+        {
+            if (Finale != null && (Finale.IsScheduled || Finale.HasStarted)) return; // Уже идёт.
+            _finaleTriggered = true; Finale = SummitFinaleCutscene.Ensure(this); float dur = FinaleDurationSeconds();
+            if (CoopNetwork.IsCoopActive && CoopNetwork.IsHost && CoopNetwork.Session != null)
+            {
+                double startServer = CoopNetwork.Manager != null ? CoopNetwork.Manager.ServerTime.Time + 0.30 : 0.0; // Общий старт с запасом на доставку RPC.
+                CoopNetwork.Session.BroadcastSummitFinale(startServer, dur); // RPC всем клиентам.
+                Finale.ScheduleStart(startServer, dur, true); // Синхронно по серверному времени.
+            }
+            else Finale.ScheduleStart((double)Time.unscaledTime, dur, false); // Одиночка.
+            Debug.Log("[LunarVan] v1.25: финальная катсцена вершины запущена (duration=" + dur.ToString("F2") + "s, coop=" + CoopNetwork.IsCoopActive + ")");
+        }
+
+        // Клиент: получил от хоста общее серверное время старта финальной катсцены.
+        public void StartSummitFinaleClient(double startServer, float duration)
+        {
+            _finaleTriggered = true; if (Finale == null) Finale = SummitFinaleCutscene.Ensure(this);
+            Finale.ScheduleStart(startServer, duration, true);
+            Debug.Log("[LunarVan] v1.25: клиент запускает финальную катсцену по расписанию хоста (start=" + startServer.ToString("F2") + ", dur=" + duration.ToString("F2") + ")");
+        }
+
+        // Локальные итоги (одиночка/резерв клиента до прихода сетевого пакета).
+        public FinaleSummaryData BuildFinaleSummaryLocal()
+        {
+            RefreshQuotaCounts(); FinaleSummaryData d = new FinaleSummaryData();
+            d.planetTitle = PlanetNames[Mathf.Clamp(ExpeditionIndex - 1, 0, PlanetNames.Length - 1)];
+            d.elapsedSeconds = StormManager != null ? StormManager.ExpeditionTime : Time.time;
+            d.stormsSurvived = StormManager != null ? StormManager.StormsSurvived + (StormManager.StormActive ? 1 : 0) : 0;
+            int c = Mathf.Max(RunCollectedCrystals, QuotaCrystalCount), sm = Mathf.Max(RunCollectedSamples, QuotaSampleCount);
+            d.totalCrystals = c; d.totalSamples = sm; d.quotaCrystals = QuotaCrystals; d.quotaSamples = QuotaSamples;
+            d.players = new[] { new FinalePlayerStat { name = LocalPlayerName, crystals = c, samples = sm, host = !CoopNetwork.IsCoopActive || CoopNetwork.IsHost } };
+            return d;
+        }
+
+        // Полные итоги для хоста/одиночки: статистика забега + вклад хоста и всех клиентов (по сети).
+        public FinaleSummaryData BuildFinaleSummaryHost()
+        {
+            RefreshQuotaCounts(); FinaleSummaryData d = new FinaleSummaryData();
+            d.planetTitle = PlanetNames[Mathf.Clamp(ExpeditionIndex - 1, 0, PlanetNames.Length - 1)];
+            d.elapsedSeconds = StormManager != null ? StormManager.ExpeditionTime : Time.time;
+            d.stormsSurvived = StormManager != null ? StormManager.StormsSurvived + (StormManager.StormActive ? 1 : 0) : 0;
+            d.quotaCrystals = QuotaCrystals; d.quotaSamples = QuotaSamples;
+            int hostC = Mathf.Max(RunCollectedCrystals, QuotaCrystalCount), hostS = Mathf.Max(RunCollectedSamples, QuotaSampleCount);
+            List<FinalePlayerStat> list = new List<FinalePlayerStat> { new FinalePlayerStat { name = LocalPlayerName, crystals = hostC, samples = hostS, host = true } };
+            int tc = hostC, ts = hostS;
+            if (CoopNetwork.IsCoopActive && CoopNetwork.Session != null) // Вклад подключённых гостей.
+            {
+                foreach (KeyValuePair<ulong, FinalePlayerStat> kv in CoopNetwork.Session.ClientRunStats)
+                {
+                    FinalePlayerStat ps = kv.Value; if (ps == null) continue; // Пропуск.
+                    FinalePlayerStat copy = new FinalePlayerStat { name = ps.name, crystals = ps.crystals, samples = ps.samples, host = false };
+                    list.Add(copy); tc += copy.crystals; ts += copy.samples;
+                }
+            }
+            d.totalCrystals = Mathf.Max(tc, QuotaCrystals); d.totalSamples = Mathf.Max(ts, QuotaSamples); d.players = list.ToArray();
+            return d;
+        }
+
+        // Клиент: пришли итоги от хоста (JSON) — обновляем открытое окно «ЭКСПЕДИЦИЯ ЗАВЕРШЕНА».
+        public void ApplyFinaleSummaryNetwork(string json) { if (Finale != null) Finale.ApplyNetworkSummary(json); }
+
         string _lastObjectiveTitle = "", _lastObjectiveGoal = ""; // v0.34: последний отправленный текст задания (не дёргаем баннер каждый кадр).
         int _objKeyExp = -1, _objKeyNext = -1, _objKeyState = -1; // v1.11: ключ состояния цели — строки формируются только при изменении (0 GC в кадре).
+        int _objKeyCrystals = -1, _objKeySamples = -1, _objKeyQuotaMet = -1; // v1.24: ключ прогресса научной квоты.
         // Обновляет строку цели в HUD (v1.11: без интерполяции строк каждый кадр — только при смене состояния).
         void UpdateObjective()
         {
+            RefreshQuotaCounts(); // v1.24: актуальные счётчики квоты (кристаллы/пробы грунта-ресурсы).
+            int shownC = Mathf.Min(QuotaCrystalCount, QuotaCrystals), shownS = Mathf.Min(QuotaSampleCount, QuotaSamples); bool qMet = QuotaMet;
+            if (UI != null) UI.SetQuotaTracker(QuotaCrystalCount, QuotaCrystals, QuotaSampleCount, QuotaSamples, _checkpointOn.Count > 0 && _checkpointOn[_checkpointOn.Count - 1], Van != null && Van.FuelLoaded); // v1.24: постоянный трекер в углу экрана.
             bool finalOn = _checkpointOn.Count > 0 && _checkpointOn[_checkpointOn.Count - 1]; // Активирован ли финальный чекпоинт.
             int next = 0; // Номер следующего чекпоинта (для ключа состояния).
             if (!finalOn) for (int i = 0; i < _checkpointOn.Count; i++) { if (!_checkpointOn[i]) { next = i; break; } } // Первый неактивный.
             int state = !finalOn ? 0 : (!Van.FuelLoaded ? 1 : (Player.Mode != PlayerMode.Driving ? 2 : 3)); // Фаза цели.
-            if (ExpeditionIndex == _objKeyExp && next == _objKeyNext && state == _objKeyState) return; // Ничего не изменилось — выходим без аллокаций.
-            _objKeyExp = ExpeditionIndex; _objKeyNext = next; _objKeyState = state; // Запоминаем ключ.
+            if (ExpeditionIndex == _objKeyExp && next == _objKeyNext && state == _objKeyState && shownC == _objKeyCrystals && shownS == _objKeySamples && (qMet ? 1 : 0) == _objKeyQuotaMet) return; // Ничего не изменилось — выходим без аллокаций.
+            _objKeyExp = ExpeditionIndex; _objKeyNext = next; _objKeyState = state; _objKeyCrystals = shownC; _objKeySamples = shownS; _objKeyQuotaMet = qMet ? 1 : 0; // Запоминаем ключ.
             string name = PlanetNames[Mathf.Clamp(ExpeditionIndex - 1, 0, PlanetNames.Length - 1)]; // Имя текущей планеты.
+            string quota = $"Квота образцов: кристаллы {shownC}/{QuotaCrystals}, пробы грунта/ресурсов {shownS}/{QuotaSamples}."; // v1.24: прогресс квоты в баннере задания.
             string goal; // Текущая цель.
-            if (state == 0) goal = $"Чекпоинт {next + 1}/{_checkpointOn.Count} · следуйте по дороге, вехам и почтоматам к финальной площадке"; // Идём по маршруту.
-            else if (state == 1) goal = "Финиш · заправьте фургон у топливного терминала (E)"; // Нужно топливо.
+            if (state == 0) goal = $"{quota} Доберитесь до главного маяка-резонатора на вершине Горы (чекпоинт {next + 1}/{_checkpointOn.Count})."; // Идём по маршруту.
+            else if (state == 1) // Финиш: терминал маяка-резонатора.
+            {
+                if (!qMet) goal = $"{quota} Терминал маяка-резонатора: {QuotaRemainingText()}."; // Квота ещё не набрана — сколько осталось.
+                else goal = $"{quota} Квота выполнена · E у терминала маяка-резонатора — сдать образцы и запустить резонатор."; // v1.25: запуск финальной катсцены.
+            }
             else if (state == 2) goal = "Топливо в баке · сядьте за руль и нажмите M"; // Нужно сесть за руль.
             else goal = "Готово к запуску · M — орбитальная карта"; // Готово.
             string title = $"ЭКСПЕДИЦИЯ {ExpeditionIndex} · {name}"; // Заголовок задания.
@@ -3139,6 +3339,34 @@ namespace LunarVan // Пространство имён игры.
                 _lastObjectiveTitle = title; _lastObjectiveGoal = goal; UI.SetObjective(title, goal); // Обновляем HUD.
             }
         }
+
+        // v1.24: при въезде броневика на первый виток горного серпантина играет сюжетный радиоперехват «Гелиос» (radio_intercept):
+        // сигнал вызова рации + реплика с плавающими помехами + синхронные субтитры; управление и обзор не блокируются.
+        void UpdateClimbRadioIntercept()
+        {
+            if (_climbInterceptPlayed || _finaleTriggered || _launching || IsCoopClient || Planet == null || Van == null) return; // Уже играли / финал уже начался / клиент ждёт RPC хоста / мир не готов.
+            float arc = Planet.NearestRouteArc(Van.transform.position); // Пройденная дуга маршрута по ближайшей точке к фургону.
+            if (arc < ClimbInterceptTriggerArc) return; // Ещё не въехали на подъём серпантина.
+            _climbInterceptPlayed = true; // Один раз за экспедицию.
+            if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastClimbIntercept(); // v1.24: кооп — всем клиентам одновременно.
+            PlayClimbRadioInterceptLocal(); // Локально (хост/одиночка).
+        }
+
+        // Локальное воспроизведение перехвата на серпантине (вызывается хостом/одиночкой и по RPC у клиентов).
+        public void PlayClimbRadioInterceptLocal()
+        {
+            _climbInterceptPlayed = true; // Флаг (для клиента, получившего RPC).
+            if (InterceptRadio == null)
+            {
+                GameObject go = new GameObject("ClimbInterceptRadio"); go.transform.SetParent(transform, false); // Отдельный объект-радиотракт.
+                InterceptRadio = go.AddComponent<RadioVoiceProcessor>(); InterceptRadio.SubtitlesEnabled = true; // Синхронные субтитры диспетчера «Гелиоса».
+            }
+            InterceptRadio.PlayLine(RadioLine.RadioIntercept); // Сигнал вызова рации → щелчок тангенты → radio_intercept с плавающими помехами.
+            Debug.Log("[LunarVan] v1.24: радиоперехват на серпантине запущен (arc=" + (Planet != null ? Planet.NearestRouteArc(Van.transform.position).ToString("F0") : "?") + "), callSignals=" + InterceptRadio.CallSignalCount);
+        }
+
+        // Сетевой вызов у клиентов (из CoopSessionNetwork.PlayClimbInterceptClientRpc).
+        public void PlayClimbRadioInterceptNetwork() { if (IsCoopClient) PlayClimbRadioInterceptLocal(); }
 
         // Собирает полное сохранение: текущий мир + все данные игроков (в мультиплеере хост добавит сюда остальных) + фургон +
         // чекпоинты, почтоматы, таймер 20-минутной бури, обучение (isTutorialCompleted) и контекстные подсказки (shownHints).
