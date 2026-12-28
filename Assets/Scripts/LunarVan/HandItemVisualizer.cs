@@ -681,7 +681,6 @@ namespace LunarVan // Пространство имён игры.
             HoldPoseType type = holdPoseOverride.HasValue ? holdPoseOverride.Value : ItemCatalog.HoldPoseFor(itemId); // v1.19: тип хвата (из сети или каталога).
             _holdPoseType = type; _desiredHoldPose = type; // Текущий/целевой тип хвата.
             if (ThirdPersonSocket == null) return; // Нет сокета.
-            EnsureHandCloud(); // v1.19: облако вершин ладони в осях сокета (rest-поза) для защиты от пересечения.
             _socketModelRef = HandItemModels.Build(itemId, ThirdPersonSocket, "HandItem"); // Строим модель в правой кисти.
             _gripLocal = IsPrefabTool(itemId, VisualKey) ? ToolGripLocal : Vector3.zero; // v0.92: у префабных инструментов рукоятка Grip смещена относительно начала координат модели.
             float sc = ModelScale(itemId, VisualKey); // Масштаб под руку (единый для 1-го и 3-го лица).
@@ -690,6 +689,7 @@ namespace LunarVan // Пространство имён игры.
             BaseLocalPosition = bp; BaseLocalRotation = br; _hasBasePose = true;
             _socketModelRef.transform.localPosition = bp; _socketModelRef.transform.localRotation = br; // Модель в ладони; дуло смотрит вперёд/к центру, а не вверх в небо.
             _socketModelRef.transform.localScale = Vector3.one * sc; // Масштаб под руку.
+            ConfigureHeldItemPhysics(_socketModelRef); // v1.47: у предмета в руке строго выключены коллайдеры, Rigidbody kinematic и игнорируется слой игрока.
             SetupMuzzlePoint(_socketModelRef, itemId, VisualKey); // v0.81: дочерняя точка MuzzlePoint на кончике ствола (из FBX или создаётся запасная).
             _hasAimTarget = false; AimPointWorld = Vector3.zero; _hasAimWorldRotation = false; _aimWorldRotation = br; // Точная цель/накопленный доворот сбрасываются при смене предмета.
             if (_vehicleWheelHidden) _socketModelRef.SetActive(false); // v1.22: за рулём предмет в руке скрыт (руки на руле).
@@ -708,13 +708,45 @@ namespace LunarVan // Пространство имён игры.
             return 0.82f; // Резак/кристалл/фильтр и остальные (крупнее не перекрывает обзор от 1-го лица).
         }
 
+        // v1.47: снятие любой физической коллизии у предмета в RightHandSocket.
+        // Все Collider выключаются (enabled=false), Rigidbody переводятся в isKinematic=true без гравитации/детекта,
+        // а для каждого коллайдера предмета включается Physics.IgnoreCollision со всеми коллайдерами игрока (CharacterController/кость/капсула).
+        void ConfigureHeldItemPhysics(GameObject model)
+        {
+            if (model == null) return; // Нет модели.
+            Rigidbody[] rbs = model.GetComponentsInChildren<Rigidbody>(true); // Все тела предмета (включая дочерние).
+            for (int i = 0; i < rbs.Length; i++)
+            {
+                Rigidbody rb = rbs[i]; if (rb == null) continue; // Пропуск.
+                rb.isKinematic = true; rb.useGravity = false; rb.detectCollisions = false; // Полностью отключаем динамику.
+                rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; // Гасим возможные скорости.
+            }
+            Collider[] cols = model.GetComponentsInChildren<Collider>(true); // Все коллайдеры предмета.
+            if (cols.Length == 0) return; // Нечего выключать.
+            System.Collections.Generic.List<Collider> playerCols = new System.Collections.Generic.List<Collider>(); // Коллайдеры игрока (CharacterController и кости).
+            Transform playerRoot = _player != null ? _player.transform : (_body != null ? _body.transform.root : null); // Корень игрока.
+            if (playerRoot != null) { Collider[] pcs = playerRoot.GetComponentsInChildren<Collider>(true); for (int i = 0; i < pcs.Length; i++) if (pcs[i] != null) playerCols.Add(pcs[i]); } // Включая CharacterController.
+            for (int i = 0; i < cols.Length; i++)
+            {
+                Collider c = cols[i]; if (c == null) continue; // Пропуск.
+                c.enabled = false; c.isTrigger = false; // Строго выключен.
+                for (int p = 0; p < playerCols.Count; p++) { Collider pc = playerCols[p]; if (pc == null || pc == c) continue; Physics.IgnoreCollision(c, pc, true); } // Никогда не цепляется за игрока/CharacterController.
+            }
+        }
+
         // v1.17.2: RightHandSocket — дочерний объект КОСТИ КИСТИ HandR (центр сжатого кулака). Оси сокета = оси кисти:
         //   X — к тыльной стороне кисти (+X) / ладонь смотрит в −X; Y — к запястью; Z — к указательному/большому пальцу.
         // Инструмент разворачивается так: рукоять (модельная +Y) идёт вдоль Z кисти (через кулак от мизинца к указательному),
         // ствол/линза (модельные +Z) — вдоль -Y кисти (из кулака вперёд). При повороте кисти в рабочей стойке (HandR) ствол смотрит вперёд по оси взгляда.
         static readonly Vector3 ToolGripLocal = new Vector3(0f, -0.078f, -0.058f); // Центр рукоятки Grip в осях префабов LaserCutter/GeoScanner (обмер по bounds).
         static readonly Quaternion ToolGripRotation = Quaternion.Euler(90f, 0f, 0f); // +Z модели → -Y кисти (ствол вперёд), +Y модели → +Z кисти (рукоять в кулаке).
-        const float GripLoopY = -0.040f; // v1.19: центр рукояти/цилиндра в петле согнутых пальцев (а не на уровне костяшек).
+        // v1.47: калибровка под обновлённые кости кисти HandR/пальцев (RightHandSocket = центр кулака, оси: +X — тыл кисти, -X — ладонь, +Y — запястье, +Z — большой/указательный палец).
+        const float GripLoopY = -0.015f; // Центр рукояти/цилиндра в петле согнутых пальцев (обновлённая кисть: чуть ближе к центру кулака).
+        static readonly Vector3 ToolFistPoint = new Vector3(-0.010f, GripLoopY, 0f); // Точка хвата инструмента (PistolGrip) в осях RightHandSocket — рукоять ровно в кулаке, не вынесена на ладонь.
+        static readonly Vector3 MinidrillGripLocal = new Vector3(0f, -0.020f, 0.020f); // Рукоять мини-буровой/мультитула в осях модели.
+        static readonly Vector3 PickaxeGripLocal = new Vector3(0f, 0.02f, -0.06f); // Обмотка рукояти кирки в осях модели.
+        const float PalmPlaneX = -0.060f; // v1.47: плоскость ладони/пальцев по нормали -X (после правки костей кисти).
+        const float PalmPlaneGap = 0.004f; // Зазор от плоскости ладони до ближайшей грани предмета, м.
         static bool IsPrefabTool(string itemId, string key)
         {
             return itemId == "scanner" || itemId == "multitool" || key == "laser_cutter" || key == "reinforced_cutter";
@@ -804,60 +836,52 @@ namespace LunarVan // Пространство имён игры.
             return Quaternion.LookRotation(d[2], d[1]); // Столбцы матрицы поворота: X→d[0], Y→d[1], Z→d[2].
         }
 
-        // v1.19: посадка предмета в сокете по HoldPoseType + авто-смещение по Bounds. Возвращает локальные pos/rot корня модели.
+        // v1.19/v1.47: посадка предмета в сокете по HoldPoseType. Все 4 типа хвата имеют явные локальные смещения/повороты,
+        // откалиброванные под обновлённые кости кисти и пальцев (без устаревшего облака ладони):
+        //  • PistolGrip — рукоять инструмента ровно в кулаке (центр хвата ToolFistPoint);
+        //  • PalmHold — предмет лежит сверху на ладони (ближайшая грань на PalmPlaneX - зазор), не проваливаясь сквозь пальцы;
+        //  • CylinderGrip — цилиндр в обхвате пальцев, касается плоскости ладони;
+        //  • FlatHold — плоский предмет на ладони/поддерживающих пальцах (ниже центра ладони, как на подносе).
         void ComputeHoldPose(string itemId, string key, HoldPoseType type, float sc, out Vector3 pos, out Quaternion rot)
         {
             Transform socket = ThirdPersonSocket; System.Collections.Generic.List<Bounds> rb = new System.Collections.Generic.List<Bounds>(); Bounds b;
-            if (IsPrefabTool(itemId, key)) // Инструменты с готовой рукоятью Grip: рукоять в кулаке, ствол вперёд.
+            if (IsPrefabTool(itemId, key)) // Резак/сканер/мультитул (PistolGrip): рукоять Grip ровно в кулаке, ствол вперёд.
             {
-                rot = ToolGripRotation; pos = -(rot * (ToolGripLocal * sc)) + new Vector3(0f, GripLoopY, 0f);
+                rot = ToolGripRotation; pos = ToolFistPoint - rot * (ToolGripLocal * sc); // Точка хвата = ToolFistPoint в осях сокета.
+                _socketModelRef.transform.localPosition = pos; _socketModelRef.transform.localRotation = rot; _socketModelRef.transform.localScale = Vector3.one * sc;
+                return; // Авто-сдвиг к ладони для инструментов не применяется (рукоять должна быть внутри кулака).
             }
-            else if (key == "minidrill") // Мини-буровая (PistolGrip): рукоять в кулаке, бур вперёд.
+            if (key == "minidrill") // Мини-буровая/мультитул (PistolGrip): рукоять в кулаке, бур вперёд.
             {
-                rot = ToolGripRotation; pos = -(rot * new Vector3(0f, -0.020f, 0.020f)) + new Vector3(0f, GripLoopY, 0f);
+                rot = ToolGripRotation; pos = ToolFistPoint - rot * (MinidrillGripLocal * sc);
+                _socketModelRef.transform.localPosition = pos; _socketModelRef.transform.localRotation = rot; _socketModelRef.transform.localScale = Vector3.one * sc;
+                return;
             }
-            else if (type == HoldPoseType.PalmHold || type == HoldPoseType.FlatHold)
+            if (key == "pickaxe") // Кирка (PistolGrip): обмотка рукояти в кулаке, головка вперёд.
             {
-                // Авто-ориентация по локальным габаритам (Root-local AABB при identity-повороте): предмет ложится плашмя на ладонь/пальцы.
+                rot = ToolGripRotation; pos = ToolFistPoint - rot * (PickaxeGripLocal * sc);
+                _socketModelRef.transform.localPosition = pos; _socketModelRef.transform.localRotation = rot; _socketModelRef.transform.localScale = Vector3.one * sc;
+                return;
+            }
+            if (type == HoldPoseType.PalmHold || type == HoldPoseType.FlatHold)
+            {
+                // Авто-ориентация по локальным габаритам: тонкая грань — к ладони (X), длинная — вдоль пальцев.
                 _socketModelRef.transform.localPosition = Vector3.zero; _socketModelRef.transform.localRotation = Quaternion.identity; _socketModelRef.transform.localScale = Vector3.one * sc;
                 RendererBoundsInSocket(_socketModelRef, socket, rb); b = CombineBounds(rb);
                 rot = AutoLayRotation(b); _socketModelRef.transform.localRotation = rot;
                 RendererBoundsInSocket(_socketModelRef, socket, rb); b = CombineBounds(rb);
-                float cy = type == HoldPoseType.PalmHold ? -0.020f : -0.050f; // Центр предмета над ладонью / со сдвигом на поддерживающие пальцы.
-                pos = new Vector3(0f, cy - b.center.y, -b.center.z);
+                float cy = type == HoldPoseType.PalmHold ? -0.020f : -0.040f; // Центр предмета над ладонью / чуть ниже на поддерживающих пальцах.
+                pos = new Vector3(0f, cy - b.center.y, -b.center.z); // Центрируем по Y/Z.
+                pos.x = (PalmPlaneX - PalmPlaneGap) - b.max.x; // Ближайшая к ладони грань (max.x) ложится на плоскость ладони с зазором 4 мм.
             }
-            else // CylinderGrip и прочие инструменты: ось цилиндра/рукояти вдоль Z кисти, ладонь развёрнута внутрь.
+            else // CylinderGrip (энергоячейки/фильтры/баллоны): ось цилиндра вдоль Z кисти, корпус в обхвате подушечек пальцев.
             {
                 rot = ToolGripRotation; _socketModelRef.transform.localRotation = rot; _socketModelRef.transform.localPosition = Vector3.zero;
                 RendererBoundsInSocket(_socketModelRef, socket, rb); b = CombineBounds(rb);
-                pos = new Vector3(0f, GripLoopY - b.center.y, -b.center.z); // Центр цилиндра — в петле пальцев, по центру ладони.
+                pos = new Vector3(0f, -0.020f - b.center.y, -b.center.z); // Центр по Y — чуть выше центра ладони, по Z — ровно по центру.
+                pos.x = (PalmPlaneX - PalmPlaneGap) - b.max.x; // Касается плоскости ладони с зазором, не проваливаясь в кисть.
             }
-            // Применяем предварительную позу и меряем Bounds каждого Renderer'а в осях сокета для расчёта смещения от ладони.
             _socketModelRef.transform.localPosition = pos; _socketModelRef.transform.localRotation = rot; _socketModelRef.transform.localScale = Vector3.one * sc;
-            RendererBoundsInSocket(_socketModelRef, socket, rb);
-            if (_palmCloud == null || _palmCloud.Length == 0) { return; }
-            float best = float.PositiveInfinity; const float pad = 0.012f; Bounds all = CombineBounds(rb); // Запас по краю footprint (скругления/швы).
-            for (int i = 0; i < rb.Count; i++)
-            {
-                Bounds r = rb[i]; float contactX = float.PositiveInfinity; bool hit = false;
-                for (int pi = 0; pi < _palmCloud.Length; pi++)
-                {
-                    Vector3 p = _palmCloud[pi];
-                    if (p.y < r.min.y - pad || p.y > r.max.y + pad || p.z < r.min.z - pad || p.z > r.max.z + pad) continue;
-                    if (p.x < contactX) contactX = p.x; hit = true;
-                }
-                if (!hit) continue;
-                float need = contactX - HandSurfaceGap - r.max.x; // Предмет должен лежать в стороне ладони (−X): его грань max.x ≤ поверхность ладони − зазор.
-                if (need < best) best = need;
-            }
-            if (float.IsPositiveInfinity(best)) // Ни один Renderer не пересёк footprint ладони — берём общий footprint предмета.
-            {
-                float contactX = float.PositiveInfinity;
-                for (int pi = 0; pi < _palmCloud.Length; pi++) { Vector3 p = _palmCloud[pi]; if (p.y < all.min.y - pad || p.y > all.max.y + pad || p.z < all.min.z - pad || p.z > all.max.z + pad) continue; if (p.x < contactX) contactX = p.x; }
-                if (float.IsPositiveInfinity(contactX)) contactX = -0.032f; // Калиброванный запас, если предмет вне проекции ладони.
-                best = contactX - HandSurfaceGap - all.max.x;
-            }
-            pos.x += best; // Сдвиг вдоль нормали ладони (−X): ближайшая грань предмета встаёт на поверхность ладони + зазор 0.005 м.
         }
 
         // v0.81: локальная точка дула/линзы в осях модели: дочерняя точка MuzzlePoint из FBX (совместимость: Muzzle), иначе запасные координаты.

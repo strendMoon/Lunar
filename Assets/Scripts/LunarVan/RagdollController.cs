@@ -328,7 +328,8 @@ namespace LunarVan // Пространство имён игры.
             _nextHazardScan = Time.time + 0.05f; // Следующая проверка.
             Vector3 up = _owner.World != null && _owner.World.Planet != null ? LunarMath.Up(_owner.transform.position, _owner.World.Planet.Center) : Vector3.up; // Нормаль планеты.
             Vector3 chest = _owner.transform.position + up * 1.1f; // Центр корпуса.
-            int n = Physics.OverlapSphereNonAlloc(chest, HitHazardRadius, _hazardBuffer, 1 << Layers.Prop, QueryTriggerInteraction.Ignore); // Быстрые физические объекты рядом.
+            int hazardMask = (1 << Layers.Prop) | (1 << Layers.Interactable); // v1.48: осколки и выброшенные предметы теперь на слое Interactable.
+            int n = Physics.OverlapSphereNonAlloc(chest, HitHazardRadius, _hazardBuffer, hazardMask, QueryTriggerInteraction.Ignore); // Быстрые физические объекты рядом.
             for (int i = 0; i < n; i++) // По попаданиям.
             {
                 Collider c = _hazardBuffer[i]; if (c == null) continue; Rigidbody rb = c.attachedRigidbody; if (rb == null || rb.isKinematic || rb.mass < HitRagdollMinMass) continue; // Только тяжёлые динамические.

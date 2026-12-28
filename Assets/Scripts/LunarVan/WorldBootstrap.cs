@@ -1515,10 +1515,21 @@ namespace LunarVan // Пространство имён игры.
                     }
                 }
             }
-            if (rec != null && throwVelocity.sqrMagnitude > 0.01f) // v1.46: брошенный предмет (Q) летит по короткой баллистической дуге.
+            if (rec != null) // v1.48: любой выброшенный/брошенный предмет — физический объект с активными коллайдерами.
             {
-                Transform frame = rec.Go.transform.parent; Vector3 start = new Vector3(pos.x, (frame != null ? frame.position.y : pos.y) + 1.15f, pos.z); // Старт на высоте руки над точкой выброса.
-                if (frame != null) { ThrownPickupFlight flight = frame.gameObject.AddComponent<ThrownPickupFlight>(); flight.Begin(this, rec, start, throwVelocity); } // Запускаем полёт.
+                Transform frame = rec.Go.transform.parent; // Фрейм-контейнер (визуал + маркер) под _worldRoot.
+                if (frame != null)
+                {
+                    rec.Go.layer = Layers.Interactable; // Слой подбора/взаимодействия (не блокирует движение игрока).
+                    BoxCollider bc = rec.HitCollider as BoxCollider; if (bc == null) bc = rec.Go.GetComponent<BoxCollider>(); if (bc == null) bc = rec.Go.AddComponent<BoxCollider>(); // Коллайдер визуала.
+                    bc.enabled = true; bc.isTrigger = false; FitBoxColliderToVisual(bc, rec.Go.transform); rec.HitCollider = bc; // Активный НЕ-триггер коллайдер.
+                    PickupItem item = frame.GetComponent<PickupItem>(); if (item == null) item = frame.gameObject.AddComponent<PickupItem>(); item.World = this; item.Record = rec; item.NetKey = baseKey; // Компонент подбора по E.
+                    if (Application.isPlaying && frame.GetComponent<Unity.Netcode.NetworkObject>() == null) frame.gameObject.AddComponent<Unity.Netcode.NetworkObject>(); // v1.48: сетевой NetworkObject-маркер выброшенного предмета.
+                    ThrownPickupFlight flight = frame.GetComponent<ThrownPickupFlight>(); if (flight == null) flight = frame.gameObject.AddComponent<ThrownPickupFlight>(); // Физический полёт/падение.
+                    bool thrown = throwVelocity.sqrMagnitude > 0.01f; // Бросок (Q) или обычный выброс.
+                    Vector3 start = new Vector3(pos.x, frame.position.y + (thrown ? 1.15f : 0.35f), pos.z); // Старт: высота руки при броске / небольшой подъём при выбросе (падает под гравитацией).
+                    flight.Begin(this, rec, start, throwVelocity); // Принудительно включает Rigidbody/гравитацию/коллайдеры и задаёт скорость.
+                }
             }
             return rec; // Созданная запись (или null).
         }
@@ -2810,8 +2821,7 @@ namespace LunarVan // Пространство имён игры.
             if (p == null && index >= 0 && index < _pickups.Count) p = _pickups[index]; // Затем по индексу (статический предмет).
             if (p == null || p.Taken) return; // Уже подобран/не найден.
             p.Taken = true; // Помечаем.
-            if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
-            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
+            HidePickupVisual(p); // v1.48: скрываем визуал и физический контейнер выброшенного предмета.
         }
 
         // v1.43: пометить динамический предмет подобранным по ключу (снимок/мгновенный RPC).
@@ -2819,8 +2829,7 @@ namespace LunarVan // Пространство имён игры.
         {
             WorldPickup p = FindDynamicPickup(key); if (p == null || p.Taken) return; // Не найден/уже подобран.
             p.Taken = true; // Флаг.
-            if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
-            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // Маркер.
+            HidePickupVisual(p); // v1.48: скрываем визуал и физический контейнер выброшенного предмета.
         }
 
         // v1.43: применить выдачу подобранного предмета локальному игроку (после серверного разрешения).
@@ -2901,7 +2910,7 @@ namespace LunarVan // Пространство имён игры.
             GameObject go = new GameObject(name); // Корень осколка.
             if (root != null) go.transform.SetParent(root, false); // В мир.
             go.transform.position = worldPos; go.transform.rotation = rotation; go.transform.localScale = scale; // Позиция/поворот/масштаб.
-            go.layer = Layers.Prop; // Слой.
+            go.layer = Layers.Interactable; // v1.48: слой взаимодействия/подбора (E).
             Transform visRoot = null; // Корень визуала.
             GameObject prefab = LoadResourcePrefab("CrystalShard"); // Префаб осколка.
             if (prefab != null)
@@ -2924,15 +2933,17 @@ namespace LunarVan // Пространство имён игры.
             if (visRoot != null && TryVisualLocalBounds(go.transform, out Bounds vb0)) visRoot.localPosition = new Vector3(-vb0.center.x, -vb0.min.y, -vb0.center.z); // Низ на y=0.
             CrystalVein.EnsureNeonShardMaterialsStatic(go.transform); // Неоновое свечение.
             BoxCollider bc = go.GetComponent<BoxCollider>(); if (bc == null) bc = go.AddComponent<BoxCollider>(); // Коллайдер.
-            bc.isTrigger = false; bc.enabled = true; FitBoxColliderToVisual(bc, go.transform); // Габариты.
-            Rigidbody rb = go.AddComponent<Rigidbody>(); // Физика.
+            bc.isTrigger = false; bc.enabled = true; FitBoxColliderToVisual(bc, go.transform); // v1.48: активный НЕ-триггер коллайдер по габаритам визуала.
+            Collider[] allCols = go.GetComponentsInChildren<Collider>(true); for (int ci = 0; ci < allCols.Length; ci++) if (allCols[ci] != null) { allCols[ci].enabled = true; allCols[ci].isTrigger = false; } // Все коллайдеры включены.
+            Rigidbody rb = go.GetComponent<Rigidbody>(); if (rb == null) rb = go.AddComponent<Rigidbody>(); // Физика.
             rb.mass = 1.4f; rb.useGravity = true; rb.linearDamping = 0.08f; rb.angularDamping = 0.35f; rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic; rb.interpolation = RigidbodyInterpolation.Interpolate;
-            if (kinematic) { rb.isKinematic = true; rb.detectCollisions = false; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
-            else { rb.linearVelocity = linVel; rb.angularVelocity = angVel; } // Импульс.
+            if (kinematic) { rb.isKinematic = true; rb.detectCollisions = true; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; rb.WakeUp(); } // v1.48: приземлившийся осколок кинематичен, но доступен для Raycast/E.
+            else { rb.isKinematic = false; rb.detectCollisions = true; rb.linearVelocity = linVel; rb.angularVelocity = angVel; rb.WakeUp(); } // v1.48: летящий осколок — физика и гравитация включены принудительно.
             CrystalShardPickup shard = go.GetComponent<CrystalShardPickup>(); if (shard == null) shard = go.AddComponent<CrystalShardPickup>(); // Компонент.
             shard.Init(this, Mathf.Max(1, count), key, remote); // Инициализация (с ключом и флагом удалённого).
+            if (Application.isPlaying && go.GetComponent<Unity.Netcode.NetworkObject>() == null) go.AddComponent<Unity.Netcode.NetworkObject>(); // v1.48: NetworkObject-маркер осколка.
+            PickupItem pickup = go.GetComponent<PickupItem>(); if (pickup == null) pickup = go.AddComponent<PickupItem>(); pickup.World = this; pickup.NetKey = key; // v1.48: компонент подбора по E.
             _shardsByKey[key] = shard; // Реестр ключей.
-            if (kinematic) { bc.isTrigger = true; bc.enabled = true; } // После фиксации коллайдер — триггер подбора.
             return shard; // Готово.
         }
 
@@ -2946,12 +2957,19 @@ namespace LunarVan // Пространство имён игры.
             {
                 Go = go, Id = cdef.Id, Name = cdef.DisplayName, Count = Mathf.Max(1, count), MaxStack = cdef.MaxStack, Resource = cdef.IsResource, // Данные кристалла.
                 Pos = pos + Vector3.up * 0.22f, Marker = null, MarkerUntil = 0f, Taken = false, SideLoot = false, PoiIndex = -1, // Позиция/маркер.
-                HitCollider = go != null ? go.GetComponent<Collider>() : null, // v0.77: точный триггер-коллайдер осколка для прицельного E.
+                HitCollider = go != null ? (go.GetComponent<Collider>() != null ? go.GetComponent<Collider>() : go.GetComponentInChildren<Collider>()) : null, // v1.48: активный коллайдер осколка для прицельного E.
                 NetKey = key, Shard = true // v1.43: стабильный сетевой ключ и признак осколка.
             };
             rec.Index = _pickups.Count; // Сетевой индекс (совпадает с позицией в списке).
             _pickups.Add(rec); // В общий список подбираемых предметов.
             _dynamicByKey[key] = rec; // В реестр динамических по ключу.
+            if (go != null) // v1.48: гарантируем коллайдер/слой/компонент подбора/NetworkObject на каждом осколке.
+            {
+                go.layer = Layers.Interactable; // Слой взаимодействия.
+                Collider[] cols = go.GetComponentsInChildren<Collider>(true); for (int i = 0; i < cols.Length; i++) if (cols[i] != null) { cols[i].enabled = true; cols[i].isTrigger = false; } // Активный НЕ-триггер коллайдер.
+                if (Application.isPlaying && go.GetComponent<Unity.Netcode.NetworkObject>() == null) go.AddComponent<Unity.Netcode.NetworkObject>(); // Сетевой объект.
+                PickupItem pickup = go.GetComponent<PickupItem>(); if (pickup == null) pickup = go.AddComponent<PickupItem>(); pickup.World = this; pickup.Record = rec; pickup.NetKey = key; // Компонент подбора по E.
+            }
             return rec; // Готово.
         }
 
@@ -3023,16 +3041,24 @@ namespace LunarVan // Пространство имён игры.
             if (cam == null || !cam.enabled) return null; // Нужна активная камера игрока.
             Ray ray = new Ray(cam.transform.position, cam.transform.forward); // Луч из глаз по центру экрана.
             RaycastHit[] hits = new RaycastHit[32]; // Буфер без аллокаций.
-            int n = Physics.RaycastNonAlloc(ray, hits, Mathf.Max(0.5f, maxDist), 1 << Layers.Prop, QueryTriggerInteraction.Collide); // Все попадания по слою ресурсов/декора.
-            WorldPickup best = null; float bestD = float.MaxValue; // Ближайший ИМЕННО подбираемый предмет под лучом.
+            int mask = (1 << Layers.Prop) | (1 << Layers.Interactable); // v1.48: обычные предметы (Prop) + осколки/выброшенные предметы (Interactable).
+            int n = Physics.RaycastNonAlloc(ray, hits, Mathf.Max(0.5f, maxDist), mask, QueryTriggerInteraction.Collide); // Все попадания по слоям подбираемых объектов.
+            WorldPickup best = null; float bestD = float.MaxValue; // Ближайший ИМЕННО подбираемый предмет/осколок под лучом.
             for (int i = 0; i < n; i++) // По попаданиям луча.
             {
                 Collider hitCol = hits[i].collider; if (hitCol == null || hits[i].distance >= bestD) continue; // Не ближе текущего лучшего.
+                WorldPickup found = null; // Найденная запись.
                 for (int k = 0; k < _pickups.Count; k++) // Ищем запись с этим точным коллайдером подбора.
                 {
-                    WorldPickup p = _pickups[k]; if (p == null || p.Taken || p.HitCollider != hitCol) continue; // Только неподобранные и точный триггер визуала.
-                    best = p; bestD = hits[i].distance; break; // Запоминаем ближайший.
+                    WorldPickup p = _pickups[k]; if (p == null || p.Taken || p.HitCollider != hitCol) continue; // Только неподобранные и точный коллайдер визуала.
+                    found = p; break; // Запоминаем.
                 }
+                if (found == null) // v1.48: компонент PickupItem на осколке/предмете (E-взаимодействие).
+                {
+                    PickupItem item = hitCol.GetComponentInParent<PickupItem>(); // Компонент подбора на объекте/родителе.
+                    if (item != null && item.Record != null && !item.Record.Taken) found = item.Record; // Запись из компонента.
+                }
+                if (found != null) { best = found; bestD = hits[i].distance; } // Ближайший подбираемый объект.
             }
             return best; // null — прицел мимо всех предметов/осколков (в пустоту или в обычный декор).
         }
@@ -3250,28 +3276,39 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             WorldPickup p = aimPickup && player != null ? FindAimedPickup(player.PlayerCamera, 3.8f) : NearestPickup(pos, 2.9f); // v0.77: прицельный Raycast или совместимый радиальный поиск.
-            if (p != null) // Если есть предмет.
-            {
-                if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // v1.43: подбор контролирует сервер (предмет выдаётся после разрешения/проверки занятости).
-                {
-                    if (!Inventory.HasSpaceFor(p.Id, 1, p.MaxStack)) { UI.Toast("Рюкзак полон — освободите место"); return true; } // Нет места — не беспокоим сервер.
-                    if (CoopNetwork.Session != null) CoopNetwork.Session.RequestPickupKeyServerRpc(p.Index, !string.IsNullOrEmpty(p.NetKey) ? p.NetKey : (p.DropKey ?? "")); // ServerRpc подбора.
-                    return true; // Обработано (предмет появится после GrantPickupClientRpc).
-                }
-                int left = Inventory.Add(p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Пытаемся положить в инвентарь (хост/соло).
-                if (left == p.Count) { UI.Toast("Рюкзак полон — освободите место"); return true; } // Не поместилось ничего.
-                if (left > 0) { p.Count = left; UI.Toast($"Взято частично, осталось {left}"); return true; } // Поместилось частично.
-                p.Taken = true; // Помечаем подобранным.
-                RecordCollectedFromPickup(p.Id, p.Resource, p.Count); // v1.25: учитываем вклад в квоту/статистику забега.
-                if (p.Go != null) p.Go.SetActive(false); // Скрываем визуал.
-                if (p.Marker != null) p.Marker.gameObject.SetActive(false); // И маркер.
-                if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastPickupTaken(p); // v1.43: мгновенно скрываем у всех клиентов.
-                UI.Toast($"Получено: {p.Name} ×{p.Count}"); // Сообщение.
-                if (ContextHints != null) ContextHints.NotifyPickedUp(p.Id); // Первый кристалл → микро-подсказка о заправке (v0.19).
-                if (Tutorial != null && p.Id == "crystal") Tutorial.NotifyCrystalPicked(); // Обучение: шаг «Ресурсы и кристаллы».
-                return true; // Обработано.
-            }
+            if (p != null) return PickupRecordFromInteraction(p, player); // v1.48: единая логика подбора (WorldPickup/PickupItem).
             return false; // Ничего не нашли.
+        }
+
+        // v1.48: единая логика подбора записи WorldPickup (используется FootInteract и компонентом PickupItem по E).
+        public bool PickupRecordFromInteraction(WorldPickup p, PlayerRig player = null)
+        {
+            if (p == null || p.Taken || Inventory == null) return false; // Нечего подбирать.
+            if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // v1.43: подбор контролирует сервер (предмет выдаётся после разрешения/проверки занятости).
+            {
+                if (!Inventory.HasSpaceFor(p.Id, 1, p.MaxStack)) { if (UI != null) UI.Toast("Рюкзак полон — освободите место"); return true; } // Нет места — не беспокоим сервер.
+                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestPickupKeyServerRpc(p.Index, !string.IsNullOrEmpty(p.NetKey) ? p.NetKey : (p.DropKey ?? "")); // ServerRpc подбора.
+                return true; // Обработано (предмет появится после GrantPickupClientRpc).
+            }
+            int left = Inventory.Add(p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Пытаемся положить в инвентарь (хост/соло).
+            if (left == p.Count) { if (UI != null) UI.Toast("Рюкзак полон — освободите место"); return true; } // Не поместилось ничего.
+            if (left > 0) { p.Count = left; if (UI != null) UI.Toast($"Взято частично, осталось {left}"); return true; } // Поместилось частично.
+            p.Taken = true; // Помечаем подобранным.
+            RecordCollectedFromPickup(p.Id, p.Resource, p.Count); // v1.25: учитываем вклад в квоту/статистику забега.
+            HidePickupVisual(p); // Скрываем визуал + физический контейнер выброшенного предмета (если есть Rigidbody).
+            if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastPickupTaken(p); // v1.43: мгновенно скрываем у всех клиентов.
+            if (UI != null) UI.Toast($"Получено: {p.Name} ×{p.Count}"); // Сообщение.
+            if (ContextHints != null) ContextHints.NotifyPickedUp(p.Id); // Первый кристалл → микро-подсказка о заправке (v0.19).
+            if (Tutorial != null && p.Id == "crystal") Tutorial.NotifyCrystalPicked(); // Обучение: шаг «Ресурсы и кристаллы».
+            return true; // Обработано.
+        }
+
+        // v1.48: скрывает визуал подобранного предмета; для выброшенных физических предметов гасит и родительский фрейм с Rigidbody.
+        public void HidePickupVisual(WorldPickup p)
+        {
+            if (p == null) return; // Нет записи.
+            if (p.Go != null) { Transform frame = p.Go.transform.parent; p.Go.SetActive(false); if (frame != null && frame.GetComponent<Rigidbody>() != null) frame.gameObject.SetActive(false); } // Визуал и физический контейнер (не _worldRoot).
+            if (p.Marker != null) p.Marker.gameObject.SetActive(false); // Маркер сканера.
         }
 
         // Импульс сканера: подсвечивает предметы и капсулу в радиусе 60 м на 5 секунд.

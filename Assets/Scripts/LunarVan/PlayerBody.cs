@@ -34,6 +34,7 @@ namespace LunarVan
         public Renderer SuitBodyHiddenRenderer => _suitSplitDone ? _suitBodySmr : null; // Полный рендерер SuitBody (в 1-м лице — ShadowsOnly).
         public Renderer FirstPersonSuitRenderer => _suitSplitDone ? _suitFirstPersonSmr : null; // Видимый рендерер рук/ног 1-го лица.
         float _cameraPitchDeg; // v1.38: вертикальный наклон камеры 1-го лица (градусы) для привязки правой руки/предмета.
+        float _firstPersonEyeLocalZ = 0.40f; // v1.47: локальная Z-координата глаз камеры относительно корпуса (0.40 + 0.16 якорь + сдвиг туловища).
         PlayerRig _ownerRig; bool _ownerRigSearched; // Владелец-игрок (для синхронизации луча резака после Pitch-доворота руки).
         readonly List<GameObject> _beardParts = new List<GameObject>(); // Борода/усы.
         readonly List<GameObject> _visorParts = new List<GameObject>(); // Тактический визор.
@@ -619,6 +620,9 @@ namespace LunarVan
 
         // v1.38: наклон камеры 1-го лица (градусы; положительный — взгляд вниз/вверх в знаке PlayerRig._pitch).
         public void SetCameraPitch(float pitchDeg) { _cameraPitchDeg = Mathf.Clamp(pitchDeg, -89f, 89f); }
+        // v1.47: локальная Z-координата глаз 1-го лица относительно корпуса (совпадает с FirstPersonCameraAnchor + сдвигом туловища).
+        public void SetFirstPersonEyeLocalZ(float eyeLocalZ) { _firstPersonEyeLocalZ = Mathf.Clamp(eyeLocalZ, 0.30f, 0.90f); }
+        public float FirstPersonEyeLocalZ => _firstPersonEyeLocalZ; // Для тестов/отладки.
 
         PlayerRig ResolveOwnerRig()
         {
@@ -628,11 +632,12 @@ namespace LunarVan
 
         // v1.38: вращает всю цепочку правой руки (ArmR → локоть → кисть HandR → HandSocket → предмет) вокруг точки глаз камеры
         // на тот же вертикальный угол, что и камера (Quaternion.Euler(-pitch)). В 3-м лице/за рулём не применяется.
-        // Корпус в 1-м лице сдвинут на 0.40 м назад от корня игрока, камера — на высоте 1.62 м: локальная точка глаз (0, 1.62, 0.40).
+        // Корпус в 1-м лице сдвинут на 0.40 м (+0.16 м якорь камеры + сдвиг туловища при взгляде вниз) назад от корня игрока:
+        // точка глаз локально (0, 1.62, _firstPersonEyeLocalZ) — рука и предмет вращаются вокруг неё.
         void ApplyFirstPersonPitch()
         {
             if (!AnimatorReady || _animator == null || !_animator.enabled) _armR.localPosition = _armRBasePos; // Процедурный fallback не пишет позицию Animator'ом.
-            Vector3 eyeLocal = new Vector3(0f, 1.62f, 0.40f);
+            Vector3 eyeLocal = new Vector3(0f, 1.62f, _firstPersonEyeLocalZ);
             Quaternion pitchRot = Quaternion.Euler(-_cameraPitchDeg, 0f, 0f);
             _armR.localPosition = eyeLocal + pitchRot * (_armR.localPosition - eyeLocal);
             _armR.localRotation = pitchRot * _armR.localRotation;

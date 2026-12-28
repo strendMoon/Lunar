@@ -144,6 +144,8 @@ namespace LunarVan // Пространство имён игры.
         public bool EmoteActive => Time.time < _emoteUntil; // Активна ли эмоция (клавиша Radio, по умолчанию B).
         // --- v1.45: выброс активного предмета из руки удержанием Q (1.0 с, шкала под прицелом) ---
         public const float DropHoldSeconds = 1.0f; // Сколько держать Q для выброса.
+        public const float ThrowForwardSpeed = 10.5f; // v1.48: сила броска Q по направлению взгляда камеры, м/с.
+        public const float ThrowUpImpulse = 1.5f; // v1.48: небольшой вертикальный импульс вверх при броске.
         float _dropHoldTime; // Накопленное время удержания Q.
         bool _dropHoldActive; // Идёт ли сейчас удержание (шкала видна).
         bool _dropHoldLocked; // Выброс уже выполнен — ждём отпускания Q, чтобы не выбросить следующий предмет.
@@ -167,6 +169,13 @@ namespace LunarVan // Пространство имён игры.
         public float ThirdPersonOrbitPitch => _pitch; // Текущий наклон орбиты пешком.
         public float CabinOrbitYaw => _cabinYaw; // Текущий yaw кабинной орбиты.
         public float CabinOrbitPitch => _cabinPitch; // Текущий pitch кабинной орбиты.
+        public const float FirstPersonCameraForwardOffset = 0.16f; // v1.47: локальная камера 1-го лица вынесена вперёд по +Z на уровень глаз перед лицом.
+        public const float FirstPersonTorsoBackPitchThreshold = 35f; // v1.47: при взгляде вниз (Pitch > 35°) туловище слегка отодвигается назад.
+        public const float FirstPersonTorsoBackDistance = 0.12f; // v1.47: сдвиг туловища назад при взгляде вниз, м.
+        Transform _firstPersonCameraAnchor; // v1.47: FirstPersonCameraAnchor (локальная точка камеры 1-го лица).
+        float _firstPersonTorsoBack; // v1.47: текущий плавный сдвиг туловища назад 0..0.12 м.
+        public Transform FirstPersonCameraAnchor => _firstPersonCameraAnchor; // Доступ для тестов/отладки.
+        public float FirstPersonTorsoBack => _firstPersonTorsoBack; // Текущий сдвиг туловища назад (м).
         public void SetThirdPersonView(bool on) { bool was = _thirdPersonView; _thirdPersonView = on; if (on) { if (IsSeated) { _cabinYaw = CabinDefaultYawFor(Mode == PlayerMode.Driving); _cabinPitch = CabinDefaultPitch; } else if (Mode == PlayerMode.OnFoot) { _pitch = Mathf.Clamp(_pitch, ThirdPersonPitchMin, ThirdPersonPitchMax); _bodyForward = _lookForward.sqrMagnitude > 1e-4f ? _lookForward : transform.forward; } } ApplySeatCameraMode(); if (Mode == PlayerMode.Driving && !ThirdPersonCabin) { if (_body != null) { _body.SetFirstPerson(true); if (_body.gameObject.activeSelf) _body.gameObject.SetActive(false); } } UpdateCameraTransform(); if (UI != null && was != on) UI.Toast(on ? "Вид от третьего лица (L)" : "Вид от первого лица (L)", 1.5f); } // Переключение вида (L / тесты).
         // v1.21: выбор активной камеры для текущей позы (водитель: CockpitCamera в 1-м лице / камера игрока в 3-м; пассажир/пешком — камера игрока).
         void ApplySeatCameraMode()
@@ -194,9 +203,12 @@ namespace LunarVan // Пространство имён игры.
             root.transform.SetParent(parent, false); // В контейнер.
             PlayerRig p = root.AddComponent<PlayerRig>(); // Логика.
             p.World = world; p.Inventory = inventory; p.UI = world.UI; // Ссылки.
+            GameObject anchorGo = new GameObject("FirstPersonCameraAnchor"); // v1.47: локальная точка камеры 1-го лица перед глазами.
+            anchorGo.transform.SetParent(root.transform, false); anchorGo.transform.localPosition = new Vector3(0f, EyeHeight, FirstPersonCameraForwardOffset); // +0.16 м вперёд по +Z.
+            p._firstPersonCameraAnchor = anchorGo.transform; // Запоминаем.
             GameObject camGo = new GameObject("PlayerCamera"); // Камера.
-            camGo.transform.SetParent(root.transform, false); // Дочерняя игроку.
-            camGo.transform.localPosition = new Vector3(0f, EyeHeight, 0f); // На высоте глаз.
+            camGo.transform.SetParent(anchorGo.transform, false); // Дочерняя якорю 1-го лица.
+            camGo.transform.localPosition = Vector3.zero; camGo.transform.localRotation = Quaternion.identity; // В точке якоря.
             Camera cam = camGo.AddComponent<Camera>(); // Компонент камеры.
             cam.fieldOfView = 78f; // Угол обзора.
             cam.nearClipPlane = 0.05f; // Ближняя плоскость.
@@ -231,7 +243,8 @@ namespace LunarVan // Пространство имён игры.
             GameObject root = new GameObject("Player"); root.transform.SetParent(parent, false); // Корень (позиция = ноги).
             PlayerRig p = root.AddComponent<PlayerRig>(); // Логика.
             p.World = null; p.Inventory = new Inventory(); p.Inventory.EquipStarterGear(); p.UI = null; // Инвентарь со стартовым снаряжением (5 слотов экипировки).
-            GameObject camGo = new GameObject("PlayerCamera"); camGo.transform.SetParent(root.transform, false); camGo.transform.localPosition = new Vector3(0f, EyeHeight, 0f); // Камера.
+            GameObject anchorGo = new GameObject("FirstPersonCameraAnchor"); anchorGo.transform.SetParent(root.transform, false); anchorGo.transform.localPosition = new Vector3(0f, EyeHeight, FirstPersonCameraForwardOffset); p._firstPersonCameraAnchor = anchorGo.transform; // v1.47: якорь камеры 1-го лица (+0.16 м вперёд).
+            GameObject camGo = new GameObject("PlayerCamera"); camGo.transform.SetParent(anchorGo.transform, false); camGo.transform.localPosition = Vector3.zero; camGo.transform.localRotation = Quaternion.identity; // Камера в якоре.
             Camera cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 78f; cam.nearClipPlane = 0.05f; cam.farClipPlane = 16000f; cam.depth = 1; cam.cullingMask &= ~(1 << Layers.Preview); cam.useOcclusionCulling = true; // Параметры.
             p._camera = cam; p._listener = camGo.AddComponent<AudioListener>(); // Ссылки.
             p._body = PlayerBody.Create(root.transform, "CharacterBody", false); // Тело со скелетом/Animator/RightHandSocket.
@@ -277,6 +290,7 @@ namespace LunarVan // Пространство имён игры.
             Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; // Курсор снова захвачен.
             UpdateCameraTransform(); // Ставим камеру.
             IsRagdoll = false; RagdollPromptShown = false; RagdollPromptVisible = false; LastRagdollTrigger = RagdollTrigger.None; RagdollImpulse = Vector3.zero; // v1.46: новый спавн — не в ragdoll.
+            _firstPersonTorsoBack = 0f; if (_body != null) _body.SetFirstPersonEyeLocalZ(0.40f); // v1.47: сброс сдвига туловища/якоря камеры.
             if (UI != null) UI.SetRagdollPrompt(false); // Прячем подсказку подъёма.
             if (_controller != null) _controller.enabled = true; // CharacterController снова активен.
         }
@@ -1389,8 +1403,9 @@ namespace LunarVan // Пространство имён игры.
             ItemStack s = Inventory.Quick[slot]; // Предмет в руке.
             if (s == null || s.Count <= 0) return false; // Пусто.
             if (HandItems != null && HandItems.Stowed) return false; // Предмет убран за спину — в руке ничего нет.
-            Vector3 fwd = DropForward(), pos = DropPointInFront(1.25f); // Направление и точка выброса перед игроком.
-            Vector3 throwVelocity = fwd * 8.5f + Vector3.up * 2.0f; // v1.46: бросок по дуге вперёд (может сбить напарника с ног).
+            Vector3 pos = DropPointInFront(1.25f); // Точка выброса перед игроком (по горизонтали).
+            Vector3 aimDir = CenterAimRay().direction; if (aimDir.sqrMagnitude < 0.0001f) aimDir = _camera != null ? _camera.transform.forward : transform.forward; aimDir.Normalize(); // v1.48: строго направление взгляда камеры (включая вверх в небо и вниз).
+            Vector3 throwVelocity = aimDir * ThrowForwardSpeed + Vector3.up * ThrowUpImpulse; // v1.48: импульс по прицелу + небольшой подброс вверх 1.5 м/с.
             bool ok = DropInventorySlot(true, slot, true, throwVelocity); // Списываем весь стак из активного слота, бросаем в мире + сеть.
             if (ok) Sfx.PlaySpatial(SfxId.BeltLatch, pos, 0.72f, 0.82f, 1.0f, 18f, null, 0.05f); // Короткий звук выброса/падения предмета (SFX).
             return ok; // Результат.
@@ -1880,6 +1895,12 @@ namespace LunarVan // Пространство имён игры.
             _body.SetFirstPerson(!thirdPerson); // 3-е лицо — голова/шлем видны; 1-е лицо — LocalHeadHidden (ShadowsOnly).
             bool inSeatVisual = Mode == PlayerMode.InVan && _passengerSeated; // v1.29: пассажир в кресле — рюкзак тоже временно снимается сзади.
             _body.SetEquipment(true, true, true, true, BackpackEquipped && !inSeatVisual); // v1.38: скафандр всегда надет; визуал рюкзака (в кресле без рюкзака).
+            bool firstPersonOnFoot = Mode == PlayerMode.OnFoot && !footThird; // v1.47: именно пеший вид от 1-го лица.
+            float backTarget = firstPersonOnFoot && _pitch < -FirstPersonTorsoBackPitchThreshold ? FirstPersonTorsoBackDistance : 0f; // Взгляд вниз >35° (отрицательный _pitch) — туловище назад на 0.12 м.
+            _firstPersonTorsoBack = Mathf.MoveTowards(_firstPersonTorsoBack, backTarget, Mathf.Max(0f, dt) * 1.6f); // Плавный сдвиг (~0.08 с).
+            float eyeZ = 0.40f + (firstPersonOnFoot ? _firstPersonTorsoBack : 0f); // Точка глаз относительно корпуса: 0.40 + сдвиг туловища (якорь камеры +0.16 двигает и корпус, сохраняя обзор рук).
+            _body.SetFirstPersonEyeLocalZ(eyeZ); // Точка вращения правой руки/предмета вокруг глаз совпадает с камерой.
+            float anchorShift = firstPersonOnFoot ? FirstPersonCameraForwardOffset : 0f; // v1.47: якорь камеры/корпуса на 0.16 м вперёд по +Z.
             Vector3 bodyForward;
             if (cabinThird) // v1.21: пассажир в 3-м лице — сидит в кресле лицом вперёд по фургону.
             {
@@ -1893,11 +1914,11 @@ namespace LunarVan // Пространство имён игры.
                 _bodyForward = bodyForward;
                 _body.transform.position = transform.position;
             }
-            else // 1-е лицо: корпус на 0.40 м позади камеры (чтобы не перекрывать обзор), лицом по взгляду.
+            else // 1-е лицо: корпус на 0.40 м позади якоря камеры (+0.12 м назад при взгляде вниз >35°); якорь вынесен на 0.16 м вперёд по +Z.
             {
                 bodyForward = flat.normalized;
                 _bodyForward = bodyForward;
-                _body.transform.position = transform.position - bodyForward * 0.40f;
+                _body.transform.position = transform.position + bodyForward * anchorShift - bodyForward * (0.40f + (firstPersonOnFoot ? _firstPersonTorsoBack : 0f));
             }
             _body.transform.rotation = Quaternion.LookRotation(bodyForward, up);
             transform.rotation = Quaternion.LookRotation(bodyForward, up); // Корень/контроллер (+Z) синхронизирован с корпусом — сеть и сохранения.
@@ -2010,7 +2031,8 @@ namespace LunarVan // Пространство имён игры.
             {
                 float eye = Mode == PlayerMode.OnFoot ? EyeHeight : VanEyeHeight; // v0.51: в салоне/на кресле пассажира единая высота глаз 1.62 от корня.
                 if (Mode != PlayerMode.OnFoot && _passengerSeated && Van != null && Van.PassengerSeatAnchor != null) _camera.transform.position = Van.PassengerSeatAnchor.position; // Пассажир: камера ровно в PassengerSeatAnchor.
-                else _camera.transform.position = transform.position + up * eye; // Позиция камеры.
+                else if (Mode == PlayerMode.OnFoot) _camera.transform.position = transform.position + up * eye + LunarMath.Tangent(_lookForward, up).normalized * FirstPersonCameraForwardOffset; // v1.47: камера 1-го лица на 0.16 м вперёд (уровень глаз перед лицом).
+                else _camera.transform.position = transform.position + up * eye; // Позиция камеры в салоне/на кресле.
                 _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
             }
             if (!ThirdPersonCameraActive && World != null && World.StormManager != null) // Лёгкая реалистичная тряска камеры от порывов бури (только 1-е лицо; в 3-м камера строго в коллизии/салоне).

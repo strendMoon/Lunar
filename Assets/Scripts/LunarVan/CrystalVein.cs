@@ -355,7 +355,7 @@ namespace LunarVan // Пространство имён игры.
                 part.T.SetParent(root, true); // Отцепляем от жилы (в мир).
                 part.T.localScale = scale; // Фиксируем масштаб.
                 part.T.position = worldPos; // Позиция откола (мировая).
-                go.layer = Layers.Prop; // Слой физики/декора.
+                go.layer = Layers.Interactable; // v1.48: слой взаимодействия/подбора (E).
                 go.SetActive(true); // Активен.
                 DisableRockParts(go.transform); // v0.77: на всякий случай никакого камня в подбираемом осколке.
                 part.T = null; // v1.38: сегмент больше не часть жилы — FinalizeDepleted не должен его скрывать/выключать.
@@ -368,7 +368,7 @@ namespace LunarVan // Пространство имён игры.
                 float s = UnityEngine.Random.Range(0.82f, 1.12f); // Масштаб осколка.
                 go.transform.localScale = new Vector3(s, s * UnityEngine.Random.Range(0.92f, 1.15f), s); // Слегка вытянутый.
                 go.transform.localRotation = UnityEngine.Random.rotation; // Случайный наклон при отколе.
-                go.layer = Layers.Prop; // Слой.
+                go.layer = Layers.Interactable; // v1.48: слой взаимодействия/подбора (E).
                 GameObject prefab = WorldBootstrap.LoadResourcePrefab("CrystalShard"); // Префаб осколка (Resources/Prototype/Resources).
                 if (prefab != null)
                 {
@@ -396,19 +396,23 @@ namespace LunarVan // Пространство имён игры.
             EnsureNeonShardMaterials(go.transform); // v0.77: яркое неоновое Emission-свечение каждого осколка.
             // v0.77: точный BoxCollider строго под реальные габариты 3D-модели осколка (не единичный куб «на глаз»).
             BoxCollider bc = go.GetComponent<BoxCollider>(); if (bc == null) bc = go.AddComponent<BoxCollider>(); // Коробка.
-            bc.isTrigger = false; bc.enabled = true; WorldBootstrap.FitBoxColliderToVisual(bc, go.transform); // Габариты визуала, не родителя.
+            bc.isTrigger = false; bc.enabled = true; WorldBootstrap.FitBoxColliderToVisual(bc, go.transform); // v1.48: активный НЕ-триггер коллайдер по габаритам визуала.
+            go.layer = Layers.Interactable; // v1.48: слой Interactable для подбора по E.
+            Collider[] shardCols = go.GetComponentsInChildren<Collider>(true); for (int ci = 0; ci < shardCols.Length; ci++) { if (shardCols[ci] != null) { shardCols[ci].enabled = true; shardCols[ci].isTrigger = false; } } // Все коллайдеры осколка активны.
             // Импульс в сторону от жилы + вверх + немного по направлению удара.
             Vector3 outward = LunarMath.Tangent(worldPos - transform.position, Vector3.up); if (outward.sqrMagnitude < 0.001f) outward = UnityEngine.Random.insideUnitSphere; outward.y = 0f; outward.Normalize(); // Наружу.
             Vector3 strike = LunarMath.Tangent(hitDir, Vector3.up); if (strike.sqrMagnitude > 0.001f) strike.Normalize(); // Направление удара.
             Vector3 impulseDir = (outward * 0.85f + strike * 0.45f + Vector3.up * 0.55f + UnityEngine.Random.insideUnitSphere * 0.18f).normalized; // Итог.
             float speed = UnityEngine.Random.Range(2.6f, 3.8f); // Скорость откола.
-            Rigidbody rb = go.AddComponent<Rigidbody>(); // Физика.
-            rb.mass = 1.4f; rb.useGravity = true; // Масса/гравитация.
+            Rigidbody rb = go.GetComponent<Rigidbody>(); if (rb == null) rb = go.AddComponent<Rigidbody>(); // v1.48: физика (не дублируем компонент).
+            rb.mass = 1.4f; rb.useGravity = true; rb.isKinematic = false; rb.detectCollisions = true; // v1.48: принудительно включаем физику и гравитацию.
             rb.linearDamping = 0.08f; rb.angularDamping = 0.35f; // Затухание.
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic; rb.interpolation = RigidbodyInterpolation.Interpolate; // Без проскоков.
-            rb.linearVelocity = impulseDir * speed; rb.angularVelocity = UnityEngine.Random.insideUnitSphere * 6f; // Импульс и вращение.
+            rb.linearVelocity = impulseDir * speed; rb.angularVelocity = UnityEngine.Random.insideUnitSphere * 6f; rb.WakeUp(); // Импульс, вращение, пробуждение физики.
             CrystalShardPickup shard = go.GetComponent<CrystalShardPickup>(); if (shard == null) shard = go.AddComponent<CrystalShardPickup>(); // Компонент превращения в подбираемый осколок.
             shard.Init(World, 1, shardKey, false); // Инициализация (мир, количество, стабильный сетевой ключ).
+            if (Application.isPlaying && go.GetComponent<Unity.Netcode.NetworkObject>() == null) go.AddComponent<Unity.Netcode.NetworkObject>(); // v1.48: сетевой NetworkObject-маркер осколка.
+            PickupItem pickup = go.GetComponent<PickupItem>(); if (pickup == null) pickup = go.AddComponent<PickupItem>(); pickup.World = World; pickup.NetKey = shardKey; // v1.48: компонент подбора по E.
             if (World != null) World.RegisterShardObject(shardKey, shard); // Реестр осколков по ключу.
             _spawnedShards.Add(shard); // В список.
             if (!fromNetwork) Sfx.PlaySpatial(SfxId.CrystalBreak, worldPos, 0.72f, UnityEngine.Random.Range(0.92f, 1.1f), 1.2f, 22f, null, 0.04f); // Звук откола (SFX-группа).
@@ -567,7 +571,7 @@ namespace LunarVan // Пространство имён игры.
             if (Landed || _remote) return; // Однократно / только серверная/локальная симуляция.
             Vector3 p = transform.position; // Точка падения.
             float groundY = p.y; bool hasGround = false;
-            int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step); // Только твёрдый грунт/ступени, без собственного коллайдера-триггера.
+            int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van) | (1 << Layers.Prop); // v1.48: твёрдые поверхности (грунт/ступени/фургон/декор), без собственного коллайдера.
             if (Physics.Raycast(p + Vector3.up * 2.5f, Vector3.down, out RaycastHit groundHit, 14f, groundMask, QueryTriggerInteraction.Ignore)) { groundY = groundHit.point.y; hasGround = true; }
             else if (World != null && World.Planet != null) { groundY = World.Planet.SurfaceHeight(p.x, p.z); hasGround = true; }
             if (hasGround && (p.y < groundY - 0.02f || p.y > groundY + 0.45f)) p = new Vector3(p.x, groundY + 0.03f, p.z);
@@ -588,17 +592,20 @@ namespace LunarVan // Пространство имён игры.
             // v1.38: осколок гарантированно остаётся лежать на земле (страховочный Land через 2.4 с тоже ставит его на грунт, а не подвешивает в воздухе/под землёй).
             if (allowSnap) // Точная посадка на грунт при локальном падении.
             {
-                float groundY = p.y; bool hasGround = false; int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step);
+                float groundY = p.y; bool hasGround = false; int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van) | (1 << Layers.Prop);
                 if (Physics.Raycast(p + Vector3.up * 2.5f, Vector3.down, out RaycastHit groundHit, 14f, groundMask, QueryTriggerInteraction.Ignore)) { groundY = groundHit.point.y; hasGround = true; }
                 else if (World != null && World.Planet != null) { groundY = World.Planet.SurfaceHeight(p.x, p.z); hasGround = true; }
                 if (hasGround && (p.y < groundY - 0.02f || p.y > groundY + 0.45f)) p = new Vector3(p.x, groundY + 0.03f, p.z);
             }
-            transform.position = p; // Фиксированная точка.
+            transform.position = p; // Фиксированная точка на грунте.
             if (_rb == null) _rb = GetComponent<Rigidbody>(); // Физика.
-            if (_rb != null) { _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; _rb.isKinematic = true; _rb.detectCollisions = false; } // Замораживаем физику.
-            // v0.77: коллайдер остаётся включённым как ТОЧНЫЙ триггер подбора (по габаритам кристалла), чтобы E работало только при наведении прицела.
-            Collider c = GetComponent<Collider>(); if (c != null) { c.isTrigger = true; c.enabled = true; }
-            if (World != null) World.RegisterMiningShard(gameObject, Count, p, NetKey); // Регистрируем WorldPickup (E) с тем же сетевым ключом.
+            if (_rb != null) { _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; _rb.isKinematic = true; _rb.detectCollisions = true; _rb.WakeUp(); } // v1.48: на земле кинематичен, но detectCollisions=true — иначе Physics.Raycast/E не видит коллайдер осколка.
+            // v1.48: активный НЕ-триггер коллайдер на слое Interactable + компонент подбора PickupItem (E) + NetworkObject.
+            gameObject.layer = Layers.Interactable;
+            Collider[] cs = GetComponentsInChildren<Collider>(true); for (int i = 0; i < cs.Length; i++) { if (cs[i] != null) { cs[i].enabled = true; cs[i].isTrigger = false; } }
+            if (Application.isPlaying && GetComponent<Unity.Netcode.NetworkObject>() == null) gameObject.AddComponent<Unity.Netcode.NetworkObject>();
+            PickupItem pickup = GetComponent<PickupItem>(); if (pickup == null) pickup = gameObject.AddComponent<PickupItem>(); pickup.World = World; pickup.NetKey = NetKey;
+            if (World != null) World.RegisterMiningShard(gameObject, Count, p, NetKey); // Регистрируем WorldPickup (E) с тем же сетевым ключом (привяжет Record к PickupItem).
             Sfx.PlaySpatial(SfxId.CrystalClink, p, 0.66f, UnityEngine.Random.Range(0.94f, 1.16f), 1.0f, 18f, null, 0.04f); // Звон падения кристалла.
         }
     }
