@@ -494,17 +494,40 @@ namespace LunarVan
                 else if (b == _legR) { limbIdx[6] = i; foundLegs++; } else if (b == _kneeR) { limbIdx[7] = i; foundLegs++; }
             }
             if (foundArms < 4) return; // Кости рук не найдены — оставляем как есть.
+            // v1.49: высота вершин в локальных осях тела (по скиннингу в bind-позе) — отсекает верх бёдер/таза,
+            // пограничные треугольники которого растягивались «простынёй» при взгляде вниз.
+            float[] vh = new float[src.vertexCount]; Transform[] bonesRef = smr.bones; Matrix4x4[] bpRef = src.bindposes;
+            for (int vi = 0; vi < src.vertexCount; vi++)
+            {
+                BoneWeight w = bw[vi]; int bi = w.boneIndex0; float bestW = w.weight0;
+                if (w.weight1 > bestW) { bestW = w.weight1; bi = w.boneIndex1; } if (w.weight2 > bestW) { bestW = w.weight2; bi = w.boneIndex2; } if (w.weight3 > bestW) { bestW = w.weight3; bi = w.boneIndex3; }
+                if (bi < 0 || bi >= bonesRef.Length || bonesRef[bi] == null || bpRef == null || bi >= bpRef.Length || bestW <= 0f) { vh[vi] = 0f; continue; }
+                Vector3 wp = bonesRef[bi].localToWorldMatrix.MultiplyPoint3x4(bpRef[bi].MultiplyPoint3x4(src.vertices[vi])); vh[vi] = transform.InverseTransformPoint(wp).y; // Высота в осях тела (ноги/бёдра < 0.95).
+            }
+            const float LegCutHeight = 0.82f; // Верх бёдер/таз (y >= 0.82) в меш 1-го лица не берём — только чистые голени/бёдра/сапоги.
             int subCount = src.subMeshCount; List<int>[] limbTris = new List<int>[subCount]; bool hasLimbs = false, hasBody = false; // Треугольники рук+ног по подмешам.
             for (int s = 0; s < subCount; s++)
             {
                 limbTris[s] = new List<int>(); int[] tri = src.GetTriangles(s);
                 for (int t = 0; t + 2 < tri.Length; t += 3)
                 {
-                    float a0 = LimbWeight(bw[tri[t]], limbIdx), a1 = LimbWeight(bw[tri[t + 1]], limbIdx), a2 = LimbWeight(bw[tri[t + 2]], limbIdx);
-                    float lw = a0 + a1 + a2; // Суммарный вес конечностей по 3 вершинам (0..3).
-                    // v1.30: у локтя/плеча/бедра часть вершин имеет смешанный вес с торсом (плавный сгиб), поэтому треугольник
-                    // считается конечностью, если вес конечности есть хотя бы на одной вершине (max ≥ 0.25), а не только при почти полном весе.
-                    if (lw > 1.2f || Mathf.Max(a0, Mathf.Max(a1, a2)) >= 0.25f) { limbTris[s].AddRange(new[] { tri[t], tri[t + 1], tri[t + 2] }); hasLimbs = true; } else hasBody = true; // Руки+ноги vs торс/воротник.
+                    int i0 = tri[t], i1 = tri[t + 1], i2 = tri[t + 2]; // Индексы вершин треугольника.
+                    float a0 = LimbWeight(bw[i0], limbIdx), a1 = LimbWeight(bw[i1], limbIdx), a2 = LimbWeight(bw[i2], limbIdx); // Суммарный вес конечностей по вершинам.
+                    float m0 = LimbMaxWeight(bw[i0], limbIdx), m1 = LimbMaxWeight(bw[i1], limbIdx), m2 = LimbMaxWeight(bw[i2], limbIdx); // Максимальный вес ОДНОЙ кости конечности у вершины.
+                    // v1.49: в меш 1-го лица берём только треугольники, у которых КАЖДАЯ вершина почти полностью принадлежит
+                    // одной кости конечности (суммарный вес >= 0.80 и максимальная доля одной кости >= 0.55).
+                    bool limbTri = a0 >= 0.80f && a1 >= 0.80f && a2 >= 0.80f && m0 >= 0.55f && m1 >= 0.55f && m2 >= 0.55f;
+                    if (limbTri) // Дополнительно отсекаем тазовые/смешанные треугольники.
+                    {
+                        float legL = SideWeight(bw[i0], limbIdx, 4) + SideWeight(bw[i1], limbIdx, 4) + SideWeight(bw[i2], limbIdx, 4); // Вес левой ноги.
+                        float legR = SideWeight(bw[i0], limbIdx, 6) + SideWeight(bw[i1], limbIdx, 6) + SideWeight(bw[i2], limbIdx, 6); // Вес правой ноги.
+                        float arms = (a0 + a1 + a2) - legL - legR; // Вес рук.
+                        bool crossLegs = legL > 0.10f && legR > 0.10f; // Треугольник, прошивающий обе ноги (пах/таз) — исключаем.
+                        bool legDominant = legL + legR > arms; // Треугольник относится к ногам.
+                        bool aboveCut = legDominant && (vh[i0] > LegCutHeight || vh[i1] > LegCutHeight || vh[i2] > LegCutHeight); // Верх бедра/таз — исключаем.
+                        if (crossLegs || aboveCut) limbTri = false; // Не пускаем «простыни» в 1-е лицо.
+                    }
+                    if (limbTri) { limbTris[s].AddRange(new[] { i0, i1, i2 }); hasLimbs = true; } else hasBody = true; // Чистые руки+ноги vs торс/таз/воротник.
                 }
             }
             if (!hasLimbs) return; // Нет конечностей — не рискуем.
@@ -527,6 +550,19 @@ namespace LunarVan
         static float LimbWeight(BoneWeight w, int[] limbIdx)
         {
             float s = 0f; if (IsLimbBone(w.boneIndex0, limbIdx)) s += w.weight0; if (IsLimbBone(w.boneIndex1, limbIdx)) s += w.weight1; if (IsLimbBone(w.boneIndex2, limbIdx)) s += w.weight2; if (IsLimbBone(w.boneIndex3, limbIdx)) s += w.weight3; return s;
+        }
+        // Суммарный вес костей одной ноги (start=4 — левая LegL/LegLKnee, start=6 — правая LegR/LegRKnee).
+        static float SideWeight(BoneWeight w, int[] limbIdx, int start)
+        {
+            float s = 0f; int a = limbIdx[start], b = limbIdx[start + 1];
+            if (a >= 0) { if (w.boneIndex0 == a) s += w.weight0; if (w.boneIndex1 == a) s += w.weight1; if (w.boneIndex2 == a) s += w.weight2; if (w.boneIndex3 == a) s += w.weight3; }
+            if (b >= 0) { if (w.boneIndex0 == b) s += w.weight0; if (w.boneIndex1 == b) s += w.weight1; if (w.boneIndex2 == b) s += w.weight2; if (w.boneIndex3 == b) s += w.weight3; }
+            return s;
+        }
+        // Максимальный вес одной кости конечности у вершины (исключает смешанные вершины «левая+правая нога» в тазу).
+        static float LimbMaxWeight(BoneWeight w, int[] limbIdx)
+        {
+            float m = 0f; if (IsLimbBone(w.boneIndex0, limbIdx)) m = Mathf.Max(m, w.weight0); if (IsLimbBone(w.boneIndex1, limbIdx)) m = Mathf.Max(m, w.weight1); if (IsLimbBone(w.boneIndex2, limbIdx)) m = Mathf.Max(m, w.weight2); if (IsLimbBone(w.boneIndex3, limbIdx)) m = Mathf.Max(m, w.weight3); return m;
         }
         static bool IsLimbBone(int idx, int[] limbIdx)
         {
