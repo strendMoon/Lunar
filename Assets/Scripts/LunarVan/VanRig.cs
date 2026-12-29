@@ -186,10 +186,11 @@ namespace LunarVan // Пространство имён игры.
         struct RemotePoseSnapshot { public Vector3 Pos; public Quaternion Rot; public Vector3 LinVel; public Vector3 AngVel; public float Steer; public float Speed; public float Time; }
         readonly List<RemotePoseSnapshot> _remotePoses = new List<RemotePoseSnapshot>(16); // Буфер последних снимков (локальное время приёма).
         bool _hasRemotePose; Vector3 _remotePoseCurrentPos; Quaternion _remotePoseCurrentRot; Vector3 _remotePoseSmoothVel; float _remotePoseSpeed; uint _lastRemotePoseSeq; bool _hasRemotePoseSeq; // Текущее интерполированное состояние.
-        public const float RemotePoseInterpolationDelay = 0.12f; // Буфер задержки (2–4 сетевых тика) — сглаживает джиттер Hamachi/Radmin VPN.
-        public const float RemotePoseMaxExtrapolation = 0.20f; // Максимальная экстраполяция по скорости при пропуске пакета, сек.
+        public const float RemotePoseInterpolationDelay = 0.06f; // v1.73: буфер интерполяции 0.05–0.07 с (при пинге 25 мс без секундного шлейфа).
+        public const float RemotePoseMaxExtrapolation = 0.10f; // v1.73: лёгкая экстраполяция по скорости при пропуске пакета, сек.
         public const float RemotePoseMaxDistance = 30f; // Дальше — мгновенный snap (телепорт/новый спавн).
-        public float RemotePoseSmoothTime = 0.035f; // Плавность SmoothDamp позиции кузова.
+        public float RemotePoseSmoothTime = 0.06f; // v1.73: время сглаживания SmoothDamp позиции кузова 0.05–0.07 с.
+        Quaternion _remotePoseTargetRot = Quaternion.identity; // v1.68: целевой поворот (считается в Update, применяется Slerp в LateUpdate).
         public bool RemotePoseReady => _networkRemote && _hasRemotePose; // v1.66: интерполяция активна (для тестов).
         public int RemotePoseBufferCount => _remotePoses.Count; // Сколько снимков в буфере (для тестов).
         public Vector3 RemotePoseVelocity => _remotePoseSmoothVel; // Текущая сглаженная скорость интерполяции (для тестов).
@@ -396,8 +397,8 @@ namespace LunarVan // Пространство имён игры.
         float _detectorRng; // Детерминированный шум для треска Гейгера.
 
         // --- Звук броневика (группа SFX, кроме радио — группа Music) ---
-        AudioSource _engineSource, _suspensionSource, _stairsSource; // Двигатель, подвеска, сервопривод трапа.
-        AudioClip _engineClip, _suspensionClip, _stairsClip; // Клипы из AudioLibrary.
+        AudioSource _engineSource, _stairsSource; // Двигатель, сервопривод трапа (звук трения/шорканья колёс удалён v1.70).
+        AudioClip _engineClip, _stairsClip; // Клипы из AudioLibrary.
         AudioSource _handbrakeSource; AudioClip _handbrakeClip; // v1.10: механическая трещотка ручника (3D, SFX).
         AudioSource _bridgeRumbleSource, _bridgeCreakSource; AudioClip _bridgeRumbleClip, _bridgeCreakClip; float _bridgeCreakTimer; bool _bridgeCameraOffsetApplied; // v1.13: гул/скрип и тряска камеры на мостах.
         float _prevStepsExtend; bool _stairsWasMoving; // Для запуска звука сервопривода при начале движения ступеней.
@@ -438,7 +439,6 @@ namespace LunarVan // Пространство имён игры.
         public bool EngineAudioBoost { get; private set; } // Обороты подняты форсажем (1.60).
         public float EngineAudioLoad01 { get; private set; } // Текущая нагрузка/обороты 0..1 (синхронизируется по сети).
         public float EngineThrottleInput => _remoteDriven ? _remoteThrottle : _throttle; // Газ водителя (локальный или удалённый) для сети.
-        public AudioSource SuspensionSource => _suspensionSource; // Подвеска (SFX, 3D).
         public AudioSource StairsSource => _stairsSource; // Сервопривод трапа (SFX, 3D).
         public AudioSource RadioSource => _radioSource; // Радио (Music).
 
@@ -890,7 +890,7 @@ namespace LunarVan // Пространство имён игры.
                 BuildSuspension(sideSign, wz, i, armor, plate, metal, yellow); // Открытая подвеска: рычаги и амортизатор.
             }
 
-            RuntimeKit.SetLayer(transform.gameObject, Layers.Van); // Всё на слой фургона.
+            SetVanLayerRecursive(transform.gameObject, Layers.Van, true); // v1.69: слой фургона только для его собственных объектов (не для игроков внутри салона).
             for (int i = 0; i < _armorWindows.Count; i++) // Возвращаем окнам и шторкам их интерактивный слой (SetLayer выше всё перекрасил в Van).
             {
                 _armorWindows[i].gameObject.layer = Layers.Window; // Корень окна (коллайдер + скрипт).
@@ -1820,6 +1820,7 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkSyncActive) // v1.42: серверная NetworkVariable<bool> HeadlightsOn + ServerRpc от клиента.
             {
                 bool target = !NetSync.HeadlightsOn.Value; // Новое состояние.
+                ApplyHeadlightsStateFromNetwork(target, true); // v1.73: мгновенный локальный отклик (щелчок/визуал) до ответа сервера.
                 if (NetSync.IsServerSide) { NetSync.ServerSetHeadlights(target); return target; } // Хост пишет NetworkVariable.
                 NetSync.RequestToggleLightServerRpc(0); // Клиент просит сервер.
                 return target; // Ожидаемое состояние.
@@ -1838,6 +1839,7 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkSyncActive) // v1.42: серверная NetworkVariable<bool> InteriorLightsOn + ServerRpc от клиента.
             {
                 bool target = !NetSync.InteriorLightsOn.Value; // Новое состояние.
+                ApplyInteriorLightsStateFromNetwork(target, true); // v1.73: мгновенный локальный отклик (щелчок/визуал) до ответа сервера.
                 if (NetSync.IsServerSide) { NetSync.ServerSetInteriorLights(target); return target; } // Хост пишет NetworkVariable.
                 NetSync.RequestToggleLightServerRpc(1); // Клиент просит сервер.
                 return target; // Ожидаемое состояние.
@@ -1848,52 +1850,68 @@ namespace LunarVan // Пространство имён игры.
             return Power.InteriorLightsOn; // Новое состояние.
         }
 
-        // Зарядка от кристалла у энергоприёмника (E). Возвращает true, если кристалл потрачен.
         // Зарядка от лунного кристалла у энергоприёмника (E): плавно +22% за ~1.2 с.
-        // v1.43: в коопе клиент списывает кристалл из своего инвентаря и просит сервер применить заряд (ServerRpc → снимок энергосистемы всем).
+        // v1.74: в коопе клиент только отправляет запрос (без списания кристалла); сервер проверяет BatteryCharge < 100,
+        // начисляет заряд и присылает результат, после чего клиент списывает кристалл из инвентаря и запускает звук/анимацию.
         public bool TryChargeFromCrystal(Inventory inv, out float added)
         {
             added = 0f; // Прирост.
             if (Power == null) return false; // Нет системы.
+            if (Power.chargePercent >= 100f - 0.001f) // Батарея уже на 100% — кристалл не тратим.
+            {
+                if (World != null && World.UI != null) World.UI.Toast("Батарея полностью заряжена", 2.6f); // Подсказка.
+                return false; // Отказ.
+            }
             if (NetworkSyncActive)
             {
                 if (!NetSync.IsServerSide)
                 {
-                    if (inv == null) return false; // Нет инвентаря.
-                    float room = 100f - Power.chargePercent - Power.PendingCharge; if (room <= 0.5f) return false; // Полная/заряжается.
-                    if (inv.Count("crystal") <= 0 || !inv.Remove("crystal", 1)) return false; // Нужен кристалл.
-                    added = Mathf.Min(Mathf.Max(1f, Power.crystalChargePercent), room); // Ожидаемый прирост.
-                    NetSync.RequestChargeGeneratorServerRpc(1); // Сервер применит заряд и разошлёт состояние.
-                    return true; // Запрос принят.
+                    if (inv == null || inv.Count("crystal") <= 0) return false; // Нужен кристалл в инвентаре.
+                    if (Power.chargePercent + Power.PendingCharge >= 100f - 0.001f) { if (World != null && World.UI != null) World.UI.Toast(Power.IsRechargeActive ? "Батарея уже заряжается до 100%" : "Батарея полностью заряжена", 2.6f); return false; } // Заряд уже запланирован до 100%.
+                    if (Power.RemoteChargeRequestPending) return false; // Предыдущий запрос ещё обрабатывается.
+                    Power.BeginRemoteChargeRequest(); // Ждём ответ сервера (кристалл пока НЕ списываем).
+                    NetSync.RequestChargeGeneratorServerRpc(1); // Сервер проверит заряд, начислит и ответит ChargeGeneratorResultClientRpc.
+                    return false; // Тост об успехе покажет ответ сервера после реального начисления.
                 }
-                if (Power.TryChargeFromCrystal(inv, out added)) { UpdateVehicleSystems(0f); if (CoopNetwork.Session != null) CoopNetwork.Session.NotifyVehicleSystemsChanged(); return true; } // Хост/сервер.
-                return false; // Отказ.
+                if (Power.TryChargeFromCrystal(inv, out added)) { UpdateVehicleSystems(0f); if (World != null && World.UI != null) World.UI.SetVanBattery(Power.chargePercent); if (CoopNetwork.Session != null) CoopNetwork.Session.NotifyVehicleSystemsChanged(); return true; } // Хост/сервер: заряд начислен, кристалл списан.
+                return false; // Отказ (полная батарея/нет кристалла).
             }
-            if (Power.TryChargeFromCrystal(inv, out added)) { UpdateVehicleSystems(0f); return true; } // Успех (соло).
+            if (Power.TryChargeFromCrystal(inv, out added)) { UpdateVehicleSystems(0f); if (World != null && World.UI != null) World.UI.SetVanBattery(Power.chargePercent); return true; } // Успех (соло).
             return false; // Нет кристалла/полная батарея.
         }
 
-        // v0.25: зарядка от скрафченной энергоячейки у энергоприёмника (E): мгновенно +65%.
+        // v0.25/v1.74: зарядка от скрафченной энергоячейки у энергоприёмника (E): мгновенно +65%, тот же серверный порядок проверки/начисления/списания.
         public bool TryChargeFromEnergyCell(Inventory inv, out float added)
         {
             added = 0f; // Прирост.
             if (Power == null) return false; // Нет системы.
+            if (Power.chargePercent >= 100f - 0.001f) // Батарея уже на 100%.
+            {
+                if (World != null && World.UI != null) World.UI.Toast("Батарея полностью заряжена", 2.6f); // Подсказка.
+                return false;
+            }
             if (NetworkSyncActive)
             {
                 if (!NetSync.IsServerSide)
                 {
-                    if (inv == null) return false; // Нет инвентаря.
-                    if (Power.chargePercent >= 99.5f) return false; // Полная.
-                    if (inv.Count("energy_cell") <= 0 || !inv.Remove("energy_cell", 1)) return false; // Нужна энергоячейка.
-                    added = Mathf.Min(Mathf.Max(1f, Power.energyCellChargePercent), 100f - Power.chargePercent); // Ожидаемый прирост.
-                    NetSync.RequestChargeGeneratorServerRpc(2); // Сервер применит заряд всем.
-                    return true;
+                    if (inv == null || inv.Count("energy_cell") <= 0) return false; // Нужна энергоячейка.
+                    if (Power.RemoteChargeRequestPending) return false; // Предыдущий запрос ещё обрабатывается.
+                    Power.BeginRemoteChargeRequest(); // Ждём ответ сервера (ячейку пока НЕ списываем).
+                    NetSync.RequestChargeGeneratorServerRpc(2); // Сервер проверит заряд, начислит и ответит.
+                    return false; // Тост покажет ответ сервера.
                 }
-                if (Power.TryChargeFromEnergyCell(inv, out added)) { UpdateVehicleSystems(0f); if (CoopNetwork.Session != null) CoopNetwork.Session.NotifyVehicleSystemsChanged(); return true; }
+                if (Power.TryChargeFromEnergyCell(inv, out added)) { UpdateVehicleSystems(0f); if (World != null && World.UI != null) World.UI.SetVanBattery(Power.chargePercent); if (CoopNetwork.Session != null) CoopNetwork.Session.NotifyVehicleSystemsChanged(); return true; }
                 return false;
             }
-            if (Power.TryChargeFromEnergyCell(inv, out added)) { UpdateVehicleSystems(0f); return true; } // Успех (соло).
+            if (Power.TryChargeFromEnergyCell(inv, out added)) { UpdateVehicleSystems(0f); if (World != null && World.UI != null) World.UI.SetVanBattery(Power.chargePercent); return true; } // Успех (соло).
             return false; // Нет энергоячейки/полная батарея.
+        }
+
+        // v1.74: вызывается из VanNetworkSync при изменении BatteryCharge (OnValueChanged) у хоста и клиентов.
+        // Мгновенно обновляет датчик заряда на торпеде и индикатор в HUD.
+        public void ApplyBatteryChargeFromNetwork(float value)
+        {
+            RefreshBatteryIndicators(value); // Сегменты торпеды/пассажирский LED/аварийная подсветка + HUD.
         }
 
         // Сброс сбоев на щитке предохранителей (удержание E 1–2 с или ремкомплект).
@@ -2005,6 +2023,10 @@ namespace LunarVan // Пространство имён игры.
                 for (int i = 0; i < VanNetworkSync.SideWindowCount; i++) if (NetSync.GetWindowOpen(i)) predicted++; // Боковые.
                 if (NetSync.DoorWindowOpen.Value) predicted++; // Дверная.
                 if (NetSync.FrontShutterOpen.Value) predicted++; // Лобовые.
+                for (int i = 0; i < _armorWindows.Count; i++) if (_armorWindows[i] != null && _armorWindows[i].IsOpen) _armorWindows[i].SetOpen(false, true); // v1.73: мгновенно закрываем шторки локально.
+                if (_frontShutter != null && _frontShutter.IsOpen) _frontShutter.SetOpen(false, true, true); // Лобовые (как сервер: force).
+                if (_doorWindow != null && _doorWindow.IsOpen) _doorWindow.SetOpen(false, true); // Дверная.
+                UpdateVehicleSystems(0f); UpdateCockpitButtonVisuals(); // Гермозамок/LED сразу.
                 if (NetSync.IsServerSide) NetSync.ServerSetAllWindows(false, true); else NetSync.RequestSetAllWindowsServerRpc(false); // Сервер закрывает все и рассылает NetworkVariable.
                 if (World != null && World.UI != null) World.UI.Toast(predicted > 0 ? $"АВАРИЙНАЯ ГЕРМЕТИЗАЦИЯ: закрыто шторок — {predicted}" : "Аварийная герметизация: все бронешторки уже закрыты", 2.5f); // Сообщение.
                 return predicted; // Число закрытых шторок.
@@ -2114,6 +2136,7 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkSyncActive) // Сетевая серверная синхронизация.
             {
                 bool target = !NetSync.GetWindowOpen(index); // Новое состояние.
+                aw.SetOpen(target, true); UpdateVehicleSystems(0f); UpdateCockpitButtonVisuals(); // v1.73: мгновенная локальная анимация/звук шторки до ответа сервера.
                 if (NetSync.IsServerSide) NetSync.ServerSetWindowOpen(index, target); // Хост пишет NetworkVariable напрямую.
                 else NetSync.RequestSetWindowServerRpc(index, target); // Клиент просит сервер.
                 if (World != null && World.UI != null) World.UI.Toast($"Бронешторка {index + 1}: {(target ? "открыта" : "закрыта")}", 1.8f); // Короткое сообщение инициатору.
@@ -2132,6 +2155,7 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkSyncActive)
             {
                 bool target = !NetSync.DoorWindowOpen.Value; // Новое состояние.
+                _doorWindow.SetOpen(target, true); UpdateVehicleSystems(0f); UpdateCockpitButtonVisuals(); // v1.73: мгновенный локальный отклик шторки двери до ответа сервера.
                 if (NetSync.IsServerSide) NetSync.ServerSetWindowOpen(VanNetworkSync.DoorWindowIndex, target); else NetSync.RequestSetWindowServerRpc(VanNetworkSync.DoorWindowIndex, target);
                 if (World != null && World.UI != null) World.UI.Toast(target ? "Бронешторка двери открыта" : "Бронешторка двери закрыта", 1.8f);
                 return true;
@@ -2151,6 +2175,10 @@ namespace LunarVan // Пространство имён игры.
                 if (!NetSync.DoorWindowOpen.Value) predicted++; // Дверная.
                 bool canFront = NetSync.DriverClientId.Value == VanNetworkSync.EmptyClientId; // Лобовые не поднимаем, пока за рулём водитель (v1.37).
                 if (canFront && !NetSync.FrontShutterOpen.Value) predicted++; // Лобовые.
+                for (int i = 0; i < _armorWindows.Count; i++) if (_armorWindows[i] != null && !_armorWindows[i].IsOpen) _armorWindows[i].SetOpen(true, true); // v1.73: мгновенно поднимаем шторки локально.
+                if (canFront && _frontShutter != null && !_frontShutter.IsOpen) _frontShutter.SetOpen(true, true, true); // Лобовые.
+                if (_doorWindow != null && !_doorWindow.IsOpen) _doorWindow.SetOpen(true, true); // Дверная.
+                UpdateVehicleSystems(0f); UpdateCockpitButtonVisuals(); // Гермозамок/LED сразу.
                 if (NetSync.IsServerSide) NetSync.ServerSetAllWindows(true, canFront); else NetSync.RequestSetAllWindowsServerRpc(true); // Сервер меняет все NetworkVariable<bool>.
                 if (World != null && World.UI != null) World.UI.Toast(predicted > 0 ? $"ОТКРЫТО БРОНЕШТОРОК: {predicted}" : "Все бронешторки уже открыты", 2.5f); // Сообщение.
                 return predicted; // Число открытых шторок.
@@ -2175,6 +2203,7 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkSyncActive)
             {
                 bool target = !NetSync.FrontShutterOpen.Value; // Новое состояние.
+                _frontShutter.SetOpen(target, true, true); // v1.73: мгновенная локальная анимация/звук лобовых шторок до ответа сервера.
                 if (NetSync.IsServerSide) NetSync.ServerSetWindowOpen(VanNetworkSync.FrontShutterIndex, target); else NetSync.RequestSetWindowServerRpc(VanNetworkSync.FrontShutterIndex, target);
                 if (World != null && World.UI != null) World.UI.Toast(target ? "Лобовые бронешторки открыты — обзор свободен" : "Лобовые бронешторки закрыты — кабина защищена", 2.2f);
                 return;
@@ -2208,6 +2237,12 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkSyncActive)
             {
                 bool target = !NetSync.RadarScreenOn.Value; // Новое состояние.
+                if (target && Power != null && !Power.HasPower) // v1.73: без заряда экран не включится — не показываем ложное включение.
+                {
+                    if (World != null && World.UI != null) World.UI.Toast("Батарея разряжена — экран радара не включится. Зарядите от кристалла у энергоприёмника.", 3f);
+                    return false;
+                }
+                _radarScreen.SetOn(target, true, true, false); UpdateCockpitButtonVisuals(); // v1.73: мгновенный локальный отклик (экран/щелчок реле) до ответа сервера.
                 if (NetSync.IsServerSide) return NetSync.ServerSetRadarScreen(target); // Хост пишет NetworkVariable (с проверкой заряда).
                 NetSync.RequestToggleRadarServerRpc(); // Клиент просит сервер.
                 return target; // Ожидаемое состояние (подтвердится NetworkVariable).
@@ -2402,12 +2437,12 @@ namespace LunarVan // Пространство имён игры.
 
         // Применяет состояние с хоста/из сохранения (синхронизация заряда/сбоев/кнопок/форсажа/гудка).
         // v1.42: в активной кооп-сессии двери/шторки/фары/свет/радар/радио ведёт серверная VanNetworkSync (NetworkVariable), старый снимок их не затирает.
-        public void ApplyVehicleNetworkState(VehicleNetworkState state)
+        public void ApplyVehicleNetworkState(VehicleNetworkState state, bool applyBattery = true)
         {
             bool net = NetworkSyncActive; // Активна ли новая серверная синхронизация.
             if (Power != null)
             {
-                Power.ApplyState(state.power); // Заряд/сбой/заправка.
+                Power.ApplyState(state.power, applyBattery); // Сбой/заправка; в сети заряд берётся из BatteryCharge (applyBattery=false для снимков).
                 if (net && NetSync != null) { Power.HeadlightsOn = NetSync.HeadlightsOn.Value; Power.InteriorLightsOn = NetSync.InteriorLightsOn.Value; } // Тумблеры — из NetworkVariable<bool>.
             }
             _quirkWindowIndex = -1; _quirkWasOpen = false; // Сбрасываем запись квирка (состояние пришло с хоста).
@@ -2571,23 +2606,8 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             else _geigerTickTimer = 0.25f; // В покое редкий фон.
-            // --- Индикатор заряда батареи: 5 сегментов + пассажирский дубль + мигающий LowBatteryLed (v0.25) + аварийная подсветка при 0% ---
-            float charge = Power.chargePercent; // Заряд 0..100.
-            bool lowBattery = charge <= Power.lowBatteryWarningPercent + 0.001f; // Заряд <= 20% — предупреждение.
-            LowBatteryBlinkOn = lowBattery && Mathf.Repeat(Time.unscaledTime * 2.4f, 1f) < 0.55f; // Мигание ~2.4 Гц с паузами.
-            if (_lowBatteryLed != null) _lowBatteryLed.sharedMaterial = LowBatteryBlinkOn ? _lowBatteryOnMat : _lowBatteryOffMat; // Отдельный индикатор низкого заряда.
-            bool dead = !Power.HasPower; // Батарея 0% — двигатель заглушен.
-            if (_emergencyDashLight != null) { bool on = dead; _emergencyDashLight.enabled = on; _emergencyDashLight.intensity = on ? 0.32f : 0f; } // Тусклый аварийный свет приборки.
-            if (_emergencyDashStrip != null) _emergencyDashStrip.sharedMaterial = dead ? _emergencyDashOnMat : _emergencyDashOffMat; // Аварийная полоса.
-            int litSeg = Mathf.Clamp(Mathf.CeilToInt(charge / 20f), 0, _chargeSegments.Count); // Сколько сегментов горит.
-            Material chargeMat = charge > 50f ? _chargeFullMat : (charge > 20f ? _chargeMidMat : _chargeLowMat); // Цвет по уровню.
-            if (lowBattery) chargeMat = LowBatteryBlinkOn ? _chargeLowMat : _chargeOffMat; // v0.25: сегменты тоже мигают при <=20%.
-            for (int i = 0; i < _chargeSegments.Count; i++) // По сегментам.
-            {
-                Renderer r = _chargeSegments[i]; if (r == null) continue; // Пропуск.
-                r.sharedMaterial = i < litSeg ? chargeMat : _chargeOffMat; // Вкл/выкл.
-            }
-            if (_passengerPowerLed != null) _passengerPowerLed.sharedMaterial = chargeMat; // Дубль у пассажира.
+            // --- Индикатор заряда батареи: 5 сегментов + пассажирский дубль + мигающий LowBatteryLed (v0.25) + аварийная подсветка при 0% + HUD ---
+            RefreshBatteryIndicators(Power.chargePercent); // v1.74: вынесено в отдельный метод (вызывается также из BatteryCharge.OnValueChanged).
             // --- Генератор (кристальный энергоприёмник) и щиток ---
             float genGlow = Mathf.Clamp01(Power.GeneratorGlow); // 0..1 после зарядки.
             if (_generatorCore != null) // Кристалл приёмника.
@@ -2605,6 +2625,29 @@ namespace LunarVan // Пространство имён игры.
             {
                 _fuseLed.sharedMaterial = Power.QuirkActive ? _fuseBadMat : _fuseOkMat; // Цвет.
             }
+        }
+
+        // v1.74: мгновенное обновление датчика батареи на торпеде, пассажирского LED, аварийной подсветки и индикатора HUD.
+        void RefreshBatteryIndicators(float chargeValue)
+        {
+            if (Power == null) return; // Нет энергосистемы.
+            float charge = Mathf.Clamp(chargeValue, 0f, 100f); // Заряд 0..100%.
+            bool lowBattery = charge <= Power.lowBatteryWarningPercent + 0.001f; // Заряд <= 20% — предупреждение.
+            LowBatteryBlinkOn = lowBattery && Mathf.Repeat(Time.unscaledTime * 2.4f, 1f) < 0.55f; // Мигание ~2.4 Гц с паузами.
+            if (_lowBatteryLed != null) _lowBatteryLed.sharedMaterial = LowBatteryBlinkOn ? _lowBatteryOnMat : _lowBatteryOffMat; // Отдельный индикатор низкого заряда.
+            bool dead = charge <= 0.01f; // Батарея 0% — двигатель заглушен.
+            if (_emergencyDashLight != null) { bool on = dead; _emergencyDashLight.enabled = on; _emergencyDashLight.intensity = on ? 0.32f : 0f; } // Тусклый аварийный свет приборки.
+            if (_emergencyDashStrip != null) _emergencyDashStrip.sharedMaterial = dead ? _emergencyDashOnMat : _emergencyDashOffMat; // Аварийная полоса.
+            int litSeg = Mathf.Clamp(Mathf.CeilToInt(charge / 20f), 0, _chargeSegments.Count); // Сколько сегментов горит.
+            Material chargeMat = charge > 50f ? _chargeFullMat : (charge > 20f ? _chargeMidMat : _chargeLowMat); // Цвет по уровню.
+            if (lowBattery) chargeMat = LowBatteryBlinkOn ? _chargeLowMat : _chargeOffMat; // v0.25: сегменты тоже мигают при <=20%.
+            for (int i = 0; i < _chargeSegments.Count; i++) // По сегментам.
+            {
+                Renderer r = _chargeSegments[i]; if (r == null) continue; // Пропуск.
+                r.sharedMaterial = i < litSeg ? chargeMat : _chargeOffMat; // Вкл/выкл.
+            }
+            if (_passengerPowerLed != null) _passengerPowerLed.sharedMaterial = chargeMat; // Дубль у пассажира.
+            if (World != null && World.UI != null) World.UI.SetVanBattery(charge); // v1.74: индикатор заряда в HUD (мгновенно у хоста и клиентов).
         }
 
         // Сиденье: подушка, спинка, основание.
@@ -2899,7 +2942,13 @@ namespace LunarVan // Пространство имён игры.
         // v0.76/v1.42: E-взаимодействие с нижней панелью/ручкой двери снаружи. В коопе — ServerRpc → NetworkVariable<bool> DoorClosed.
         public void ToggleDoorFromOutside()
         {
-            if (NetworkSyncActive && !NetSync.IsServerSide) { NetSync.RequestToggleDoorServerRpc(false); return; } // Клиент просит сервер.
+            if (NetworkSyncActive && !NetSync.IsServerSide) // v1.73: мгновенная локальная анимация двери/трапа до подтверждения сервера.
+            {
+                if (SideDoorClosed) { SideDoorClosed = false; _manualDoorOpen = false; _outsideOpenHold = 2.5f; _holdClosedOutside = false; _doorHold = 0f; } // Открываем локально.
+                else { SideDoorClosed = true; _manualDoorOpen = false; _outsideOpenHold = 0f; _holdClosedOutside = true; _doorHold = 0f; } // Закрываем локально.
+                UpdateCockpitButtonVisuals(); // LED кнопки двери сразу.
+                NetSync.RequestToggleDoorServerRpc(false); return; // Клиент просит сервер.
+            }
             if (SideDoorClosed) // Открываем.
             {
                 if (NetworkSyncActive) NetSync.ServerSetDoorClosed(false); else SideDoorClosed = false; // Дверь открыта у всех.
@@ -2915,7 +2964,11 @@ namespace LunarVan // Пространство имён игры.
         // Кнопка двери из салона: открыть (и выдвинуть ступени) или закрыть (и убрать ступени). В коопе — через сервер.
         public void ToggleDoorFromInside()
         {
-            if (NetworkSyncActive && !NetSync.IsServerSide) { NetSync.RequestToggleDoorServerRpc(true); return; } // Клиент просит сервер.
+            if (NetworkSyncActive && !NetSync.IsServerSide) // v1.73: мгновенная локальная анимация двери/трапа до подтверждения сервера.
+            {
+                _manualDoorOpen = !_manualDoorOpen; SideDoorClosed = !_manualDoorOpen; _doorHold = 0f; UpdateCockpitButtonVisuals(); // Локальное предсказание.
+                NetSync.RequestToggleDoorServerRpc(true); return; // Клиент просит сервер.
+            }
             _manualDoorOpen = !_manualDoorOpen; // Переключаем ручной режим.
             if (NetworkSyncActive) NetSync.ServerSetDoorClosed(!_manualDoorOpen); else SideDoorClosed = !_manualDoorOpen; // Открыта, если ручной режим включён.
             _doorHold = 0f; // Сброс таймера.
@@ -3156,15 +3209,22 @@ namespace LunarVan // Пространство имён игры.
         {
             // v1.04: полностью удаляем любые устаревшие/дублирующие источники старого двигателя (например, из старых префабов/сцен) —
             // в броневике остаётся единственный источник EngineAudio с новым треком EngineLoop (Assets/Audio/Vehicle/EngineLoop/sound_machine_loop.wav).
-            for (int i = transform.childCount - 1; i >= 0; i--) { Transform oldEngine = transform.GetChild(i); if (oldEngine != null && oldEngine.name == "EngineAudio") { if (Application.isPlaying) Destroy(oldEngine.gameObject); else DestroyImmediate(oldEngine.gameObject); } }
-            _engineClip = Sfx.GetOne(SfxId.EngineLoop); _suspensionClip = Sfx.GetOne(SfxId.SuspensionLoop); _stairsClip = Sfx.GetOne(SfxId.StairsServo); // Реальные клипы из AudioLibrary (EngineLoop → sound_machine_loop.wav).
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                Transform oldEngine = transform.GetChild(i); if (oldEngine == null) continue;
+                string on = oldEngine.name;
+                if (on == "EngineAudio" || on == "SuspensionAudio" || on == "TireFrictionAudio" || on == "WheelAudio" || on == "TireAudio" || on == "SkidAudio" || on == "GravelAudio" || on == "RubberAudio" || on == "RoverAudioController")
+                {
+                    if (Application.isPlaying) Destroy(oldEngine.gameObject); else DestroyImmediate(oldEngine.gameObject); // v1.70: удаляем старые/дублирующие источники (двигатель пересоздаётся ниже; звук трения/скольжения колёс удалён навсегда).
+                }
+            }
+            _engineClip = Sfx.GetOne(SfxId.EngineLoop); _stairsClip = Sfx.GetOne(SfxId.StairsServo); // Реальные клипы из AudioLibrary (EngineLoop → sound_machine_loop.wav).
             _engineSource = MakeVehicleLoop("EngineAudio", new Vector3(0f, 0.8f, 2.2f), _engineClip, 4f, 50f); // v0.99/v1.04: единственный двигатель под капотом (передняя часть), 3D (spatialBlend = 1.0), loop = true (бесшовный Crossfade Loop).
             _engineSource.spatialBlend = 1f; _engineSource.loop = true; _engineSource.pitch = EngineIdlePitch; _engineSource.volume = 0f; // 3D, бесконечная петля, старт с холостых оборотов (громкость 0 до запуска).
             _engineLowPass = _engineSource.gameObject.AddComponent<AudioLowPassFilter>(); // v0.99: шумоизоляция салона — срез высоких частот на источнике двигателя.
             _engineLowPass.cutoffFrequency = EngineOpenCutoffHz; _engineLowPass.lowpassResonanceQ = 1.0f; _engineLowPass.enabled = false; // Снаружи фильтр полностью открыт (22000 Гц), выключен до входа в салон.
             _enginePitch = EngineIdlePitch; _engineVolume = 0f; _engineVolMult = 1f; _engineCutoff = EngineOpenCutoffHz; // Начальное состояние.
             if (_engineSource != null && _engineClip != null && !_engineSource.isPlaying) _engineSource.Play(); // Бесшовная петля работает всегда; слышимость задаёт громкость.
-            _suspensionSource = MakeVehicleLoop("SuspensionAudio", new Vector3(0f, 0.7f, -1.6f), _suspensionClip, 2.5f, 28f); // Подвеска/задняя тележка.
             GameObject stairsGo = new GameObject("StairsAudio"); // Источник сервопривода трапа.
             stairsGo.transform.SetParent(transform, false); // Дочерний корпусу (едет вместе с фургоном).
             stairsGo.transform.localPosition = new Vector3(1.45f, 1.45f, 1.0f); // У двери/трапа.
@@ -3246,6 +3306,7 @@ namespace LunarVan // Пространство имён игры.
             if (NetworkSyncActive) // v1.42: серверная NetworkVariable<int> RadioStation + NetworkVariable<bool> RadioOn + ServerRpc.
             {
                 int predicted = (_radioStation + 1) % 3; // Следующая станция (для локального тоста инициатору).
+                ApplyRadioStateFromNetwork(predicted, false); // v1.73: мгновенно переключаем/запускаем станцию локально до ответа сервера.
                 if (!NetSync.IsServerSide) { NetSync.RequestCycleRadioServerRpc(); } // Клиент просит сервер.
                 else NetSync.ServerSetRadioStation(predicted); // Хост переключает станцию для всех.
                 if (World != null && World.UI != null) World.UI.Toast(predicted == 0 ? "Радио выключено" : (predicted == 1 ? "Тишина FM · ночная дорога, термос, ещё немного проедем" : "Волна 666 · глубина, киты, давление…")); // Сообщение.
@@ -3276,6 +3337,16 @@ namespace LunarVan // Пространство имён игры.
                 if (NetworkSyncActive) { if (NetSync.IsServerSide) NetSync.ServerSetDoorClosed(true); } // v1.42: в коопе дверь закрывает серверная NetworkVariable (клиент получает значение).
                 else SideDoorClosed = true; // Соло.
             }
+        }
+
+        // v1.69: выставление слоя броневика по иерархии с ЖЁСТКИМ пропуском игроков/сетевых тел внутри салона —
+        // вход пешком в кузов не должен менять слой/скрывать рендереры напарника.
+        static void SetVanLayerRecursive(GameObject go, int layer, bool isRoot)
+        {
+            if (go == null) return; // Защита.
+            if (!isRoot && (go.GetComponent<PlayerBody>() != null || go.GetComponent<CoopPlayerNetwork>() != null || go.GetComponent<PlayerRig>() != null)) return; // Игроков внутри броневика не трогаем.
+            go.layer = layer; // Слой фургона.
+            Transform t = go.transform; for (int i = 0; i < t.childCount; i++) SetVanLayerRecursive(t.GetChild(i).gameObject, layer, false); // Дети.
         }
 
         // v1.42: переключение между локальной физикой (водитель-владелец) и сетевым кузовом (NetworkTransform у остальных).
@@ -3341,7 +3412,7 @@ namespace LunarVan // Пространство имён игры.
             if (first || snap || far) // Мгновенная установка (спавн/телепорт/первый снимок).
             {
                 _remotePoses.Clear(); _remotePoses.Add(snapData); _hasRemotePose = true; // Буфер из одного снимка.
-                _remotePoseCurrentPos = pos; _remotePoseCurrentRot = rot; _remotePoseSmoothVel = Vector3.zero; // Текущее состояние = снимок.
+                _remotePoseCurrentPos = pos; _remotePoseCurrentRot = rot; _remotePoseTargetRot = rot; _remotePoseSmoothVel = Vector3.zero; // Текущее состояние = снимок.
                 transform.position = pos; transform.rotation = rot; // Визуал.
                 if (_rb != null) { _rb.isKinematic = true; _rb.position = pos; _rb.rotation = rot; _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; } // Кинематический кузов на месте.
                 return;
@@ -3354,7 +3425,7 @@ namespace LunarVan // Пространство имён игры.
         public void ResetRemotePose(Vector3 pos, Quaternion rot)
         {
             _remotePoses.Clear(); _hasRemotePose = false; _hasRemotePoseSeq = false; _remotePoseSmoothVel = Vector3.zero; // Чистый буфер.
-            _remotePoseCurrentPos = pos; _remotePoseCurrentRot = rot; _remoteTargetPos = pos; _remoteTargetRot = rot; // Текущая точка.
+            _remotePoseCurrentPos = pos; _remotePoseCurrentRot = rot; _remotePoseTargetRot = rot; _remoteTargetPos = pos; _remoteTargetRot = rot; // Текущая точка.
             if (_networkRemote) // У не-водителя фиксируем кузов мгновенно.
             {
                 RemotePoseSnapshot s = new RemotePoseSnapshot { Pos = pos, Rot = rot, LinVel = Vector3.zero, AngVel = Vector3.zero, Steer = 0f, Speed = 0f, Time = Time.unscaledTime };
@@ -3363,21 +3434,16 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
-        // v1.66: плавная интерполяция кузова у пассажиров/наблюдателей — вызывается в LateUpdate ДО камеры пассажира.
-        void UpdateRemoteVehiclePose(float dt)
+        // v1.68: расчёт целевой позиции/поворота кузова по буферу снимков с учётом скорости (лёгкая экстраполяция).
+        void SampleRemotePose(float now, out Vector3 targetPos, out Quaternion targetRot)
         {
-            if (!_networkRemote || !_hasRemotePose || _remotePoses.Count == 0) return; // Нет данных/не удалённый режим.
-            EnforceRemoteKinematic(); // v1.66: rb.isKinematic = true каждый кадр — локальная физика не дёргает кузов.
-            float step = Mathf.Max(0.0001f, dt); // Безопасный шаг.
-            float now = Time.unscaledTime; // Текущее время.
             float renderTime = now - RemotePoseInterpolationDelay; // Время отображения с задержкой-буфером (сглаживает джиттер сети).
-            Vector3 targetPos; Quaternion targetRot; // Цель интерполяции на этот кадр.
             int last = _remotePoses.Count - 1; // Индекс последнего снимка.
             if (renderTime <= _remotePoses[0].Time) // Ещё до первого снимка буфера — стоим в первой точке.
             {
                 targetPos = _remotePoses[0].Pos; targetRot = _remotePoses[0].Rot;
             }
-            else if (renderTime >= _remotePoses[last].Time) // Буфер исчерпан — экстраполируем по скорости (не дольше RemotePoseMaxExtrapolation).
+            else if (renderTime >= _remotePoses[last].Time) // Буфер исчерпан — лёгкая экстраполяция по скорости (не дольше RemotePoseMaxExtrapolation).
             {
                 RemotePoseSnapshot lastPose = _remotePoses[last]; float ahead = Mathf.Min(RemotePoseMaxExtrapolation, renderTime - lastPose.Time);
                 targetPos = lastPose.Pos + lastPose.LinVel * ahead; // Продолжение движения по скорости.
@@ -3389,17 +3455,35 @@ namespace LunarVan // Пространство имён игры.
                 int i = 0; while (i < last && _remotePoses[i + 1].Time <= renderTime) i++; // Сегмент [i, i+1].
                 RemotePoseSnapshot a = _remotePoses[i]; RemotePoseSnapshot b = _remotePoses[Mathf.Min(i + 1, last)]; // Соседние снимки.
                 float span = Mathf.Max(0.0001f, b.Time - a.Time); float t = Mathf.Clamp01((renderTime - a.Time) / span); // Доля внутри тика.
-                targetPos = Vector3.Lerp(a.Pos, b.Pos, t) + Vector3.Lerp(a.LinVel, b.LinVel, t) * ((t - 0.5f) * span * 0.35f); // Lerp позиции с лёгкой поправкой по скорости (плавная дуга).
+                targetPos = Vector3.Lerp(a.Pos, b.Pos, t) + Vector3.Lerp(a.LinVel, b.LinVel, t) * ((t - 0.5f) * span * 0.35f); // Lerp позиции с лёгкой поправкой по скорости.
                 targetRot = Quaternion.Slerp(a.Rot, b.Rot, t); // Плавный поворот.
             }
-            // Сглаживание позиции (SmoothDamp) и поворота (Slerp) — убирает микрорывки между кадрами и тиками.
-            Vector3 nextPos = Vector3.SmoothDamp(_remotePoseCurrentPos, targetPos, ref _remotePoseSmoothVel, Mathf.Max(0.005f, RemotePoseSmoothTime), Mathf.Infinity, step);
+            while (_remotePoses.Count > 2 && _remotePoses[1].Time < renderTime - 0.25f) _remotePoses.RemoveAt(0); // Чистим устаревшие снимки.
+        }
+
+        // v1.68: интерполяция ПОЗИЦИИ кузова у пассажиров/наблюдателей — строго в Update() (SmoothDamp 0.09 с, rb.isKinematic = true).
+        void UpdateRemoteVehiclePosition(float dt)
+        {
+            if (!_networkRemote || !_hasRemotePose || _remotePoses.Count == 0) return; // Нет данных/не удалённый режим.
+            EnforceRemoteKinematic(); // Физика не-водителя всегда выключена.
+            float step = Mathf.Max(0.0001f, dt); // Безопасный шаг.
+            SampleRemotePose(Time.unscaledTime, out Vector3 targetPos, out Quaternion targetRot); // Цель по буферу снимков.
+            _remotePoseTargetRot = targetRot; // Поворот применим в LateUpdate (после камеры/физики кадра).
+            Vector3 nextPos = Vector3.SmoothDamp(_remotePoseCurrentPos, targetPos, ref _remotePoseSmoothVel, Mathf.Max(0.05f, Mathf.Clamp(RemotePoseSmoothTime, 0.05f, 0.07f)), Mathf.Infinity, step);
             if ((nextPos - targetPos).sqrMagnitude > 9f) { nextPos = targetPos; _remotePoseSmoothVel = Vector3.zero; } // Защита от далёкого скачка.
-            _remotePoseCurrentPos = nextPos;
-            _remotePoseCurrentRot = Quaternion.Slerp(_remotePoseCurrentRot, targetRot, 1f - Mathf.Exp(-24f * step)); // Плавный доворот кузова.
-            transform.position = _remotePoseCurrentPos; transform.rotation = _remotePoseCurrentRot; // Применяем к кузову.
-            if (_rb != null) { _rb.isKinematic = true; _rb.position = _remotePoseCurrentPos; _rb.rotation = _remotePoseCurrentRot; } // Кинематический Rigidbody следует за визуалом (без физики/скоростей).
-            while (_remotePoses.Count > 2 && _remotePoses[1].Time < renderTime - 0.25f) _remotePoses.RemoveAt(0); // Чистим устаревшие снимки (оставляя актуальный сегмент).
+            _remotePoseCurrentPos = nextPos; transform.position = _remotePoseCurrentPos; // Позиция кузова уже обновлена в этом кадре.
+            if (_rb != null) { _rb.isKinematic = true; _rb.position = _remotePoseCurrentPos; } // Кинематический Rigidbody следует за визуалом.
+        }
+
+        // v1.68: интерполяция ПОВОРОТА кузова (Slerp) — строго в LateUpdate() после Update-позиции и до камеры игрока (order 100).
+        void UpdateRemoteVehicleRotation(float dt)
+        {
+            if (!_networkRemote || !_hasRemotePose || _remotePoses.Count == 0) return; // Нет данных/не удалённый режим.
+            EnforceRemoteKinematic(); // Контроль кинематики.
+            float step = Mathf.Max(0.0001f, dt); // Безопасный шаг.
+            _remotePoseCurrentRot = Quaternion.Slerp(_remotePoseCurrentRot, _remotePoseTargetRot, 1f - Mathf.Exp(-28f * step)); // Плавный доворот кузова.
+            transform.rotation = _remotePoseCurrentRot; // Применяем поворот в LateUpdate.
+            if (_rb != null) { _rb.isKinematic = true; _rb.rotation = _remotePoseCurrentRot; } // Кинематический Rigidbody следует за визуалом.
         }
 
         // v1.42: сброс локальных систем броневика при перезапуске экспедиции (сетевой корень переживает загрузку сцены).
@@ -3416,6 +3500,7 @@ namespace LunarVan // Пространство имён игры.
             if (_frontShutter != null) _frontShutter.SetOpenImmediate(false); // Лобовые шторки закрыты.
             for (int i = 0; i < _armorWindows.Count; i++) if (_armorWindows[i] != null) _armorWindows[i].ResetImmediate(false); // Боковые шторки закрыты.
             if (_doorWindow != null) _doorWindow.ResetImmediate(false); // Дверная шторка закрыта.
+            if (Power != null) Power.CancelRemoteChargeRequest(); // v1.74: сброс ожидания ответа сервера на заправку.
             _manualDoorOpen = false; _outsideOpenHold = 0f; _holdClosedOutside = false; _doorHold = 0f; // Дверь/трап.
             _quirkWindowIndex = -1; _quirkWasOpen = false; // Сбойная шторка.
             _handbrakeLatched = false; _handbrakeSoundCooldown = 0f; if (_handbrakeSource != null) _handbrakeSource.Stop(); // Ручник.
@@ -3532,7 +3617,7 @@ namespace LunarVan // Пространство имён игры.
             if (_remoteDriven) // Удалённое движение.
             {
                 if (!_parked) SetParked(true); // Кинематический кузов.
-                if (_networkRemote) EnforceRemoteKinematic(); // v1.66: у не-водителя rb.isKinematic = true (физика выключена).
+                if (_networkRemote) { EnforceRemoteKinematic(); UpdateRemoteVehiclePosition(dt); } // v1.68: у не-водителя rb.isKinematic = true; позиция кузова интерполируется в Update.
                 float k = 1f - Mathf.Exp(-14f * dt); // Плавность интерполяции.
                 if (!_networkRemote) // v0.32: старый режим ручной интерполяции по снимку (соло/фолбэк).
                 {
@@ -3668,14 +3753,6 @@ namespace LunarVan // Пространство имён игры.
                 _engineSource.volume = Mathf.Clamp01(_engineVolume * _engineVolMult); // Громкость с учётом салона.
             }
 
-            if (_suspensionSource != null) // Подвеска/скрипы.
-            {
-                float steerN = Mathf.Abs(_steer); // Руль.
-                bool driving = engineOn; // Двигатель работает.
-                float target = driving ? (0.06f + 0.30f * speedN + 0.18f * steerN * speedN) : 0f; // На скорости и в поворотах слышнее.
-                _suspensionSource.volume = Mathf.MoveTowards(_suspensionSource.volume, target, step * 1.6f);
-                _suspensionSource.pitch = Mathf.Lerp(0.9f, 1.15f, speedN); // Чуть выше на скорости.
-            }
             float steps = _stepsExtend; // Текущее выдвижение трапа.
             bool moving = Mathf.Abs(steps - _prevStepsExtend) > 0.0004f; // Ступени/дверь в движении.
             if (moving && !_stairsWasMoving && _stairsSource != null && _stairsClip != null) // Начало движения — запускаем сервопривод.
@@ -3820,7 +3897,7 @@ namespace LunarVan // Пространство имён игры.
         void LateUpdate()
         {
             if (World == null || World.Planet == null || _rb == null) return; // Не готово.
-            UpdateRemoteVehiclePose(Time.unscaledDeltaTime); // v1.66: плавная интерполяция кузова у пассажиров/наблюдателей ДО камеры и визуала колёс.
+            UpdateRemoteVehicleRotation(Time.unscaledDeltaTime); // v1.68: поворот кузова (Slerp) в LateUpdate ДО камеры водителя/пассажира (PlayerRig order 100).
             SyncStairs(); // Ступени всегда следуют за фургоном.
             Vector3 up = LunarMath.Up(transform.position, World.Planet.Center); // Нормаль.
             Vector3 fwd = LunarMath.Tangent(transform.forward, up).normalized; // Вперёд.

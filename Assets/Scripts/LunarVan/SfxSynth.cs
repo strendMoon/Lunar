@@ -11,7 +11,7 @@ namespace LunarVan // Пространство имён игры.
     {
         UiOpen, UiClose, UiClick, CraftOpen, CraftClose, // Интерфейс и инвентарь.
         FootstepRegolith, FootstepMetal, FootstepVan, // Шаги (запасные id; основные банки — в AudioLibrary).
-        EngineLoop, SuspensionLoop, StairsServo, Shutter, // Броневик.
+        EngineLoop, SuspensionLoop /* v1.70: резерв (звук трения колёс удалён), не использовать */, StairsServo, Shutter, // Броневик.
         StormWarningWind, StormRoar, StormDust, StormSand, // Слои лунной бури.
         ToggleClick, HermeticBeep, GeigerTick, GeneratorCharge, FuseReset, QuirkZap, // Приборка/энергосистема/сбои.
         CraftAssembly, // Сборка на верстаке.

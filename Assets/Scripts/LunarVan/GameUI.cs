@@ -44,6 +44,9 @@ namespace LunarVan // Пространство имён игры.
         public const float StormBannerMinWidth = 320f; // v0.85: минимальная внутренняя ширина текста (короткие статусы — компактная плашка).
         public const float StormBannerSidePadding = 18f; // v0.85: боковые отступы баннера бури (Left/Right).
         Text _stormText; // Текст состояния бури/радиации в салоне.
+        Text _hudBatteryText; // v1.74: индикатор заряда батареи броневика в HUD.
+        Image _hudBatteryFill; // v1.74: полоса заряда батареи броневика в HUD.
+        int _shownVanBatteryPct = -1; // v1.74: кэш последнего показанного процента батареи броневика.
         Text _flightTitle, _flightSub; // Крупный титр при перелёте.
         Image _fade; // Чёрный полноэкранный прямоугольник для затемнения.
         // --- v0.19: индикатор автосохранения, панель контекстных подсказок и триггеры тултипов ---
@@ -296,7 +299,7 @@ namespace LunarVan // Пространство имён игры.
 
             // ================= v1.39: ПАНЕЛЬ ЖИЗНЕОБЕСПЕЧЕНИЯ (слева снизу): компактный скруглённый sci-fi блок =================
             // HP / O₂ / RAD: иконка-бейдж + подпись + значение + скруглённая полоса прогресса; фильтр/статус — в нижней строке.
-            const float vitalsW = 348f, vitalsH = 136f;
+            const float vitalsW = 348f, vitalsH = 156f; // v1.74: +20 px под строку батареи броневика.
             Color vitBorder = new Color(0.26f, 0.70f, 0.90f, 0.42f); // Тонкая скруглённая рамка блока.
             Color vitBg = new Color(0.028f, 0.046f, 0.078f, 0.93f); // Тёмная полупрозрачная подложка.
             Color colHp = new Color(0.36f, 0.80f, 1f, 1f); // Акцент здоровья.
@@ -341,6 +344,10 @@ namespace LunarVan // Пространство имён игры.
             _hudFilterFill = HudBarRounded("FilterBar", _hudFilterRoot, 236f, 6f, 82f, 6f, OxygenGood, 3);
             _hudFilterRoot.gameObject.SetActive(false); // Скрыта, пока фильтр не активирован.
             _status = UiTextTL("Status", _oxygenPanel, "", _font, 10, Muted, TextAnchor.MiddleLeft, 12f, 108f, 324f, 18f); // Статус внизу панели (скрывается, пока показана плашка фильтра).
+            // v1.74: строка заряда батареи броневика (обновляется мгновенно по BatteryCharge.OnValueChanged и в Update).
+            UiRectTL("BatterySep", _oxygenPanel, new Color(0.35f, 0.65f, 0.85f, 0.16f), 14f, 128f, 320f, 1f, 1);
+            _hudBatteryText = UiTextTL("BatteryText", _oxygenPanel, "БАТАРЕЯ БРОНЕВИКА · 100%", _font, 10, Ink, TextAnchor.MiddleLeft, 14f, 132f, 244f, 16f);
+            _hudBatteryFill = HudBarRounded("BatteryBar", _oxygenPanel, 264f, 139f, 72f, 6f, OxygenGood, 3);
 
             // ================= ДАТЧИК ПОГОДЫ / БУРИ (справа сверху) =================
             _weatherPanel = RuntimeKit.UiPanel("WeatherPanel", root, PanelBg, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -22f), new Vector2(440f, 60f)); // Компактный индикатор атмосферы в правом верхнем углу (без лишней текстовой инструкции).
@@ -1469,6 +1476,19 @@ namespace LunarVan // Пространство имён игры.
                 _oxygenFill.enabled = hasBackpack; // Без баллона полосы нет.
                 if (hasBackpack) { SetBarFill(_oxygenFill, Mathf.Max(0.001f, p01)); _oxygenFill.color = c; } // Ширина и цвет.
             }
+        }
+
+        // v1.74: обновляет индикатор заряда батареи броневика в HUD (0..100%). Кэширует процент, чтобы не перестраивать UI каждый кадр.
+        public void SetVanBattery(float percent)
+        {
+            if (_hudBatteryText == null) return; // HUD не построен.
+            float p01 = Mathf.Clamp01(percent / 100f); int p = Mathf.RoundToInt(p01 * 100f); // 0..100%.
+            if (p == _shownVanBatteryPct) return; // Ничего не изменилось.
+            _shownVanBatteryPct = p; // Запоминаем.
+            Color c = p > 50 ? OxygenGood : (p > 20 ? OxygenMid : OxygenBad); // Цвет по уровню заряда.
+            _hudBatteryText.text = $"БАТАРЕЯ БРОНЕВИКА · {p}%"; // Текст.
+            _hudBatteryText.color = c; // Цвет текста.
+            if (_hudBatteryFill != null) { SetBarFill(_hudBatteryFill, Mathf.Max(0.001f, p01)); _hudBatteryFill.color = c; } // Полоса.
         }
 
         // Обновляет шкалу RAD, подпись и компактный индикатор активного фильтра (иконка + ресурс + прогресс-бар).

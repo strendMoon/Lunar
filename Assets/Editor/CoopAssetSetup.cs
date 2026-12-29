@@ -27,7 +27,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             AssetDatabase.Refresh(); // Обновляем ассеты.
         }
 
-        // v1.42: минимальный сетевой префаб броневика — корень с NetworkObject/ClientNetworkTransform/VanNetworkSync.
+        // v1.42/v1.68: минимальный сетевой префаб броневика — корень с NetworkObject/VanNetworkSync (без NetworkTransform: своя буферизованная интерполяция).
         // Визуал и VanRig собираются на этом корне в рантайме (VanRig.CreateOn), чтобы все игроки получили один NetworkObject сцены.
         static void EnsureVanPrefab()
         {
@@ -35,8 +35,7 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             if (AssetDatabase.LoadAssetAtPath<GameObject>(path) != null) AssetDatabase.DeleteAsset(path); // Пересоздаём.
             GameObject go = new GameObject("CoopVan"); // Временный корень.
             go.AddComponent<NetworkObject>(); // NetworkObject.
-            ClientNetworkTransform cnt = go.AddComponent<ClientNetworkTransform>(); // Владелец-водитель/сервер авторитетен, остальные интерполируют.
-            cnt.AuthorityMode = NetworkTransform.AuthorityModes.Owner; cnt.Interpolate = true; cnt.InLocalSpace = false;
+            // v1.68: НЕ добавляем ClientNetworkTransform — движение кузова ведёт VanNetworkSync (снимки позы 30 Гц + плавная интерполяция).
             go.AddComponent<VanNetworkSync>(); // NetworkVariable кресел/дверей/шторок/света/радио/радара + ServerRpc.
             PrefabUtility.SaveAsPrefabAsset(go, path); // Сохраняем prefab.
             UnityEngine.Object.DestroyImmediate(go); // Убираем временный.
@@ -46,9 +45,9 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
             if (patched) File.WriteAllLines(path, lines); // Записываем.
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate); // Импортируем.
             GameObject saved = AssetDatabase.LoadAssetAtPath<GameObject>(path); // Проверка.
-            bool ok = saved != null && saved.GetComponent<NetworkObject>() != null && saved.GetComponent<ClientNetworkTransform>() != null && saved.GetComponent<VanNetworkSync>() != null; // Компоненты на месте?
+            bool ok = saved != null && saved.GetComponent<NetworkObject>() != null && saved.GetComponent<VanNetworkSync>() != null && saved.GetComponent<NetworkTransform>() == null; // v1.68: без стандартного NetworkTransform.
             Debug.Log($"[CoopAssetSetup] CoopVan: GlobalObjectIdHash={fixedHash} patched={patched} netComponents={ok}"); // Лог.
-            if (!ok) Debug.LogError("[CoopAssetSetup] CoopVan: неполный набор сетевых компонентов (NetworkObject + ClientNetworkTransform + VanNetworkSync)."); // Ошибка.
+            if (!ok) Debug.LogError("[CoopAssetSetup] CoopVan: неполный набор сетевых компонентов (NetworkObject + VanNetworkSync, без NetworkTransform)."); // Ошибка.
         }
 
         static void EnsurePrefab(string name, Type behaviourType)

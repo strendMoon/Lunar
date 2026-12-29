@@ -230,7 +230,8 @@ namespace LunarVan // Пространство имён игры.
         public const int ChunkSamples = CoopVoiceCodec.ChunkSamples; // 640 сэмплов = 40 мс.
         AudioClip _clip; int _lastPos; readonly List<float> _pending = new List<float>(); float[] _temp = new float[SampleRate]; float[] _chunk = new float[ChunkSamples]; // Буферы.
         bool _micStarted; // Был ли запуск Microphone.Start (для корректного Microphone.End).
-        string _activeMicDevice = ""; // v1.60: имя устройства, с которым реально запущен Microphone.Start (а не null).
+        string _activeMicDevice = ""; // v1.60: имя устройства, с которым реально запущен Microphone.Start ("" — системное по умолчанию/null).
+        float _lastMicStartAttempt = -10f; // v1.67: троттлинг повторных попыток запуска/логов (не чаще 1 раза в секунду).
         bool _phraseActive; // v1.60: была ли отправлена хотя бы одна фраза, для которой нужен пакет конца фразы (StopTalking).
         public static CoopVoiceCapture Local { get; private set; } // Текущий локальный захват (для HUD-иконки/тестов).
         public string ActiveMicrophone => _activeMicDevice; // v1.60: активное устройство записи (для настроек/тестов).
@@ -260,13 +261,15 @@ namespace LunarVan // Пространство имён игры.
         {
             try { string[] d = Microphone.devices; return d ?? new string[0]; } catch { return new string[0]; } // Список устройств или пусто.
         }
-        // v1.60: выбор устройства: сохранённое игроком имя, если оно есть в системе, иначе первый доступный; "" — микрофонов нет.
+        // v1.60/v1.67: выбор устройства: сохранённое имя, если оно непустое и есть в текущем списке Microphone.devices,
+        // иначе автоматически первый доступный микрофон системы (devices[0]); "" — устройств нет (тогда TryStart пробует null-устройство по умолчанию).
         public static string ResolveMicrophoneDevice()
         {
-            string[] devices = AvailableMicrophones(); if (devices.Length == 0) return ""; // Микрофонов нет.
-            string saved = GameSettings.VoiceMicrophoneName ?? ""; // Сохранённый выбор.
-            if (!string.IsNullOrEmpty(saved) && System.Array.IndexOf(devices, saved) >= 0) return saved; // Сохранённое устройство доступно.
-            return devices[0]; // Первый доступный по умолчанию.
+            string[] devices = AvailableMicrophones(); // Реальный список устройств.
+            string saved = GameSettings.VoiceMicrophoneName ?? ""; // Сохранённый выбор (может быть пустым/устаревшим).
+            if (devices.Length == 0) return ""; // Микрофонов нет — вызывающий код попробует Microphone.Start(null).
+            if (!string.IsNullOrEmpty(saved) && System.Array.IndexOf(devices, saved) >= 0) return saved; // Сохранённое устройство реально доступно.
+            return devices[0]; // Автовыбор первого доступного микрофона системы.
         }
         // v1.60: смена микрофона в настройках — немедленно остановить старую запись и запустить с новым устройством.
         public static void NotifyMicrophoneSettingChanged() { if (Local != null) Local.ReloadMicrophone(); }
@@ -274,6 +277,7 @@ namespace LunarVan // Пространство имён игры.
         {
             SendStopIfActive(); // Сообщаем слушателям конец фразы на старом устройстве.
             StopMicrophone(); // Microphone.End(старое имя).
+            _lastMicStartAttempt = -10f; // Новая попытка запуска без троттлинга.
             if (CoopNetwork.IsCoopActive) TryStartMicrophone(); // Запуск Microphone.Start(новое имя) в активной кооп-сессии.
         }
 
@@ -281,22 +285,34 @@ namespace LunarVan // Пространство имён игры.
         {
             if (Active || _micStarted) return; // Уже запущен/пытались.
             if (!CoopNetwork.IsCoopActive) return; // Строгая привязка к кооп-сессии.
+            if (Time.unscaledTime - _lastMicStartAttempt < 1f) return; // v1.67: не спамим попытками/логами каждый кадр.
+            _lastMicStartAttempt = Time.unscaledTime; // Отметка попытки.
+            string[] devices = AvailableMicrophones(); // Актуальный список устройств системы.
+            string saved = GameSettings.VoiceMicrophoneName ?? ""; // Что сохранено в настройках.
+            string device = ResolveMicrophoneDevice(); // Сохранённое (если есть в списке) либо автоматически devices[0].
+            bool savedValid = !string.IsNullOrEmpty(saved) && System.Array.IndexOf(devices, saved) >= 0; // Совпадает ли сохранённое имя текущему списку.
+            Debug.Log($"[CoopVoice] Запуск микрофона: сохранённый='{saved}' (валиден={savedValid}), доступно устройств={devices.Length}, выбран='{(string.IsNullOrEmpty(device) ? "<системный по умолчанию/null>" : device)}'"); // v1.67: лог в консоль.
             try // Микрофон может отсутствовать/быть запрещён — не ломаем игру.
             {
-                string device = ResolveMicrophoneDevice(); // v1.60: строго выбранное имя устройства (не null).
-                if (string.IsNullOrEmpty(device)) return; // Нет микрофона.
-                _clip = Microphone.Start(device, true, 1, SampleRate); // 1-секундный кольцевой буфер 16 кГц моно с выбранным устройством.
-                if (_clip == null) return; // Не удалось запустить.
-                _activeMicDevice = device; // Запоминаем реально запущенное устройство для GetPosition/End.
-                _micStarted = true; _lastPos = Mathf.Max(0, Microphone.GetPosition(device)); Active = true; _phraseActive = false; // Готово.
+                if (!string.IsNullOrEmpty(device)) _clip = Microphone.Start(device, true, 1, SampleRate); // 1-секундный кольцевой буфер 16 кГц моно с выбранным устройством.
+                else _clip = Microphone.Start(null, true, 1, SampleRate); // v1.67: запасной вариант — системное устройство по умолчанию.
+                if (_clip == null && !string.IsNullOrEmpty(device)) // Выбранное имя не запустилось — пробуем null (системный по умолчанию).
+                {
+                    Debug.LogWarning($"[CoopVoice] Microphone.Start('{device}') вернул null — пробуем системный микрофон по умолчанию (null)."); // Диагностика.
+                    _clip = Microphone.Start(null, true, 1, SampleRate); device = null; // Запасной null.
+                }
+                if (_clip == null) { Debug.LogWarning("[CoopVoice] Не удалось запустить микрофон: Microphone.Start вернул null (проверьте разрешение на микрофон и устройство ввода)."); Active = false; _micStarted = false; _activeMicDevice = ""; return; } // Не удалось запустить — повторим позже.
+                _activeMicDevice = device ?? ""; // Запоминаем реально запущенное устройство ("" — системный null) для GetPosition/End.
+                _micStarted = true; _lastPos = Mathf.Max(0, Microphone.GetPosition(string.IsNullOrEmpty(_activeMicDevice) ? null : _activeMicDevice)); Active = true; _phraseActive = false; // Готово.
                 _pending.Clear(); // Чистый буфер.
+                Debug.Log($"[CoopVoice] Микрофон запущен: устройство='{(string.IsNullOrEmpty(_activeMicDevice) ? "<системный по умолчанию/null>" : _activeMicDevice)}', частота={SampleRate} Гц, канал=моно."); // v1.67: лог в консоль.
             }
-            catch { Active = false; _micStarted = false; _clip = null; _activeMicDevice = ""; } // При ошибке захват выключен.
+            catch (System.Exception e) { Debug.LogWarning("[CoopVoice] Ошибка запуска микрофона: " + e.Message); Active = false; _micStarted = false; _clip = null; _activeMicDevice = ""; } // При ошибке захват выключен.
         }
 
         void StopMicrophone()
         {
-            try { if (_micStarted && !string.IsNullOrEmpty(_activeMicDevice)) Microphone.End(_activeMicDevice); } catch { } // v1.60: освобождаем именно запущенное устройство.
+            try { if (_micStarted) Microphone.End(string.IsNullOrEmpty(_activeMicDevice) ? null : _activeMicDevice); } catch { } // v1.60/v1.67: освобождаем запущенное устройство (null — системное по умолчанию).
             _micStarted = false; Active = false; _clip = null; _activeMicDevice = ""; _pending.Clear(); IsTransmitting = false; PttHeld = false; _phraseActive = false; // Сброс.
         }
 
@@ -325,8 +341,9 @@ namespace LunarVan // Пространство имён игры.
             }
             try // Читаем новые сэмплы из кольцевого клипа микрофона.
             {
-                if (string.IsNullOrEmpty(_activeMicDevice)) return; // Нет активного устройства.
-                int pos = Microphone.GetPosition(_activeMicDevice); if (pos < 0 || pos == _lastPos) return; // Нет новых данных (у выбранного устройства).
+                if (_clip == null) return; // Нет клипа записи.
+                string micDevice = string.IsNullOrEmpty(_activeMicDevice) ? null : _activeMicDevice; // "" — системный микрофон по умолчанию (null).
+                int pos = Microphone.GetPosition(micDevice); if (pos < 0 || pos == _lastPos) return; // Нет новых данных (у выбранного устройства).
                 int total = _clip.samples; int count = pos - _lastPos; if (count < 0) count += total; // Сколько сэмплов пришло.
                 if (count <= 0 || count > _temp.Length) { _lastPos = pos; return; } // Аномалия — пропускаем.
                 _clip.GetData(_temp, _lastPos); _lastPos = pos; // Читаем.

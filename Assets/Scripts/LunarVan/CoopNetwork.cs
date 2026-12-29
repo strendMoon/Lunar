@@ -191,7 +191,7 @@ namespace LunarVan // Пространство имён игры.
             Manager.NetworkConfig.EnableSceneManagement = true; // v1.41: сетевая загрузка сцен через NetworkManager.SceneManager.LoadScene (перезапуск коопа синхронно у всех).
             Manager.NetworkConfig.ConnectionApproval = false; // Прямое подключение по IP (Radmin VPN), без ручного подтверждения.
             Manager.NetworkConfig.ClientConnectionBufferTimeout = 10; // Таймаут буфера подключения.
-            Manager.NetworkConfig.TickRate = 30; // Частота сетевых тиков.
+            Manager.NetworkConfig.TickRate = 60; // v1.73: частота сетевых тиков 60 Гц (мин. 45) — быстрый отклик в коопе.
             // Регистрируем префабы сессии и игрока (ассеты из Resources, собранные CoopAssetSetup с GlobalObjectIdHash).
             GameObject sessionPrefab = Resources.Load<GameObject>(SessionPrefabPath); // Префаб сессии.
             GameObject playerPrefab = Resources.Load<GameObject>(PlayerPrefabPath); // Префаб игрока.
@@ -576,7 +576,7 @@ namespace LunarVan // Пространство имён игры.
         internal static void SendVoiceChunk(byte[] encoded, int sampleRate)
         {
             if (!IsCoopActive || Session == null || encoded == null || encoded.Length == 0 || encoded.Length > CoopVoiceCodec.MaxPacketBytes) return; // Нет активной кооп-сессии/данных (в одиночной игре — тишина).
-            if (Role == CoopRole.Host) Session.BroadcastVoiceFromHost(encoded, sampleRate); // Хост → клиентам.
+            if (Session.IsServer) Session.BroadcastVoiceFromHost(encoded, sampleRate); // v1.67: хост (IsServer) → ClientRpc всем клиентам напрямую.
             else if (IsConnectedClient) Session.SubmitVoiceServerRpc(encoded, sampleRate); // Клиент → серверу → остальным (Radmin VPN).
         }
 
@@ -584,7 +584,7 @@ namespace LunarVan // Пространство имён игры.
         internal static void SendVoiceStop()
         {
             if (!IsCoopActive || Session == null) return; // Нет активной кооп-сессии.
-            if (Role == CoopRole.Host) Session.BroadcastVoiceStopFromHost(); // Хост → клиентам.
+            if (Session.IsServer) Session.BroadcastVoiceStopFromHost(); // v1.67: хост (IsServer) → ClientRpc всем клиентам.
             else if (IsConnectedClient) Session.SubmitVoiceStopServerRpc(); // Клиент → серверу → остальным.
         }
 

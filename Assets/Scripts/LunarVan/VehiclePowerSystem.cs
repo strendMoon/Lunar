@@ -22,7 +22,16 @@ namespace LunarVan // Пространство имён игры.
     {
         [Header("Энергосистема броневика")]
         [Range(0f, 100f)] [Tooltip("Текущий заряд батареи, 0–100%.")]
-        public float chargePercent = 100f; // Заряд батареи.
+        public float chargePercent // v1.74: в коопе заряд хранится в серверной NetworkVariable<float> BatteryCharge (VanNetworkSync), в соло — в локальном резерве.
+        {
+            get { return NetworkBatteryActive ? Van.NetSync.BatteryCharge.Value : _soloCharge; } // Клиенты/хост читают единую серверную переменную.
+            set
+            {
+                float v = Mathf.Clamp(value, 0f, 100f); // 0..100%.
+                if (NetworkBatteryActive) { if (Van.NetSync.IsServerSide) Van.NetSync.ServerSetBatteryCharge(v); } // В сети пишет только сервер.
+                else _soloCharge = v; // Соло — локальное поле.
+            }
+        }
         [Tooltip("Расход на включённые внешние фары, %/с.")]
         public float headlightsDrainPerSecond = 0.12f;
         [Tooltip("Расход на внутреннее освещение салона, %/с.")]
@@ -105,6 +114,16 @@ namespace LunarVan // Пространство имён игры.
         public event Action OnLowBatteryWarning; // Заряд впервые опустился до 20% и ниже (v0.25).
         public event Action OnBatteryDepleted; // Батарея села в ноль, двигатель заглушен (v0.25).
 
+        float _soloCharge = 100f; // v1.74: резерв заряда для одиночной игры (в коопе источник — BatteryCharge NetworkVariable).
+        bool _remoteChargeRequestPending; // v1.74: у клиента уже отправлен запрос заправки и ждёт ответа сервера.
+        public bool NetworkBatteryActive => Van != null && Van.NetSync != null && Van.NetSync.IsNetworkActive; // v1.74: активна ли серверная NetworkVariable заряда.
+        public bool RemoteChargeRequestPending => _remoteChargeRequestPending; // v1.74: ожидается ответ сервера на заправку.
+        public void BeginRemoteChargeRequest() { _remoteChargeRequestPending = true; } // v1.74: запрос отправлен.
+        public void CancelRemoteChargeRequest() { _remoteChargeRequestPending = false; } // v1.74: ответ получен/сброс.
+        public void SyncBatteryToNetwork() // v1.74: сервер публикует текущий заряд в BatteryCharge (при привязке/загрузке).
+        {
+            if (NetworkBatteryActive && Van.NetSync.IsServerSide) Van.NetSync.ServerSetBatteryCharge(chargePercent); // Запись в NetworkVariable.
+        }
         float _immunity; // Иммунитет к сбоям после сброса.
         bool _stormActivePrev; // Пик бури в прошлом кадре (для одноразового броска шанса).
         bool _stormQuirkRolled; // Бросок шанса сбоя на текущую бурю уже сделан.
@@ -118,8 +137,9 @@ namespace LunarVan // Пространство имён игры.
         public void Initialize(VanRig van)
         {
             Van = van; // Запоминаем броневик.
-            chargePercent = Mathf.Clamp(chargePercent, 0f, 100f); // Нормализуем заряд.
+            if (!NetworkBatteryActive) chargePercent = Mathf.Clamp(chargePercent, 0f, 100f); // Нормализуем заряд (соло).
             if (chargePercent <= 0f && !_initializedOnce) chargePercent = 100f; // Первый запуск — полный бак.
+            SyncBatteryToNetwork(); // v1.74: сервер публикует стартовый заряд в BatteryCharge.
             _initializedOnce = true; // Инициализировано.
             ActiveQuirk = VehicleQuirk.None; QuirkTimeLeft = 0f; QuirkCount = 0; _immunity = 0f; GeneratorGlow = 0f; // Сброс.
             EngineOn = false; Throttle01 = 0f; DriveSpeed01 = 0f; Uphill01 = 0f; EngineLoad01 = 0f; EngineDrainPerSecond = 0f; // Двигатель.
@@ -131,7 +151,8 @@ namespace LunarVan // Пространство имён игры.
         // v1.42: сброс энергосистемы для новой экспедиции (перезапуск сцены переиспользует постоянный сетевой броневик).
         public void ResetForNewExpedition()
         {
-            chargePercent = 100f; // Полный заряд.
+            chargePercent = 100f; // Полный заряд (в коопе — серверная BatteryCharge).
+            _remoteChargeRequestPending = false; // v1.74: сброс ожидания запроса заправки.
             HeadlightsOn = true; InteriorLightsOn = true; // Тумблеры включены по умолчанию.
             ActiveQuirk = VehicleQuirk.None; QuirkTimeLeft = 0f; QuirkCount = 0; _immunity = 0f; GeneratorGlow = 0f; ConnectionSpark = 0f; // Без сбоев.
             EngineOn = false; Throttle01 = 0f; DriveSpeed01 = 0f; Uphill01 = 0f; EngineLoad01 = 0f; EngineDrainPerSecond = 0f; LastDrainPerSecond = 0f; // Двигатель.
@@ -161,12 +182,13 @@ namespace LunarVan // Пространство имён игры.
             if (dt <= 0f) return; // Пауза.
             ConnectionSpark = Mathf.MoveTowards(ConnectionSpark, 0f, dt / 0.35f); // Искра сбоя гаснет.
             if (_immunity > 0f) _immunity = Mathf.Max(0f, _immunity - dt); // Иммунитет после сброса.
+            bool simulateCharge = !NetworkBatteryActive || Van.NetSync.IsServerSide; // v1.74: заряд симулирует только сервер (или соло), клиенты читают BatteryCharge.
             // --- v0.25: плавная докрутка заряда от кристалла (GeneratorGlow держится, пока идёт заправка) ---
-            if (_pendingCharge > 0.0001f) // Есть отложенный заряд.
+            if (_pendingCharge > 0.0001f && simulateCharge) // Есть отложенный заряд.
             {
                 float add = Mathf.Min(_pendingCharge, _rechargeRatePerSecond * dt); // Порция за кадр.
                 _pendingCharge = Mathf.Max(0f, _pendingCharge - add); PendingCharge = _pendingCharge; // Остаток.
-                chargePercent = Mathf.Min(100f, chargePercent + add); // Плавно пополняем батарею.
+                chargePercent = Mathf.Min(100f, chargePercent + add); // Плавно пополняем батарею (сервер → BatteryCharge).
                 if (_pendingCharge <= 0.0001f) { _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; } // Завершили.
                 GeneratorGlow = 1f; // Реактор светится всё время заправки.
             }
@@ -175,7 +197,7 @@ namespace LunarVan // Пространство имён игры.
             float stormLoad = Mathf.Max(stormActive ? 1f : 0f, Mathf.Clamp01(stormVisual)); // Нагрузка от бури (подход/пик).
             SealingActive = stormLoad > 0.05f && HasPower; // Фильтрация/герметизация работает только при заряде.
             float drain = 0f; // Суммарный расход.
-            if (HasPower) // Пока есть заряд.
+            if (HasPower && simulateCharge) // Пока есть заряд (расход считает только сервер/соло).
             {
                 if (EngineDrainPerSecond > 0f) drain += EngineDrainPerSecond; // v0.25: расход двигателя на движение/холостой ход.
                 if (HeadlightsOn) drain += Mathf.Max(0f, headlightsDrainPerSecond); // Фары.
@@ -274,20 +296,28 @@ namespace LunarVan // Пространство имён игры.
             return false; // Не сработало.
         }
 
-        // Зарядка от лунного кристалла (E у энергоприёмника): кристалл расходуется, заряд плавно растёт на +22% за ~1.2 с.
+        // Зарядка от лунного кристалла (E у энергоприёмника): v1.74 — сначала проверка заряда и начисление,
+        // и только после успешного начисления списание кристалла из инвентаря (при 100% кристалл не тратится).
         public bool TryChargeFromCrystal(Inventory inventory, out float added)
         {
             added = 0f; // Прирост (целевой, с учётом плавности).
             if (inventory == null) return false; // Нет инвентаря.
+            if (chargePercent >= 100f - 0.001f) return false; // Батарея уже на 100% — кристалл не тратим.
             float room = 100f - chargePercent - _pendingCharge; // Сколько ещё влезет с учётом уже запланированного заряда.
-            if (room <= 0.5f) return false; // Батарея уже полна/заряд в процессе.
-            if (inventory.Count("crystal") <= 0 || !inventory.Remove("crystal", 1)) return false; // Нужен добытый кристалл.
+            if (room <= 0.001f) return false; // Батарея уже полна/заряд в процессе.
+            if (inventory.Count("crystal") <= 0) return false; // Нужен добытый кристалл.
             float amount = Mathf.Min(Mathf.Max(1f, crystalChargePercent), room); // +22% (в пределах 100%).
             float starter = Mathf.Min(amount * 0.08f, room); // Небольшая стартовая порция сразу (чтобы заряд начал расти в тот же кадр).
-            chargePercent = Mathf.Min(100f, chargePercent + starter); // Стартовая порция.
+            float beforeCharge = chargePercent, beforePending = _pendingCharge, beforeRate = _rechargeRatePerSecond; // Для отката при сбое списания.
+            chargePercent = Mathf.Min(100f, chargePercent + starter); // 1) Начисляем заряд (сервер → BatteryCharge).
             float rest = amount - starter; // Остаток отдаётся плавно.
             _pendingCharge += rest; PendingCharge = _pendingCharge; // Плавный запас.
             _rechargeRatePerSecond = Mathf.Max(_rechargeRatePerSecond, crystalChargePercent / Mathf.Max(0.05f, crystalRechargeSeconds)); // Скорость ~22%/1.2 с.
+            if (!inventory.Remove("crystal", 1)) // 2) Только после успешного начисления списываем кристалл.
+            {
+                chargePercent = beforeCharge; _pendingCharge = beforePending; PendingCharge = beforePending; _rechargeRatePerSecond = beforeRate; // Откат.
+                return false; // Предмет не списан — заряд не начислен.
+            }
             added = amount; // Целевой прирост.
             RechargeCounter++; LastRechargeType = 1; // Счётчик для сети (звук/свечение у клиентов).
             GeneratorGlow = 1f; // Яркая подсветка приёмника.
@@ -296,16 +326,22 @@ namespace LunarVan // Пространство имён игры.
             return true; // Успех.
         }
 
-        // Зарядка от скрафченной энергоячейки (E у энергоприёмника): мгновенно +65%.
+        // Зарядка от скрафченной энергоячейки (E у энергоприёмника): мгновенно +65% (v1.74: проверка → начисление → списание).
         public bool TryChargeFromEnergyCell(Inventory inventory, out float added)
         {
             added = 0f; // Прирост.
             if (inventory == null) return false; // Нет инвентаря.
-            if (chargePercent >= 99.5f) return false; // Батарея уже полна.
-            if (inventory.Count("energy_cell") <= 0 || !inventory.Remove("energy_cell", 1)) return false; // Нужна энергоячейка.
+            if (chargePercent >= 100f - 0.001f) return false; // Батарея уже на 100%.
+            if (inventory.Count("energy_cell") <= 0) return false; // Нужна энергоячейка.
             float before = chargePercent; // До.
-            chargePercent = Mathf.Min(100f, chargePercent + Mathf.Max(1f, energyCellChargePercent)); // Мгновенно +65%.
+            chargePercent = Mathf.Min(100f, chargePercent + Mathf.Max(1f, energyCellChargePercent)); // 1) Начисляем +65% (сервер → BatteryCharge).
             added = chargePercent - before; // Прирост.
+            if (!inventory.Remove("energy_cell", 1)) // 2) Только после успешного начисления списываем энергоячейку.
+            {
+                chargePercent = before; added = 0f; // Откат.
+                if (chargePercent >= 99.5f) { _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; }
+                return false;
+            }
             if (chargePercent >= 99.5f) { _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; } // Полный бак — остаток плавной зарядки не нужен.
             RechargeCounter++; LastRechargeType = 2; // Счётчик для сети.
             GeneratorGlow = 1f; // Яркий импульс реактора.
@@ -314,12 +350,13 @@ namespace LunarVan // Пространство имён игры.
             return true; // Успех.
         }
 
-        // v1.43: серверная зарядка энергоприёмника по ServerRpc (клиент списал предмет из своего инвентаря, заряд применяет сервер).
+        // v1.43/v1.74: серверная зарядка энергоприёмника по ServerRpc (сначала проверка BatteryCharge < 100 и начисление, списание — на клиенте после успеха).
         public float ServerAddCharge(int kind)
         {
             if (kind == 1) // Кристалл: плавно +22% за ~1.2 c.
             {
-                float room = 100f - chargePercent - _pendingCharge; if (room <= 0.5f) return 0f; // Нет места.
+                if (chargePercent >= 100f - 0.001f) return 0f; // Батарея уже на 100% — не тратим кристалл.
+                float room = 100f - chargePercent - _pendingCharge; if (room <= 0.001f) return 0f; // Нет места (полная/уже заряжается до 100%).
                 float amount = Mathf.Min(Mathf.Max(1f, crystalChargePercent), room); // +22% в пределах 100%.
                 float starter = Mathf.Min(amount * 0.08f, room); // Небольшая стартовая порция сразу.
                 chargePercent = Mathf.Min(100f, chargePercent + starter); // Старт.
@@ -331,14 +368,26 @@ namespace LunarVan // Пространство имён игры.
             }
             if (kind == 2) // Энергоячейка: мгновенно +65%.
             {
-                if (chargePercent >= 99.5f) return 0f; // Полная.
-                float before = chargePercent; chargePercent = Mathf.Min(100f, chargePercent + Mathf.Max(1f, energyCellChargePercent)); // Мгновенно.
+                if (chargePercent >= 100f - 0.001f) return 0f; // Полная.
+                float before = chargePercent; chargePercent = Mathf.Min(100f, chargePercent + Mathf.Max(1f, energyCellChargePercent)); // Мгновенно (сервер → BatteryCharge).
                 if (chargePercent >= 99.5f) { _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; } // Полный бак.
                 RechargeCounter++; LastRechargeType = 2; GeneratorGlow = 1f; OnCrystalCharged?.Invoke(); // Счётчик/свечение/событие.
                 if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), 0.95f, 1.22f, 1.5f, 24f, Van.transform); // Звук.
                 return chargePercent - before; // Прирост.
             }
             return 0f; // Неизвестный тип.
+        }
+
+        // v1.74: мгновенный звук/свечение приёмника у клиента-инициатора после успешного начисления на сервере.
+        // Счётчик заправки фиксируем сразу, чтобы более поздний снимок систем не проиграл звук повторно.
+        public void ApplyRemoteRechargeFeedback(int kind, int rechargeCounter)
+        {
+            if (rechargeCounter <= RechargeCounter) return; // v1.74: этот импульс уже показан (например, пришёл снимком раньше) — без дубля звука.
+            RechargeCounter = rechargeCounter; // Синхронизируем счётчик.
+            LastRechargeType = Mathf.Clamp(kind, 1, 2); // Тип заправки.
+            GeneratorGlow = 1f; // Свечение реактора.
+            OnCrystalCharged?.Invoke(); // Визуальный импульс.
+            if (Van != null) Sfx.PlaySpatial(SfxId.GeneratorCharge, Van.transform.TransformPoint(Van.GeneratorLocalAnchor), kind == 2 ? 0.95f : 0.85f, kind == 2 ? 1.22f : 1f, 1.5f, kind == 2 ? 24f : 22f, Van.transform); // Звук переработки (SFX, 3D).
         }
 
         // Списывает заряд батареи на дополнительную нагрузку (например, форсаж). Возвращает false, если заряда не хватает.
@@ -377,18 +426,24 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Применяет состояние от хоста/из сохранения (без запуска событий сбоя; при новой заправке — звук/свечение у клиента).
-        public void ApplyState(PowerNetworkState s)
+        // v1.74: applyBattery=false — сетевой снимок систем (не затирает заряд в BatteryCharge и не сбрасывает серверную плавную зарядку).
+        public void ApplyState(PowerNetworkState s, bool applyBattery = true)
         {
+            bool net = NetworkBatteryActive; // Активна ли серверная NetworkVariable заряда.
+            bool serverSnapshot = net && !applyBattery && Van.NetSync.IsServerSide; // Сервер не перезатирает свои поля батареи снимком клиента.
             int prevRecharge = RechargeCounter; // Предыдущий счётчик заправок.
-            chargePercent = Mathf.Clamp(s.chargePercent, 0f, 100f); // Заряд.
+            if (applyBattery || !net) chargePercent = Mathf.Clamp(s.chargePercent, 0f, 100f); // Заряд: соло/загрузка; в сети источник — BatteryCharge.
             HeadlightsOn = s.headlightsOn; InteriorLightsOn = s.interiorLightsOn; // Тумблеры.
             ActiveQuirk = (VehicleQuirk)Mathf.Clamp(s.activeQuirk, 0, 3); // Сбой.
             QuirkTimeLeft = ActiveQuirk == VehicleQuirk.None ? 0f : Mathf.Max(0f, s.quirkTimeLeft); // Таймер.
-            GeneratorGlow = Mathf.Clamp01(s.generatorGlow); // Подсветка.
-            _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; // Локальную плавную зарядку сбрасываем (уровень уже в снимке).
-            RechargeCounter = Mathf.Max(0, s.rechargeCounter); LastRechargeType = Mathf.Clamp(s.rechargeType, 0, 2); // v0.25.
-            LowBatteryWarning = chargePercent <= lowBatteryWarningPercent + 0.001f; _lowBeepTimer = 0f; _engineWasDead = !HasPower; // Предупреждение/блокировка по новому заряду.
-            bool newRecharge = RechargeCounter > prevRecharge && s.rechargeCounter > 0; // Хост только что заправил батарею.
+            if (!serverSnapshot) // Поля заправки/свечения (на сервере в сетевом снимке не трогаем).
+            {
+                GeneratorGlow = Mathf.Clamp01(s.generatorGlow); // Подсветка.
+                _pendingCharge = 0f; PendingCharge = 0f; _rechargeRatePerSecond = 0f; // Локальную плавную зарядку сбрасываем.
+                RechargeCounter = Mathf.Max(0, s.rechargeCounter); LastRechargeType = Mathf.Clamp(s.rechargeType, 0, 2); // v0.25.
+            }
+            LowBatteryWarning = chargePercent <= lowBatteryWarningPercent + 0.001f; _lowBeepTimer = 0f; _engineWasDead = !HasPower; // Предупреждение/блокировка по текущему заряду.
+            bool newRecharge = !applyBattery && !serverSnapshot && RechargeCounter > prevRecharge && s.rechargeCounter > 0; // Хост только что заправил батарею (сетевой снимок).
             if (newRecharge && Van != null) // Синхронизируем анимацию/звук заправки у клиентов.
             {
                 GeneratorGlow = Mathf.Max(GeneratorGlow, 1f); // Свечение реактора.

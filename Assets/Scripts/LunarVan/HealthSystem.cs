@@ -119,6 +119,18 @@ namespace LunarVan // Пространство имён игры.
             if (cause == DamageCause.Fall) _player.NotifyFallDamage(amount); // v1.46: несмертельный урон от падения — комедийный ragdoll.
         }
 
+        // v1.72: урон от падения по высоте (вызывается из PlayerRig.ApplyFallImpactLocal / серверного RPC):
+        // fatal=true — смерть (HP=0, IsDead=true, смертельный ragdoll); иначе снимаем damage HP, при HP>0 и triggerRagdoll — временный Fall-ragdoll (вставание на Пробел через 2.0 с).
+        public void ApplyFallImpact(int damage, bool triggerRagdoll, bool fatal)
+        {
+            if (_player == null || _player.IsDead) return; // Уже мёртв.
+            if (fatal) { ApplyFatal(DamageCause.Fall); return; } // Выше 15 м — смерть.
+            int dmg = Mathf.Clamp(damage, 0, 100); // Урон 0..100.
+            if (dmg > 0) { _player._hp = Mathf.Clamp(_player._hp - dmg, 0f, MaxHp); RegisterDamage(DamageCause.Fall, dmg); } // Снимаем HP.
+            if (_player._hp <= 0f) { TriggerDeath(DamageCause.Fall); return; } // HP кончилось — смерть.
+            if (triggerRagdoll) _player.NotifyFallDamage(dmg); // Временный ragdoll (RagdollTrigger.Fall), подъём на Пробел через 2.0 с.
+        }
+
         // v1.15: мгновенная окончательная гибель (падение ниже killY, токсичный океан, скриптовые события).
         public void ApplyFatal(DamageCause cause)
         {

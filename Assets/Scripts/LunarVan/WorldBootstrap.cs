@@ -1541,10 +1541,12 @@ namespace LunarVan // Пространство имён игры.
         {
             if (count <= 0 || string.IsNullOrWhiteSpace(id)) return null; // Нечего бросать.
             ItemDef def = ItemCatalog.Get(id, name, 0, null); // Канонический itemId.
-            if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // Клиент кооп-сессии: авторитетный спавн/полёт на хосте.
+            if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // v1.73: клиент кооп-сессии — предиктивный локальный спавн/полёт + запрос серверу с тем же ключом.
             {
-                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestThrowPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, velocity, hotbarSlot); // Запрос серверу (владелец — отправитель).
-                return null; // Появится у всех после RPC хоста.
+                string key = "c" + CoopNetwork.LocalOwnerId + "_" + (_nextDropKey++); // Уникальный клиентский ключ (сервер создаст предмет с тем же ключом).
+                WorldPickup predicted = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, key, velocity, hotbarSlot, CoopNetwork.LocalOwnerId); // Мгновенный локальный визуал/полёт (без ожидания RTT).
+                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestThrowPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, velocity, hotbarSlot, key); // Запрос серверу (владелец — отправитель).
+                return predicted; // Уже виден/летит локально; эхо-снимок сервера распознает ключ и не задублирует.
             }
             WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, null, velocity, hotbarSlot, ownerClientId); // Локальный/хост-спавн с полётом.
             if (CoopNetwork.IsCoopActive) CoopNetwork.NotifyWorldChanged(); // Ускоряем отправку снимка клиентам.
@@ -1565,10 +1567,12 @@ namespace LunarVan // Пространство имён игры.
         {
             if (count <= 0 || string.IsNullOrWhiteSpace(id)) return null; // Нечего выбрасывать.
             ItemDef def = ItemCatalog.Get(id, name, 0, null); // Канонический itemId.
-            if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // Клиент кооп-сессии: авторитетный спавн на хосте.
+            if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // v1.73: клиент кооп-сессии — мгновенный локальный выброс + запрос серверу с тем же ключом.
             {
-                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestDropPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, hotbarSlot); // Запрос серверу (владелец — отправитель).
-                return null; // Появится у всех после снимка мира хоста.
+                string key = "c" + CoopNetwork.LocalOwnerId + "_" + (_nextDropKey++); // Уникальный клиентский ключ (сервер создаст предмет с тем же ключом).
+                WorldPickup predicted = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, key, default, hotbarSlot, CoopNetwork.LocalOwnerId); // Мгновенный локальный визуал/падение.
+                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestDropPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, hotbarSlot, key); // Запрос серверу (владелец — отправитель).
+                return predicted; // Уже виден локально; эхо-снимок сервера распознает ключ и не задублирует.
             }
             WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, null, default, hotbarSlot, ownerClientId); // Локальный/хост-спавн.
             if (CoopNetwork.IsCoopActive) CoopNetwork.NotifyWorldChanged(); // Ускоряем отправку снимка клиентам.

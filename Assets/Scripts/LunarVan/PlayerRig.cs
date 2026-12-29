@@ -3,6 +3,7 @@ using System.Collections; // IEnumerator для возрождения и зат
 using System.Collections.Generic; // IReadOnlyList для списка интерактивных точек салона.
 using UnityEngine; // Unity API.
 using UnityEngine.InputSystem; // Новый Input System.
+using Unity.Netcode.Components; // v1.68: временное отключение NetworkTransform игрока в кресле.
 
 namespace LunarVan // Пространство имён игры.
 {
@@ -12,6 +13,7 @@ namespace LunarVan // Пространство имён игры.
     /// <summary>
     /// Персонаж от первого лица: движение по сфере, вход в фургон и выход, шлем/HP, инвентарь, сканер, взаимодействия.
     /// </summary>
+    [DefaultExecutionOrder(100)] // v1.68: камера/поворот игрока в LateUpdate ПОСЛЕ интерполяции кузова броневика (VanRig -100).
     public class PlayerRig : MonoBehaviour
     {
         // --- Ссылки ---
@@ -26,7 +28,7 @@ namespace LunarVan // Пространство имён игры.
         const float Height = 1.8f; // Рост.
         const float Radius = 0.35f; // Радиус капсулы.
         const float EyeHeight = 1.62f; // Высота глаз на открытом воздухе.
-        const float VanEyeHeight = 1.62f; // Высота глаз в салоне равна уличной — при входе камера не прыгает (потолок ~3.25, пол 0.95).
+        public const float VanEyeHeight = 1.62f; // Высота глаз в салоне равна уличной — при входе камера не прыгает (потолок ~3.25, пол 0.95).
         const float WalkSpeed = 4.0f; // Ходьба, м/с.
         const float SprintSpeed = 5.6f; // Бег, м/с.
         const float Gravity = 8.5f; // Гравитация для персонажа (проще и привычнее лунной: без высоких «прыжков-полётов»).
@@ -91,15 +93,26 @@ namespace LunarVan // Пространство имён игры.
         public bool BackpackEquipped => Inventory != null && EquipmentRules.IsBackpack(Inventory.EquippedId((int)EquipmentSlot.Backpack)); // Надет ли рюкзак с баллоном.
         bool _respawning; // Совместимость (в v1.15 не используется для респавна; всегда false).
         bool _dead; // v1.15: окончательная гибель в текущем забеге — ввод/движение/здоровье отключены до перезапуска экспедиции.
-        public const float FallDamageThresholdSpeed = 13f; // v1.15: скорость удара о землю (м/с), ниже которой падение безопасно (≈10 м свободного падения).
-        public const float FallDamagePerMps = 7f; // v1.15: урон за каждый м/с сверх порога (27 м/с ≈ 100 HP — гибель).
+        public const float FallDamageThresholdSpeed = 13f; // v1.15: скорость удара о землю (м/с), ниже которой падение безопасно (совместимость/импульс ragdoll).
+        public const float FallDamagePerMps = 7f; // v1.15: совместимость/импульс ragdoll (урон теперь строго по высоте).
+        // v1.72: урон от падения считается строго по реальной разнице высот (fallStartY - landY), а не по airTime/скорости.
+        public const float SafeFallHeight = 4.5f; // Безопасная высота падения, м (урон 0, ragdoll не включается).
+        public const float FatalFallHeight = 15f; // Выше этой высоты — смертельное падение (100 HP, смерть).
+        public const float FallDamagePerMeter = 9.5f; // Урон за каждый метр сверх безопасной высоты: RoundToInt((h - 4.5) * 9.5).
+        float fallStartY; // v1.72: высота начала/верхней точки падения (обновляется максимумом, пока игрок в воздухе).
+        bool isFalling; // v1.72: идёт ли трекинг падения (только на стороне владельца).
+        public float FallStartY => fallStartY; // Для тестов/отладки.
+        public bool IsFalling => isFalling; // Для тестов/отладки.
+        public float LastFallHeight { get; private set; } // Последняя реальная высота падения (м).
+        public int LastFallDamage { get; private set; } // Последний рассчитанный урон от падения.
+        bool IsOwnerCharacter => World == null || World.Player == this; // v1.72: трекинг падения строго на стороне владельца (локальный PlayerRig).
         float _scanCooldown; // Остаток перезарядки сканера.
         readonly UnityEngine.InputSystem.Controls.KeyControl[] _quickDigitKeys = new UnityEngine.InputSystem.Controls.KeyControl[5]; // v1.11: кэш клавиш 1–5 (без new[] в HandleQuickSlots каждый кадр).
         bool _quickKeysInit; // Кэш клавиш инициализирован.
         float _footPromptTimer; // v1.11: таймер опроса подсказки мира (0.15 с) — без Raycast/строк в каждом кадре.
         Vector3 _spawnPos, _spawnUp, _spawnFwd; // Точка старта (для аварийного возврата).
 
-        const float VanFloor = 0.95f; // Высота пола салона в локальных координатах фургона.
+        public const float VanFloor = 0.95f; // Высота пола салона в локальных координатах фургона.
         const float VanHalfWidth = 1.43f; // Половина доступной ширины расширенного салона (+0.25 м с каждой стороны).
         const float VanZMin = -2.60f; // Дальше назад — кухня/шкаф (не заходим).
         const float VanZMax = 2.80f; // Дальше вперёд — приборная панель.
@@ -136,7 +149,7 @@ namespace LunarVan // Пространство имён игры.
         static float CabinDefaultYawFor(bool driving) => driving ? 225f : 135f; // Стартовый yaw: спереди-сбоку со стороны противоположного кресла — сидящий персонаж и руль хорошо видны.
         public static readonly Vector3 SeatedBodyRootLocal = new Vector3(-0.68f, 1.27f, 1.95f); // v1.29: визуальный корень водителя вслед за якорем (+0.03 вверх, +0.07 вперёд от v1.28).
         public static readonly Vector3 PassengerBodyRootLocal = VanRig.PassengerBodyRootLocalPosition; // v1.54: корень сидящего пассажира сдвинут вперёд (2.02) — спина/ранец не проваливаются в кресло.
-        const float DriverRootY = VanFloor + 0.14f; // v1.22: локальная высота посадки водителя поднята на +0.14 м.
+        public const float DriverRootY = VanFloor + 0.14f; // v1.22: локальная высота посадки водителя поднята на +0.14 м.
         const float DriverEyeY = 2.89f; // v1.22/v1.28/v1.29: высота глаз водителя/пассажира (2.86 + 0.03) — база посадочной точки.
         bool _thirdPersonView; // Текущий вид: false — 1-е лицо (по умолчанию), true — 3-е лицо (L).
         Vector3 _bodyForward = Vector3.forward; // Горизонтальное направление корпуса (в 3-м лице плавно доворачивается к движению/прицелу).
@@ -174,7 +187,11 @@ namespace LunarVan // Пространство имён игры.
         public bool RagdollPromptShown { get; private set; } // Показывалась ли подсказка в текущем падении.
         public bool CanStandUpFromRagdoll => IsRagdoll && _ragdoll != null && _ragdoll.CanStandUp; // Прошло ли 2.0 с.
         RagdollController _ragdoll; // Ссылка на контроллер тела.
-        CharacterController _controller; // Если на корне есть CharacterController — отключается на время ragdoll.
+        CharacterController _controller; // Если на корне есть CharacterController — отключается на время ragdoll/кресла.
+        // --- v1.68: жёсткая локальная привязка игрока в кресле к якорю внутри броневика ---
+        Transform _seatAnchor; Vector3 _seatLocalOffset; NetworkTransform[] _seatDisabledNetTransforms; // Якорь кресла, локальное смещение, отключённые NetworkTransform.
+        public bool IsInVehicle => Mode == PlayerMode.Driving || (Mode == PlayerMode.InVan && _passengerSeated); // Сидит в кресле водителя или пассажира.
+        public bool IsAttachedToSeatAnchor => _seatAnchor != null; // Привязан ли transform к якорю кресла (локально внутри броневика).
         Vector3 _ragdollCamPos, _ragdollCamForward; Quaternion _ragdollCamRot; // Плавный обзор от 3-го лица над телом.
         public bool ThirdPersonView => _thirdPersonView; // Текущий вид (L).
         public bool ThirdPersonCabin => _thirdPersonView && IsSeated && Van != null; // 3-е лицо в кресле водителя/пассажира.
@@ -283,8 +300,11 @@ namespace LunarVan // Пространство имён игры.
         // Ставит игрока в стартовую точку.
         public void SpawnAt(Vector3 pos, Vector3 up, Vector3 forward)
         {
+            Quaternion spawnFwdRot = Quaternion.LookRotation(LunarMath.Tangent(forward, up).sqrMagnitude > 0.0001f ? LunarMath.Tangent(forward, up).normalized : Vector3.forward, up); // v1.68: поза спавна.
+            if (IsAttachedToSeatAnchor || transform.parent != null) DetachFromSeatAnchor(pos, spawnFwdRot); // v1.68: снимаем привязку к якорю кресла при новом спавне.
             Mode = PlayerMode.OnFoot; // Пешком.
             transform.position = pos; // Позиция ног.
+            ResetFallTracking(); // v1.72: новый спавн — трекинг падения сброшен.
             _spawnPos = pos; _spawnUp = up; _spawnFwd = forward; // Запоминаем точку старта.
             _lookForward = LunarMath.Tangent(forward, up).normalized; // Направление взгляда вдоль дороги.
             if (_lookForward.sqrMagnitude > 0.0001f) transform.rotation = Quaternion.LookRotation(_lookForward, up); // v0.94: корень/контроллер смотрит туда же, куда визуал (+Z), без рассинхрона для сети и сохранений.
@@ -339,11 +359,16 @@ namespace LunarVan // Пространство имён игры.
                 return;
             }
             float dt = Time.deltaTime; // Шаг кадра.
-            if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) // v1.14: меню открыто — локальное управление персонажем и камерой заблокировано.
+            if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) // v1.14: меню открыто — ввод/обзор заблокированы, но физика гравитации продолжается (v1.67).
             {
                 CancelDropHold(); ResetReviveInteraction(); // v1.45/v1.65: в паузе удержание Q/реанимация сбрасываются.
                 UI.ShowPrompt(""); // Подсказка мира скрыта.
-                if (Time.timeScale > 0f) UpdateHealthAndStatus(dt); // В коопе мир идёт в реальном времени — кислород/радиация/HP локального героя продолжают считаться.
+                if (Time.timeScale > 0f) // В коопе/настройках мир идёт в реальном времени — гравитация и здоровье продолжаются.
+                {
+                    UpdatePausedGravity(dt); // v1.67: не зависаем в воздухе при ESC в прыжке — только вертикальная гравитация, без ввода.
+                    UpdateFallTracking(); // v1.72: приземление на паузе тоже считает высоту падения.
+                    UpdateHealthAndStatus(dt); // Кислород/радиация/HP локального героя продолжают считаться.
+                }
                 return; // Ввод, движение и обзор не обрабатываем до закрытия меню.
             }
             if (_scanCooldown > 0f) _scanCooldown -= dt; // Тикает перезарядка сканера.
@@ -406,6 +431,7 @@ namespace LunarVan // Пространство имён игры.
 
             UpdateBody(dt); // Поворачиваем и анимируем видимое тело (руки/ноги) под камеру.
             UpdateHealthAndStatus(dt); // Здоровье, урон/реген, статус HUD.
+            UpdateFallTracking(); // v1.72: трекинг падения и урон строго по разнице высот (fallStartY - landY) только у владельца.
             if (!IsRagdoll && !_dead) UpdateReviveInteraction(dt); else ResetReviveInteraction(); // v1.65: подсказка/шкала реанимации и отправка RevivePlayerServerRpc.
         }
 
@@ -477,7 +503,7 @@ namespace LunarVan // Пространство имён игры.
         // отключение наблюдателя/баннера «ВЫ ПОГИБЛИ» и возврат камеры/управления в нормальный вид от 1-го лица.
         public bool ReviveFromCoop()
         {
-            if (!_dead) return false; // Воскрешаем только погибшего.
+            if (!_dead && !IsRagdoll && (_ragdoll == null || !_ragdoll.IsRagdoll)) return false; // Воскрешаем погибшего или лежащего в ragdoll (в т.ч. при сетевой синхронизации).
             Vector3 hips = _ragdoll != null && _ragdoll.IsRagdoll ? _ragdoll.HipsPosition : (_body != null ? _body.transform.position : transform.position); // Точка тела (таз Hips).
             Vector3 up = World != null && World.Planet != null ? LunarMath.Up(hips, World.Planet.Center) : Vector3.up; // Нормаль планеты.
             int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Твёрдые поверхности под телом.
@@ -489,14 +515,22 @@ namespace LunarVan // Пространство имён игры.
             if (look.sqrMagnitude < 0.001f) look = LunarMath.Tangent(transform.forward, up); if (look.sqrMagnitude < 0.001f) look = LunarMath.Tangent(Vector3.forward, up); if (look.sqrMagnitude < 0.001f) look = Vector3.forward; // Защита от вырождения.
             look.Normalize();
             _dead = false; _respawning = false; LastDeathCause = DamageCause.None; // Сброс флагов смерти.
+            ResetFallTracking(); // v1.72: воскрешение сбрасывает трекинг падения.
             _reviveHoldTime = 0f; _reviveTarget = null; _reviveSuppressInteract = false; _reviveUiShown = false; // Сброс реанимации.
             Mode = PlayerMode.OnFoot; _passengerSeated = false; _vanLocal = Vector3.zero; // Всегда поднимаемся на ноги.
-            transform.position = target; transform.rotation = Quaternion.LookRotation(look, up); // Корень — в точке тела на земле.
+            DetachFromSeatAnchor(target, Quaternion.LookRotation(look, up)); // v1.68: корень — в точке тела на земле и без привязки к якорю кресла.
             _lookForward = look; _bodyForward = look; _pitch = 0f; _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; // Нормальный вид от 1-го лица.
-            if (_ragdoll != null && _ragdoll.IsRagdoll) _ragdoll.Exit(); // Кости обратно isKinematic = true, коллайдеры выключены, Animator включается.
+            // v1.71: мгновенно отключаем Ragdoll — все костные Rigidbody isKinematic = true, коллайдеры выключены, Animator включается.
+            if (_ragdoll != null)
+            {
+                Rigidbody[] boneRbs = _ragdoll.BoneRigidbodies; if (boneRbs != null) for (int i = 0; i < boneRbs.Length; i++) if (boneRbs[i] != null) { boneRbs[i].linearVelocity = Vector3.zero; boneRbs[i].angularVelocity = Vector3.zero; boneRbs[i].isKinematic = true; boneRbs[i].detectCollisions = false; }
+                Collider[] boneCols = _ragdoll.BoneColliders; if (boneCols != null) for (int i = 0; i < boneCols.Length; i++) if (boneCols[i] != null) boneCols[i].enabled = false;
+                if (_ragdoll.IsRagdoll) _ragdoll.Exit(); // Возврат визуальных пивотов и Animator (ResumeAfterRagdoll).
+            }
             IsRagdoll = false; RagdollPromptShown = false; RagdollPromptVisible = false; LastRagdollTrigger = RagdollTrigger.None; RagdollImpulse = Vector3.zero; // Флаги ragdoll.
             RestoreDeathVisuals(); // Возвращает тело/шаги/руки/эффекты/камеру/слушатель/CharacterController и блокировки ввода.
-            if (_body != null) { _body.gameObject.SetActive(true); _body.SetDrivingWheelIK(false, null, null); _body.SetRagdollActive(false); _body.SetFirstPerson(true); _body.transform.position = target; _body.transform.rotation = Quaternion.LookRotation(look, up); } // Тело в стойке, 1-й вид.
+            if (_controller != null) _controller.enabled = true; // v1.71: CharacterController гарантированно включён.
+            if (_body != null) { _body.gameObject.SetActive(true); _body.SetDrivingWheelIK(false, null, null); _body.SetRagdollActive(false); if (_body.AnimatorComponent != null) _body.AnimatorComponent.enabled = true; _body.SetFirstPerson(true); _body.transform.position = target; _body.transform.rotation = Quaternion.LookRotation(look, up); } // Тело в стойке, 1-й вид.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _grounded = true; _groundSmoothVel = Vector3.zero; _jumpAnimPending = false; _landAnimPending = false; // Стоим на месте.
             _hp = HealthSystem.MaxHp * ReviveHealthPercent; _oxygen = 60f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; // 40% HP и 60% кислорода.
             if (Health != null) { Health.NotifyRespawn(); } // Чистый статус радиации/удушья/эффектов.
@@ -504,10 +538,103 @@ namespace LunarVan // Пространство имён игры.
             if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) PauseMenu.Instance.Close(); // Снимаем паузу, если была открыта.
             if (UI != null) { UI.CloseAllModals(); UI.SetRagdollPrompt(false); UI.SetDropProgress(0f, false); UI.SetReviveProgress(0f, false); UI.ShowPrompt(""); UI.RefreshHotbar(); } // Чистый HUD.
             if (World != null && World.Death != null) World.Death.ResetAlive(); // Выключаем наблюдатель, экран поражения и верхний баннер «ВЫ ПОГИБЛИ».
-            UpdateBody(0f); UpdateCameraTransform(); // Камера сразу в нормальном 1-м лице, тело в позе Idle.
+            UpdateBody(0f); UpdateCameraTransform(); // Камера сразу в нормальном 1-м лице (LocalHeadHidden для IsOwner), тело в позе Idle.
             Sfx.PlayUi(SfxId.HermeticBeep, 0.9f); // SFX запуска систем скафандра (группа SFX).
             if (UI != null) UI.Toast("Скафандр перезапущен — вы снова в строю", 3f); // Уведомление.
             return true;
+        }
+
+        // v1.71: принудительное воскрешение/подъём из сети (ReviveOwnerClientRpc или IsDead true→false у владельца).
+        // Идемпотентно: если игрок уже жив и стоит — только гарантированно снимаем наблюдатель/баннер/поражение и разблокируем ввод.
+        public bool ForceReviveFromNetwork()
+        {
+            bool needs = _dead || IsRagdoll || (_ragdoll != null && _ragdoll.IsRagdoll); // Нужно поднимать тело?
+            if (needs) return ReviveFromCoop(); // Полный локальный подъём (кости kinematic, 40% HP, 60% O2, 1-й вид, управление).
+            if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) PauseMenu.Instance.Close(); // Снимаем паузу/настройки.
+            if (UI != null) { UI.CloseAllModals(); UI.SetRagdollPrompt(false); UI.SetDropProgress(0f, false); UI.SetReviveProgress(0f, false); UI.ShowPrompt(""); } // Разблокируем ввод/модалки.
+            if (World != null && World.Death != null) World.Death.ResetAlive(); // Наблюдатель/баннер «ВЫ ПОГИБЛИ»/экран поражения выключены.
+            _dead = false; _respawning = false; // Флаги жизни сброшены.
+            if (_controller != null) _controller.enabled = true; // CharacterController включён.
+            if (_body != null && _body.AnimatorComponent != null) _body.AnimatorComponent.enabled = true; // Animator включён.
+            if (_camera != null) _camera.enabled = true; // Локальная камера игрока.
+            UpdateBody(0f); UpdateCameraTransform(); // Нормальный вид от 1-го лица (LocalHeadHidden для IsOwner).
+            return true;
+        }
+
+        // v1.72: сброс трекинга падения (в машине, в воде, в ragdoll, при смерти/воскрешении/спавне).
+        public void ResetFallTracking() { isFalling = false; fallStartY = transform.position.y; }
+        bool IsInWaterNow() { return World != null && transform.position.y <= World.WaterLevel; } // Ниже уровня токсичного океана — трекинг сбрасывается.
+
+        // v1.72: урон от падения строго по реальной разнице высот (fallStartY - transform.position.y), только на стороне владельца.
+        // Пока игрок в воздухе, fallStartY поднимается до верхней точки траектории (прыжок вверх считается от апекса).
+        void UpdateFallTracking()
+        {
+            if (!IsOwnerCharacter) { isFalling = false; return; } // Сервер/чужие прокси не считают «фантомный» полёт.
+            if (_dead || IsRagdoll || _respawning || IsInVehicle || Mode != PlayerMode.OnFoot || IsInWaterNow()) { isFalling = false; return; } // Сброс в машине/воде/ragdoll/смерти/воскрешении.
+            bool grounded = _controller != null && _controller.enabled ? _controller.isGrounded : _grounded; // CharacterController.isGrounded (или внутренний флаг проекта).
+            if (!grounded) // В воздухе — запоминаем старт и верхнюю точку падения.
+            {
+                if (!isFalling) { isFalling = true; fallStartY = transform.position.y; }
+                else fallStartY = Mathf.Max(fallStartY, transform.position.y);
+                return;
+            }
+            if (!isFalling) return; // Приземлились, но падения не было.
+            isFalling = false; // Коснулись земли.
+            float fallHeight = fallStartY - transform.position.y; // Реальная высота падения, м.
+            LastFallHeight = fallHeight;
+            if (fallHeight <= SafeFallHeight) { LastFallDamage = 0; return; } // <= 4.5 м: урон 0, ragdoll не включается.
+            bool fatal = fallHeight > FatalFallHeight; // > 15.0 м: смертельное падение.
+            int damage = fatal ? 100 : Mathf.Max(1, Mathf.RoundToInt((fallHeight - SafeFallHeight) * FallDamagePerMeter)); // 4.5–15 м: (h-4.5)*9.5; выше 15 — 100.
+            LastFallDamage = damage;
+            if (CoopNetwork.IsCoopActive && CoopNetwork.Session != null) // Кооп: владелец отправляет урон на сервер (сервер снимает HP через NetworkVariable и синхронизирует Ragdoll/смерть всем).
+            {
+                CoopNetwork.Session.TakeFallDamageServerRpc(damage, true);
+            }
+            else ApplyFallImpactLocal(damage, true, fatal); // Одиночная игра: локально те же правила.
+        }
+
+        // v1.72: локальное применение урона от падения (вызывается в одиночке или по RPC от сервера на ПК владельца).
+        public void ApplyFallImpactLocal(int damage, bool triggerRagdoll, bool fatal)
+        {
+            if (_dead) return; // Уже мёртв.
+            LastFallDamage = Mathf.Clamp(damage, 0, 100);
+            if (Health != null) { Health.ApplyFallImpact(damage, triggerRagdoll, fatal); return; } // Единый тракт урона/ragdoll/смерти.
+            if (fatal) { _hp = 0f; OnHealthDepleted(DamageCause.Fall); return; } // Фолбэк без HealthSystem.
+            _hp = Mathf.Clamp(_hp - Mathf.Clamp(damage, 0, 100), 0f, HealthSystem.MaxHp);
+            if (_hp <= 0f) { OnHealthDepleted(DamageCause.Fall); return; }
+            if (triggerRagdoll) NotifyFallDamage(LastFallDamage);
+        }
+
+        // v1.67: гравитация при открытом меню паузы/настроек (ESC в прыжке). Ввод/мышь/прыжок заблокированы, но вертикальная
+        // скорость продолжает меняться, персонаж плавно приземляется через CharacterController.Move (или капсульный каст) и не висит в воздухе.
+        void UpdatePausedGravity(float dt)
+        {
+            if (dt <= 0f || _dead || IsRagdoll || Mode != PlayerMode.OnFoot || _grounded) return; // Только живой пеший игрок в воздухе.
+            if (_controller == null) _controller = GetComponent<CharacterController>(); // v1.67: если CharacterController добавлен извне — используем его для Move.
+            Vector3 up = Up; // Нормаль планеты.
+            _verticalSpeed -= Gravity * dt; // Гравитация продолжает действовать на паузе.
+            Vector3 verticalMove = up * _verticalSpeed * dt; // Чисто вертикальное перемещение (без WASD/мыши/прыжка).
+            bool landed = false; // Приземлились ли в этом кадре.
+            if (_controller != null && _controller.enabled) // Если на корне есть CharacterController — двигаем строго через него.
+            {
+                _controller.Move(verticalMove); // v1.67: CharacterController.Move(new Vector3(0, verticalVelocity, 0) * dt) вдоль нормали планеты.
+                Vector3 cp = transform.position; // Текущая позиция после Move.
+                if (_verticalSpeed <= 0f && TryGroundContact(cp, up, 0.08f, out _, out _)) { _verticalSpeed = 0f; _grounded = true; _groundSmoothVel = Vector3.zero; landed = true; } // Коснулись земли.
+            }
+            else // Основной путь проекта (без CharacterController): капсульный каст по маске мира.
+            {
+                Vector3 p = transform.position; // Текущая позиция (ноги).
+                MoveCapsule(ref p, verticalMove, up, MoveMask); // Вертикальное падение с учётом рельефа/фургона/декора.
+                if (_verticalSpeed <= 0f && TryGroundContact(p, up, 0.08f, out Vector3 landPos, out _)) { p = landPos; _verticalSpeed = 0f; _grounded = true; _groundSmoothVel = Vector3.zero; landed = true; } // Посадка на поверхность.
+                transform.position = p; // Применяем позицию.
+            }
+            if (landed) // Мягкая фиксация приземления (без ввода/анимации движения).
+            {
+                _velocity = Vector3.zero; _verticalSpeed = 0f; _landAnimPending = true; LandCount++; // Стоим на земле.
+                if (Footsteps != null) { LastLandingSurface = Footsteps.DetectSurface(); Footsteps.PlayLanding(); } // Звук приземления.
+            }
+            UpdateCameraTransform(); // Камера следует за вертикальным падением, не оставляя персонажа «висеть».
+            if (_body != null && Mode == PlayerMode.OnFoot && !IsRagdoll) UpdateBody(0f); // Тело в стойке/падении синхронно с корнем.
         }
 
         // Проверяет, была ли нажата клавиша в этом кадре (безопасно для null).
@@ -649,7 +776,6 @@ namespace LunarVan // Пространство имён игры.
                 }
             }
             // В воздухе — баллистика с капсульным кастом; посадка фиксируется только по фактическому касанию земли (без рывка с высоты 0.4 м).
-            float landingImpactSpeed = 0f; // v1.15: скорость удара о землю для урона от падения.
             if (!_grounded)
             {
                 _verticalSpeed -= Gravity * dt; // Гравитация.
@@ -657,7 +783,6 @@ namespace LunarVan // Пространство имён игры.
                 MoveCapsule(ref p, verticalMove, up, MoveMask); // Не пролетаем сквозь рельеф/фургон/декор.
                 if (_verticalSpeed <= 0f && TryGroundContact(p, up, 0.08f, out Vector3 landPos, out _)) // Капсула уже коснулась земли (в пределах пары см)?
                 {
-                    landingImpactSpeed = -_verticalSpeed; // v1.15: запоминаем скорость падения до обнуления.
                     p = landPos; // Плавная посадка: доводим только остаточный зазор касания, а не телепортируем с высоты.
                     _verticalSpeed = 0f; // Гасим падение.
                     _groundSmoothVel = Vector3.zero;
@@ -672,14 +797,6 @@ namespace LunarVan // Пространство имён игры.
                 LandCount++; _landAnimPending = true; // Счётчики/триггер.
                 LastLandingSurface = Footsteps != null ? Footsteps.DetectSurface() : SurfaceType.Regolith; // Поверхность под ногами.
                 if (Footsteps != null) Footsteps.PlayLanding(); // Мягкий звук приземления по поверхности (SFX).
-                // v1.15: падение с высоты — урон/окончательная гибель при ударе о землю быстрее порога (обычный прыжок ~4,2 м/с безопасен).
-                if (landingImpactSpeed > FallDamageThresholdSpeed && Health != null)
-                {
-                    float fallDamage = (landingImpactSpeed - FallDamageThresholdSpeed) * FallDamagePerMps + 5f; // Урон растёт с высотой падения.
-                    Health.ApplyDirectDamage(DamageCause.Fall, fallDamage); // Прямой урон с причиной «падение с высоты».
-                    if (_dead) return; // Гибель окончательна: камеру/экран поражения в этом кадре уже включает DeathSystem.
-                    if (IsRagdoll) return; // v1.46: несмертельное падение включило ragdoll — прекращаем обычное управление/камеру в этом кадре.
-                }
             }
             UpdateCameraTransform(); // Ставим камеру (направление взгляда уже обновлено мышью выше).
             // Бесшовный вход: подходим снаружи по ступеням к порогу, дверь уже открыта автоматически — шагаем внутрь без телепорта и клавиш.
@@ -917,16 +1034,30 @@ namespace LunarVan // Пространство имён игры.
                 if (!spectating) UpdateRagdollCamera(Time.deltaTime); // Своё тело (временное падение или труп до остановки).
                 return;
             }
-            // v1.66: пассажир в салоне — корень/тело/камера обновляются строго в LateUpdate ПОСЛЕ интерполяции кузова (VanRig.LateUpdate, order -100).
-            // Благодаря этому камера не отстаёт от броневика на кадр и пассажира не трясёт относительно торпедо и сиденья.
-            if (Mode == PlayerMode.InVan && _passengerSeated && Van != null && !_dead)
+            // v1.66/v1.68: камера водителя и пассажира (и локальная привязка пассажира к якорю кресла) обновляются строго в LateUpdate
+            // ПОСЛЕ интерполяции кузова VanRig.LateUpdate (order -100) и ДО камеры (этот скрипт order 100) — без тряски и рассинхрона.
+            if (!_dead && Van != null && (Mode == PlayerMode.Driving || (Mode == PlayerMode.InVan && _passengerSeated)))
             {
-                Vector3 up = Van.transform.up; // Верх фургона.
-                Vector3 bodyForward = LunarMath.Tangent(Van.transform.forward, up).normalized; if (bodyForward.sqrMagnitude < 0.001f) bodyForward = transform.forward; // Вперёд по кузову.
-                Quaternion bodyRot = Quaternion.LookRotation(bodyForward, up); // Ориентация тела/корня по кузову.
-                transform.position = Van.transform.TransformPoint(_vanLocal); transform.rotation = bodyRot; // Корень ровно в точке кресла после интерполяции кузова.
-                if (_body != null) { _body.transform.position = Van.transform.TransformPoint(PassengerBodyRootLocal); _body.transform.rotation = bodyRot; } // Тело на сиденье без лага.
-                if (_camera != null && _camera.enabled) UpdateCameraTransform(); // Камера пассажира (1-е лицо — PassengerEyeAnchor, 3-е — орбита салона).
+                if (Mode == PlayerMode.InVan && _passengerSeated) // Пассажир в кресле.
+                {
+                    Vector3 up = Van.transform.up; // Верх фургона.
+                    Vector3 bodyForward = LunarMath.Tangent(Van.transform.forward, up).normalized; if (bodyForward.sqrMagnitude < 0.001f) bodyForward = transform.forward; // Вперёд по кузову.
+                    Quaternion bodyRot = Quaternion.LookRotation(bodyForward, up); // Ориентация тела/корня по кузову.
+                    if (IsAttachedToSeatAnchor) // v1.68: жёсткая локальная привязка к PassengerSeatAnchor — без мировых пересчётов.
+                    {
+                        SnapLocalToSeatAnchor(); // transform.localPosition = _seatLocalOffset, localRotation = identity.
+                        if (_body != null) { _body.transform.localPosition = Vector3.zero; _body.transform.localRotation = Quaternion.identity; } // Тело ровно в корне сиденья без лага.
+                    }
+                    else // Фолбэк без якоря (старые сцены).
+                    {
+                        transform.position = Van.transform.TransformPoint(_vanLocal); transform.rotation = bodyRot;
+                        if (_body != null) { _body.transform.position = Van.transform.TransformPoint(PassengerBodyRootLocal); _body.transform.rotation = bodyRot; }
+                    }
+                    if (_camera != null && _camera.enabled) UpdateCameraTransform(); // Камера пассажира (1-е лицо — PassengerEyeAnchor, 3-е — орбита салона).
+                    return;
+                }
+                if (IsAttachedToSeatAnchor) SnapLocalToSeatAnchor(); // Водитель в кресле: корень жёстко на DriverSeatAnchor.
+                if (_camera != null && _camera.enabled) UpdateCameraTransform(); // 3-е лицо в кресле водителя — после поворота кузова; 1-е — CockpitCamera (ребёнок кузова).
                 return;
             }
             if (!MiningHeld || !_miningAimActive || _miningFx == null || !MiningTools.IsLaser(_miningToolId)) return;
@@ -1088,7 +1219,8 @@ namespace LunarVan // Пространство имён игры.
             if (_passengerSeated) // v0.51: сидим справа впереди строго в зеркальной точке посадки PassengerSeatAnchor.
             {
                 SnapPassengerToAnchor(); // Корень под сиденьем: камера 1-го лица — в PassengerEyeAnchor (реальный уровень глаз + 0.16 м вперёд перед визором).
-                transform.position = Van.transform.TransformPoint(_vanLocal); // Корень.
+                if (IsAttachedToSeatAnchor) SnapLocalToSeatAnchor(); // v1.68: жёстко привязан к PassengerSeatAnchor — мировую позицию в Update не пересчитываем.
+                else transform.position = Van.transform.TransformPoint(_vanLocal); // Фолбэк без якоря: корень.
                 if (HandItems != null) HandItems.SetVehicleWheelHidden(true); // v1.54: активный инструмент/предмет убран из руки, пока персонаж сидит в кресле пассажира.
                 if (_body != null) _body.SetRightArmEquipOverride(false); // v1.54: поза Sitting — руки спокойно на бёдрах/подлокотниках из Seated, без позы удержания предмета и перекручивания предплечий.
                 UpdateCameraTransform(); // Камера в точке глаз пассажира (без самопроизвольного смещения/наклона).
@@ -1231,10 +1363,10 @@ namespace LunarVan // Пространство имён игры.
                     break;
                 case VanInteractKind.Generator: // Кристальный энергоприёмник.
                     if (Van.Power == null) break; // Нет энергосистемы.
-                    if (Van.Power.chargePercent >= 99.5f || Van.Power.chargePercent + Van.Power.PendingCharge >= 99.5f) // Батарея полна или уже полностью заряжается.
+                    if (Van.Power.chargePercent >= 100f - 0.001f || Van.Power.chargePercent + Van.Power.PendingCharge >= 100f - 0.001f) // Батарея полна или уже полностью заряжается.
                     {
                         UI.ShowPrompt($"Энергоприёмник · батарея {Mathf.RoundToInt(Van.Power.chargePercent)}%" + (Van.Power.IsRechargeActive ? " (идёт плавная зарядка…)" : " (заряжена)")); // Подсказка.
-                        if (pressed) UI.Toast(Van.Power.IsRechargeActive ? "Батарея уже заряжается до 100%" : "Батарея броневика уже полностью заряжена"); // Тост.
+                        if (pressed) UI.Toast(Van.Power.IsRechargeActive ? "Батарея уже заряжается до 100%" : "Батарея полностью заряжена"); // Тост.
                     }
                     else // v0.25: выбор источника — кристалл (плавно +22%) или энергоячейка (+65% мгновенно; если выбрана в слоте или нет кристаллов).
                     {
@@ -1639,6 +1771,11 @@ namespace LunarVan // Пространство имён игры.
         void StandUpFromPassenger()
         {
             _passengerSeated = false; _vanLocal = new Vector3(0.55f, VanFloor, 1.35f); ConstrainCabinPosition(); _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; // v1.21: камера возвращается в штатный 1-й вид.
+            if (Van != null) // v1.68: отвязываем от якоря кресла в мировую точку салона.
+            {
+                Vector3 up = Van.transform.up; Vector3 fwd = LunarMath.Tangent(Van.transform.forward, up).normalized; if (fwd.sqrMagnitude < 0.001f) fwd = _lookForward;
+                DetachFromSeatAnchor(Van.transform.TransformPoint(_vanLocal), Quaternion.LookRotation(fwd, up));
+            }
             if (_body != null) _body.SetRightArmEquipOverride(true); // v1.54: возвращаем слой удержания предмета (вне кресла пассажира).
             if (HandItems != null) { HandItems.SetVehicleWheelHidden(false); HandItems.RefreshNow(true); } // v1.54: предмет снова в руке после подъёма с кресла.
             UpdateCameraTransform(); // Камера в штатной точке стоя.
@@ -1668,6 +1805,38 @@ namespace LunarVan // Пространство имён игры.
             if (Mode == PlayerMode.InVan && _passengerSeated) StandUpFromPassenger(); // Встаём с кресла пассажира.
         }
 
+        // v1.68: временно отключает NetworkTransform/CharacterController и жёстко привязывает transform игрока в локальных
+        // координатах к якорю кресла внутри броневика — пассажир/водитель двигаются строго за сглаженным кузовом без рассинхрона.
+        public void AttachToSeatAnchor(Transform anchor, Vector3 localOffset)
+        {
+            if (anchor == null) return; // Нет якоря кресла.
+            _seatAnchor = anchor; _seatLocalOffset = localOffset; // Запоминаем.
+            transform.SetParent(anchor, false); // Локальная привязка к якорю внутри броневика.
+            transform.localPosition = localOffset; transform.localRotation = Quaternion.identity; transform.localScale = Vector3.one; // Точная локальная поза.
+            if (_controller == null) _controller = GetComponent<CharacterController>(); // v1.67: найти контроллер при необходимости.
+            if (_controller != null) _controller.enabled = false; // CharacterController временно отключён в кресле.
+            _seatDisabledNetTransforms = GetComponentsInChildren<NetworkTransform>(true); // Все NetworkTransform на игроке.
+            for (int i = 0; i < _seatDisabledNetTransforms.Length; i++) if (_seatDisabledNetTransforms[i] != null) _seatDisabledNetTransforms[i].enabled = false; // NetworkTransform игрока отключён в кресле.
+        }
+
+        // v1.68: отвязывает transform от якоря кресла обратно в мир (при выходе из кресла/гибели/респавне), возвращает NetworkTransform/CharacterController.
+        public void DetachFromSeatAnchor(Vector3 worldPos, Quaternion worldRot)
+        {
+            if (transform.parent != null) transform.SetParent(null, true); // Отвязываем от якоря/броневика.
+            transform.position = worldPos; transform.rotation = worldRot; // Мировая поза.
+            _seatAnchor = null; _seatLocalOffset = Vector3.zero; // Больше не привязан.
+            if (_seatDisabledNetTransforms != null) { for (int i = 0; i < _seatDisabledNetTransforms.Length; i++) if (_seatDisabledNetTransforms[i] != null) _seatDisabledNetTransforms[i].enabled = true; _seatDisabledNetTransforms = null; } // Возвращаем NetworkTransform.
+            if (_controller == null) _controller = GetComponent<CharacterController>(); // Контроллер.
+            if (_controller != null && !_dead && !IsRagdoll) _controller.enabled = true; // CharacterController снова активен вне кресла.
+        }
+
+        void SnapLocalToSeatAnchor()
+        {
+            if (_seatAnchor == null) return; // Не привязан.
+            if (transform.parent != _seatAnchor) transform.SetParent(_seatAnchor, false); // Держим родителя-якорь.
+            transform.localPosition = _seatLocalOffset; transform.localRotation = Quaternion.identity; // Точная локальная поза.
+        }
+
         // Сесть за руль (режим Driving).
         void EnterDriving()
         {
@@ -1688,7 +1857,9 @@ namespace LunarVan // Пространство имён игры.
             Van.SetDrivingView(true); // Камера из кабины и зеркала; дверь и ступени убираются.
             Van.InputEnabled = true; // Управление.
             Van.SetParked(false); // Снимаем фургон со стоянки — физика включается.
-            transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, DriverRootY, VanRig.DriverSeatAnchorLocalPosition.z)); // v1.22: место водителя поднято на +0.14 м.
+            // v1.68: жёсткая локальная привязка к DriverSeatAnchor (вместо мировых координат) + отключение NetworkTransform/CharacterController.
+            AttachToSeatAnchor(Van.DriverSeatAnchor, new Vector3(0f, DriverRootY - VanRig.DriverSeatAnchorLocalPosition.y, 0f));
+            if (!IsAttachedToSeatAnchor) transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, DriverRootY, VanRig.DriverSeatAnchorLocalPosition.z)); // Фолбэк без якоря.
             if (HandItems != null) HandItems.SetVehicleWheelHidden(true); // Настоящие руки водителя держат руль — предмет в руке скрыт.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // Сбрасываем скорость игрока.
             _camera.enabled = false; // Камера игрока выключается в 1-м лице (слушатель остаётся).
@@ -1717,7 +1888,7 @@ namespace LunarVan // Пространство имён игры.
             Vector3 up = Van.transform.up; // Верх фургона.
             _lookForward = LunarMath.Tangent(Van.transform.forward, up).normalized; // Смотрим вперёд.
             _pitch = 0f; // Горизонт.
-            transform.position = Van.transform.TransformPoint(_vanLocal); // Корень в салоне.
+            DetachFromSeatAnchor(Van.transform.TransformPoint(_vanLocal), Quaternion.LookRotation(_lookForward, up)); // v1.68: отвязываем от якоря кресла в мировую точку салона.
             UpdateCameraTransform(); // Обновляем камеру.
             if (Van.NetSync != null) Van.NetSync.RefreshLocalAuthorityState(); // v1.42: кресло водителя освобождено — кузов ведёт NetworkTransform/сервер.
         }
@@ -1725,7 +1896,7 @@ namespace LunarVan // Пространство имён игры.
         // Режим водителя: камера уже в фургоне, здесь — только клавиши выхода/карты/радио и подсказки.
         void UpdateDriving(float dt)
         {
-            transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, DriverRootY, VanRig.DriverSeatAnchorLocalPosition.z)); // Корень игрока в кабине (v1.22: +0.14 м).
+            if (!IsAttachedToSeatAnchor) transform.position = Van.transform.TransformPoint(new Vector3(-0.68f, DriverRootY, VanRig.DriverSeatAnchorLocalPosition.z)); // v1.68: в кресле корень уже привязан к DriverSeatAnchor.
             _lookForward = LunarMath.Tangent(Van.transform.forward, Van.PlanetUp).normalized; // Направление фургона (не используется камерой кабины).
             Camera cock = Van.CockpitCamera; // Камера водителя (1-е лицо).
             bool cabinThird = ThirdPersonCabin; // v1.21: 3-е лицо в кресле водителя — обзорная камера строго внутри салона.
@@ -1802,6 +1973,7 @@ namespace LunarVan // Пространство имён игры.
             Van.SetDrivingView(false); Van.InputEnabled = false; Van.SetParked(true); // Фургон остаётся на месте.
             _passengerSeated = false; // Выходим стоя.
             Vector3 outside = Van.transform.TransformPoint(new Vector3(VanRig.DoorLandingX, 0.98f, 1.0f)); // Площадка (порожек) на уровне пола (сдвинута с расширенной дверью).
+            if (IsAttachedToSeatAnchor || transform.parent != null) DetachFromSeatAnchor(outside, Quaternion.LookRotation(LunarMath.Tangent(camFwd, dir).normalized, dir)); // v1.68: страховка от якоря кресла.
             transform.position = outside; // Ставим ноги на площадку.
             // Смотрим туда же, куда смотрели в салоне (обычно в сторону выхода), в плоскости планеты.
             _lookForward = LunarMath.Tangent(camFwd, dir).normalized; // Сохраняем направление взгляда.
@@ -2117,7 +2289,8 @@ namespace LunarVan // Пространство имён игры.
         void SitPassenger()
         {
             _passengerSeated = true; // Сидим.
-            SnapPassengerToAnchor(); // Зеркальная позиция.
+            AttachToSeatAnchor(Van != null ? Van.PassengerSeatAnchor : null, new Vector3(0f, -VanEyeHeight, 0f)); // v1.68: жёсткая локальная привязка к PassengerSeatAnchor (+ отключение NetworkTransform/CharacterController).
+            SnapPassengerToAnchor(); // Зеркальная позиция (локальный _vanLocal для выхода/фолбэка).
             Vector3 up = Van != null ? Van.transform.up : Vector3.up; // Верх фургона.
             Vector3 fwd = Vector3.forward; // Локальный взгляд анкера (localRotation = identity → строго вперёд).
             if (Van != null && Van.PassengerSeatAnchor != null) fwd = Van.transform.TransformDirection(Van.PassengerSeatAnchor.localRotation * Vector3.forward); // Вперёд по ориентации анкера.
@@ -2276,6 +2449,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (IsRagdoll || _ragdoll == null || _body == null) return false; // Нет контроллера/уже валяемся.
             IsRagdoll = true; LastRagdollTrigger = trigger; RagdollImpulse = impulse; RagdollPromptShown = false; RagdollPromptVisible = false; // Флаги и причина.
+            ResetFallTracking(); // v1.72: ragdoll сбрасывает трекинг падения.
             StopMining(); CancelDropHold(); // Гасим добычу/удержание Q.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _grounded = false; _groundSmoothVel = Vector3.zero; // Гасим движение.
             _jumpAnimPending = false; _landAnimPending = false; // Без триггеров анимации.
@@ -2392,6 +2566,7 @@ namespace LunarVan // Пространство имён игры.
             if (_dead) return; // Уже мертв — повторно не обрабатываем.
             _dead = true; _respawning = false; LastDeathCause = cause; // Финальная гибель в текущем забеге.
             StopMining(); CancelDropHold(); _miningHoldSimulated = false; // Гасим добычу/удержание Q.
+            ResetFallTracking(); // v1.72: смерть сбрасывает трекинг падения.
             _reviveHoldTime = 0f; _reviveTarget = null; _reviveSuppressInteract = false; _reviveUiShown = false; // v1.65: сброс реанимации при гибели.
             if (UI != null) UI.SetReviveProgress(0f, false); // Прячем шкалу реанимации.
             _pitch = 0f; // Гасим наклон взгляда.
@@ -2419,8 +2594,9 @@ namespace LunarVan // Пространство имён игры.
             // v1.52: гибель в фургоне/за рулём — переносим корень к визуальному телу и переводим в пеший режим, чтобы работал ragdoll и 3-я камера.
             if (Mode != PlayerMode.OnFoot)
             {
-                if (_body != null) { transform.position = _body.transform.position; transform.rotation = _body.transform.rotation; } // Корень — в точку тела в салоне.
-                Mode = PlayerMode.OnFoot; _vanLocal = Vector3.zero; // Дальше — обычный пеший ragdoll.
+                Vector3 deathPos = _body != null ? _body.transform.position : transform.position; Quaternion deathRot = _body != null ? _body.transform.rotation : transform.rotation; // Корень — в точку тела в салоне.
+                if (IsAttachedToSeatAnchor || transform.parent != null) DetachFromSeatAnchor(deathPos, deathRot); else { transform.position = deathPos; transform.rotation = deathRot; } // v1.68: снимаем привязку к якорю кресла перед ragdoll.
+                Mode = PlayerMode.OnFoot; _vanLocal = Vector3.zero; _passengerSeated = false; // Дальше — обычный пеший ragdoll.
             }
             if (!IsRagdoll) // Ещё не валяемся (обычная гибель стоя/в фургоне) — запускаем физический ragdoll с импульсом вниз.
             {

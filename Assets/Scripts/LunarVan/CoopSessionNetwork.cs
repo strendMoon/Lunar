@@ -600,11 +600,12 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // v0.86/v1.43: клиент выбросил предмет — сервер спавнит его и мгновенно рассылает всем (плюс снимок как резерв).
-        [Rpc(SendTo.Server)] public void RequestDropPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, int hotbarSlot = -1, RpcParams rpcParams = default)
+        [Rpc(SendTo.Server)] public void RequestDropPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, int hotbarSlot = -1, string key = "", RpcParams rpcParams = default)
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
             ulong sender = rpcParams.Receive.SenderClientId; // v1.50: владелец выброшенного предмета — отправитель.
-            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, null, default, hotbarSlot, (long)sender); // Спавним выброшенный предмет на сервере.
+            string keyOverride = !string.IsNullOrEmpty(key) ? key : null; // v1.73: ключ клиентского предиктивного спавна — эхо-снимок не задублирует предмет.
+            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, keyOverride, default, hotbarSlot, (long)sender); // Спавним выброшенный предмет на сервере.
             if (rec != null) BroadcastDroppedPickup(rec); // Мгновенно создаём копию у всех клиентов.
             _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
         }
@@ -616,11 +617,12 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // v1.46: клиент бросил предмет на Q — сервер спавнит с полётом и рассылает всем старт/скорость (одинаковая дуга и попадания).
-        [Rpc(SendTo.Server)] public void RequestThrowPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity, int hotbarSlot = -1, RpcParams rpcParams = default)
+        [Rpc(SendTo.Server)] public void RequestThrowPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity, int hotbarSlot = -1, string key = "", RpcParams rpcParams = default)
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
             ulong sender = rpcParams.Receive.SenderClientId; // v1.50: владелец брошенного предмета — отправитель.
-            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, null, velocity, hotbarSlot, (long)sender); // Спавним брошенный предмет с полётом.
+            string keyOverride = !string.IsNullOrEmpty(key) ? key : null; // v1.73: ключ клиентского предиктивного спавна — эхо-снимок не задублирует предмет.
+            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, keyOverride, velocity, hotbarSlot, (long)sender); // Спавним брошенный предмет с полётом.
             if (rec != null) BroadcastThrownPickup(rec, pos, forward, velocity); // Мгновенно запускаем полёт у всех клиентов.
             _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре (позиция обновится при приземлении).
         }
@@ -754,7 +756,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (!IsServer || !_bound || _world == null || _world.Van == null || string.IsNullOrEmpty(json)) return; // Только сервер.
             VanRig.VehicleNetworkState st = JsonUtility.FromJson<VanRig.VehicleNetworkState>(json); // Системы броневика от клиента (заряд/тумблеры/сбой/шторки/кнопки/дверь/гудок).
-            _world.Van.ApplyVehicleNetworkState(st); // Применяем на хосте.
+            _world.Van.ApplyVehicleNetworkState(st, false); // v1.74: применяем на хосте без перезаписи заряда (он в BatteryCharge NetworkVariable).
             _lastHostVehJson = json; // Запоминаем.
             ApplyVehicleSystemsClientRpc(json); // Рассылаем всем клиентам.
         }
@@ -812,13 +814,91 @@ namespace LunarVan // Пространство имён игры.
             ApplyVoiceStopClientRpc(NetworkManager.LocalClientId); // Клиентам.
         }
 
-        // ——— v1.65: кооп-реанимация погибшего напарника (как клиента, так и хоста) удержанием E у тела ———
-        // Клиент/хост-напарник завершил 3.0 с удержания E и просит сервер воскресить targetClientId.
+        // ——— v1.72: урон от падения (строго по высоте) — владелец → сервер → NetworkVariable HP + синхронный Ragdoll/смерть всем ———
+        // Владелец упавшего персонажа отправляет рассчитанный урон: 4.5–15 м — (h-4.5)*9.5 HP + временный ragdoll; >15 м — 100 HP (смерть).
+        [Rpc(SendTo.Server)] public void TakeFallDamageServerRpc(int damage, bool triggerRagdoll, RpcParams rpcParams = default)
+        {
+            if (!IsServer) return; // Только сервер принимает.
+            ulong sender = rpcParams.Receive.SenderClientId; // Владелец упавшего персонажа (OwnerClientId).
+            NetworkManager nm = NetworkManager.Singleton; if (nm == null) return;
+            int dmg = Mathf.Clamp(damage, 0, 100); // Урон 0..100.
+            CoopPlayerNetwork proxy = CoopNetwork.FindProxy(sender); // Сетевой прокси упавшего на сервере/хосте.
+            bool fatal = dmg >= 100; // 100 HP = смерть (высота > 15 м).
+            if (proxy != null) // Сервер снимает HP через NetworkVariable<float> HealthNet (WritePermission.Server).
+            {
+                float cur = proxy.HealthNet.Value; float next = fatal ? 0f : Mathf.Max(0f, cur - dmg); proxy.HealthNet.Value = next;
+                if (next <= 0f) fatal = true; // HP кончилось — смерть.
+            }
+            bool hostTarget = sender == nm.LocalClientId; // Упал сам хост/сервер?
+            if (hostTarget) // Локальный PlayerRig хоста.
+            {
+                WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; PlayerRig pl = w != null ? w.Player : null;
+                if (pl != null) { pl.ApplyFallImpactLocal(dmg, triggerRagdoll, fatal); if (proxy != null) proxy.ForceSyncOwnerState(); }
+            }
+            else if (proxy != null) proxy.ApplyRemoteFallImpact(triggerRagdoll, fatal); // Упал клиент: на сервере/хосте синхронно поднимаем/роняем его прокси.
+            ApplyFallDamageClientRpc(sender, dmg, triggerRagdoll, fatal); // Всем клиентам: владелец — локально, остальные — ragdoll прокси.
+        }
+
+        // Сервер → всем клиентам: применить урон от падения целевому игроку (на его ПК — локально, у остальных — ragdoll/смерть прокси).
+        [Rpc(SendTo.NotServer)] public void ApplyFallDamageClientRpc(ulong targetClientId, int damage, bool triggerRagdoll, bool fatal)
+        {
+            if (IsServer) return; // Только клиенты.
+            NetworkManager nm = NetworkManager.Singleton; if (nm == null) return;
+            if (nm.LocalClientId == targetClientId) // Это ПК упавшего игрока (владелец).
+            {
+                CoopPlayerNetwork own = CoopNetwork.FindProxy(targetClientId);
+                WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; PlayerRig pl = w != null ? w.Player : null;
+                if (pl != null) { pl.ApplyFallImpactLocal(damage, triggerRagdoll, fatal); if (own != null) own.ForceSyncOwnerState(); }
+                return;
+            }
+            CoopPlayerNetwork remote = CoopNetwork.FindProxy(targetClientId); if (remote != null) remote.ApplyRemoteFallImpact(triggerRagdoll, fatal); // Остальные наблюдатели — синхронный ragdoll/смерть.
+        }
+
+        // ——— v1.65/v1.71: кооп-реанимация погибшего напарника (как клиента, так и хоста) удержанием E у тела ———
+        // Клиент/хост-напарник завершил 3.0 с удержания E и просит сервер воскресить targetClientId (OwnerClientId цели).
         [Rpc(SendTo.Server)] public void RevivePlayerServerRpc(ulong targetClientId, RpcParams rpcParams = default)
+        {
+            ReviveServerRpc(targetClientId); // Единая серверная точка воскрешения.
+        }
+
+        // v1.71: серверное воскрешение — проверка цели, подъём на сервере/хосте, реле всем и ОБЯЗАТЕЛЬНЫЙ точечный ReviveOwnerClientRpc владельцу через ClientRpcParams.
+        [Rpc(SendTo.Server)] public void ReviveServerRpc(ulong targetClientId, RpcParams rpcParams = default)
         {
             if (!IsServer) return; // Только сервер принимает запрос.
             if (!IsReviveTargetDead(targetClientId)) return; // Воскрешаем только погибшего участника.
-            ReviveClientRpc(targetClientId); // Синхронно всем участникам комнаты (включая хоста).
+            NetworkManager nm = NetworkManager.Singleton; if (nm == null) return; // Нет сети.
+            ulong ownerClientId = targetClientId; // Для player-object владелец = targetClientId (OwnerClientId).
+            if (ownerClientId == nm.LocalClientId) // Цель — сам хост/сервер: локальный подъём PlayerRig.
+            {
+                ReviveLocalOwnerOnThisMachine(ownerClientId);
+            }
+            else // Цель — клиент: на сервере/хосте поднимаем его удалённый прокси.
+            {
+                CoopPlayerNetwork srvTarget = CoopNetwork.FindProxy(ownerClientId);
+                if (srvTarget != null && srvTarget.TryGetRevivePose(out Vector3 pos, out Quaternion rot))
+                {
+                    srvTarget.ApplyRemoteRevive(pos, rot);
+                    Sfx.PlaySpatial(SfxId.HermeticBeep, pos + Vector3.up, 0.85f, 1.0f, 2f, 30f);
+                }
+            }
+            ReviveClientRpc(ownerClientId); // Остальным участникам (и хосту) — синхронный подъём прокси/локального тела.
+            if (ownerClientId != nm.LocalClientId) // v1.71: адресный ClientRpc строго владельцу (OwnerClientId) через ClientRpcParams.
+            {
+                ClientRpcParams sendToOwner = new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new ulong[] { ownerClientId } } };
+                ReviveOwnerClientRpc(ownerClientId, sendToOwner);
+            }
+        }
+
+        // v1.71: таргетированный ClientRpc владельцу воскрешаемого игрока (ClientRpcParams.TargetClientIds = OwnerClientId).
+        // Гарантированно исполняется на ПК воскрешаемого Клиента: локальный PlayerRig встаёт, ragdoll выключается, управление разблокируется.
+        [ClientRpc] public void ReviveOwnerClientRpc(ulong targetClientId, ClientRpcParams clientRpcParams = default)
+        {
+            if (IsServer) return; // Только клиент-владелец (хост обрабатывает себя локально в ReviveServerRpc).
+            NetworkManager nm = NetworkManager.Singleton; if (nm == null) return;
+            if (nm.LocalClientId != targetClientId) return; // Строго адресат — владелец цели.
+            ReviveLocalOwnerOnThisMachine(targetClientId); // Локальное воскрешение на ПК Клиента.
+            CoopPlayerNetwork ownerProxy = CoopNetwork.FindProxy(targetClientId); // Свой сетевой прокси.
+            if (ownerProxy != null) ownerProxy.ForceSyncOwnerState(); // IsDeadNet/IsRagdollNet = false немедленно всем.
         }
 
         // Проверка на сервере: действительно ли участник targetClientId сейчас мёртв (хост — локальный PlayerRig, клиент — его прокси).
@@ -829,17 +909,25 @@ namespace LunarVan // Пространство имён игры.
             CoopPlayerNetwork p = CoopNetwork.FindProxy(targetClientId); return p != null && p.RemoteDead; // Цель — клиент (его сетевой прокси мёртв).
         }
 
-        // Синхронное воскрешение: на машине цели поднимается локальный PlayerRig (40% HP, 60% O2, 1-й вид, управление),
-        // на всех остальных машинах мгновенно поднимается удалённый прокси (ragdoll выключается, тело видно), плюс SFX скафандра.
+        // v1.71: локальное воскрешение на машине владельца (хост или клиент) — PlayerRig.ForceReviveFromNetwork + публикация состояния.
+        void ReviveLocalOwnerOnThisMachine(ulong ownerClientId)
+        {
+            NetworkManager nm = NetworkManager.Singleton; if (nm == null || nm.LocalClientId != ownerClientId) return; // Только машина владельца.
+            WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; PlayerRig player = w != null ? w.Player : null;
+            if (player == null) return; // Мир/игрок ещё не готовы.
+            player.ForceReviveFromNetwork(); // v1.71: локальный подъём (кости kinematic, коллайдеры off, Animator/CharacterController on, 1-й вид, наблюдатель/баннер/поражение off, ввод разблокирован).
+            CoopPlayerNetwork target = CoopNetwork.FindProxy(ownerClientId); if (target != null) target.ForceSyncOwnerState(); // IsDeadNet/IsRagdollNet=false всем.
+        }
+
+        // Синхронное воскрешение: на машине цели поднимается локальный PlayerRig, на всех остальных машинах мгновенно поднимается удалённый прокси, плюс SFX скафандра.
         [Rpc(SendTo.ClientsAndHost)] public void ReviveClientRpc(ulong targetClientId)
         {
             NetworkManager nm = NetworkManager.Singleton; // Менеджер сети.
             CoopPlayerNetwork target = CoopNetwork.FindProxy(targetClientId); // Прокси цели на этой машине.
             bool isLocalTarget = nm != null && nm.LocalClientId == targetClientId; // Этот игрок — владелец цели?
-            if (isLocalTarget) // Локальный владелец воскрешает своё тело.
+            if (isLocalTarget) // Локальный владелец воскрешает своё тело (идемпотентно с таргетированным ReviveOwnerClientRpc).
             {
-                WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; PlayerRig player = w != null ? w.Player : null;
-                if (player != null && player.ReviveFromCoop()) { if (target != null) target.ForceSyncOwnerState(); } // Локальное воскрешение + мгновенная публикация IsDead/IsRagdoll=false.
+                ReviveLocalOwnerOnThisMachine(targetClientId);
                 return;
             }
             if (target == null) return; // Прокси цели ещё не заспавнен/уже удалён.
@@ -867,7 +955,7 @@ namespace LunarVan // Пространство имён игры.
             if (json == _lastClientVehJson) return; // Уже такое состояние (не гоняем лишний раз).
             _lastClientVehJson = json; // Запоминаем (эхо своих изменений не отправляем обратно).
             VanRig.VehicleNetworkState st = JsonUtility.FromJson<VanRig.VehicleNetworkState>(json); // Системы.
-            _world.Van.ApplyVehicleNetworkState(st); // Шторки/тумблеры/заряд/сбои/кнопки/дверь/трап/гудок/форсаж.
+            _world.Van.ApplyVehicleNetworkState(st, false); // v1.74: шторки/тумблеры/сбои/кнопки/дверь/трап/гудок/форсаж; заряд — только из BatteryCharge NetworkVariable.
         }
 
         [Rpc(SendTo.NotServer)] public void ApplyWorldClientRpc(string packedJson)

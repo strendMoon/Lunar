@@ -14,7 +14,8 @@ namespace LunarVan // Пространство имён игры.
     /// </summary>
     public class CoopPlayerNetwork : NetworkBehaviour
     {
-        const float SendInterval = 0.05f; // 20 Гц отправка состояния владельцем.
+        const float SendInterval = 1f / 30f; // v1.73: 30 Гц отправка состояния владельцем (не спамим каждый кадр).
+        public const float RemoteInterpolationDelay = 0.06f; // v1.73: буфер сглаживания удалённых игроков 0.05–0.07 с (без секундного шлейфа).
         const float ProfileInterval = 2f; // Редкая пересылка профиля (ник/внешность/одежда) для поздних подключений.
 
         WorldBootstrap _world; // Мир.
@@ -26,6 +27,7 @@ namespace LunarVan // Пространство имён игры.
         public bool RemoteInVanSpace => _inVanSpace; // v1.42: публичный доступ для VanRig.UpdateAutoDoor.
         // v1.41: сетевые компоненты префаба и NetworkVariable (предмет в руке, цвета скафандра, гибель).
         ClientNetworkTransform _netTransform; NetworkAnimator _netAnimator; bool _prefabBodyBound;
+        CharacterController _charController; bool _remoteSeatAttached; // v1.68: жёсткая привязка удалённого прокси к якорю кресла + отключение CharacterController.
         public readonly NetworkVariable<FixedString64Bytes> HandItemId = new NetworkVariable<FixedString64Bytes>(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Текущий предмет в руке (NetworkVariable).
         public readonly NetworkVariable<FixedString64Bytes> NicknameNet = new NetworkVariable<FixedString64Bytes>(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // v1.63: ник для 3D-плашки над головой удалённого игрока.
         public readonly NetworkVariable<float> SuitHelmetColor = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Цвет шлема (палитра 0..1).
@@ -33,6 +35,7 @@ namespace LunarVan // Пространство имён игры.
         public readonly NetworkVariable<float> SuitPantsColor = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Цвет штанов.
         public readonly NetworkVariable<float> SuitBootsColor = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Цвет сапог.
         public readonly NetworkVariable<bool> IsDeadNet = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Гибель игрока (для наблюдателя/скрытия тела).
+        public readonly NetworkVariable<float> HealthNet = new NetworkVariable<float>(100f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // v1.72: серверная HP для урона от падения (сервер снимает через NetworkVariable).
         public readonly NetworkVariable<bool> IsRagdollNet = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // v1.46: игрок в ragdoll (синхронизация по Hamachi/Radmin VPN).
         public readonly NetworkVariable<Vector3> RagdollImpulseNet = new NetworkVariable<Vector3>(Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // v1.46: импульс падения/попадания для одинакового «полёта сосиской» у всех.
         bool _netVarsHooked; string _netHandItem = ""; CharacterProfile _remoteProfile; // Кэш сетевых значений и профиль удалённого игрока.
@@ -73,10 +76,40 @@ namespace LunarVan // Пространство имён игры.
         {
             _world = CoopNetwork.World; // Мир (может быть ещё не загружен на клиенте).
             CoopNetwork.RegisterProxy(this); // В статический список для голоса/тестов.
-            _netTransform = GetComponent<ClientNetworkTransform>(); _netAnimator = GetComponent<NetworkAnimator>();
+            _netTransform = GetComponent<ClientNetworkTransform>(); _netAnimator = GetComponent<NetworkAnimator>(); _charController = GetComponent<CharacterController>();
+            ConfigureFastPlayerTransform(); // v1.73: движение игрока идёт по нашему Unreliable-каналу 30 Гц (NetworkTransform не шлёт координаты 60 раз/с).
             if (_netAnimator != null) _netAnimator.AuthorityMode = NetworkAnimator.AuthorityModes.Owner; // v1.41: владелец-клиент шлёт анимацию.
             HookNetworkVariables(); // NetworkVariable callbacks (предмет/цвета/гибель).
             if (IsOwner) SetupOwner(); else { TryBuildRemote(); EnforceRemoteVisibility(); } // Владелец не показывает свой префаб; остальные видят удалённую модель (v1.62: принудительно видимую).
+        }
+
+        // v1.69: при смене сетевого родителя (например, вход пешком в броневик — прокси становится дочерним объекту кузова)
+        // и при любой смене transform.parent принудительно возвращаем видимость и слой Default всем рендерерам удалённого игрока (!IsOwner).
+        public override void OnNetworkObjectParentChanged(NetworkObject parentNetworkObject)
+        {
+            base.OnNetworkObjectParentChanged(parentNetworkObject);
+            if (IsOwner || !_remoteBuilt) return; // Только удалённые игроки.
+            EnforceRemoteVisibility(); // Все SkinnedMeshRenderer/MeshRenderer включены, слой Default.
+            RefreshRemoteVisibility(); // Живой/ragdoll остаётся видимым.
+        }
+
+        void OnTransformParentChanged()
+        {
+            if (IsOwner || !_remoteBuilt) return; // Только удалённые игроки.
+            EnforceRemoteVisibility(); // Вход/выход из зоны кузова броневика не скрывает модель.
+            RefreshRemoteVisibility();
+        }
+
+        // v1.73: отключаем встроенную отправку/интерполяцию NetworkTransform у игрока — координаты/повороты идут
+        // через PlayerSyncState (Unreliable, 30 Гц) с буфером 0.06 с; NetworkTransform оставлен только для совместимости/владельца.
+        void ConfigureFastPlayerTransform()
+        {
+            if (_netTransform == null) return;
+            _netTransform.SyncPositionX = false; _netTransform.SyncPositionY = false; _netTransform.SyncPositionZ = false;
+            _netTransform.SyncRotAngleX = false; _netTransform.SyncRotAngleY = false; _netTransform.SyncRotAngleZ = false;
+            _netTransform.SyncScaleX = false; _netTransform.SyncScaleY = false; _netTransform.SyncScaleZ = false;
+            _netTransform.Interpolate = false;
+            _netTransform.UseUnreliableDeltas = true; // Быстрый канал без подтверждений доставки.
         }
 
         public override void OnNetworkDespawn()
@@ -138,11 +171,23 @@ namespace LunarVan // Пространство имён игры.
 
         void OnDeadNetChanged(bool previous, bool next)
         {
-            if (IsOwner) return;
+            if (IsOwner) // v1.71: владелец тоже слушает OnValueChanged — при IsDead true→false воскрешаем себя локально.
+            {
+                if (previous && !next) HandleOwnerNetworkAlive(); // Сервер/сеть сообщили, что игрок жив — снимаем ragdoll/наблюдателя/баннер.
+                return;
+            }
             _remoteReviveOverride = false; // v1.65: пришло актуальное сетевое значение смерти — override снят.
             // v1.52: гибель теперь тоже ragdoll — тело остаётся видимым, пока им управляет физика.
             if (RemoteDead && IsRagdollNet.Value) BeginRemoteRagdoll(RagdollImpulseNet.Value);
             RefreshRemoteVisibility();
+        }
+
+        // v1.71: локальный владелец (IsOwner) получил сетевой сигнал «жив» — немедленно поднимаем своё тело и разблокируем управление.
+        void HandleOwnerNetworkAlive()
+        {
+            if (!IsOwner) return;
+            WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; PlayerRig pl = w != null ? w.Player : null; if (pl == null) return;
+            pl.ForceReviveFromNetwork(); // Идемпотентно: отключает ragdoll, включает Animator/CharacterController, скрывает наблюдателя/баннер/поражение, возвращает 1-й вид.
         }
 
         // v1.52: тело удалённого игрока видно, пока он жив ИЛИ пока его тело валяется в ragdoll (в т.ч. мёртвое).
@@ -157,7 +202,11 @@ namespace LunarVan // Пространство имён игры.
         // v1.46: удалённый игрок вошёл/вышел из ragdoll по NetworkVariable владельца.
         void OnRagdollNetChanged(bool previous, bool next)
         {
-            if (IsOwner) return; // Владелец управляет своим ragdoll локально.
+            if (IsOwner) // v1.71: владелец тоже слушает IsRagdollNet.OnValueChanged (true→false — принудительно завершаем ragdoll).
+            {
+                if (!next) HandleOwnerNetworkAlive(); // Если локально всё ещё лежим — встаём/воскрешаемся.
+                return;
+            }
             if (next) BeginRemoteRagdoll(RagdollImpulseNet.Value); else EndRemoteRagdoll(); // Запуск/остановка физической куклы у всех.
             RefreshRemoteVisibility(); // v1.52: мёртвое ragdoll-тело остаётся видимым.
         }
@@ -225,8 +274,9 @@ namespace LunarVan // Пространство имён игры.
         {
             Transform vr = transform.Find("RemoteVisual"); if (vr == null) return false;
             PlayerBody body = vr.GetComponentInChildren<PlayerBody>(true); if (body == null) return false;
-            if (_prefabBodyBound && _body == body) return true;
+            if (_prefabBodyBound && _body == body) { if (!ownerProxy) { _body.SetRemoteVisibleOnly(true); _body.ForceRemoteVisible(); EnsureRemoteRenderersEnabled(); } return true; } // v1.67: повторный вызов — снова гарантируем видимость удалённого тела.
             _visualRoot = vr; _body = body; _body.gameObject.SetActive(true);
+            if (!ownerProxy) _body.SetRemoteVisibleOnly(true); // v1.67: до RebindExisting — удалённому телу не нужен служебный дубль 1-го лица.
             _body.RebindExisting(false);
             if (_body.AnimatorComponent != null && _body.AnimatorComponent.runtimeAnimatorController == null) _body.AnimatorComponent.runtimeAnimatorController = Resources.Load<RuntimeAnimatorController>("Prototype/Anim/PlayerLocomotion");
             if (!ownerProxy) _body.SetRemoteVisibleOnly(true); // v1.63: удалённое тело (!IsOwner) никогда не переключается в 1-й вид/ShadowsOnly.
@@ -247,7 +297,9 @@ namespace LunarVan // Пространство имён игры.
             for (int i = 0; i < rs.Length; i++)
             {
                 Renderer r = rs[i]; if (r == null || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue; // Только геометрия.
-                if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный SMR 1-го лица в 3-м лице выключен (полный меш рисует основной SuitBody).
+                if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный SMR 1-го лица в 3-м лице выключен (у удалённого тела не создаётся).
+                if (!r.gameObject.activeSelf) r.gameObject.SetActive(true); // v1.67: GameObject меша обязательно активен (activeSelf = true), в т.ч. на Хосте для Клиента.
+                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true; // v1.67: скин не отсекается по сбитым Bounds.
                 r.enabled = true; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On; r.receiveShadows = true; r.gameObject.layer = 0; // Видимая отрисовка на слое Default (не LocalHeadHidden).
             }
             if (_hand != null && _hand.HeldModel != null) { Renderer[] hr = _hand.HeldModel.GetComponentsInChildren<Renderer>(true); for (int i = 0; i < hr.Length; i++) if (hr[i] != null) { hr[i].enabled = true; hr[i].gameObject.layer = 0; } } // Инструмент в руке напарника тоже видим.
@@ -391,8 +443,11 @@ namespace LunarVan // Пространство имён игры.
         void DriveOwnerProxy(PlayerRig p)
         {
             if (p == null) return;
-            bool inVan = p.Mode != PlayerMode.OnFoot;
-            if (_netTransform != null) { bool want = !inVan; if (_netTransform.enabled != want) _netTransform.enabled = want; } // В фургоне позицию ведёт локальный родительский RPC (van-space), вне — NetworkTransform.
+            bool inVan = p.Mode != PlayerMode.OnFoot; bool inVehicle = p.IsInVehicle; // v1.68: в кресле/фургоне NetworkTransform и CharacterController отключены.
+            if (_charController == null) _charController = GetComponent<CharacterController>(); // Контроллер персонажа (если есть).
+            if (_netTransform != null) { bool want = !inVan; if (_netTransform.enabled != want) _netTransform.enabled = want; } // В фургоне/кресле позицию ведёт локальная привязка к якорю/van-space, вне — NetworkTransform.
+            if (_charController != null) { bool wantCc = !inVan; if (_charController.enabled != wantCc) _charController.enabled = wantCc; } // CharacterController временно отключён в кресле/фургоне.
+            if (inVehicle && transform.parent != null) transform.SetParent(null, true); // Прокси владельца в кресле не тащим по мировым координатам.
             if (!inVan && _netTransform != null) { if (transform.parent != null) transform.SetParent(null, true); transform.position = p.transform.position; transform.rotation = p.transform.rotation; }
             if (_body != null)
             {
@@ -424,13 +479,13 @@ namespace LunarVan // Пространство имён игры.
             return s; // Готово.
         }
 
-        [Rpc(SendTo.Server)] public void SubmitStateServerRpc(PlayerSyncState state)
+        [Rpc(SendTo.Server, Delivery = RpcDelivery.Unreliable)] public void SubmitStateServerRpc(PlayerSyncState state)
         {
             if (!IsServer) return; // Только сервер принимает.
-            ApplyStateClientRpc(state); // Реле всем (включая хоста); владелец свой эхо-снимок игнорирует.
+            ApplyStateClientRpc(state); // v1.73: реле всем по быстрому Unreliable-каналу; следующий снимок через 33 мс повторит актуальные координаты.
         }
 
-        [Rpc(SendTo.ClientsAndHost)] public void ApplyStateClientRpc(PlayerSyncState state)
+        [Rpc(SendTo.ClientsAndHost, Delivery = RpcDelivery.Unreliable)] public void ApplyStateClientRpc(PlayerSyncState state)
         {
             if (IsOwner) return; // Свой персонаж управляется локально.
             _world = _world != null ? _world : CoopNetwork.World; if (_world == null) return; // Ждём мир.
@@ -470,19 +525,34 @@ namespace LunarVan // Пространство имён игры.
             _remoteDeadState = s.Dead; // v1.15/v1.41: жив ли удалённый напарник (плюс IsDeadNet NetworkVariable).
             _inVanSpace = s.InVanSpace; // v1.42: в салоне/за рулём (для авто-двери).
             bool inVan = s.InVanSpace && _world.Van != null; // Локальные координаты фургона (Parent Space).
-            if (_netTransform != null) { bool want = !inVan; if (_netTransform.enabled != want) _netTransform.enabled = want; } // v1.41: вне фургона позицию синхронизирует NetworkTransform, в фургоне — локальный RPC.
+            if (_charController == null) _charController = GetComponent<CharacterController>(); // v1.68: контроллер прокси.
+            if (_netTransform != null) { bool want = !inVan; if (_netTransform.enabled != want) _netTransform.enabled = want; } // v1.41/v1.68: в фургоне/кресле NetworkTransform отключён.
+            if (_charController != null) { bool wantCc = !inVan; if (_charController.enabled != wantCc) _charController.enabled = wantCc; } // CharacterController отключён в фургоне/кресле.
             if (inVan) // Привязка к платформе-фургону: позиция/поворот в локальных координатах кузова.
             {
                 Transform van = _world.Van.transform; // Трансформ броневика.
-                bool entering = transform.parent != van; // Переход с поверхности в салон.
-                if (entering) transform.SetParent(van, false); // Привязываем к движущейся платформе (не дёргается при езде).
-                _targetVanLocalPos = s.vanLocalPos; _targetVanLocalRot = s.vanLocalRot; // Локальные цели.
-                if (entering || !_hasState || (transform.localPosition - _targetVanLocalPos).sqrMagnitude > 25f) { transform.localPosition = _targetVanLocalPos; transform.localRotation = _targetVanLocalRot; } // Вход в салон/первый кадр/телепорт — мгновенно в локальных координатах.
+                Transform seatAnchor = null; Vector3 seatLocal = Vector3.zero; // v1.68: якорь кресла для сидящего (водитель/пассажир).
+                if (s.Driving && _world.Van.DriverSeatAnchor != null) { seatAnchor = _world.Van.DriverSeatAnchor; seatLocal = new Vector3(0f, PlayerRig.DriverRootY - VanRig.DriverSeatAnchorLocalPosition.y, 0f); }
+                else if (s.Seated && _world.Van.PassengerSeatAnchor != null) { seatAnchor = _world.Van.PassengerSeatAnchor; seatLocal = new Vector3(0f, -PlayerRig.VanEyeHeight, 0f); }
+                if (seatAnchor != null) // Жёсткая локальная привязка к якорю кресла внутри броневика — без мирового рассинхрона.
+                {
+                    if (transform.parent != seatAnchor) transform.SetParent(seatAnchor, false); // Родитель — якорь кресла.
+                    transform.localPosition = seatLocal; transform.localRotation = Quaternion.identity; _remoteSeatAttached = true; // Точная локальная поза.
+                    _targetVanLocalPos = seatLocal; _targetVanLocalRot = Quaternion.identity;
+                }
+                else // Стоит в салоне (не в кресле) — локальные координаты кузова с плавной интерполяцией.
+                {
+                    _remoteSeatAttached = false; bool entering = transform.parent != van; // Переход с поверхности в салон.
+                    if (entering) transform.SetParent(van, false); // Привязываем к движущейся платформе (не дёргается при езде).
+                    _targetVanLocalPos = s.vanLocalPos; _targetVanLocalRot = s.vanLocalRot; // Локальные цели.
+                    if (entering || !_hasState || (transform.localPosition - _targetVanLocalPos).sqrMagnitude > 25f) { transform.localPosition = _targetVanLocalPos; transform.localRotation = _targetVanLocalRot; } // Вход в салон/первый кадр/телепорт — мгновенно в локальных координатах.
+                }
             }
             else // Мировые координаты (вышел из машины на поверхность).
             {
+                _remoteSeatAttached = false; // v1.68: сброс привязки к креслу.
                 bool leaving = transform.parent != null; // Переход из салона на поверхность.
-                if (leaving) transform.SetParent(null, true); // Отвязываем от фургона.
+                if (leaving) transform.SetParent(null, true); // Отвязываем от фургона/якоря кресла.
                 _targetWorldPos = s.worldPos; _targetWorldRot = s.worldRot; // Мировые цели.
                 if (leaving || !_hasState || (transform.position - _targetWorldPos).sqrMagnitude > 144f) { transform.position = _targetWorldPos; transform.rotation = _targetWorldRot; } // Выход на поверхность/первый кадр/дальний телепорт — мгновенно.
             }
@@ -511,6 +581,37 @@ namespace LunarVan // Пространство имён игры.
             if (_visualRoot != null) _visualRoot.position = transform.position; // Синхронизация корня визуала.
             if (!_hasState) _hasState = true; // Первое состояние получено.
             RefreshRemoteVisibility(); // v1.15/v1.52: живого показываем; мёртвого — только пока валяется ragdoll.
+            EnforceRemoteVisibility(); // v1.69: после применения состояния/привязки к кузову модель удалённого игрока (!IsOwner) гарантированно видима на слое Default.
+        }
+
+        // v1.72: урон от падения по RPC от сервера. На ПК владельца — локально (ApplyFallImpactLocal + ForceSync), у остальных — синхронный ragdoll/смерть прокси.
+        public void ApplyFallImpactFromNetwork(int damage, bool triggerRagdoll, bool fatal)
+        {
+            if (IsOwner) // Владелец применяет к локальному PlayerRig.
+            {
+                WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; PlayerRig pl = w != null ? w.Player : null;
+                if (pl != null) { pl.ApplyFallImpactLocal(damage, triggerRagdoll, fatal); ForceSyncOwnerState(); } // Локальный урон/ragdoll/смерть + публикация IsDeadNet/IsRagdollNet.
+                return;
+            }
+            ApplyRemoteFallImpact(triggerRagdoll, fatal); // Остальные видят ragdoll/смерть синхронно.
+        }
+
+        // v1.72: синхронный ragdoll/смерть удалённого прокси от урона падения (без локальной физики у наблюдателя).
+        public void ApplyRemoteFallImpact(bool triggerRagdoll, bool fatal)
+        {
+            if (IsOwner) return; // Владелец обрабатывает себя сам.
+            if (fatal) { _remoteDeadState = true; _remoteReviveOverride = false; } // Смертельное падение — помечаем мёртвым до прихода IsDeadNet.
+            if (!triggerRagdoll && !fatal) return; // Без ragdoll/смерти ничего не делаем.
+            if (_body == null) return; // Тело ещё не готово.
+            if (_body.Ragdoll == null) _body.BindRagdoll(); // Страховка.
+            if (_body.Ragdoll != null && !_body.Ragdoll.IsRagdoll) // Ещё не лежит — запускаем ragdoll синхронно у всех.
+            {
+                Vector3 up = _body.transform.up; Vector3 impulse = -up * 4.5f + _body.transform.forward * 0.4f; // Импульс падения вниз.
+                if (_visualRoot != null) _visualRoot.gameObject.SetActive(true);
+                BeginRemoteRagdoll(impulse); // Физика ragdoll + 3-й вид; у владельца подъём на Пробел через 2.0 с.
+            }
+            if (fatal) _remoteDeadState = true;
+            RefreshRemoteVisibility();
         }
 
         // v1.65: принудительная публикация состояния владельца сразу после локального воскрешения (IsDeadNet/IsRagdollNet = false).
@@ -557,14 +658,18 @@ namespace LunarVan // Пространство имён игры.
             if (!_hasState || _world == null) return; // Нет данных.
             if (_body != null && _body.Ragdoll != null && _body.Ragdoll.IsRagdoll) { _pendingJump = false; _pendingLand = false; return; } // v1.46: физикой тела управляет RagdollController (не трогаем корень/Animator).
             float dt = Time.deltaTime; if (dt <= 0f) return; // Пауза.
-            if (transform.parent != null) // Внутри фургона: локальная интерполяция (кузов движется быстро — прокси едет вместе с ним без дёрганья).
+            if (_remoteSeatAttached && transform.parent != null) // v1.68: сидит в кресле — жёстко привязан к якорю кресла (движется строго с кузовом).
+            {
+                // Позиция/поворот полностью задаются локальной привязкой к якорю кресла — ничего не интерполируем отдельно от броневика.
+            }
+            else if (transform.parent != null) // Внутри фургона (стоя): локальная интерполяция (кузов движется быстро — прокси едет вместе с ним без дёрганья).
             {
                 float k = 1f - Mathf.Exp(-18f * dt); // Плавность.
                 transform.localPosition = Vector3.Lerp(transform.localPosition, _targetVanLocalPos, k); transform.localRotation = Quaternion.Slerp(transform.localRotation, _targetVanLocalRot, k); // Локальные координаты.
             }
-            else if (_netTransform == null || !_netTransform.enabled) // На поверхности без активного NetworkTransform — ручная интерполяция (фолбэк).
+            else // v1.73: на поверхности — плавная интерполяция по снимкам PlayerSyncState (буфер 0.06 с, 30 Гц Unreliable).
             {
-                float k = 1f - Mathf.Exp(-16f * dt); // Плавность.
+                float k = 1f - Mathf.Exp(-dt / Mathf.Max(0.01f, RemoteInterpolationDelay)); // Плавность ~0.06 с.
                 transform.position = Vector3.Lerp(transform.position, _targetWorldPos, k); transform.rotation = Quaternion.Slerp(transform.rotation, _targetWorldRot, k); // Мировые координаты.
             }
             // v1.41: при включённом ClientNetworkTransform позицию/поворот вне фургона интерполирует сам NetworkTransform.
@@ -573,8 +678,8 @@ namespace LunarVan // Пространство имён игры.
                 VanRig van = _world != null ? _world.Van : null; // Фургон мира (для точек хвата на руле).
                 if (_remoteDriving && van != null && van.LeftHandGrip != null && van.RightHandGrip != null) // v1.22: напарник за рулём — настоящие руки космонавта держат руль.
                 {
-                    _body.transform.position = van.transform.TransformPoint(PlayerRig.SeatedBodyRootLocal); // v1.22: сидит на поднятом кресле (+0.14 м).
-                    _body.transform.rotation = Quaternion.LookRotation(van.transform.forward, van.transform.up);
+                    if (_remoteSeatAttached) { _body.transform.localPosition = new Vector3(0f, PlayerRig.SeatedBodyRootLocal.y - PlayerRig.DriverRootY, 0f); _body.transform.localRotation = Quaternion.identity; } // v1.68: жёстко в локальных координатах якоря кресла (без мирового рассинхрона).
+                    else { _body.transform.position = van.transform.TransformPoint(PlayerRig.SeatedBodyRootLocal); _body.transform.rotation = Quaternion.LookRotation(van.transform.forward, van.transform.up); } // Фолбэк без якоря.
                     _body.SetDrivingWheelIK(true, van.LeftHandGrip, van.RightHandGrip); // Two-bone IK к LeftHandGrip/RightHandGrip (видят друзья в коопе).
                     _body.AnimateLocomotion(0f, 0f, 0f, true, false, false, false, dt, true, 0f);
                 }

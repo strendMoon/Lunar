@@ -27,7 +27,7 @@ namespace LunarVan // Пространство имён игры.
         public const int DoorWindowIndex = 6; // Индекс дверной шторки в оконных запросах.
         public const int FrontShutterIndex = 7; // Индекс лобовых бронешторок в оконных запросах.
         const float DrivingSendInterval = 0.05f; // 20 Гц — руль/газ/обороты для удалённых наблюдателей.
-        const float PoseSendInterval = 0.033f; // v1.66: ~30 Гц — снимки позиции/поворота/скорости кузова для пассажиров/наблюдателей.
+        const float PoseSendInterval = 1f / 30f; // v1.73: строго 30 Гц — снимки позиции/поворота/скорости кузова по Unreliable.
 
         // ——— Блокировка кресел (сервер пишет, все читают) ———
         public readonly NetworkVariable<ulong> DriverClientId = new NetworkVariable<ulong>(EmptyClientId, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -50,6 +50,7 @@ namespace LunarVan // Пространство имён игры.
         public readonly NetworkVariable<int> RadioStation = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<bool> RadarScreenOn = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<bool> WorkbenchCrafting = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // v1.43: анимация сборки на верстаке (серверная).
+        public readonly NetworkVariable<float> BatteryCharge = new NetworkVariable<float>(100f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server); // v1.74: единый серверный заряд батареи броневика 0..100% (клиенты читают, перезатирание снимками исключено).
         // ——— Состояние вождения для удалённых колёс/руля/звука (сервер ретранслирует) ———
         public readonly NetworkVariable<float> SteerNormalized = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<float> ThrottleInput = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -76,23 +77,23 @@ namespace LunarVan // Пространство имён игры.
         uint _poseSeqOut; // v1.66: исходящий номер снимка позы (защита от переупорядочивания).
         bool _serverPoseValid; Vector3 _serverPosePos; Quaternion _serverPoseRot; // v1.66: последняя позиция кузова на сервере (финальный снимок при выходе водителя).
 
-        // Гарантирует наличие на корне броневика NetworkObject + ClientNetworkTransform (владелец-водитель/сервер) + VanNetworkSync.
+        // v1.68: гарантирует на корне броневика только NetworkObject + VanNetworkSync; стандартный NetworkTransform удаляется (конфликтует с ручным сглаживанием).
         public static VanNetworkSync EnsureOn(GameObject root)
         {
             if (root == null) return null; // Нет объекта.
             if (root.GetComponent<NetworkObject>() == null) root.AddComponent<NetworkObject>(); // NetworkObject.
-            ClientNetworkTransform cnt = root.GetComponent<ClientNetworkTransform>(); // Сетевой трансформ.
-            if (cnt == null) // Создаём при отсутствии.
-            {
-                cnt = root.AddComponent<ClientNetworkTransform>(); // Клиент-авторитетный NetworkTransform (владелец = водитель).
-                cnt.AuthorityMode = NetworkTransform.AuthorityModes.Owner; // Владелец авторитетен.
-                cnt.Interpolate = true; // Плавная интерполяция у пассажиров/наблюдателей.
-                cnt.InLocalSpace = false; // Мировое пространство.
-            }
+            NetworkTransform[] legacyTransforms = root.GetComponents<NetworkTransform>(); // Все стандартные NetworkTransform (в т.ч. ClientNetworkTransform).
+            for (int i = 0; i < legacyTransforms.Length; i++) if (legacyTransforms[i] != null) { legacyTransforms[i].enabled = false; if (Application.isPlaying) Object.Destroy(legacyTransforms[i]); else Object.DestroyImmediate(legacyTransforms[i]); } // Убираем конфликтующий компонент.
             VanNetworkSync sync = root.GetComponent<VanNetworkSync>(); // Компонент синхронизации.
             if (sync == null) sync = root.AddComponent<VanNetworkSync>(); // Создаём при отсутствии.
-            sync.DisableBuiltInTransformSync(); // v1.66: движение кузова ведёт наш интерполятор (NetworkTransform не трогает transform).
             return sync; // Готово.
+        }
+
+        // v1.68: удаляет оставшийся стандартный NetworkTransform с корневого объекта броневика (старые префабы/сцены).
+        void RemoveConflictingNetworkTransform()
+        {
+            NetworkTransform[] legacy = GetComponents<NetworkTransform>(); // NetworkTransform/ClientNetworkTransform.
+            for (int i = 0; i < legacy.Length; i++) if (legacy[i] != null) { legacy[i].enabled = false; if (Application.isPlaying) Destroy(legacy[i]); else DestroyImmediate(legacy[i]); } // Отключаем и удаляем.
         }
 
         // v1.66: отключаем встроенную синхронизацию позиции/поворота/масштаба у ClientNetworkTransform —
@@ -110,8 +111,8 @@ namespace LunarVan // Пространство имён игры.
         {
             CoopNetwork.NotifyVanAvailable(this); // Регистрируем в статическом менеджере.
             if (transform.parent == null) DontDestroyOnLoad(gameObject); // Переживает сетевую загрузку сцен/перезапуск экспедиции.
+            RemoveConflictingNetworkTransform(); // v1.68: убираем стандартный NetworkTransform с корня броневика.
             HookVariables(); // Подписываемся на изменения NetworkVariable.
-            DisableBuiltInTransformSync(); // v1.66: наш собственный синхронизатор позы кузова.
             Van = GetComponent<VanRig>(); // Если визуал уже собран на этом корне.
             if (Van != null) { BindVan(Van); } // Привязываем и применяем начальное состояние.
             else { ApplyLocalSeatState(); RefreshLocalAuthorityState(); } // Ждём BindVan после сборки мира.
@@ -144,8 +145,13 @@ namespace LunarVan // Пространство имён игры.
             Van = van; // Запоминаем.
             if (Van == null) return; // Защита.
             Van.SetNetworkSync(this); // Сообщаем броневику о наличии сетевой синхронизации.
-            DisableBuiltInTransformSync(); // v1.66: встроенный NetworkTransform не двигает кузов.
+            RemoveConflictingNetworkTransform(); // v1.68: без стандартного NetworkTransform.
             HookVariables(); // Подписки (идемпотентно).
+            if (Van.Power != null) // v1.74: синхронизируем начальный заряд батареи.
+            {
+                if (IsServerSide) Van.Power.SyncBatteryToNetwork(); // Сервер публикует текущий заряд в BatteryCharge.
+                else Van.ApplyBatteryChargeFromNetwork(BatteryCharge.Value); // Клиент сразу отображает серверный заряд.
+            }
             ApplyAllToVan(true); // Применяем текущие серверные значения (двери/шторки/свет/радио/радар/кресла).
         }
 
@@ -169,6 +175,7 @@ namespace LunarVan // Пространство имён игры.
             RadioOn.OnValueChanged += (_, v) => { if (Van != null && v != (RadioStation.Value != 0)) Van.ApplyRadioStateFromNetwork(RadioStation.Value, true); };
             RadarScreenOn.OnValueChanged += (_, v) => { if (Van != null) Van.ApplyRadarStateFromNetwork(v, true); };
             WorkbenchCrafting.OnValueChanged += (_, v) => { if (Van != null) Van.ApplyWorkbenchCraftingFromNetwork(v); };
+            BatteryCharge.OnValueChanged += (_, v) => { if (Van != null) Van.ApplyBatteryChargeFromNetwork(v); }; // v1.74: мгновенное обновление датчика на торпеде и HUD у хоста и клиентов.
             SteerNormalized.OnValueChanged += (_, __) => OnDrivingVariableChanged();
             ThrottleInput.OnValueChanged += (_, __) => OnDrivingVariableChanged();
             SpeedMps.OnValueChanged += (_, __) => OnDrivingVariableChanged();
@@ -215,6 +222,7 @@ namespace LunarVan // Пространство имён игры.
             Van.ApplyRadioStateFromNetwork(RadioStation.Value, false); // Радио.
             Van.ApplyRadarStateFromNetwork(RadarScreenOn.Value, playSound); // Радар/ночное видение.
             Van.ApplyWorkbenchCraftingFromNetwork(WorkbenchCrafting.Value); // Верстак.
+            Van.ApplyBatteryChargeFromNetwork(BatteryCharge.Value); // v1.74: заряд батареи — из единой серверной NetworkVariable.
         }
 
         // v1.42/v1.66: телепорт кузова — сбрасываем буфер интерполяции у не-водителей и (если едем) рассылаем мгновенный снимок позы.
@@ -434,13 +442,60 @@ namespace LunarVan // Пространство имён игры.
             if (IsServerSide && WorkbenchCrafting.Value != active) WorkbenchCrafting.Value = active; // Анимация верстака у всех.
         }
 
-        // v1.43: запрос клиента на заправку энергоприёмника (кристалл/энергоячейка) — заряд применяет сервер.
+        // v1.43/v1.74: запрос клиента на заправку энергоприёмника (кристалл/энергоячейка).
+        // Порядок строго серверный: сначала проверка BatteryCharge < 100 и начисление заряда, затем (после подтверждения) списание предмета на ПК владельца.
         [Rpc(SendTo.Server)] public void RequestChargeGeneratorServerRpc(int kind, RpcParams rpcParams = default)
         {
             if (!IsNetworkActive || !IsServer || Van == null || Van.Power == null) return; // Только сервер.
-            Van.Power.ServerAddCharge(kind); // kind 1 — кристалл, 2 — энергоячейка.
-            Van.UpdateVehicleSystemsPublic(); // Обновить визуал/индикаторы.
+            ulong sender = rpcParams.Receive.SenderClientId; // Кто просит заправку.
+            bool hadPending = Van.Power.IsRechargeActive; // Идёт ли уже плавная зарядка.
+            float added = Van.Power.ServerAddCharge(kind); // kind 1 — кристалл, 2 — энергоячейка (сначала проверка и начисление).
+            if (added <= 0f) // Батарея уже полна/места нет — предмет не списываем, показываем подсказку.
+            {
+                string msg = hadPending ? "Батарея уже заряжается до 100%" : "Батарея полностью заряжена"; // Причина отказа.
+                ChargeGeneratorResultClientRpc(sender, false, kind, 0f, Van.Power.RechargeCounter, msg); // Адресный ответ инициатору.
+                return; // Кристалл/ячейка остаются в инвентаре.
+            }
+            Van.UpdateVehicleSystemsPublic(); // Обновить визуал/индикаторы на сервере.
             if (CoopNetwork.Session != null) CoopNetwork.Session.NotifyVehicleSystemsChanged(); // Немедленно разослать состояние энергосистемы всем.
+            ChargeGeneratorResultClientRpc(sender, true, kind, added, Van.Power.RechargeCounter, ""); // Успех: клиент спишет предмет уже после начисления.
+        }
+
+        // v1.74: серверный результат заправки энергоприёмника (адресно инициатору).
+        // Успех — списание кристалла/энергоячейки из инвентаря и звук/анимация приёмника только после реального начисления процента.
+        [Rpc(SendTo.ClientsAndHost)] public void ChargeGeneratorResultClientRpc(ulong targetClientId, bool success, int kind, float added, int rechargeCounter, string message)
+        {
+            if (NetworkManager == null || NetworkManager.LocalClientId != targetClientId) return; // Только адресату.
+            WorldBootstrap w = Van != null && Van.World != null ? Van.World : CoopNetwork.World; if (w == null) return; // Нет мира.
+            if (!success) // Отказ сервера (100%/идёт зарядка) — предмет не тратим, показываем подсказку.
+            {
+                if (w.UI != null) w.UI.Toast(string.IsNullOrEmpty(message) ? "Батарея полностью заряжена" : message, 2.6f); // Подсказка.
+                if (w.Player != null && w.Van != null && w.Van.Power != null) w.Van.Power.CancelRemoteChargeRequest(); // Снимаем ожидание запроса.
+                return; // Кристалл/ячейка остаются в руках/инвентаре.
+            }
+            string itemId = kind == 2 ? "energy_cell" : "crystal"; // Что списываем после успешного начисления.
+            if (w.Player != null && w.Player.Inventory != null && w.Player.Inventory.Remove(itemId, 1)) // Списываем предмет только сейчас.
+            {
+                if (w.Player.HandItems != null) w.Player.HandItems.RefreshNow(true); // Обновляем модель в руке.
+            }
+            if (w.Van != null && w.Van.Power != null) // Звук/свечение приёмника и снятие ожидания запроса.
+            {
+                w.Van.Power.ApplyRemoteRechargeFeedback(kind, rechargeCounter); // Мгновенный отклик у инициатора (снимок позже не задублирует звук).
+                w.Van.Power.CancelRemoteChargeRequest(); // Запрос завершён.
+            }
+            if (w.UI != null) // Сообщение инициатору.
+            {
+                float nowPct = w.Van != null && w.Van.Power != null ? w.Van.Power.chargePercent : 0f; // Текущий заряд из NetworkVariable.
+                w.UI.Toast(kind == 2 ? $"Энергоячейка израсходована: батарея +{Mathf.RoundToInt(added)}% (заряд {Mathf.RoundToInt(nowPct)}%)" : $"Кристалл израсходован: батарея плавно +{Mathf.RoundToInt(added)}% (заряд {Mathf.RoundToInt(nowPct)}%)", 3f); // Тост.
+            }
+        }
+
+        // v1.74: серверная запись заряда батареи в единую NetworkVariable (0..100%).
+        public void ServerSetBatteryCharge(float value)
+        {
+            if (!IsServerSide) return; // Только сервер.
+            float v = Mathf.Clamp(value, 0f, 100f); // 0..100%.
+            if (Mathf.Abs(BatteryCharge.Value - v) > 0.00005f) BatteryCharge.Value = v; // Обновляем при изменении.
         }
 
         // ——— Серверные сеттеры систем ———
@@ -520,6 +575,7 @@ namespace LunarVan // Пространство имён игры.
             RadioStation.Value = 0; RadioOn.Value = false; // Радио выключено.
             RadarScreenOn.Value = false; // Радар/ночное видение выключены.
             WorkbenchCrafting.Value = false; // Верстак в покое.
+            ServerSetBatteryCharge(100f); // v1.74: батарея новой экспедиции — 100%.
             SetDrivingState(0f, 0f, 0f, 0f, 0, false, false); // Движение сброшено.
             if (NetworkObject != null && NetworkObject.IsSpawned && NetworkObject.OwnerClientId != NetworkManager.ServerClientId) NetworkObject.ChangeOwnership(NetworkManager.ServerClientId); // Владение — серверу.
         }
@@ -538,7 +594,7 @@ namespace LunarVan // Пространство имён игры.
             if (HandbrakeThrottleNet.Value != handbrakeThrottle) HandbrakeThrottleNet.Value = handbrakeThrottle; // Газ на ручнике.
         }
 
-        [Rpc(SendTo.Server)] public void SubmitDrivingStateServerRpc(float steer, float throttle, float speed, float load01, byte flags, bool handbrake, bool handbrakeThrottle, RpcParams rpcParams = default)
+        [Rpc(SendTo.Server, Delivery = RpcDelivery.Unreliable)] public void SubmitDrivingStateServerRpc(float steer, float throttle, float speed, float load01, byte flags, bool handbrake, bool handbrakeThrottle, RpcParams rpcParams = default) // v1.73: быстрый канал без подтверждений (следующий тик через 50 мс повторит состояние).
         {
             if (!IsNetworkActive || !IsServer) return; // Только сервер.
             if (DriverClientId.Value != rpcParams.Receive.SenderClientId) return; // Принимаем только от текущего водителя.

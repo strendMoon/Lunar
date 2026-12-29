@@ -16,6 +16,7 @@ namespace LunarVan
         public override void OnNetworkSpawn()
         {
             AuthorityMode = AuthorityModes.Owner;
+            UseUnreliableDeltas = true; // v1.73: координаты/повороты — быстрый канал без подтверждений доставки.
             base.OnNetworkSpawn();
         }
     }

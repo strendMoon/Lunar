@@ -216,6 +216,7 @@ namespace LunarVan
                 for (int m = 0; m < src.Length; m++) { string mn = src[m] != null ? src[m].name : ""; int dot = mn.IndexOf('.'); if (dot > 0) mn = mn.Substring(0, dot); dst[m] = _matMap.TryGetValue(mn, out Material mapped) ? mapped : src[m]; }
                 mr.sharedMaterials = dst;
                 mr.shadowCastingMode = ShadowCastingMode.On; mr.receiveShadows = true;
+                if (smr != null) smr.updateWhenOffscreen = true; // v1.67: скины не отсекаются по сбитым bounds.
                 // Раскладываем по спискам экипировки/кастомизации.
                 if (hair >= 0) _hairVariants[hair].Add(mr.gameObject);
                 if (style >= 0) _outfitDetails[style].Add(mr.gameObject);
@@ -289,6 +290,7 @@ namespace LunarVan
             CacheFingers(); // v1.17: находим кости пальцев после материализации/загрузки сцены.
             AttachSocketToRightHandBone(); // v1.17.2: сокет — жёсткий ребёнок кости HandR.
             RebindSuitBodyBones(); // v1.17.3c: единый скафандр SuitBody — на логические пивоты.
+            ConfigureSkinnedRenderers(); // v1.67: updateWhenOffscreen=true на всех SkinnedMeshRenderer (без отсечения по bounds).
             if (!preview) BindRagdoll(); // v1.46: перепривязываем RagdollController к восстановленному телу.
         }
 
@@ -462,6 +464,12 @@ namespace LunarVan
         }
 
         static void SetMatColor(Material m, Color c) { if (m == null) return; if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c); if (m.HasProperty("_Color")) m.SetColor("_Color", c); }
+        // v1.67: все SkinnedMeshRenderer персонажа рендерятся вне зависимости от Bounds (лечит невидимость скинов после сетевого спавна/смены костей).
+        void ConfigureSkinnedRenderers()
+        {
+            SkinnedMeshRenderer[] smrs = GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < smrs.Length; i++) if (smrs[i] != null) smrs[i].updateWhenOffscreen = true;
+        }
 
         // v1.62: удалённый напарник (!IsOwner) ВСЕГДА полностью видим: первый вид (LocalHeadHidden/ShadowsOnly) запрещён.
         // Принудительно включает все активные SkinnedMeshRenderer/MeshRenderer модели космонавта, ставит им обычный режим теней (On)
@@ -474,10 +482,19 @@ namespace LunarVan
         {
             if (IsPreviewModel) return; // Превью-модель рюкзака не трогаем.
             RemoteVisibleOnly = true; _firstPerson = false; // Удалённый игрок (!IsOwner) никогда не в режиме 1-го лица.
+            // v1.67: все дочерние GameObject модели (кроме служебных NicknameTag/SuitBodyFirstPerson) принудительно активны (activeSelf = true).
+            Transform[] allTransforms = GetComponentsInChildren<Transform>(true);
+            for (int ti = 0; ti < allTransforms.Length; ti++)
+            {
+                Transform t = allTransforms[ti]; if (t == null || t == transform || t.gameObject.activeSelf) continue;
+                bool skip = false; for (Transform q = t; q != null && q != transform; q = q.parent) { if (q.name == "ThirdPersonHandSocket" || q.name == "NicknameTag" || q.name == "SuitBodyFirstPerson") { skip = true; break; } } // Предмет в руке/ник/служебный дубль не трогаем.
+                if (!skip) t.gameObject.SetActive(true);
+            }
             if (_headRoot != null) _headRoot.gameObject.SetActive(true); // Голова/шлем видны.
             if (_helmetRoot != null) _helmetRoot.gameObject.SetActive(true); // Шлем виден.
-            if (_bareHeadRoot != null) _bareHeadRoot.gameObject.SetActive(false); // Внутренняя голова/лицо скрыты (шлем всегда надет).
-            SetParts(_jacketParts, true); SetParts(_pantsParts, true); SetParts(_shoesParts, true); // Скафандр/сапоги включены.
+            SetParts(_jacketParts, true); SetParts(_pantsParts, true); SetParts(_shoesParts, true); SetParts(_backpackParts, true); // Скафандр/сапоги/рюкзак включены.
+            if (_armL != null) _armL.gameObject.SetActive(true); if (_armR != null) _armR.gameObject.SetActive(true); if (_elbowL != null) _elbowL.gameObject.SetActive(true); if (_elbowR != null) _elbowR.gameObject.SetActive(true); // Руки/кисти активны.
+            ConfigureSkinnedRenderers(); // updateWhenOffscreen = true на всех SkinnedMeshRenderer.
             ApplyHeadRendererMode(); // Голова и SuitBody — ShadowCastingMode.On (не ShadowsOnly), SuitBodyFirstPerson выключен.
             Renderer[] rs = GetComponentsInChildren<Renderer>(true); // Все рендереры тела.
             for (int i = 0; i < rs.Length; i++)
@@ -485,8 +502,10 @@ namespace LunarVan
                 Renderer r = rs[i]; if (r == null) continue; // Защита.
                 if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue; // Частицы/линии не трогаем.
                 if (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue; // Только меши космонавта.
-                if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный first-person дубль в 3-м лице не нужен.
-                r.enabled = true; // Принудительно включён (даже если GameObject временно неактивен — тогда рендер просто не рисуется, но флаг снят).
+                if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный first-person дубль в 3-м лице не нужен (у удалённого тела он не создаётся).
+                if (!r.gameObject.activeSelf) r.gameObject.SetActive(true); // v1.67: GameObject меша активен.
+                if (r is SkinnedMeshRenderer smrPart) smrPart.updateWhenOffscreen = true; // v1.67: не отсекаем скин по bounds.
+                r.enabled = true; // Принудительно включён.
                 r.shadowCastingMode = ShadowCastingMode.On; // Обычная видимая отрисовка (без LocalHeadHidden/ShadowsOnly).
                 r.receiveShadows = true; // Принимает тени.
                 if (r.gameObject.layer != 0) r.gameObject.layer = 0; // Стандартный видимый слой Default.
@@ -614,7 +633,8 @@ namespace LunarVan
             // v1.31: порядок костей строго совпадает с bindposes меша SuitBody (11 костей: ... LegR, LegRKnee, HandL, HandR).
             // Кольцо запястья на рукаве (50% Forearm + 50% Hand) тянется за кистью и не даёт щели на стыке с перчаткой.
             smr.bones = new[] { _torsoVisual, _armL, _elbowL, _armR, _elbowR, _legL, _kneeL, _legR, _kneeR, _handBoneL != null ? _handBoneL : _elbowL, _handBoneR != null ? _handBoneR : _elbowR };
-            smr.rootBone = _torsoVisual; SuitBodySkinned = true;
+            smr.rootBone = _torsoVisual; SuitBodySkinned = true; _suitBodySmr = smr;
+            smr.updateWhenOffscreen = true; // v1.67: скин SuitBody не отсекается по bounds при сетевом спавне/движении.
             SplitSuitBodyForFirstPerson(smr); // v1.28: отделяем руки (видны всегда) от торса/воротника/ног (скрываются в 1-м лице).
         }
 
@@ -623,7 +643,7 @@ namespace LunarVan
         // подмеш рисует дочерний SkinnedMeshRenderer на том же скелете. В 3-м лице дочерний рендерер выключен, основной — On.
         void SplitSuitBodyForFirstPerson(SkinnedMeshRenderer smr)
         {
-            if (!Application.isPlaying || _suitSplitDone || IsPreviewModel || smr == null || smr.sharedMesh == null) return; // Только в Play Mode (в Edit-бейке сохраняется исходный меш), не в превью и не повторно.
+            if (!Application.isPlaying || _suitSplitDone || IsPreviewModel || RemoteVisibleOnly || smr == null || smr.sharedMesh == null) return; // Только в Play Mode и не для удалённого тела (!IsOwner): у него нет служебного дубля 1-го лица.
             _suitBodySmr = smr; _suitFullMesh = smr.sharedMesh;
             Mesh src = smr.sharedMesh; BoneWeight[] bw = src.boneWeights; int[] all = src.triangles; // Исходный меш и веса костей.
             if (bw == null || bw.Length != src.vertexCount || all == null || all.Length < 3) return; // Нет скиннинга — не трогаем.
@@ -682,7 +702,7 @@ namespace LunarVan
             visGo.transform.localPosition = Vector3.zero; visGo.transform.localRotation = Quaternion.identity; visGo.transform.localScale = Vector3.one;
             SkinnedMeshRenderer vis = visGo.AddComponent<SkinnedMeshRenderer>();
             vis.sharedMesh = _suitFirstPersonMesh; vis.bones = smr.bones; vis.rootBone = smr.rootBone; vis.sharedMaterials = smr.sharedMaterials;
-            vis.updateWhenOffscreen = true; vis.quality = smr.quality; vis.lightProbeUsage = smr.lightProbeUsage; vis.reflectionProbeUsage = smr.reflectionProbeUsage;
+            vis.updateWhenOffscreen = true; vis.forceMatrixRecalculationPerRender = false; vis.quality = smr.quality; vis.lightProbeUsage = smr.lightProbeUsage; vis.reflectionProbeUsage = smr.reflectionProbeUsage;
             vis.motionVectorGenerationMode = smr.motionVectorGenerationMode; vis.allowOcclusionWhenDynamic = false;
             vis.shadowCastingMode = ShadowCastingMode.Off; vis.receiveShadows = true; vis.enabled = false;
             _suitFirstPersonSmr = vis;

@@ -183,7 +183,12 @@ namespace LunarVan // Пространство имён игры.
         static void HideLegacyRenderers(Transform root)
         {
             if (root == null) return;
-            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true)) if (r != null) r.enabled = false;
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                if (r.GetComponentInParent<PlayerBody>() != null || r.GetComponentInParent<CoopPlayerNetwork>() != null || r.GetComponentInParent<PlayerRig>() != null) continue; // v1.69: никогда не скрываем рендереры игроков, попавших в иерархию броневика.
+                r.enabled = false; // Скрываем только legacy-примитивы броневика.
+            }
         }
 
         static int CountBound(Transform[] arr) { int n = 0; for (int i = 0; i < arr.Length; i++) if (arr[i] != null) n++; return n; } // Сколько узлов привязано.
