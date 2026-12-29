@@ -261,6 +261,25 @@ namespace LunarVan // Пространство имён игры.
             }
         }
 
+        // v1.53: проверка площадки под гигантское кратерное кольцо (радиус ~68*scale): перепад высот не больше 6 м (без склонов/обрывов/каньонов).
+        // Возвращает минимальную высоту грунта под кольцом — по ней кольцо потом опускается до плотного контакта с землёй.
+        bool VistaRingFootingOk(Vector3 center, float scale, out float minH)
+        {
+            minH = float.MaxValue; float maxH = float.MinValue; float outer = 68f * scale; // Внешний радиус кольца в метрах.
+            for (int k = 0; k < 24; k++) // По азимуту.
+            {
+                float a = k * Mathf.PI * 2f / 24f, ca = Mathf.Cos(a), sa = Mathf.Sin(a); // Направление.
+                for (int r = 0; r < 5; r++) // От центра к внешнему краю кольца.
+                {
+                    float rr = outer * (r == 0 ? 0f : (r == 1 ? 0.35f : (r == 2 ? 0.65f : (r == 3 ? 0.9f : 1f)))); // Радиус выборки.
+                    float h = Planet.SurfaceHeight(center.x + ca * rr, center.z + sa * rr); // Высота грунта.
+                    if (h < minH) minH = h; if (h > maxH) maxH = h; // Диапазон.
+                }
+            }
+            if (maxH - minH > 6f) return false; // Перепад больше 6 м — склон/обрыв/каньон: кольцо висело бы в воздухе.
+            return true; // Площадка достаточно ровная.
+        }
+
         // ——— 2. Дальние ориентиры: гигантские шпили, упавший орбитальный модуль, огромные кратерные кольца ———
         void BuildVistaLandmarks(float L)
         {
@@ -320,15 +339,25 @@ namespace LunarVan // Пространство имён игры.
             {
                 if (rings[i, 0] > L - 80f) continue; // Вне маршрута.
                 float scale = rings[i, 2] * (L < 3000f ? 0.75f : 1f); // Масштаб.
-                float needDist = 42f * scale + 28f; Vector3 p = Vector3.zero; bool ringFound = false; // Нужна дистанция от любой трассы (внешний радиус + запас).
+                float needDist = 42f * scale + 28f; Vector3 p = Vector3.zero; bool ringFound = false; float ringMinH = 0f; // Нужна дистанция от любой трассы (внешний радиус + запас) и ровная площадка.
                 for (int att = 0; att < 8 && !ringFound; att++)
                 {
                     float latMag = rings[i, 1] * (L < 3000f ? 0.62f : 1f) + att * 18f; int sd = ((rings[i, 1] < 0f) ? -1 : 1) * ((att % 3 == 2) ? -1 : 1); Vector3 cand = Planet.RoutePointAt(rings[i, 0] + (att % 2) * 12f, sd * latMag); // Кандидат.
-                    if (VistaFarFromRoute(cand, needDist)) { p = cand; ringFound = true; } // Подходит.
+                    if (!VistaFarFromRoute(cand, needDist)) continue; // Слишком близко к трассе/периметру.
+                    if (!VistaRingFootingOk(cand, scale, out float minH)) continue; // v1.53: склон/обрыв/каньон под кольцом — гигантские овальные камни висели бы в воздухе, такое кольцо не ставим.
+                    p = cand; ringMinH = minH; ringFound = true; // Подходит.
                 }
                 if (!ringFound) continue; // Нет места.
                 Quaternion rot = Quaternion.Euler(0f, VRand() * 360f, 0f); // Разворот.
                 Transform model; Transform frame = VistaSpawn("CraterRing_01", $"VistaCraterRing_{VistaCraterRingCount + 1}", p + Vector3.down * 1.2f, rot, Vector3.one * scale, out model); if (frame == null) continue; // Спавн.
+                // v1.53: опускаем/поднимаем кольцо так, чтобы его нижняя геометрия плотно опиралась на самый низкий участок грунта под кольцом (ни один камень не висит в воздухе).
+                Renderer[] ringRends = frame.GetComponentsInChildren<Renderer>(true); // Все части кольца.
+                if (ringRends.Length > 0)
+                {
+                    Bounds rb = ringRends[0].bounds; for (int ri = 1; ri < ringRends.Length; ri++) if (ringRends[ri] != null) rb.Encapsulate(ringRends[ri].bounds); // Общий AABB кольца.
+                    float dy = (ringMinH - 0.2f) - rb.min.y; // Сдвиг по Y до контакта с грунтом.
+                    if (Mathf.Abs(dy) > 0.001f) frame.position += Vector3.up * dy; // Применяем.
+                }
                 VistaCraterRingCount++; // Счётчик.
                 VistaFinish(frame, model, "CraterRing_01", 28f * scale, 1, 3.0f, 1f, "Ring_Stones", "Ring_Spikes"); // LOD/дистанция.
                 AddDecorLight(frame, "CrystalLight", new Vector3(0f, 15f * scale, 0f), new Color(0.38f, 0.9f, 1f), 2.0f, 34f * scale); // Холодное свечение кристаллов кольца (High/Ultra).
@@ -367,11 +396,12 @@ namespace LunarVan // Пространство имён игры.
         Transform SpawnCarpet(string prefabName, string prefix, Vector3 groundPos, float yaw, float scale, int variantSeed)
         {
             Vector3 pos = new Vector3(groundPos.x, Planet.SurfaceHeight(groundPos.x, groundPos.z), groundPos.z); // Точно на поверхности.
+            if (prefabName.StartsWith("Crystal")) pos = CrystalGroundPoint(pos, 0f); // v1.57: мелкие кристаллы — по Raycast до рельефа.
             Quaternion rot = Quaternion.Euler(0f, yaw, 0f); // Случайный разворот вокруг Y.
             Transform model; Transform frame = VistaSpawn(prefabName, $"{prefix}_{VistaCarpetCount + 1}", pos, rot, Vector3.one * scale, out model); if (frame == null) return null; // Спавн.
             if (model != null) // Лёгкое заглубление в грунт, чтобы на склонах не было зазора под основанием.
             {
-                float sink = prefabName.StartsWith("RockBoulder") || prefabName.StartsWith("RockShard") ? 0.16f * scale : (prefabName == "PebbleCluster_01" ? 0.07f * scale : 0.04f * scale);
+                float sink = prefabName.StartsWith("RockBoulder") || prefabName.StartsWith("RockShard") ? 0.16f * scale : (prefabName == "PebbleCluster_01" ? 0.07f * scale : (prefabName.StartsWith("Crystal") ? CrystalGroundSink : 0.04f * scale)); // v1.57: кристаллы заглублены на 0.38 м.
                 model.localPosition = new Vector3(0f, -sink, 0f); // Модель чуть ниже фрейма (фрейм остаётся на поверхности).
             }
             // Категория/высота/дистанция/коллайдеры.
@@ -379,7 +409,7 @@ namespace LunarVan // Пространство имён игры.
             bool rock = prefabName.StartsWith("Rock") || prefabName.StartsWith("Pebble");
             bool cry = prefabName.StartsWith("Crystal");
             bool junk = prefabName.StartsWith("Rust") || prefabName.StartsWith("FallenTower") || prefabName.StartsWith("Concrete") || prefabName.StartsWith("OldContainer") || prefabName.StartsWith("Blink");
-            bool big = prefabName.StartsWith("Mushroom") || prefabName.StartsWith("OldContainer") || prefabName.StartsWith("FallenTower") || prefabName.StartsWith("Blink") || prefabName.StartsWith("RockBoulder") || prefabName.StartsWith("RustPipe") || prefabName.StartsWith("Concrete");
+            bool big = prefabName.StartsWith("Mushroom") || prefabName.StartsWith("OldContainer") || prefabName.StartsWith("FallenTower") || prefabName.StartsWith("Blink") || prefabName.StartsWith("Rock") || prefabName.StartsWith("Pebble") || prefabName.StartsWith("RustPipe") || prefabName.StartsWith("Concrete"); // v1.53: все камни/валуны/осколки/галька — крупный слой без pop-in.
             if (flora) VistaCarpetFloraCount++; else if (rock) VistaCarpetRockCount++; else if (cry) VistaCarpetCrystalCount++; // Счётчики.
             if (junk) { VistaCarpetJunkCount++; if (prefabName == "BlinkBeacon_01") VistaBeaconCount++; } // Хлам/маячки.
             VistaCarpetCount++; // Всего.

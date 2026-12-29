@@ -55,7 +55,7 @@ namespace LunarVan // Пространство имён игры.
         public const float ShadowNormalBias = 1.0f; // Normal Bias 1.0 — без полосатой ряби на рельефе.
         public static readonly Vector3 ShadowCascade4Split = new Vector3(0.10f, 0.25f, 0.50f); // Распределение 4 каскадов (10% / 25% / 50% / 100% дальности).
         public static readonly int[] FpsOptions = { 30, 60, 90, 120, 144, 240, -1 }; // Ограничение FPS (-1 = без ограничения).
-        public static readonly Vector2Int[] Resolutions = // Доступные разрешения (оконный режим).
+        public static readonly Vector2Int[] Resolutions = // Доступные разрешения для выбора в настройках (режим экрана задаётся отдельно: FullScreenWindow / ExclusiveFullScreen).
         {
             new Vector2Int(1280, 720), new Vector2Int(1600, 900), new Vector2Int(1920, 1080),
             new Vector2Int(2560, 1440), new Vector2Int(3840, 2160)
@@ -352,14 +352,24 @@ namespace LunarVan // Пространство имён игры.
             return q != null && q.isPressed; // Удерживается.
         }
 
-        // v1.46: нажата ли Пробел (KeyCode.Space) — подъём из ragdoll после 2.0 с (также прыжок в обычном режиме).
-        public static bool SimSpacePressed; // Тестовое нажатие Пробела.
+        // v1.46/v1.56: нажата ли Пробел (KeyCode.Space) — подъём из ragdoll после 2.0 с (только когда IsRagdoll && !IsDead && !IsDriving).
+        public static bool SimSpacePressed; // Тестовое нажатие Пробела (KeyDown, один кадр).
+        public static bool SimSpaceHeld; // v1.56: тестовое удержание Пробела (рабочий тормоз броневика за рулём).
         public static bool SpacePressed()
         {
             if (SimSpacePressed) return true; // Тестовое нажатие.
             Keyboard k = Keyboard.current; if (k == null) return false; // Нет клавиатуры.
             KeyControl space = k.spaceKey; // Физическая клавиша Пробел (KeyCode.Space).
-            return space != null && space.wasPressedThisFrame; // Нажата в этом кадре.
+            return space != null && space.wasPressedThisFrame; // Нажата в этом кадре (KeyDown).
+        }
+        // v1.56: удерживается ли Пробел (KeyCode.Space, аналог Input.GetKey) — рабочий тормоз броневика при IsDriving == true.
+        // Не конфликтует с подъёмом из ragdoll: там используется KeyDown (SpacePressed) и только при IsRagdoll && !IsDead && !IsDriving.
+        public static bool SpaceHeld()
+        {
+            if (SimSpaceHeld) return true; // Тестовое удержание.
+            Keyboard k = Keyboard.current; if (k == null) return false; // Нет клавиатуры.
+            KeyControl space = k.spaceKey; // Физическая клавиша Пробел (KeyCode.Space).
+            return space != null && space.isPressed; // Удерживается (Key).
         }
 
         // v1.52: нажат ли ЛКМ в этом кадре (наблюдение за напарником после гибели и др.).
@@ -512,7 +522,7 @@ namespace LunarVan // Пространство имён игры.
             int qi = EffectiveQualityIndex; // v1.36: в главном меню — принудительно Ультра (3), в игре — сохранённый выбор игрока.
             EnvQualityProfile q = EnvironmentQuality.Get(qi); // Профиль применяемого пресета (0 Низкое … 3 Ультра).
             QualitySettings.lodBias = q.LodBias; // Агрессивность LOD: Low 0.55 (ранний переход на простые модели) … Ultra 1.6.
-            QualitySettings.maximumLODLevel = q.MaxLODLevel; // Low = 1: все LODGroup сразу показывают упрощённый LOD (лёгкая геометрия).
+            QualitySettings.maximumLODLevel = q.MaxLODLevel; // v1.55: 0 на всех пресетах — полная модель LOD0 видна до порога 5% высоты экрана.
             QualitySettings.terrainTreeDistance = q.TreeDistance; // Глобальная дальность деревьев Terrain (Low 75 … Ultra 460 м); детальные дистанции Terrain применяет WorldQualityManager через PlanetTerrain.SetQuality.
             QualitySettings.shadows = q.ShadowQuality; // Тени: HardOnly на Low/Medium, All (мягкие) на High/Ultra.
             QualitySettings.shadowDistance = q.ShadowDistance; // v1.11: 40 (Низкие) / 80 (Средние) / 140 (Высокие) / 200 (Ультра) — жёсткая привязка к пресету.
@@ -556,13 +566,11 @@ namespace LunarVan // Пространство имён игры.
             catch { /* Свойство может отсутствовать в другой версии URP — не страшно. */ }
         }
 
-        // Применяет выбранное разрешение (оконный режим).
+        // v1.58: применение разрешения/режима экрана делегировано единому DisplaySettingsApplier (без жёсткого сброса в оконный режим).
+        // Используются только сохранённые игроком ширина/высота/режим, а до первого изменения — нативное разрешение + FullScreenWindow.
         public static void ApplyResolution()
         {
-            int idx = ResolutionIndex; // Индекс.
-            if (idx < 0) idx = FindResolutionIndex(Screen.width, Screen.height); // Если не выбран — ближайшее к текущему.
-            Vector2Int r = Resolutions[Mathf.Clamp(idx, 0, Resolutions.Length - 1)]; // Размер.
-            if (Screen.width != r.x || Screen.height != r.y) Screen.SetResolution(r.x, r.y, FullScreenMode.Windowed); // Меняем, если отличается.
+            DisplaySettingsApplier.ApplySavedDisplaySettings(); // Единая точка Screen.SetResolution во всём проекте.
         }
 
         // Находит ближайшее разрешение из списка к текущему.
@@ -584,7 +592,7 @@ namespace LunarVan // Пространство имён игры.
             ApplyAudioAndControls(); // Звук.
             ApplyQuality(); // Качество.
             ApplyFps(); // FPS.
-            if (ResolutionIndex >= 0) ApplyResolution(); // Разрешение меняем только если игрок явно выбрал его в настройках.
+            ApplyResolution(); // v1.58: всегда через DisplaySettingsApplier — сохранённые значения либо нативный дефолт (FullScreenWindow), без оконного сброса.
         }
     }
 }

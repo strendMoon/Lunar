@@ -12,7 +12,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
     public static class PrototypeSetup
     {
         const string ScenePath = "Assets/Scenes/LunarVan_Prototype.unity"; // Куда сохраняем сцену.
-        public const string BuildVersion = "v1.20.0"; // v1.20.0: актуальная версия Windows-билда (имя zip-архива и документации).
+        public const string BuildVersion = "v1.20.1"; // v1.20.1: актуальная версия Windows-билда (имя zip-архива и документации).
 
         // Пункт меню Unity: Lunar Board → Создать сцену прототипа.
         [MenuItem("Lunar Board/Создать сцену прототипа")]
@@ -311,7 +311,7 @@ namespace LunarVan.EditorTools // Отдельное пространство и
             PlayerSettings.companyName = "LunarVanTeam"; // Компания.
             PlayerSettings.productName = "Lunar Board"; // Имя продукта.
             LunarVan.EditorTools.AppIconSetup.Apply(); // v1.00: иконка приложения (AppIcon.png) для LunarVan.exe и проекта — перед каждой сборкой.
-            PlayerSettings.fullScreenMode = FullScreenMode.Windowed; // Оконный режим по умолчанию (удобно для проверки).
+            PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow; // v1.58: по умолчанию полный экран (FullScreenWindow), как задаёт DisplaySettingsApplier.
             PlayerSettings.defaultScreenWidth = 1600; // Ширина окна.
             PlayerSettings.defaultScreenHeight = 900; // Высота окна.
             PlayerSettings.resizableWindow = true; // Можно менять размер окна.

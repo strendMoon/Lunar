@@ -619,6 +619,17 @@ namespace LunarVan
             float z = e.z > 180f ? e.z - 360f : e.z; return hand == 0 ? z : -z;
         }
 
+        // v1.54: слой верхней части тела UpperBodyEquip (поза удержания предмета в правой руке) можно временно отключить (вес 0),
+        // чтобы в пассажирском кресле обе руки спокойно лежали на бёдрах/подлокотниках из клипа Seated, без «гармошки» перед лицом.
+        public float RightArmEquipLayerWeight => _animator != null ? _animator.GetLayerWeight(Mathf.Max(0, _animator.GetLayerIndex("UpperBodyEquip"))) : 0f; // Текущий вес слоя (для тестов/отладки).
+        public void SetRightArmEquipOverride(bool active)
+        {
+            if (_animator == null || !_animator.isActiveAndEnabled) return; // Нет Animator.
+            int idx = _animator.GetLayerIndex("UpperBodyEquip"); if (idx < 0) return; // Слоя нет (упрощённый контроллер).
+            float target = active ? 1f : 0f; // Полный вес или полностью прозрачный слой.
+            if (Mathf.Abs(_animator.GetLayerWeight(idx) - target) > 0.001f) _animator.SetLayerWeight(idx, target); // Применяем только при изменении.
+        }
+
         // ================= v1.22: настоящие руки космонавта на руле (two-bone IK, вес 1.0) =================
         // Включает/выключает удержание руля настоящими руками (водитель). Точки хвата — дочерние к вращающемуся SteeringWheel.
         public void SetDrivingWheelIK(bool active, Transform leftGrip, Transform rightGrip)

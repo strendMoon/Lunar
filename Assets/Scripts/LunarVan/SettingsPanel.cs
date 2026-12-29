@@ -142,25 +142,37 @@ namespace LunarVan // Пространство имён игры.
         // --- Вкладка «Графика» ---
         void BuildGraphics()
         {
-            // Разрешение.
-            if (GameSettings.ResolutionIndex < 0) GameSettings.ResolutionIndex = GameSettings.FindResolutionIndex(Screen.width, Screen.height); // Если не задано — ближайшее к текущему.
+            // v1.58: разрешение — из сохранённых настроек экрана (DisplaySettingsApplier), без принудительного оконного режима.
+            int tw, th; FullScreenMode tm; DisplaySettingsApplier.GetTargetDisplaySettings(out tw, out th, out tm); // Текущие целевые параметры экрана.
+            if (GameSettings.ResolutionIndex < 0) GameSettings.ResolutionIndex = GameSettings.FindResolutionIndex(tw, th); // Ближайший пункт списка к текущему разрешению.
             Text resText = null; // Объявляем заранее, чтобы лямбда могла обращаться к переменной.
-            resText = CyclerRow(0, "Разрешение", ResLabel(), d => { GameSettings.ResolutionIndex = (GameSettings.ResolutionIndex + d + GameSettings.Resolutions.Length) % GameSettings.Resolutions.Length; GameSettings.ApplyResolution(); GameSettings.Save(); resText.text = ResLabel(); }); // Циклер разрешения.
+            resText = CyclerRow(0, "Разрешение", ResLabel(), d =>
+            {
+                int cur = GameSettings.ResolutionIndex < 0 ? GameSettings.FindResolutionIndex(tw, th) : GameSettings.ResolutionIndex; // Текущий индекс.
+                cur = (cur + d + GameSettings.Resolutions.Length) % GameSettings.Resolutions.Length; // Следующий пункт.
+                GameSettings.ResolutionIndex = cur; // Запоминаем выбранный пункт.
+                Vector2Int r = GameSettings.Resolutions[cur]; // Ширина × высота.
+                DisplaySettingsApplier.SaveCustomDisplaySettings(r.x, r.y, DisplaySettingsApplier.CurrentMode, true); // v1.58: сохраняем и применяем с текущим режимом экрана.
+                GameSettings.Save(); resText.text = ResLabel(); // Профиль + обновляем подпись.
+            }); // Циклер разрешения.
             // Качество.
             Text qText = null; // Заранее.
             qText = CyclerRow(1, "Качество графики", GameSettings.QualityNames[GameSettings.QualityIndex], d => { GameSettings.QualityIndex = (GameSettings.QualityIndex + d + 4) % 4; GameSettings.ApplyQuality(); GameSettings.Save(); qText.text = GameSettings.QualityNames[GameSettings.QualityIndex]; }); // Циклер качества.
             // Ограничение FPS.
             Text fText = null; // Заранее.
             fText = CyclerRow(2, "Ограничение FPS", FpsLabel(), d => { GameSettings.FpsIndex = (GameSettings.FpsIndex + d + GameSettings.FpsOptions.Length) % GameSettings.FpsOptions.Length; GameSettings.ApplyFps(); GameSettings.Save(); fText.text = FpsLabel(); }); // Циклер FPS.
+            // v1.58: режим экрана — только FullScreenWindow / ExclusiveFullScreen (без оконного сброса).
+            Text modeText = null; // Заранее.
+            modeText = CyclerRow(3, "Режим экрана", DisplaySettingsApplier.ModeLabel(DisplaySettingsApplier.CurrentMode), d => { DisplaySettingsApplier.ToggleFullScreenMode(); modeText.text = DisplaySettingsApplier.ModeLabel(DisplaySettingsApplier.CurrentMode); }); // Переключатель режима экрана.
             // v0.98: ползунок силы покачивания камеры от первого лица (0% — полностью выключено, 100% — базовые амплитуды).
-            AudioRow(3, "Тряска камеры", Mathf.Clamp01(GameSettings.CameraShake), v => { GameSettings.SetCameraShake(v); GameSettings.Save(); }); // Сохраняется в PlayerPrefs и settings_profile.json, применяется мгновенно.
+            AudioRow(4, "Тряска камеры", Mathf.Clamp01(GameSettings.CameraShake), v => { GameSettings.SetCameraShake(v); GameSettings.Save(); }); // Сохраняется в PlayerPrefs и settings_profile.json, применяется мгновенно.
             AddLabel(_content, "Качество меняет в реальном времени только визуал: LOD и дальность рельефа, LOD Bias и максимальный LOD (на «Низком» — упрощённая геометрия), дистанции и плотность декора/флоры, детали и деревья Terrain, тени (на «Высоком»/«Ультра» — мягкие), окклюзию, огни кристаллов и маяков (на «Низком» только Emission), объёмную дымку и туман бури, частицы и постобработку. Коллайдеры дороги, мостов, скал, чекпоинты, почтоматы и кристальные жилы не меняются.\nТряска камеры: 0% — покачивание при ходьбе/беге полностью отключено, 100% — мягкий базовый Head Bobbing.", 0f, 338f, 1000f, 140f, 15, Muted, TextAnchor.UpperLeft);        }
 
         // Подпись текущего разрешения.
         string ResLabel()
         {
-            int i = Mathf.Clamp(GameSettings.ResolutionIndex, 0, GameSettings.Resolutions.Length - 1); // Индекс.
-            return GameSettings.Resolutions[i].x + " × " + GameSettings.Resolutions[i].y; // Строка.
+            int w, h; FullScreenMode m; DisplaySettingsApplier.GetTargetDisplaySettings(out w, out h, out m); // v1.58: фактическое целевое разрешение (сохранённое или нативное).
+            return w + " × " + h; // Строка.
         }
 
         // Подпись текущего лимита FPS.

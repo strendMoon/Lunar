@@ -268,7 +268,7 @@ namespace LunarVan // Пространство имён игры.
             }
             float rr = Mathf.Max(0.52f, size * 0.68f), rh = Mathf.Max(rr * 2f, h * 0.78f); // v1.09: твёрдая капсула на каждый валун/скалу (радиус и высота по габаритам).
             AddSolidCapsule(frame, new Vector3(0f, h * 0.40f, 0f), rr, rh); // Капсульный коллайдер (слой Prop): ни игрок, ни броневик не проходят сквозь валун.
-            AddDecorTag(frame.gameObject, size >= 2.6f ? 1 : 0, Mathf.Lerp(0.82f, 1.30f, Mathf.Clamp01(size / 4f)), 1f, new[] { "Foot" }); // Мелкий/крупный декор, на упрощённом LOD скрывается основание.
+            AddDecorTag(frame.gameObject, 1, Mathf.Lerp(0.82f, 1.30f, Mathf.Clamp01(size / 4f)), 1f, new[] { "Foot" }); // v1.53: ВСЕ скалы/валуны — крупные (LargeLandmarks, без дистанционного/окклюзионного скрытия); на упрощённом LOD скрывается основание.
             AddLodGroup(frame, h * 1.15f, a.GetComponent<Renderer>(), b.GetComponent<Renderer>()); // LODGroup: полный силуэт → 2 основные части.
         }
 
@@ -297,6 +297,7 @@ namespace LunarVan // Пространство имён игры.
         {
             DressCrystalCount++; DressObjectCount++; // Счётчики.
             Transform frame = DressFrame($"DressCrystal_{DressCrystalCount}", ground, DRand() * 360f); // Фрейм.
+            SinkCrystalFrame(frame); // v1.57: декоративные друзы тоже сажаются в грунт по Raycast с заглублением -0.38 м.
             Material cm = _dCrystals[Mathf.Clamp(colorIdx, 0, _dCrystals.Length - 1)]; // Цвет кристалла.
             GameObject mound = RuntimeKit.Primitive(PrimitiveType.Sphere, "Mound", frame, new Vector3(0f, size * 0.10f, 0f), new Vector3(size * 1.65f, size * 0.45f, size * 1.40f), _dRockDark, Layers.Prop, false, 0.22f, new Vector3(0f, DRand() * 180f, 0f)); // Каменное основание.
             GameObject core = RuntimeKit.Primitive(PrimitiveType.Cube, "Core", frame, new Vector3(0f, size * 1.02f, 0f), new Vector3(size * 0.46f, size * 2.04f, size * 0.46f), cm, Layers.Prop, false, 0.55f, new Vector3(Mathf.Lerp(-14f, 14f, DRand()), Mathf.Lerp(-30f, 30f, DRand()), Mathf.Lerp(-14f, 14f, DRand()))); // Центральный шард.

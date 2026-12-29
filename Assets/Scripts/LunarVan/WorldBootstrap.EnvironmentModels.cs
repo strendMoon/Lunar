@@ -219,8 +219,8 @@ namespace LunarVan // Пространство имён игры.
             LODGroup lg = root.GetComponent<LODGroup>(); if (lg == null) lg = root.gameObject.AddComponent<LODGroup>(); // Существующий или новый.
             if (lg == null) return; // Защита от дубликата/недоступности компонента.
             LOD[] lods = new LOD[2]; // Два уровня.
-            lods[0] = new LOD(0.20f, full.ToArray()); // Полный силуэт.
-            lods[1] = new LOD(0.005f, simple.ToArray()); // v1.36: упрощённый вдали; отсечение LODGroup не ближе 80 м.
+            lods[0] = new LOD(WorldBootstrap.LodFullTransition, full.ToArray()); // v1.55: полная модель (куст с плодами/основание) до 4% высоты экрана.
+            lods[1] = new LOD(WorldBootstrap.LodCullForHeight(height), simple.ToArray()); // v1.55: упрощённый вдали до 1% (растения/камни/пропсы) или 0.15% (крупные ориентиры), затем отсечение.
             lg.SetLODs(lods); lg.RecalculateBounds(); lg.size = Mathf.Max(lg.size, height); lg.fadeMode = LODFadeMode.None; // Применяем.
         }
 
@@ -318,7 +318,7 @@ namespace LunarVan // Пространство имён игры.
             if (segments != null) { segments.Clear(); segments.AddRange(shards); } // Новые сегменты для откола.
             core = newCore; rockBase = newRock; // Новые ядро и порода (порода остаётся после выработки).
             DecorTag tag = frame.GetComponent<DecorTag>(); if (tag != null) tag.DetailChildNames = new string[0]; // Осколки жилы не скрываем как «детали» (они откалываются физически).
-            if (frame.GetComponent<LODGroup>() != null) SetEnvironmentLod(frame, lb.size.y, ActiveVisualRenderers(model), RendererDeep(model, "RockBase"), RendererDeep(model, "Core")); // LODGroup: обновляем существующий; у полей/кластеров его добавит вызывающий код или BuildWorldOptimizations.
+            // v1.57: LODGroup жилы (RockBase + Core в LOD1) настраивает AttachVein → EnsureCrystalVeinLod после Initialize.
             EnvModelCrystalCount++; RegisterEnvModel(model); return true; // Заменено.
         }
 

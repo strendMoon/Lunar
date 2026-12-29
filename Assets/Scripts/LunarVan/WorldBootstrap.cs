@@ -1631,7 +1631,7 @@ namespace LunarVan // Пространство имён игры.
                 float lat = (LunarMath.Next01(ref st) < 0.5f ? -1f : 1f) * Mathf.Lerp(8f, 20f, LunarMath.Next01(ref st)); // Сторона и удалённость от дороги.
                 Vector3 dir = RouteOffsetDir(s + LunarMath.Next01(ref st) * 22f, lat); // Точка на поверхности.
                 Transform frame = MakeSurfaceFrame($"Rock_{s:0}", dir, RoadForwardAt(s), _worldRoot); // Фрейм.
-                AddDecorTag(frame.gameObject, 0, 1f, 1f); // Камень — мелкий декор (дистанция отрисовки зависит от качества).
+                AddDecorTag(frame.gameObject, 1, 1f, 1f); // v1.53: крупные камни — на слой крупных ориентиров (без резкого появления/исчезновения).
                 string model = rocks[(int)(LunarMath.Next01(ref st) * rocks.Length) % rocks.Length]; // Выбор модели.
                 float scale = model.StartsWith("rock_large") ? Mathf.Lerp(2.4f, 4.2f, LunarMath.Next01(ref st)) : Mathf.Lerp(2.2f, 3.6f, LunarMath.Next01(ref st)); // Размер.
                 AddSolidSphere(frame, new Vector3(0f, 0.75f, 0f), scale * 0.62f); // Простой сферический коллайдер камня.
@@ -1642,7 +1642,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 Vector3 dir = RouteOffsetDir(s, lat); // Направление.
                 Transform frame = MakeSurfaceFrame("StartRock_" + model + s, dir, RoadForwardAt(s), _worldRoot); // Фрейм.
-                AddDecorTag(frame.gameObject, 0, 1.3f, 1f); // Стартовые камни — мелкий декор с чуть большей дистанцией.
+                AddDecorTag(frame.gameObject, 1, 1.3f, 1f); // v1.53: стартовые камни — крупный декор (без дистанционного скрытия).
                 AddSolidSphere(frame, new Vector3(0f, 0.75f, 0f), scale * 0.62f); // Простой сферический коллайдер камня.
                 RuntimeKit.Kenney("SpaceKit", model, frame, new Vector3(0f, 0.05f, 0f), scale, Quaternion.Euler(0f, s * 17f, 0f)); // Модель.
             }
@@ -1687,6 +1687,7 @@ namespace LunarVan // Пространство имён игры.
                 }
                 Vector3 ground = RouteOffsetDir(s, lat); // Точка на грунте.
                 Transform frame = MakeSurfaceFrame($"CrystalField_{ci}", ground, RoadForwardAt(s), _worldRoot); // Фрейм поля.
+                SinkCrystalFrame(frame); // v1.57: Raycast до рельефа и заглубление основания на 0.38 м — кристалл не висит над склоном.
                 AddDecorTag(frame.gameObject, 1, 1.0f, 1f, new[] { "ShardSmallA", "ShardSmallB" }); // Крупный декор; на упрощённом LOD мелкие шарды скрываются.
                 AddSolidSphere(frame, new Vector3(0f, 0.9f, 0f), 2.3f); // Простой сферический коллайдер кристального поля.
                 int colorIdx = (ci + CurrentSeed) & 3; // Индекс цвета поля.
@@ -1857,6 +1858,7 @@ namespace LunarVan // Пространство имён игры.
                         AddSolidSphere(frame, new Vector3(0f, 1.2f, 0f), 2.4f); // Примитивный сферический коллайдер грота.
                         AddDecorLight(frame, "CrystalLight", new Vector3(0f, 2.8f, 0f), new Color(0.36f, 0.9f, 1f), 1.7f, 10.5f); // Основная подсветка.
                         AddDecorLight(frame, "CrystalLightMinor", new Vector3(2.2f, 1.4f, 1.5f), new Color(0.65f, 0.45f, 1f), 1.0f, 7f); // Второстепенная подсветка.
+                        SinkCrystalFrame(frame); // v1.57: грот-жила сажается в грунт по Raycast с заглублением основания на 0.38 м.
                         _pendingGrottos.Add(new PendingGrotto { Frame = frame, Core = coreGo.transform, Rock = moundGo.transform, Shards = grottoShards }); // Кристальный грот — добываемая жила; регистрируем после полей/кластеров (AttachPendingGrottos).
                         break;
                     }
@@ -2139,6 +2141,7 @@ namespace LunarVan // Пространство имён игры.
                 float lat = side * Mathf.Lerp(15f, 30f, LunarMath.Next01(ref st)); // 15–30 м от колеи.
                 Vector3 dir = RouteOffsetDir(s + (LunarMath.Next01(ref st) - 0.5f) * 14f, lat); // Точка.
                 Transform frame = MakeSurfaceFrame($"RiftCrystal_{riftCrystalIdx}", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм.
+                SinkCrystalFrame(frame); // v1.57: плотная посадка в грунт (Raycast, -0.38 м).
                 Material cm = (riftCrystalIdx % 3 == 0) ? crystalAmber : ((riftCrystalIdx % 3 == 1) ? crystalCyan : crystalViolet); // Цвет.
                 BuildCrystalCluster(frame, ref st, stoneDark, cm, Mathf.Lerp(0.9f, 1.6f, LunarMath.Next01(ref st))); // Крупный кластер.
                 AddSolidSphere(frame, new Vector3(0f, 1.4f, 0f), 2.2f); // Коллайдер.
@@ -2204,6 +2207,7 @@ namespace LunarVan // Пространство имён игры.
                 float lat = side * Mathf.Lerp(16f, 30f, LunarMath.Next01(ref st)); // 16–30 м от колеи.
                 Vector3 dir = RouteOffsetDir(s + (LunarMath.Next01(ref st) - 0.5f) * 14f, lat); // Точка.
                 Transform frame = MakeSurfaceFrame($"BigCrystal_{bigCrystalIdx}", dir, RoadForwardAt(s), _worldRoot, 0.02f); // Фрейм.
+                SinkCrystalFrame(frame); // v1.57: плотная посадка в грунт (Raycast, -0.38 м).
                 Material cm = (bigCrystalIdx % 3 == 0) ? crystalAmber : ((bigCrystalIdx % 3 == 1) ? crystalCyan : crystalViolet); // Цвет.
                 BuildCrystalCluster(frame, ref st, stoneDark, cm, Mathf.Lerp(1.3f, 2.2f, LunarMath.Next01(ref st))); // Большой кластер.
                 AddSolidCapsule(frame, new Vector3(0f, 2.2f, 0f), 1.3f, 4.4f); // Коллайдер.
@@ -2405,6 +2409,36 @@ namespace LunarVan // Пространство имён игры.
             AttachVein(frame, core.transform, mound.transform, segs, 120f); // v0.23: крупный кластер — добываемая жила с прочностью.
         }
 
+        public const float CrystalGroundSink = 0.38f; // v1.59: заглубление каменной подложки/основания кристалла в грунт, м (0.35–0.45).
+
+        // v1.57: точка установки кристалла по Raycast до поверхности рельефа с заглублением основания (fallback — высота Terrain).
+        Vector3 CrystalGroundPoint(Vector3 approx, float sink = CrystalGroundSink)
+        {
+            int mask = (1 << Layers.Terrain) | (1 << Layers.Step); // Только твёрдый рельеф/ступени.
+            Vector3 origin = new Vector3(approx.x, approx.y + 6f, approx.z); // Старт чуть выше точки.
+            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 24f, mask, QueryTriggerInteraction.Ignore)) return hit.point + Vector3.down * sink; // Точный контакт с рельефом - заглубление.
+            if (Planet != null) return new Vector3(approx.x, Planet.SurfaceHeight(approx.x, approx.z) - sink, approx.z); // Аналитический fallback.
+            return approx + Vector3.down * sink; // Крайний случай.
+        }
+        // Сажает фрейм кристалла на грунт (по вертикали, X/Z не меняются).
+        void SinkCrystalFrame(Transform frame, float sink = CrystalGroundSink) { if (frame != null) frame.position = CrystalGroundPoint(frame.position, sink); }
+
+        // v1.57: LOD жилы — каменная подложка (RockBase) и ядро (Core) входят в упрощённый LOD1 и в тот же слой/дальность, что и кристалл,
+        // поэтому основание никогда не исчезает раньше светящихся шардов (никаких «левитирующих» кристаллов вдалеке).
+        void EnsureCrystalVeinLod(Transform frame, Transform rockBase, Transform core)
+        {
+            if (frame == null) return; // Нет фрейма.
+            Renderer[] all = ActiveVisualRenderers(frame); if (all == null || all.Length < 2) return; // Одиночному рендереру LOD не нужен.
+            List<Renderer> simple = new List<Renderer>(); // Упрощённый набор: подложка + ядро.
+            Renderer rRock = rockBase != null ? (rockBase.GetComponent<Renderer>() != null ? rockBase.GetComponent<Renderer>() : rockBase.GetComponentInChildren<Renderer>(true)) : null;
+            Renderer rCore = core != null ? (core.GetComponent<Renderer>() != null ? core.GetComponent<Renderer>() : core.GetComponentInChildren<Renderer>(true)) : null;
+            if (rRock != null && System.Array.IndexOf(all, rRock) >= 0) simple.Add(rRock); // Каменное основание обязательно остаётся в LOD1.
+            if (rCore != null && !simple.Contains(rCore) && System.Array.IndexOf(all, rCore) >= 0) simple.Add(rCore); // Ядро кристалла.
+            if (simple.Count == 0) return; // Нет обязательных частей — не трогаем LOD.
+            Bounds b; float h = TryVisualBounds(all, out b) ? Mathf.Max(1f, b.size.y) : 1f; // Высота для расчёта экранной доли.
+            SetEnvironmentLod(frame, h, all, simple.ToArray()); // Единый LODGroup с подложкой в каждом уровне.
+        }
+
         // v0.23: превращает кристаллический кластер во фрейме в добываемую жилу CrystalVein и регистрирует её в мире.
         CrystalVein AttachVein(Transform frame, Transform core, Transform rockBase, List<Transform> segments, float maxDurability)
         {
@@ -2413,6 +2447,7 @@ namespace LunarVan // Пространство имён игры.
             SwapCrystalVeinModel(frame, ref core, ref rockBase, segments); // v0.45: визуал жилы — CrystalVein_Cluster (RockBase/Core/Shard_0..3), старые примитивы скрыты; контракт откола сохранён.
             CrystalVein vein = frame.gameObject.GetComponent<CrystalVein>(); if (vein == null) vein = frame.gameObject.AddComponent<CrystalVein>(); // Компонент жилы.
             vein.Initialize(this, _veins.Count, rockBase, core, segments, maxDurability); // Инициализация (прочность, материалы, искры).
+            EnsureCrystalVeinLod(frame, rockBase, core); // v1.57: подложка и ядро в одном LODGroup/слое — подложка не пропадает раньше кристалла.
             _veins.Add(vein); // В список мира.
             return vein; // Готово.
         }
@@ -2565,10 +2600,20 @@ namespace LunarVan // Пространство имён игры.
             for (int i = 0; i < rs.Length; i++) { Renderer r = rs[i]; if (r != null) EnqueueRenderLayer(r.gameObject, layer); } // В очередь.
         }
 
+        // v1.55: пороги LODGroup для растительности (кусты с плодами, трава, грибы), мелких камней и пропсов.
+        // LOD0→LOD1 — 4% высоты экрана (диапазон 0.04–0.06): полная модель с плодами/основанием не переключается в упор перед игроком;
+        // LOD1→Culled — 1% (диапазон 0.01–0.015). Крупные ориентиры (выше 10 м) сохраняют прежнюю максимальную дальность (0.0015).
+        public const float LodFullTransition = 0.04f; // screenRelativeTransitionHeight перехода LOD0 → LOD1 (0.04–0.06).
+        public const float LodCullTransition = 0.01f; // screenRelativeTransitionHeight отсечения LOD1 → Culled для растительности/камней/пропсов (0.01–0.015).
+        public const float LodLandmarkCullTransition = 0.0015f; // Крупные объекты/ориентиры (≥ 10 м) — прежняя максимальная дальность видимости.
+        public const float LodSmallHeightThreshold = 10f; // Порог высоты (м): ниже — растения/камни/пропсы, выше — крупные ориентиры.
+        public static float LodCullForHeight(float height) => height >= LodSmallHeightThreshold ? LodLandmarkCullTransition : LodCullTransition; // Выбор порога отсечения по габариту.
+
         // Добавляет LODGroup крупному объекту: LOD0 — все рендереры, LOD1 — упрощённый набор (ствол/корпус/опоры), далее отсечение.
         void AddLodGroup(Transform root, float height, params Renderer[] simplified)
         {
             if (root == null) return; // Нет объекта.
+            LODGroup existing = root.GetComponent<LODGroup>(); if (existing != null) { existing.size = Mathf.Max(existing.size, height); return; } // v1.57: не дублируем и не перезаписываем уже настроенный LOD (например, у жил с RockBase в LOD1).
             Renderer[] raw = root.GetComponentsInChildren<Renderer>(true); // Все рендереры объекта.
             List<Renderer> meshRenderers = new List<Renderer>(); // Только геометрия: частицы/линии LODGroup не переключает.
             for (int i = 0; i < raw.Length; i++) { Renderer rr = raw[i]; if (rr != null && !(rr is ParticleSystemRenderer) && !(rr is TrailRenderer) && !(rr is LineRenderer)) meshRenderers.Add(rr); } // Фильтр.
@@ -2576,7 +2621,7 @@ namespace LunarVan // Пространство имён игры.
             if (all.Length < 2) return; // Для одного рендерера LODGroup не требуется.
             if (simplified == null || simplified.Length == 0) // Упрощённый набор не задан — выбираем основные части автоматически.
             {
-                string[] mainNames = { "Trunk", "Deck", "Pillar", "DerrickLeg", "TrussLeg", "ContainerBody", "Container", "Stem", "StoneCore", "Core", "Mound", "Lintel", "Base", "ConeLow" }; // Имена основных частей.
+                string[] mainNames = { "Trunk", "Deck", "Pillar", "DerrickLeg", "TrussLeg", "ContainerBody", "Container", "Stem", "StoneCore", "RockBase", "Core", "Mound", "Lintel", "Base", "ConeLow" }; // Имена основных частей.
                 List<Renderer> chosen = new List<Renderer>(); // Выбранные рендереры.
                 int target = Mathf.Max(1, Mathf.Min(all.Length - 1, all.Length / 3)); // Сколько оставить в упрощённом LOD.
                 for (int n = 0; n < mainNames.Length && chosen.Count < target; n++) // По приоритету имён.
@@ -2592,8 +2637,8 @@ namespace LunarVan // Пространство имён игры.
             simplified = filtered.ToArray(); // Итог.
             LODGroup lg = root.gameObject.AddComponent<LODGroup>(); // Компонент LODGroup.
             LOD[] lods = new LOD[2]; // Два уровня: полный и упрощённый.
-            lods[0] = new LOD(0.20f, all); // Полный силуэт вблизи и на среднем плане (с учётом QualitySettings.lodBias).
-            lods[1] = new LOD(0.005f, simplified); // v1.36: упрощённый силуэт вдали; отсечение LODGroup не ближе 80 м (дальше работает layerCullDistances).
+            lods[0] = new LOD(LodFullTransition, all); // v1.55: полный силуэт с плодами/деталями до 4% высоты экрана (не переключается в упор перед игроком).
+            lods[1] = new LOD(LodCullForHeight(height), simplified); // v1.55: упрощённый силуэт до 1% (растения/камни/пропсы) или 0.15% (крупные ориентиры), затем отсечение.
             lg.SetLODs(lods); // Применяем.
             lg.RecalculateBounds(); // Пересчитываем границы.
             lg.size = Mathf.Max(lg.size, height); // Габарит для расчёта экранной доли.

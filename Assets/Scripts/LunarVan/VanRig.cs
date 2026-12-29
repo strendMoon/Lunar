@@ -32,6 +32,10 @@ namespace LunarVan // Пространство имён игры.
         internal void SetNetworkSync(VanNetworkSync sync) { NetSync = sync; } // v1.42: привязка из VanNetworkSync.BindVan.
         // v1.10: ручник и физика восхождения (для HUD/сети/тестов).
         public bool HandbrakeOn => _handbrakeLatched; // Ручник затянут.
+        // v1.56: рабочий тормоз (удержание Space/KeyCode.Space за рулём) — действует на все 4 колеса, не конфликтует с ragdoll/прыжком.
+        public const float ServiceBrakeForceMax = 32000f; // Суммарная тормозная сила рабочего тормоза, Н (4 × 8000 Н).
+        public bool ServiceBrakeHeld => _serviceBrakeHeld; // Удерживается ли Space (рабочий тормоз активен).
+        public float BrakeInput => _serviceBrakeHeld ? 1f : 0f; // 0..1 — ввод рабочего тормоза (для HUD/тестов/сети).
         public bool HandbrakeThrottleHeld => _handbrakeLatched && (RemoteDriven ? _remoteHandbrakeThrottle : (InputEnabled && !_parked && Mathf.Abs(_throttle) > 0.06f)); // Газ на затянутом ручнике (колёса стоят, двигатель раскручивается).
         public float Uphill01 { get; private set; } // v1.10: нормированный подъём впереди 0..1 (1 = уклон ≥10%).
         public float CurrentTorqueBoost { get; private set; } = 1f; // v1.10: применённый множитель низкооборотистого момента × подъём.
@@ -46,8 +50,9 @@ namespace LunarVan // Пространство имён игры.
         public AudioSource BridgeCreakSource => _bridgeCreakSource; // 3D-источник скрипа (SFX).
         public int HandbrakeSoundPlays { get; private set; } // v1.10: сколько раз проиграна трещотка (тесты).
         public Camera CockpitCamera => _cockpitCamera; // Камера водителя.
-        // v0.51: точки посадки (глаз) водителя и переднего пассажира. DriverSeatAnchor — эталон (точка глаз водителя, строго вперёд);
-        // PassengerSeatAnchor — зеркальный: X = -driverAnchor.localPosition.x, те же Y (высота глаз) и Z (вынос вперёд), localRotation = identity.
+        // v0.51/v1.54: точки посадки водителя и переднего пассажира. DriverSeatAnchor — эталон (строго вперёд);
+        // PassengerSeatAnchor — зеркальный по X и сдвинут вперёд (Z=2.02), чтобы спина/рюкзак не проваливались в спинку кресла; localRotation = identity.
+        // PassengerEyeAnchor — реальная точка глаз/камеры сидящего пассажира (высота глаз 1.07 м от корня + 0.16 м вперёд перед визором).
         public const float DashboardDetailScale = 1.06f; // v1.37: мелкие детали приборки/консоли (кнопки, шкалы, тумблеры) чуть крупнее — читаются солиднее.
         public const float SeatBackShift = 0.24f; // v1.28: кресла водителя/пассажира отодвинуты назад от торпедо на 0.24 м (в диапазоне 0.22–0.28).
         public static readonly Vector3 DriverSeatAnchorLocalPosition = new Vector3(-0.68f, 2.89f, 1.95f); // v1.29: точка посадки/глаз водителя: +0.03 вверх и +0.07 вперёд от v1.28 (2.86, 1.88) — рюкзак и бёдра не проваливаются в спинку/подушку.
@@ -55,9 +60,19 @@ namespace LunarVan // Пространство имён игры.
         public static readonly Vector3 PassengerSeatLocalPosition = new Vector3(0.68f, 1.345f, 1.81f); // v1.28: зеркально водительскому (X=+0.68, Z=1.81) — проход между креслами сохранён.
         public static readonly Vector3 DriverEyeAnchorOffset = new Vector3(0f, 0.05f, 0.08f); // v1.28: камера водителя чуть вперёд (+0.08 м) и вверх (+0.05 м) перед воротником скафандра.
         public static readonly Vector3 DriverEyeAnchorLocalPosition = DriverSeatAnchorLocalPosition + DriverEyeAnchorOffset; // v1.28: (-0.68, 2.91, 1.96) — точка глаз/камеры водителя (CockpitCamera).
+        // v1.54: пассажирское кресло. Точка посадки сдвинута на +0.07 м вперёд относительно зеркала водителя (Z=2.02), чтобы спина и рюкзак
+        // не проваливались в спинку кресла. Реальная высота глаз сидящего персонажа = 1.07 м от корня (Seated: HeadRoot 0.999 + 0.07),
+        // а камера 1-го лица вынесена на 0.16 м вперёд по +Z перед визором шлема (PassengerEyeAnchor).
+        public const float PassengerCameraForwardOffset = 0.16f; // Вынос камеры пассажира вперёд по +Z перед визором, м.
+        public const float SeatedEyeHeight = 1.07f; // Высота глаз сидящего персонажа относительно корня тела, м (как в клипе Seated).
+        public static readonly Vector3 PassengerBodyRootLocalPosition = new Vector3(0.68f, 1.27f, 2.02f); // Корень сидящего тела пассажира в осях фургона (сдвинут вперёд, спина/ранец не в спинке).
+        public static readonly Vector3 PassengerSeatAnchorLocalPosition = new Vector3(0.68f, 2.89f, 2.02f); // Точка посадки пассажира (корень = anchor - up*VanEyeHeight = 1.27).
+        public static readonly Vector3 PassengerEyeAnchorOffset = new Vector3(0f, SeatedEyeHeight, PassengerCameraForwardOffset); // Смещение камеры от корня сидящего тела: вверх на уровень глаз и вперёд 0.16 м.
+        public static readonly Vector3 PassengerEyeAnchorLocalPosition = PassengerBodyRootLocalPosition + PassengerEyeAnchorOffset; // (0.68, 2.34, 2.18) — реальная точка глаз/камеры пассажира.
         public Transform DriverSeatAnchor => _driverSeatAnchor; // Точка посадки/глаз водителя (эталон).
         public Transform DriverEyeAnchor => _driverEyeAnchor; // v1.28: точка камеры водителя (чуть вперёд/вверх от посадочной точки, перед воротником).
-        public Transform PassengerSeatAnchor => _passengerSeatAnchor; // Зеркальная точка посадки/глаз пассажира (смотрит строго вперёд).
+        public Transform PassengerSeatAnchor => _passengerSeatAnchor; // Точка посадки пассажира (сдвинута вперёд v1.54).
+        public Transform PassengerEyeAnchor => _passengerEyeAnchor; // v1.54: реальная точка глаз/камеры пассажира перед визором шлема.
         public Light[] Headlights => _headlights; // v0.65: четыре реальных Spot Light в круглых фарах на решётке — пробиваются сквозь пыльную бурю.
         public Vector3 PlanetUp => LunarMath.Up(transform.position, World.Planet.Center); // Нормаль планеты.
 
@@ -91,6 +106,7 @@ namespace LunarVan // Пространство имён игры.
         float _throttle, _steer; // Ввод.
         bool _handbrakeLatched; // v1.10: ручник затянут (защёлка, переключается P; сохраняется после выхода водителя).
         bool _remoteHandbrakeThrottle; // v1.10: удалённый водитель жмёт газ при затянутом ручнике (для звука/состояния).
+        bool _serviceBrakeHeld; // v1.56: Space удерживается водителем — рабочий тормоз на все колёса.
         float _handbrakeSoundCooldown; // v1.10: антидребезг звука трещотки.
         float _steerSmooth; // Сглаженный угол передних колёс.
         bool _steerReturning; // v1.06: клавиши поворота отпущены — руль и колёса плавно возвращаются в 0°.
@@ -228,7 +244,7 @@ namespace LunarVan // Пространство имён игры.
         readonly Transform[] _shockRings = new Transform[12]; // Пружинные кольца на амортизаторах (по 3 на колесо).
         Mesh _shockRingMesh; // Общий меш кольца пружины.
         Camera _cockpitCamera; // Камера водителя.
-        Transform _driverSeatAnchor, _passengerSeatAnchor, _driverEyeAnchor; // v0.51: точки посадки/глаз водителя и пассажира; v1.28: + точка камеры водителя.
+        Transform _driverSeatAnchor, _passengerSeatAnchor, _driverEyeAnchor, _passengerEyeAnchor; // v0.51: точки посадки/глаз водителя и пассажира; v1.28/v1.54: + точки камер. водителя.
         readonly Light[] _headlights = new Light[4]; // v0.65: 4 круглые фары (внешняя/внутренняя слева и справа) — реальные Spot Lights из линз FBX-решётки.
         // Локальные координаты центров 4 круглых фар FBX-модели (Hull_Headlights: x ±1.245 / ±0.845, y 1.50, линза z≈4.94) — свет строго из линз.
         static readonly Vector3[] HeadlightLensLocalPositions = { new Vector3(-1.245f, 1.50f, 4.955f), new Vector3(-0.845f, 1.50f, 4.955f), new Vector3(0.845f, 1.50f, 4.955f), new Vector3(1.245f, 1.50f, 4.955f) };
@@ -881,11 +897,12 @@ namespace LunarVan // Пространство имён игры.
         {
             _driverSeatAnchor = RuntimeKit.Child("DriverSeatAnchor", transform, DriverSeatAnchorLocalPosition); // Эталон — точка глаз водителя.
             _driverSeatAnchor.localRotation = Quaternion.identity; // Строго вперёд.
-            Vector3 d = _driverSeatAnchor.localPosition; // Локальные координаты эталона.
-            _passengerSeatAnchor = RuntimeKit.Child("PassengerSeatAnchor", transform, new Vector3(-d.x, d.y, d.z)); // X = -driverAnchor.x, те же Y (высота глаз) и Z (вынос вперёд).
+            _passengerSeatAnchor = RuntimeKit.Child("PassengerSeatAnchor", transform, PassengerSeatAnchorLocalPosition); // v1.54: точка посадки пассажира сдвинута вперёд (+0.07 м к зеркалу водителя) — спина/ранец не в спинке кресла.
             _passengerSeatAnchor.localRotation = Quaternion.identity; // Смотрит строго вперёд, без наклона/крена.
             _driverEyeAnchor = RuntimeKit.Child("DriverEyeAnchor", transform, DriverEyeAnchorLocalPosition); // v1.28: камера водителя: +0.08 м вперёд и +0.05 м вверх от посадочной точки, перед воротником.
             _driverEyeAnchor.localRotation = Quaternion.identity; // Строго вперёд.
+            _passengerEyeAnchor = RuntimeKit.Child("PassengerEyeAnchor", transform, PassengerEyeAnchorLocalPosition); // v1.54: реальный уровень глаз сидящего пассажира (1.27+1.07) и +0.16 м вперёд перед визором.
+            _passengerEyeAnchor.localRotation = Quaternion.identity; // Строго вперёд.
         }
 
         // Грубый сварной шов: выступающая полоса + «капли» металла вдоль неё (декор, без коллайдеров).
@@ -3401,6 +3418,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (World == null || _rb == null) return; // Не готово.
             if (Time.timeScale <= 0f) return; // v1.14: полная пауза только в одиночке (в коопе время 1f, мир и физика фургона продолжаются под меню).
+            _serviceBrakeHeld = false; // v1.56: по умолчанию рабочий тормоз отпущен; активируется только в блоке ввода водителя ниже.
             float dt = Time.deltaTime; // Шаг.
             // v0.32: кузов ведёт водитель (хост/клиент), остальные плавно интерполируют позицию/поворот и крутят колёса.
             if (_remoteDriven) // Удалённое движение.
@@ -3434,6 +3452,7 @@ namespace LunarVan // Пространство имён игры.
                 if (GameSettings.Held(GameAction.Right)) targetSteer += 1f; // Вправо.
                 if (GameSettings.Held(GameAction.Left)) targetSteer -= 1f; // Влево.
                 if (GameSettings.HandbrakePressed()) ToggleHandbrake(!_handbrakeLatched); // v1.10: P (KeyCode.P, русская «З») — ручник вкл/выкл, только за рулём.
+                _serviceBrakeHeld = GameSettings.SpaceHeld(); // v1.56: удержание Space (KeyCode.Space) — рабочий тормоз на все колёса; KeyDown из ragdoll сюда не попадает (за рулём IsDriving == true).
                 if (GameSettings.Held(GameAction.SelfRight)) // Поставить на колёса (удержание).
                 {
                     _resetHold += dt; // Копим.
@@ -3614,6 +3633,7 @@ namespace LunarVan // Пространство имён игры.
             float forwardSpeed = Vector3.Dot(_rb.linearVelocity, fwd); // Скорость вперёд.
             bool stalled = Power != null && Power.EngineLocked; // v0.25: при 0% заряда двигатель заглушен — тяга отсутствует, машина тормозит до остановки.
             bool hb = _handbrakeLatched; // v1.10: ручник затянут (работает и без водителя — на склоне держит).
+            bool sb = _serviceBrakeHeld; // v1.56: рабочий тормоз (Space удерживается водителем) — тормозит все 4 колеса.
             // v1.10: уклон дороги впереди (перепад высот на 7 м) → 0..1; 1 = подъём 10%+ (серпантин Горы).
             float gradeAhead = (World.Planet.SurfaceHeight(transform.position.x + fwd.x * 3.5f, transform.position.z + fwd.z * 3.5f) - World.Planet.SurfaceHeight(transform.position.x - fwd.x * 3.5f, transform.position.z - fwd.z * 3.5f)) / 7f;
             float uphill01 = Mathf.Clamp01(gradeAhead / 0.10f); Uphill01 = uphill01; // Для тестов/лога.
@@ -3644,7 +3664,7 @@ namespace LunarVan // Пространство имён игры.
                 float drive = 0f; // Тяга.
                 bool boosting = BoostActive && !stalled; // v0.21: активен ли форсаж (заглушенный двигатель не форсируется).
                 float maxForward = boosting ? MaxSpeed * BoostMaxSpeedMultiplier : MaxSpeed; // v1.05: форсаж пропорционально ×0.8 от прежнего предела (16.992 м/с).
-                if (!stalled && !hb) // v0.25: при 0% заряда двигатель не тянет. v1.10: на затянутом ручнике колёса заблокированы — тяги нет, двигатель только раскручивается.
+                if (!stalled && !hb && !sb) // v0.25: при 0% заряда двигатель не тянет. v1.10/v1.56: на ручнике/рабочем тормозе тяга отключена — тормоз уверенно гасит скорость.
                 {
                     if (_throttle > 0.01f && forwardSpeed < maxForward) drive = _throttle * DriveForce * torqueBoost * (boosting ? BoostThrustMultiplier : 1f) * 0.25f; // Вперёд (низкооборотистый момент × подъём × форсаж).
                     else if (_throttle < -0.01f && forwardSpeed > -MaxReverse) drive = _throttle * DriveForce * 0.65f * 0.25f; // Назад (четверть от 65% тяги).
@@ -3659,10 +3679,12 @@ namespace LunarVan // Пространство имён игры.
                     float maxLong = gripMu * normalLoad; // Максимальная продольная сила сцепления.
                     longForce = Mathf.Clamp(longForce, -maxLong, maxLong); // Тяга в пределах сцепления.
                 }
-                if (hb) // v1.10: ручник — мощное торможение всеми колёсами (задние 64%, передние 36%) + статическая фиксация на склоне.
+                if (hb || sb) // v1.10/v1.56: ручник и рабочий тормоз (Space) — торможение колёсами + статическая фиксация на склоне.
                 {
-                    float share = i >= 2 ? HandbrakeRearShare : HandbrakeFrontShare; // Доля колеса (аналог распределения brakeTorque).
-                    float hbMax = HandbrakeForceMax * share; // Предел тормозной силы колеса, Н.
+                    float share; float hbMax; // Доля колеса и предел тормозной силы, Н.
+                    if (sb) { share = 0.25f; hbMax = ServiceBrakeForceMax * share; } // v1.56: рабочий тормоз — ровно на все 4 колеса (по 25%).
+                    else { share = i >= 2 ? HandbrakeRearShare : HandbrakeFrontShare; hbMax = HandbrakeForceMax * share; } // Ручник: задние 64%, передние 36%.
+                    if (sb && hb) hbMax = Mathf.Max(hbMax, HandbrakeForceMax * (i >= 2 ? HandbrakeRearShare : HandbrakeFrontShare)); // Оба активны — берём сильнейшее.
                     float gAlongForward = Vector3.Dot(-up * Gravity * _rb.mass, wheelForward); // Скатывающая составляющая вдоль оси колеса.
                     if (Mathf.Abs(fwdSpeed) >= HandbrakeStaticLockSpeed) longForce += -Mathf.Sign(fwdSpeed) * hbMax; // Колёса заблокированы: полное торможение до остановки (плавно, без «стоп-кадра»).
                     else longForce += Mathf.Clamp(-gAlongForward * share - fwdSpeed * HandbrakeStaticDamping * share, -hbMax, hbMax); // Статическая фиксация: гасит остаток скорости и удерживает на любом склоне.
@@ -3670,10 +3692,10 @@ namespace LunarVan // Пространство имён игры.
                 _rb.AddForceAtPosition(wheelForward * longForce, hit.point, ForceMode.Force); // Тяга/тормоз.
                 float lateralForce = Mathf.Clamp(-latSpeed * LateralGrip, -36000f, 36000f); // Боковое трение.
                 _rb.AddForceAtPosition(wheelRight * lateralForce, hit.point, ForceMode.Force); // Боковая сила.
-                if (!hb) _spin[i] += fwdSpeed / WheelRadius * dt; // Вращение колеса (на ручнике колёса заблокированы).
+                if (!hb && !sb) _spin[i] += fwdSpeed / WheelRadius * dt; // Вращение колеса (на ручнике/рабочем тормозе колёса заблокированы).
             }
             // v1.10: подхват на подъёме без газа и без ручника — гасит скатывание назад на малой скорости (старт на серпантине).
-            if (!hb && !stalled && InputEnabled && groundedCount > 0 && Mathf.Abs(_throttle) < 0.05f && Mathf.Abs(forwardSpeed) < 0.9f)
+            if (!hb && !sb && !stalled && InputEnabled && groundedCount > 0 && Mathf.Abs(_throttle) < 0.05f && Mathf.Abs(forwardSpeed) < 0.9f)
             {
                 float holdF = Mathf.Clamp(-forwardSpeed * HillHoldDamping, -HillHoldForceMax, HillHoldForceMax); // Вязкий подхват: не даёт откатиться, но и не тянет вперёд.
                 if (Mathf.Abs(holdF) > 0.5f) _rb.AddForce(fwd * holdF, ForceMode.Force);

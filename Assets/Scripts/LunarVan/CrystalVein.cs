@@ -250,16 +250,48 @@ namespace LunarVan // Пространство имён игры.
         public static void DisableRockPartsStatic(Transform root) { DisableRockParts(root); }
         public static void EnsureNeonShardMaterialsStatic(Transform root) { EnsureNeonShardMaterials(root); }
 
-        // Переход через порог: stage 1..3 — откалываем боковые сегменты; stage 4 — финал (остаётся каменная порода).
+        // v1.59: подбираемые осколки спавнятся на 0.4–0.6 м выше центра каменного основания (0.5 м) и не застревают внутри подложки.
+        public const float ShardSpawnHeightAboveBase = 0.5f; // Высота спавна осколков над центром основания, м (0.4–0.6).
+        Vector3 BaseCenterWorld()
+        {
+            if (RockBase != null) // Каменная подложка жилы.
+            {
+                Renderer rr = RockBase.GetComponent<Renderer>(); if (rr == null) rr = RockBase.GetComponentInChildren<Renderer>(true); // Рендерер основания.
+                if (rr != null) return rr.bounds.center; // Центр габаритов подложки.
+                return RockBase.position; // Фолбэк — позиция узла RockBase.
+            }
+            return transform.position; // Нет подложки — центр жилы.
+        }
+        Vector3 ShardSpawnPoint(Vector3 desired)
+        {
+            Vector3 baseCenter = BaseCenterWorld(); // Центр основания.
+            float minY = baseCenter.y + ShardSpawnHeightAboveBase; // Не ниже 0.5 м над центром основания.
+            if (desired.y < minY) desired.y = minY; // Приподнимаем осколок над подложкой.
+            return desired;
+        }
+        // v1.59: отключает все коллайдеры жилы/подложки в момент разрушения, чтобы осколки не застревали и не выталкивались камнем.
+        void DisableVeinColliders()
+        {
+            Collider[] cols = GetComponentsInChildren<Collider>(true); // Все коллайдеры жилы, включая корневой и RockBase.
+            for (int i = 0; i < cols.Length; i++) if (cols[i] != null) cols[i].enabled = false; // Выключаем физику жилы.
+        }
+
+        // Переход через порог: stage 1..3 — откалываем боковые сегменты; stage 4 — финал (жила полностью удаляется вместе с подложкой).
         void CrossStage(int stage, int dropCount, Vector3 hitPoint, Vector3 hitDir, bool fromNetwork)
         {
             dropCount = Mathf.Max(0, dropCount); // Нормализация.
             if (stage >= 4) // Финальный порог: жила выработана.
             {
-                Vector3 center = _core != null && _core.T != null ? _core.T.position : AimPoint; // Центр для последних осколков.
-                for (int i = 0; i < dropCount; i++) SpawnDroppedShard(null, center, hitDir, i, fromNetwork); // Финальные осколки.
+                DisableVeinColliders(); // v1.59: коллайдер жилы выключен ДО спавна финальных осколков — они не застрянут в подложке.
+                Vector3 baseCenter = BaseCenterWorld(); // Центр каменного основания.
+                Vector3 center = new Vector3(baseCenter.x, baseCenter.y + ShardSpawnHeightAboveBase, baseCenter.z); // 0.5 м выше центра основания.
+                for (int i = 0; i < dropCount; i++) // Финальные осколки над подложкой с небольшим разбросом по горизонтали.
+                {
+                    Vector3 spawn = center + new Vector3((i - (dropCount - 1) * 0.5f) * 0.16f, 0f, ((i & 1) == 0 ? 1f : -1f) * 0.09f); // Разносим по ширине основания.
+                    SpawnDroppedShard(null, spawn, hitDir, i, fromNetwork); // Спавн осколка (SpawnDroppedShard дополнительно гарантирует высоту >= base+0.5).
+                }
                 DroppedShardCount += dropCount; // Счётчик.
-                FinalizeDepleted(fromNetwork); // Скрываем кристаллы, оставляем породу.
+                FinalizeDepleted(fromNetwork); // Скрываем/отключаем кристаллы, подложку и коллайдеры.
                 return; // Готово.
             }
             for (int i = 0; i < dropCount; i++) // Осколки этого порога.
@@ -344,6 +376,7 @@ namespace LunarVan // Пространство имён игры.
 
         void SpawnDroppedShard(Part part, Vector3 worldPos, Vector3 hitDir, int ordinal, bool fromNetwork)
         {
+            worldPos = ShardSpawnPoint(worldPos); // v1.59: осколок всегда появляется не ниже 0.5 м над центром основания (не внутри подложки).
             string shardKey = "shard_" + VeinIndex + "_" + (_shardSerial++); // v1.43: стабильный сетевой ключ осколка.
             Transform root = World != null && World.GeneratedRoot != null ? World.GeneratedRoot : transform.parent; // Куда класть осколок.
             GameObject go; // Объект осколка.
@@ -428,11 +461,19 @@ namespace LunarVan // Пространство имён игры.
             for (int i = 0; i < _parts.Count; i++) // Скрываем оставшиеся кристаллы.
             {
                 Part p = _parts[i]; if (p.T == null || p.Detached) continue; // v1.38: отколотые ранее сегменты стали осколками на земле — их не трогаем!
-                p.Detached = true; p.T.gameObject.SetActive(false); // Скрыт (остаётся только порода).
+                p.Detached = true; p.T.gameObject.SetActive(false); // Скрыт.
             }
             for (int i = 0; i < _lights.Length; i++) if (_lights[i] != null) { _lights[i].intensity = 0f; _lights[i].enabled = false; } // Гасим свет жилы.
+            if (Sparks != null) Sparks.gameObject.SetActive(false); // v1.57: искры выработанной жилы больше не нужны.
+            // v1.57: после полного выпиливания и спавна осколков убираем ВСЮ жилу — каменную подложку (RockBase/FBX-основание),
+            // её коллайдеры и корень — чтобы на земле не оставалось пустого камня-препятствия. Компонент остаётся на выключенном
+            // объекте, поэтому сетевой снимок (CaptureMiningNetworkState → ApplyMiningNetworkState) продолжает передавать depleted=true
+            // и клиенты так же отключают корень (аналог Despawn/ClientRpc в текущей архитектуре синхронизации жил).
+            if (RockBase != null) RockBase.gameObject.SetActive(false); // Каменное основание FBX-модели.
+            DisableVeinColliders(); // v1.59: все коллайдеры жилы/подложки, включая корневой, выключены (повторно/idempotent).
             _visualDirty = true; // Обновить Emission/масштаб.
             if (!fromNetwork && World != null && World.UI != null) World.UI.Toast($"Жила выработана: светящиеся осколки остались на земле. Осколков: {DroppedShardCount}", 2.6f); // Сообщение.
+            if (gameObject.activeSelf) gameObject.SetActive(false); // Корневой GameObject всей жилы (без подложки/коллайдера/рендереров).
         }
 
         void ApplyVisualImmediate()

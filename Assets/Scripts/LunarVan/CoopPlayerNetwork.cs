@@ -502,10 +502,11 @@ namespace LunarVan // Пространство имён игры.
                 else
                 {
                     if (_body.WheelIKActive) _body.SetDrivingWheelIK(false, null, null); // Вышел из-за руля — сброс IK.
-                    _body.transform.localPosition = _seated ? new Vector3(0f, 0f, -0.40f) : Vector3.zero; // v0.95: как у локального тела — на 0.40 м позади корня камеры.
+                    _body.transform.localPosition = Vector3.zero; // v1.54: сидящий пассажир — тело ровно в точке корня сиденья (без сдвига -0.40 в спинку кресла).
                     _body.AnimateLocomotion(_seated ? 0f : _velX, _seated ? 0f : _velZ, _seated ? 0f : _speed, _grounded, _sprint, _pendingJump, _pendingLand, dt, _seated, _seated ? 0f : _speed); // Animator: Seated или Idle/Walk/Run/Jump.
                 }
-                if (_hand != null) _hand.SetVehicleWheelHidden(_remoteDriving); // v1.22: у водителя предмет в руке скрыт (руки на руле).
+                _body.SetRightArmEquipOverride(!_seated || _remoteDriving); // v1.54: у пассажира слой удержания предмета выключен — руки спокойно на бёдрах из позы Seated.
+                if (_hand != null) _hand.SetVehicleWheelHidden(_remoteDriving || _seated); // v1.22/v1.54: у водителя и пассажира предмет в руке скрыт.
             }
             _pendingJump = false; _pendingLand = false; // Триггеры одноразовые.
         }

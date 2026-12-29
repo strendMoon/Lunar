@@ -49,6 +49,7 @@ namespace LunarVan // Пространство имён игры.
         public HealthSystem Health { get; private set; } // Система здоровья: кислород, радиация, фильтр, безопасная зона, гибель.
         public event Action<DamageCause> OnPlayerDied; // Событие гибели игрока (причина) — для внешних систем/тестов.
         public bool IsDead => _dead; // v1.15: игрок окончательно погиб в текущем забеге (респавна на чекпоинте нет).
+        public bool IsDriving => Mode == PlayerMode.Driving; // v1.56: игрок за рулём (Space = рабочий тормоз, подъём из ragdoll отключён).
         public bool IsRespawning => _dead || _respawning; // Совместимость для систем, останавливающих шаги/анимации при гибели (v1.15: респавна нет, только финальная смерть).
         public bool IsGrounded => _grounded; // Стоит ли игрок на поверхности (для FootstepSystem).
         public FootstepSystem Footsteps { get; private set; } // Система шагов по поверхностям (реголит/металл/кабина).
@@ -134,7 +135,7 @@ namespace LunarVan // Пространство имён игры.
         const float CabinDefaultPitch = -15f; // Стартовый наклон обзорной камеры в кресле.
         static float CabinDefaultYawFor(bool driving) => driving ? 225f : 135f; // Стартовый yaw: спереди-сбоку со стороны противоположного кресла — сидящий персонаж и руль хорошо видны.
         public static readonly Vector3 SeatedBodyRootLocal = new Vector3(-0.68f, 1.27f, 1.95f); // v1.29: визуальный корень водителя вслед за якорем (+0.03 вверх, +0.07 вперёд от v1.28).
-        public static readonly Vector3 PassengerBodyRootLocal = new Vector3(0.68f, 1.27f, 1.95f); // v1.29: визуальный корень пассажира (зеркально, 1.27 / 1.95).
+        public static readonly Vector3 PassengerBodyRootLocal = VanRig.PassengerBodyRootLocalPosition; // v1.54: корень сидящего пассажира сдвинут вперёд (2.02) — спина/ранец не проваливаются в кресло.
         const float DriverRootY = VanFloor + 0.14f; // v1.22: локальная высота посадки водителя поднята на +0.14 м.
         const float DriverEyeY = 2.89f; // v1.22/v1.28/v1.29: высота глаз водителя/пассажира (2.86 + 0.03) — база посадочной точки.
         bool _thirdPersonView; // Текущий вид: false — 1-е лицо (по умолчанию), true — 3-е лицо (L).
@@ -876,6 +877,8 @@ namespace LunarVan // Пространство имён игры.
             Vector3 camFwd = _camera.transform.forward; // Текущее направление взгляда (чтобы не дёргать камеру).
             Mode = PlayerMode.InVan; // Режим «в салоне».
             Van.InputEnabled = false; Van.SetDrivingView(false); Van.SetParked(true); // Не за рулём, фургон стоит.
+            if (_body != null) _body.SetRightArmEquipOverride(true); // v1.54: в салоне стоя предмет снова может быть в руке.
+            if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // v1.54: сброс скрытия предмета после кресла пассажира/водителя.
             // Сдвигаем внутрь ровно настолько, чтобы корень оказался за порогом (x ~0.85…1.12), Z сохраняем.
             _vanLocal = new Vector3(Mathf.Clamp(vlp.x - 0.22f, 0.65f, 1.12f), VanFloor, Mathf.Clamp(vlp.z, 0.42f, 1.58f)); // Локальная позиция в салоне (за порогом).
             ConstrainCabinPosition(); // v1.37: не даём войти внутрь пассажирского кресла/торпедо.
@@ -954,8 +957,10 @@ namespace LunarVan // Пространство имён игры.
             // Если игрок сидит на пассажирском кресле — движение заблокировано, E возвращает на ноги.
             if (_passengerSeated) // v0.51: сидим справа впереди строго в зеркальной точке посадки PassengerSeatAnchor.
             {
-                SnapPassengerToAnchor(); // Корень под точкой глаз: камера ровно в PassengerSeatAnchor (высота/вынос как у водителя, X зеркальный).
+                SnapPassengerToAnchor(); // Корень под сиденьем: камера 1-го лица — в PassengerEyeAnchor (реальный уровень глаз + 0.16 м вперёд перед визором).
                 transform.position = Van.transform.TransformPoint(_vanLocal); // Корень.
+                if (HandItems != null) HandItems.SetVehicleWheelHidden(true); // v1.54: активный инструмент/предмет убран из руки, пока персонаж сидит в кресле пассажира.
+                if (_body != null) _body.SetRightArmEquipOverride(false); // v1.54: поза Sitting — руки спокойно на бёдрах/подлокотниках из Seated, без позы удержания предмета и перекручивания предплечий.
                 UpdateCameraTransform(); // Камера в точке глаз пассажира (без самопроизвольного смещения/наклона).
                 if (GameSettings.Pressed(GameAction.Radio)) Van.CycleRadio(); // Радио.
                 // v0.39: выход из кресла пассажира — строго F; E и ЛКМ в кресле работают с кнопками/тумблерами/монитором приборки и лобовыми шторками.
@@ -1503,7 +1508,10 @@ namespace LunarVan // Пространство имён игры.
         // v1.42: встать с пассажирского кресла (локально/по подтверждению сервера).
         void StandUpFromPassenger()
         {
-            _passengerSeated = false; _vanLocal = new Vector3(0.55f, VanFloor, 1.35f); ConstrainCabinPosition(); _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; UpdateCameraTransform(); // v1.21: камера возвращается в штатный 1-й вид.
+            _passengerSeated = false; _vanLocal = new Vector3(0.55f, VanFloor, 1.35f); ConstrainCabinPosition(); _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; // v1.21: камера возвращается в штатный 1-й вид.
+            if (_body != null) _body.SetRightArmEquipOverride(true); // v1.54: возвращаем слой удержания предмета (вне кресла пассажира).
+            if (HandItems != null) { HandItems.SetVehicleWheelHidden(false); HandItems.RefreshNow(true); } // v1.54: предмет снова в руке после подъёма с кресла.
+            UpdateCameraTransform(); // Камера в штатной точке стоя.
         }
 
         // v1.42: вызовы из VanNetworkSync.ApplyLocalSeatState после изменения серверных NetworkVariable кресел.
@@ -1533,6 +1541,16 @@ namespace LunarVan // Пространство имён игры.
         // Сесть за руль (режим Driving).
         void EnterDriving()
         {
+            // v1.56: при посадке за руль гарантированно сбрасываем ragdoll — за рулём Space работает как рабочий тормоз, а не подъём.
+            if (IsRagdoll || (_ragdoll != null && _ragdoll.IsRagdoll))
+            {
+                if (_ragdoll != null && _ragdoll.IsRagdoll) _ragdoll.Exit(); // Физика костей выключена, визуал/Animator возвращены.
+                IsRagdoll = false; RagdollPromptShown = false; RagdollPromptVisible = false; RagdollImpulse = Vector3.zero; RagdollPromptVisible = false; // Флаги ragdoll сброшены.
+                if (_controller != null) _controller.enabled = true; // CharacterController (если есть) включён.
+                if (_headBob != null) _headBob.enabled = true; if (Footsteps != null) Footsteps.enabled = true; // Шаги/покачивание в порядке.
+                if (HandItems != null) { HandItems.enabled = true; HandItems.RefreshNow(true); } // Предмет в руке снова в работе.
+                if (UI != null) UI.SetRagdollPrompt(false); // Подсказка «Встать» скрыта.
+            }
             Mode = PlayerMode.Driving; // Режим «за рулём».
             _passengerSeated = false; // Встаём с пассажирского кресла, если сидели.
             _driveYaw = 0f; _drivePitch = 0f; // Сброс обзора.
@@ -1641,6 +1659,7 @@ namespace LunarVan // Пространство имён игры.
 
         // Сидит ли игрок на месте переднего пассажира (для тестов/подсказок).
         public bool PassengerSeated => _passengerSeated;
+        public bool IsPassenger => Mode == PlayerMode.InVan && _passengerSeated; // v1.54: сидит на пассажирском кресле (IsPassenger == true).
         public bool IsSeated => Mode == PlayerMode.Driving || (Mode == PlayerMode.InVan && _passengerSeated); // v0.95: сидит в кресле водителя или пассажира — Animator только Seated.
 
         // Бесшовный выход из фургона: только через открытую дверь, сразу на площадку у порога; направление взгляда сохраняется.
@@ -1659,7 +1678,7 @@ namespace LunarVan // Пространство имён игры.
             if (_lookForward.sqrMagnitude < 0.001f) _lookForward = LunarMath.Tangent(Van.transform.right, dir).normalized; // Запас — наружу от фургона.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _grounded = true; _vanMoveSpeed = 0f; // Скорости.
             _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; _bodyForward = _lookForward; ApplySeatCameraMode(); // v1.21: выход — штатный 1-й лица.
-            if (_body != null) _body.SetDrivingWheelIK(false, null, null); if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // v1.22: сброс IK руля/предмета.
+            if (_body != null) { _body.SetDrivingWheelIK(false, null, null); _body.SetRightArmEquipOverride(true); } if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // v1.22/v1.54: сброс IK руля/скрытия предмета и слоя удержания.
             if (TrySnapToGround(transform.position, dir, 0.8f, out Vector3 snapped, out _)) transform.position = snapped; // Прилипаем к ступени-площадке.
             _camera.enabled = true; _listener.enabled = true; // Камера игрока.
             UpdateCameraTransform(); // Камера (высота глаз та же — переход бесшовный).
@@ -1804,7 +1823,7 @@ namespace LunarVan // Пространство имён игры.
             if (ps == null) return; // Нечего восстанавливать.
             _dead = false; RestoreDeathVisuals(); // v1.15: загрузка/продолжение — игрок жив, визуал и системы восстановлены.
             _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; // v1.21: после загрузки — штатный 1-й вид.
-            if (_body != null) _body.SetDrivingWheelIK(false, null, null); if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // v1.22: сброс перед применением режима.
+            if (_body != null) { _body.SetDrivingWheelIK(false, null, null); _body.SetRightArmEquipOverride(true); } if (HandItems != null) HandItems.SetVehicleWheelHidden(false); // v1.22/v1.54: сброс перед применением режима.
             SaveSystem.UnpackInventory(Inventory, ps); // Инвентарь.
             UI.RefreshHotbar(); // Обновляем HUD.
             _hp = Mathf.Clamp(ps.hp, 1f, 100f); _helmetOn = true; _respawning = false; // HP; шлем всегда надет.
@@ -1913,9 +1932,10 @@ namespace LunarVan // Пространство имён игры.
             _body.SetFirstPersonEyeLocalZ(eyeZ); // Точка вращения правой руки/предмета вокруг глаз совпадает с камерой.
             float anchorShift = firstPersonOnFoot ? FirstPersonCameraForwardOffset : 0f; // v1.47: якорь камеры/корпуса на 0.16 м вперёд по +Z.
             Vector3 bodyForward;
-            if (cabinThird) // v1.21: пассажир в 3-м лице — сидит в кресле лицом вперёд по фургону.
+            if (Mode == PlayerMode.InVan && _passengerSeated) // v1.21/v1.54: пассажир в кресле (и 1-е, и 3-е лицо) — тело ровно на сиденье (PassengerBodyRootLocal), лицом вперёд; больше не на 0.40 м позади камеры.
             {
                 bodyForward = LunarMath.Tangent(Van.transform.forward, up).normalized;
+                _bodyForward = bodyForward;
                 _body.transform.position = Van.transform.TransformPoint(PassengerBodyRootLocal);
             }
             else if (Mode == PlayerMode.OnFoot && footThird) // v1.21: 3-е лицо пешком — корпус в корне (ногах) и плавно повёрнут по движению/прицелу.
@@ -1957,7 +1977,7 @@ namespace LunarVan // Пространство имён игры.
         // v0.51: посадка пассажира строго в зеркальную точку PassengerSeatAnchor (X = -driverAnchor.x, те же Y/Z, взгляд строго вперёд).
         void SnapPassengerToAnchor()
         {
-            Vector3 anchorLocal = Van != null && Van.PassengerSeatAnchor != null ? Van.PassengerSeatAnchor.localPosition : new Vector3(0.68f, DriverEyeY, VanRig.DriverSeatAnchorLocalPosition.z); // v1.28: точка глаз пассажира (зеркало по X, Z=1.88). в осях фургона.
+            Vector3 anchorLocal = Van != null && Van.PassengerSeatAnchor != null ? Van.PassengerSeatAnchor.localPosition : VanRig.PassengerSeatAnchorLocalPosition; // v1.54: точка посадки пассажира (сдвинута вперёд, Z=2.02) в осях фургона.
             _vanLocal = anchorLocal - Vector3.up * VanEyeHeight; // Корень ниже на высоту глаз: камера (+VanEyeHeight) попадает ровно в анкор.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; // В кресле не двигаемся.
         }
@@ -2041,7 +2061,7 @@ namespace LunarVan // Пространство имён игры.
             else
             {
                 float eye = Mode == PlayerMode.OnFoot ? EyeHeight : VanEyeHeight; // v0.51: в салоне/на кресле пассажира единая высота глаз 1.62 от корня.
-                if (Mode != PlayerMode.OnFoot && _passengerSeated && Van != null && Van.PassengerSeatAnchor != null) _camera.transform.position = Van.PassengerSeatAnchor.position; // Пассажир: камера ровно в PassengerSeatAnchor.
+                if (Mode != PlayerMode.OnFoot && _passengerSeated && Van != null) _camera.transform.position = Van.PassengerEyeAnchor != null ? Van.PassengerEyeAnchor.position : Van.transform.TransformPoint(VanRig.PassengerEyeAnchorLocalPosition); // v1.54: камера пассажира в PassengerEyeAnchor — реальный уровень глаз сидящего + 0.16 м вперёд перед визором шлема.
                 else if (Mode == PlayerMode.OnFoot) _camera.transform.position = transform.position + up * eye + LunarMath.Tangent(_lookForward, up).normalized * FirstPersonCameraForwardOffset; // v1.47: камера 1-го лица на 0.16 м вперёд (уровень глаз перед лицом).
                 else _camera.transform.position = transform.position + up * eye; // Позиция камеры в салоне/на кресле.
                 _camera.transform.rotation = Quaternion.LookRotation(_lookForward, up) * Quaternion.Euler(-_pitch, 0f, 0f); // Ориентация: взгляд + наклон.
@@ -2170,7 +2190,7 @@ namespace LunarVan // Пространство имён игры.
             if (canStand) // Ровно через 2.0 с появляется подсказка внизу экрана.
             {
                 if (!RagdollPromptVisible) { RagdollPromptVisible = true; RagdollPromptShown = true; if (UI != null) UI.SetRagdollPrompt(true, "[Пробел] Встать"); } // Показываем подсказку.
-                if (GameSettings.SpacePressed()) TryStandUpFromRagdoll(); // Пробел — встаём.
+                if (_ragdoll.StandUpSpacePressed()) TryStandUpFromRagdoll(); // v1.56: Пробел — только когда IsRagdoll && !IsDead && !IsDriving.
             }
             else if (RagdollPromptVisible) { RagdollPromptVisible = false; if (UI != null) UI.SetRagdollPrompt(false); } // До 2.0 с подсказки нет.
         }
@@ -2207,7 +2227,7 @@ namespace LunarVan // Пространство имён игры.
         // Подъём на ноги по Пробелу (только после 2.0 с): корень переносится к тазу с проверкой земли, физика выключается, камера возвращается.
         public bool TryStandUpFromRagdoll()
         {
-            if (_dead || !IsRagdoll || _ragdoll == null || !_ragdoll.CanStandUp) return false; // Нельзя встать раньше 2.0 с или после гибели.
+            if (_dead || IsDriving || !IsRagdoll || _ragdoll == null || !_ragdoll.CanStandUp) return false; // Нельзя встать раньше 2.0 с, после гибели или за рулём.
             Vector3 hips = _ragdoll.HipsPosition; // Позиция кости таза.
             Vector3 up = World != null && World.Planet != null ? LunarMath.Up(hips, World.Planet.Center) : Vector3.up; // Нормаль планеты.
             int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Твёрдые поверхности под тазом.
@@ -2295,7 +2315,8 @@ namespace LunarVan // Пространство имён игры.
             if (_body != null) _body.gameObject.SetActive(true); // Тело/руки.
             if (_headBob != null) _headBob.enabled = true; // Покачивание головы.
             if (Footsteps != null) Footsteps.enabled = true; // Шаги.
-            if (HandItems != null) HandItems.enabled = true; // Предмет в руке.
+            if (HandItems != null) { HandItems.enabled = true; HandItems.SetVehicleWheelHidden(false); } // Предмет в руке.
+            if (_body != null) _body.SetRightArmEquipOverride(true); // v1.54: слой удержания предмета снова активен после смерти/ragdoll.
             if (_miningFx != null) _miningFx.enabled = true; // Эффекты инструмента.
             if (_camera != null) _camera.enabled = true; // Камера игрока.
             if (_listener != null) _listener.enabled = true; // Слушатель.

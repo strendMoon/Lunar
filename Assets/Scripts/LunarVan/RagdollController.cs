@@ -293,6 +293,18 @@ namespace LunarVan // Пространство имён игры.
             if (_bones[(int)BoneId.ThighR] != null) _bones[(int)BoneId.ThighR].Rb.AddForce(up * 0.8f - Vector3.forward * 0.4f, ForceMode.Impulse);
         }
 
+        // v1.56: нажатие Пробела для подъёма из ragdoll. RagdollController перехватывает Space СТРОГО только когда
+        // IsRagdoll == true && !IsDead && !IsDriving; если персонаж не лежит в ragdoll (или мёртв/за рулём) — клавиша не читается
+        // и не блокируется (за рулём тот же Space удерживается как рабочий тормоз броневика в VanRig).
+        public bool StandUpSpacePressed()
+        {
+            if (!IsRagdoll) return false; // Не в ragdoll — Space не перехватываем.
+            if (_owner == null) return false; // Удалённое тело/нет владельца-игрока.
+            if (_owner.IsDead) return false; // Мёртвому подъём отключён.
+            if (_owner.IsDriving) return false; // За рулём Space — рабочий тормоз, не подъём из ragdoll.
+            return GameSettings.SpacePressed(); // KeyDown (wasPressedThisFrame) строго в кадре нажатия.
+        }
+
         // Продвигает таймер ragdoll (локальный игрок вызывает из PlayerRig.UpdateRagdoll, удалённый — из своего Update).
         // v1.52: заодно накапливает время полной неподвижности всех костей (BodySettled) для смерти/экрана поражения.
         public void TickTimer(float dt)
