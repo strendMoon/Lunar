@@ -74,6 +74,7 @@ namespace LunarVan
         public bool VisorVisualActive { get { for (int i = 0; i < _visorParts.Count; i++) if (_visorParts[i] != null && _visorParts[i].activeSelf) return true; return false; } }
         public bool CivilianOutfitActive { get { if (_eqJacket) return false; int s = Mathf.Clamp(AppliedOutfitStyle, 0, _outfitDetails.Length - 1); for (int i = 0; i < _outfitDetails[s].Count; i++) if (_outfitDetails[s][i] != null && _outfitDetails[s][i].activeSelf) return true; return false; } }
         public bool UsingStylizedModel { get; private set; } // v0.55: подключён ли FBX-визуал.
+        public bool RemoteVisibleOnly { get; private set; } // v1.63: тело удалённого напарника (!IsOwner) — 1-й вид/ShadowsOnly запрещён.
 
         public static PlayerBody Create(Transform parent, string name, bool preview, int layer = 0)
         {
@@ -86,40 +87,36 @@ namespace LunarVan
         void Build(bool preview, int layer)
         {
             IsPreviewModel = preview;
-            // v0.88: палитра по референсу — тёплый молочно-белый скафандр, safety orange, тёмно-синие полосы, графит, золотой визор.
-            Material suit = RuntimeKit.Lit("CharSuit", new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.45f);
-            Material suitDark = RuntimeKit.Lit("CharSuitDark", new Color(0.065f, 0.105f, 0.175f), 0.20f, 0.42f);
-            Material accent = RuntimeKit.Lit("CharAccent", new Color(0.095f, 0.165f, 0.285f), 0.25f, 0.42f);
-            Material yellow = RuntimeKit.Lit("CharHazard", new Color(0.84f, 0.66f, 0.24f), 0.35f, 0.40f, new Color(0.10f, 0.07f, 0.02f));
-            Material glove = RuntimeKit.Lit("CharGlove", new Color(0.80f, 0.79f, 0.74f), 0.02f, 0.50f); // v0.89: светлая кисть по референсу.
-            Material boot = RuntimeKit.Lit("CharBoot", new Color(0.70f, 0.70f, 0.67f), 0.05f, 0.48f);
-            Material pack = RuntimeKit.Lit("CharPack", new Color(0.78f, 0.79f, 0.76f), 0.10f, 0.46f);
-            Material visor = RuntimeKit.Lit("CharVisor", new Color(0.105f, 0.085f, 0.035f), 0.55f, 0.22f, new Color(0.05f, 0.035f, 0.01f)); // v0.89: бронзово-оливковый визор.
-            Material led = RuntimeKit.Lit("CharLed", new Color(0.92f, 0.65f, 0.28f), 0f, 0.35f, new Color(0.65f, 0.38f, 0.10f));
-            Material jacketMat = RuntimeKit.Lit("CharJacket", new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.52f);
-            Material jacketTrim = RuntimeKit.Lit("CharJacketTrim", new Color(0.86f, 0.29f, 0.055f), 0.08f, 0.42f);
-            Material pantsMat = RuntimeKit.Lit("CharPants", new Color(0.85f, 0.82f, 0.75f), 0.05f, 0.48f);
-            Material skin = RuntimeKit.Lit("CharSkin", new Color(0.86f, 0.68f, 0.56f), 0.0f, 0.30f);
-            Material hair = RuntimeKit.Lit("CharHair", new Color(0.16f, 0.12f, 0.10f), 0.0f, 0.25f);
-            Material dark = RuntimeKit.Lit("CharDark", new Color(0.04f, 0.05f, 0.07f), 0.20f, 0.30f);
-            Material eyeWhite = RuntimeKit.Lit("CharEyeWhite", new Color(0.95f, 0.95f, 0.92f), 0.0f, 0.55f);
-            Material visorMat = RuntimeKit.Lit("CharTacticalVisor", new Color(0.05f, 0.25f, 0.38f), 0.65f, 0.88f, new Color(0.08f, 0.55f, 0.9f));
+            // v1.63: НЕ создаём материалы через Shader.Find/с нуля в рантайме — клонируем рабочие материалы
+            // персонажа из Resources/Prototype/Character/Materials (те же, что назначены на StylizedCrewMember.prefab, URP/Lit).
+            Material suit = CharacterMaterial("CharSuit", false, new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.45f);
+            Material suitDark = CharacterMaterial("CharSuitDark", false, new Color(0.065f, 0.105f, 0.175f), 0.20f, 0.42f);
+            Material accent = CharacterMaterial("CharAccent", false, new Color(0.095f, 0.165f, 0.285f), 0.25f, 0.42f);
+            Material yellow = CharacterMaterial("CharHazard", false, new Color(0.84f, 0.66f, 0.24f), 0.35f, 0.40f, new Color(0.10f, 0.07f, 0.02f));
+            Material glove = CharacterMaterial("CharGlove", false, new Color(0.80f, 0.79f, 0.74f), 0.02f, 0.50f); // v0.89: светлая кисть по референсу.
+            Material boot = CharacterMaterial("CharBoot", false, new Color(0.70f, 0.70f, 0.67f), 0.05f, 0.48f);
+            Material pack = CharacterMaterial("CharPack", false, new Color(0.78f, 0.79f, 0.76f), 0.10f, 0.46f);
+            Material visor = CharacterMaterial("CharVisor", false, new Color(0.105f, 0.085f, 0.035f), 0.55f, 0.22f, new Color(0.05f, 0.035f, 0.01f)); // v0.89: бронзово-оливковый визор.
+            Material led = CharacterMaterial("CharLed", false, new Color(0.92f, 0.65f, 0.28f), 0f, 0.35f, new Color(0.65f, 0.38f, 0.10f));
+            Material jacketMat = CharacterMaterial("CharJacket", false, new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.52f);
+            Material jacketTrim = CharacterMaterial("CharJacketTrim", false, new Color(0.86f, 0.29f, 0.055f), 0.08f, 0.42f);
+            Material pantsMat = CharacterMaterial("CharPants", false, new Color(0.85f, 0.82f, 0.75f), 0.05f, 0.48f);
+            Material skin = CharacterMaterial("CharSkin", false, new Color(0.86f, 0.68f, 0.56f), 0.0f, 0.30f);
+            Material hair = CharacterMaterial("CharHair", false, new Color(0.16f, 0.12f, 0.10f), 0.0f, 0.25f);
+            Material dark = CharacterMaterial("CharDark", false, new Color(0.04f, 0.05f, 0.07f), 0.20f, 0.30f);
+            Material eyeWhite = CharacterMaterial("CharEyeWhite", false, new Color(0.95f, 0.95f, 0.92f), 0.0f, 0.55f);
+            Material visorMat = CharacterMaterial("CharTacticalVisor", false, new Color(0.05f, 0.25f, 0.38f), 0.65f, 0.88f, new Color(0.08f, 0.55f, 0.9f));
             // v1.17.3: чистые материалы слотов скафандра (без PBR-карт ткани — ровные цвета и чистые границы).
-            Material helmetBodyMat = RuntimeKit.Lit("Mat_Helmet_Body", new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.44f);
-            Material visorCleanMat = RuntimeKit.Lit("Mat_Helmet_Visor", new Color(0.035f, 0.07f, 0.095f), 0.45f, 0.14f, new Color(0.015f, 0.035f, 0.055f));
-            Material helmetLampMat = RuntimeKit.Lit("Mat_Helmet_Lamp", new Color(0.95f, 0.88f, 0.70f), 0.0f, 0.30f, new Color(0.9f, 0.8f, 0.55f));
-            Material jacketCleanMat = RuntimeKit.Lit("Mat_Suit_Jacket", new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.47f);
-            Material pantsCleanMat = RuntimeKit.Lit("Mat_Suit_Pants", new Color(0.85f, 0.82f, 0.75f), 0.05f, 0.47f);
-            Material bootsCleanMat = RuntimeKit.Lit("Mat_Suit_Boots", new Color(0.64f, 0.64f, 0.62f), 0.06f, 0.44f);
-            Material accentsMat = RuntimeKit.Lit("Mat_Suit_Accents", new Color(0.86f, 0.29f, 0.055f), 0.08f, 0.42f);
-            Material accentsDarkMat = RuntimeKit.Lit("Mat_Suit_Accents_Dark", new Color(0.065f, 0.105f, 0.175f), 0.20f, 0.42f);
-            Material accentsLightMat = RuntimeKit.Lit("Mat_Suit_Accents_Light", new Color(0.78f, 0.79f, 0.76f), 0.10f, 0.46f);
-            // Уникальные экземпляры (цвета профиля не влияют на других персонажей).
-            _skinMat = new Material(skin) { name = "CharSkinInstance" }; _hairMat = new Material(hair) { name = "CharHairInstance" };
-            _clothTopMat = new Material(suit) { name = "CharClothTopInstance" }; _legClothMat = new Material(suit) { name = "CharClothLegsInstance" };
-            _civilAccentMat = new Material(accent) { name = "CharCivilAccentInstance" };
-            _helmetMat = new Material(helmetBodyMat) { name = "Mat_Helmet_BodyInstance" }; _visorMat = new Material(visorCleanMat) { name = "Mat_Helmet_VisorInstance" };
-            _jacketMat = new Material(jacketCleanMat) { name = "Mat_Suit_JacketInstance" }; _pantsMat = new Material(pantsCleanMat) { name = "Mat_Suit_PantsInstance" }; _bootsMat = new Material(bootsCleanMat) { name = "Mat_Suit_BootsInstance" };
+            Material helmetLampMat = CharacterMaterial("Mat_Helmet_Lamp", false, new Color(0.95f, 0.88f, 0.70f), 0.0f, 0.30f, new Color(0.9f, 0.8f, 0.55f));
+            Material accentsMat = CharacterMaterial("Mat_Suit_Accents", false, new Color(0.86f, 0.29f, 0.055f), 0.08f, 0.42f);
+            Material accentsDarkMat = CharacterMaterial("Mat_Suit_Accents_Dark", false, new Color(0.065f, 0.105f, 0.175f), 0.20f, 0.42f);
+            Material accentsLightMat = CharacterMaterial("Mat_Suit_Accents_Light", false, new Color(0.78f, 0.79f, 0.76f), 0.10f, 0.46f);
+            // Уникальные экземпляры (цвета профиля не влияют на других персонажей); в Edit Mode — общие ассеты, чтобы префаб сохранил рабочие ссылки.
+            _skinMat = CharacterMaterial("CharSkin", true, new Color(0.86f, 0.68f, 0.56f), 0.0f, 0.30f); _hairMat = CharacterMaterial("CharHair", true, new Color(0.16f, 0.12f, 0.10f), 0.0f, 0.25f);
+            _clothTopMat = CharacterMaterial("CharClothTop", true, new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.45f); _legClothMat = CharacterMaterial("CharClothLegs", true, new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.45f);
+            _civilAccentMat = CharacterMaterial("CharCivilAccent", true, new Color(0.095f, 0.165f, 0.285f), 0.25f, 0.42f);
+            _helmetMat = CharacterMaterial("Mat_Helmet_Body", true, new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.44f); _visorMat = CharacterMaterial("Mat_Helmet_Visor", true, new Color(0.035f, 0.07f, 0.095f), 0.45f, 0.14f, new Color(0.015f, 0.035f, 0.055f));
+            _jacketMat = CharacterMaterial("Mat_Suit_Jacket", true, new Color(0.87f, 0.84f, 0.77f), 0.05f, 0.47f); _pantsMat = CharacterMaterial("Mat_Suit_Pants", true, new Color(0.85f, 0.82f, 0.75f), 0.05f, 0.47f); _bootsMat = CharacterMaterial("Mat_Suit_Boots", true, new Color(0.64f, 0.64f, 0.62f), 0.06f, 0.44f);
             _matMap["CharSkin"] = _skinMat; _matMap["CharHair"] = _hairMat; _matMap["CharClothTop"] = _clothTopMat; _matMap["CharClothLegs"] = _legClothMat;
             _matMap["CharCivilAccent"] = _civilAccentMat; _matMap["CharGlove"] = glove; _matMap["CharBoot"] = boot; _matMap["CharSuitDark"] = suitDark;
             _matMap["CharAccent"] = accent; _matMap["CharHazard"] = yellow; _matMap["CharDark"] = dark; _matMap["CharEyeWhite"] = eyeWhite;
@@ -267,6 +264,7 @@ namespace LunarVan
             _suitSplitDone = false; _suitBodySmr = null; _suitFullMesh = null; _suitFirstPersonMesh = null; _suitFirstPersonSmr = null; // v1.38: пересобираем меши 1-го лица.
             for (int i = 0; i < _hairVariants.Length; i++) _hairVariants[i] = new List<GameObject>(); for (int i = 0; i < _outfitDetails.Length; i++) _outfitDetails[i] = new List<GameObject>(); // Причёски/комплекты.
             _matMap.Clear(); _skinMat = null; _hairMat = null; _clothTopMat = null; _legClothMat = null; _civilAccentMat = null; _helmetMat = null; _jacketMat = null; _pantsMat = null; _bootsMat = null; _visorMat = null; // Материалы.
+            RepairMissingMaterials(); // v1.63: чиним null/сломанные материалы запечённых префабов рабочими материалами StylizedCrewMember (без Shader.Find).
             foreach (Renderer r in GetComponentsInChildren<Renderer>(true)) // По всем рендерерам модели.
             {
                 if (r == null) continue; Material[] mats = r.sharedMaterials; for (int m = 0; m < mats.Length; m++) // Материалы частей.
@@ -297,15 +295,48 @@ namespace LunarVan
         public void ApplyProfile(CharacterProfile profile, bool showNickname = false)
         {
             if (profile == null) return; _profile = profile.Clone(); _profile.Sanitize(); RefreshCustomizationVisual();
-            if (showNickname && !string.IsNullOrEmpty(_profile.nickname))
-            {
-                if (NicknameTag == null) { GameObject tagGo = RuntimeKit.Child("NicknameTag", transform, new Vector3(0f, 2.12f, 0f)).gameObject; NicknameTag = tagGo.AddComponent<PlayerNicknameTag>(); }
-                NicknameTag.World = World; NicknameTag.gameObject.SetActive(true); NicknameTag.Initialize(_profile.nickname, World);
-            }
+            if (showNickname && !string.IsNullOrEmpty(_profile.nickname)) ShowNameplate(_profile.nickname, true);
             else if (NicknameTag != null) NicknameTag.gameObject.SetActive(false);
         }
         public void SetWorld(WorldBootstrap world) { World = world; if (NicknameTag != null) NicknameTag.World = world; }
-        public void SetNicknameVisible(bool visible) { if (NicknameTag != null) NicknameTag.gameObject.SetActive(visible && !string.IsNullOrEmpty(NicknameTag.Nickname) && !_firstPerson); }
+        public void SetNicknameVisible(bool visible) { if (NicknameTag != null) NicknameTag.gameObject.SetActive(visible && !string.IsNullOrEmpty(NicknameTag.Nickname) && !(_firstPerson && !RemoteVisibleOnly)); }
+        // v1.63: удалённый напарник (!IsOwner) — плашка ника строго над головой (кость Head/пивот HeadRoot, +0.38 м вверх), билборд делает PlayerNicknameTag.
+        // Скрывается только у самого себя (IsOwner вызывает SetNicknameVisible(false)/DisableOwnerProxyVisual).
+        public Transform HeadNameplateAnchor()
+        {
+            if (_headRoot != null) { Transform head = FindDeepChild(_headRoot, "Head"); if (head != null) return head; return _headRoot; }
+            Transform hr = transform.Find("HeadRoot"); return hr != null ? hr : transform;
+        }
+        static Transform FindDeepChild(Transform root, string name)
+        {
+            if (root == null) return null; if (root.name == name) return root;
+            for (int i = 0; i < root.childCount; i++) { Transform f = FindDeepChild(root.GetChild(i), name); if (f != null) return f; }
+            return null;
+        }
+        void EnsureNameplateAttached()
+        {
+            if (NicknameTag == null) return; Transform anchor = HeadNameplateAnchor(); if (anchor == null) return;
+            if (NicknameTag.transform.parent != anchor) NicknameTag.transform.SetParent(anchor, false);
+            NicknameTag.transform.localPosition = new Vector3(0f, 0.38f, 0f); NicknameTag.transform.localRotation = Quaternion.identity; NicknameTag.gameObject.layer = 0;
+        }
+        public void ShowNameplate(string nickname, bool visible = true)
+        {
+            if (IsPreviewModel) return;
+            string nick = string.IsNullOrWhiteSpace(nickname) ? "" : nickname.Trim();
+            if (!visible || nick.Length == 0) { if (NicknameTag != null) NicknameTag.gameObject.SetActive(false); return; }
+            if (NicknameTag == null)
+            {
+                Transform anchor = HeadNameplateAnchor(); GameObject tagGo = new GameObject("NicknameTag"); tagGo.layer = 0;
+                tagGo.transform.SetParent(anchor, false); tagGo.transform.localPosition = new Vector3(0f, 0.38f, 0f); tagGo.transform.localRotation = Quaternion.identity; tagGo.transform.localScale = Vector3.one * 0.012f;
+                NicknameTag = tagGo.AddComponent<PlayerNicknameTag>();
+            }
+            EnsureNameplateAttached(); NicknameTag.World = World; NicknameTag.gameObject.SetActive(true); NicknameTag.Initialize(nick, World);
+        }
+        public void SetRemoteNickname(string nickname)
+        {
+            if (IsPreviewModel) return; string nick = string.IsNullOrWhiteSpace(nickname) ? "" : nickname.Trim(); if (nick.Length == 0) return;
+            if (_profile == null) _profile = new CharacterProfile { nickname = nick }; _profile.nickname = nick; ShowNameplate(nick, true);
+        }
 
         void RefreshCustomizationVisual()
         {
@@ -328,23 +359,101 @@ namespace LunarVan
             SetParts(_beardParts, false); SetParts(_visorParts, false);
             for (int s = 0; s < _outfitDetails.Length; s++) { bool on = !_eqJacket && s == os; for (int k = 0; k < _outfitDetails[s].Count; k++) if (_outfitDetails[s][k] != null) _outfitDetails[s][k].SetActive(on); }
         }
-        // v1.17.3: если в материализованной сцене/старом префабе нет Instance-материала слота — находим общий Mat_* и делаем уникальную копию.
+        // v1.63: ремонт отсутствующих/сломанных материалов префаба (старые запечённые Player/CoopPlayer с null-слотами) —
+        // берём рабочие материалы из префаба StylizedCrewMember/ресурсов персонажа, без Shader.Find.
+        static readonly Dictionary<string, Material> _baseMats = new Dictionary<string, Material>(); // Базовые материалы персонажа из Resources.
+        static readonly Dictionary<string, Material[]> _crewTemplates = new Dictionary<string, Material[]>(); // Материалы частей StylizedCrewMember.
+        static bool IsUniqueSlotName(string n) { return n == "Mat_Helmet_Body" || n == "Mat_Helmet_Visor" || n == "Mat_Suit_Jacket" || n == "Mat_Suit_Pants" || n == "Mat_Suit_Boots"; }
+        static bool IsUsableMaterial(Material m) { return m != null && m.shader != null && m.shader.name != "Hidden/InternalErrorShader"; }
+        static Material BaseMaterial(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            if (_baseMats.TryGetValue(key, out Material cached) && cached != null) return cached;
+            Material m = null;
+            // v1.63: сначала берём материал, уже назначенный на префаб StylizedCrewMember (renderer.sharedMaterials) — он гарантированно рабочий.
+            GameObject prefab = Resources.Load<GameObject>("Prototype/Character/StylizedCrewMember");
+            if (prefab != null)
+            {
+                Renderer[] rs = prefab.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < rs.Length && m == null; i++)
+                {
+                    if (rs[i] == null) continue; Material[] sm = rs[i].sharedMaterials;
+                    for (int k = 0; k < sm.Length; k++) if (sm[k] != null && sm[k].name == key) { m = sm[k]; break; }
+                }
+            }
+            if (m == null) m = Resources.Load<Material>("Prototype/Character/Materials/" + key); // Тот же ассет из Resources (Char*/Mat_*).
+            if (m == null) m = Resources.Load<Material>("Prototype/Character/Materials/Mat_Suit_Jacket");
+            if (m != null) _baseMats[key] = m; return m;
+        }
+        // Клонирует рабочий материал персонажа; уникальные слоты в Play Mode получают собственный экземпляр, в Edit Mode — общий ассет (сериализуется в префаб).
+        static Material CharacterMaterial(string key, bool unique, Color color, float metallic, float smoothness, Color? emission = null)
+        {
+            Material baseMat = BaseMaterial(key); if (baseMat == null) return null;
+            if (!unique || !Application.isPlaying) return baseMat;
+            Material m = new Material(baseMat) { name = key + "Instance" };
+            m.enableInstancing = true; SetMatColor(m, color);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            if (emission.HasValue) { m.EnableKeyword("_EMISSION"); if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", emission.Value); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission; }
+            return m;
+        }
+        static Material[] CrewTemplateMaterials(string partName)
+        {
+            if (string.IsNullOrEmpty(partName)) return null;
+            if (_crewTemplates.TryGetValue(partName, out Material[] cached)) return cached;
+            Material[] found = null; GameObject prefab = Resources.Load<GameObject>("Prototype/Character/StylizedCrewMember");
+            if (prefab != null)
+            {
+                Renderer[] rs = prefab.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < rs.Length; i++) if (rs[i] != null && rs[i].gameObject.name == partName) { found = rs[i].sharedMaterials; break; }
+            }
+            _crewTemplates[partName] = found; return found;
+        }
+        void RepairMissingMaterials()
+        {
+            Dictionary<string, Material> slotInstances = new Dictionary<string, Material>();
+            foreach (Renderer r in GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue; Material[] mats = r.sharedMaterials; if (mats == null || mats.Length == 0) continue;
+                Material[] tpl = CrewTemplateMaterials(r.gameObject.name); bool changed = false;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    if (IsUsableMaterial(mats[i])) continue;
+                    Material src = tpl != null && i < tpl.Length ? tpl[i] : null;
+                    if (src == null && tpl != null && tpl.Length > 0) src = tpl[Mathf.Min(i, tpl.Length - 1)];
+                    if (src == null) src = BaseMaterial(r.gameObject.name == "Helmet" ? "Mat_Helmet_Body" : "Mat_Suit_Jacket");
+                    if (src == null) continue;
+                    string sn = src.name; int dot = sn.IndexOf('.'); if (dot > 0) sn = sn.Substring(0, dot);
+                    if (Application.isPlaying && IsUniqueSlotName(sn))
+                    {
+                        if (!slotInstances.TryGetValue(sn, out Material inst) || inst == null) { inst = new Material(src) { name = sn + "Instance" }; slotInstances[sn] = inst; }
+                        mats[i] = inst;
+                    }
+                    else mats[i] = src;
+                    changed = true;
+                }
+                if (changed) r.sharedMaterials = mats;
+            }
+        }
+        // v1.17.3/v1.63: единый уникальный экземпляр материала для каждого слота скафандра (клонируется из рабочего материала префаба/ресурсов).
         void usingStylizedModelFixup()
         {
-            System.Func<string, Material> findShared = (key) => { foreach (Renderer r in GetComponentsInChildren<Renderer>(true)) { if (r == null) continue; foreach (Material mm in r.sharedMaterials) if (mm != null && mm.name == key) return mm; } return null; };
-            System.Func<string, Material> ensure = (key) => { Material shared = findShared(key); if (shared == null) return null; return new Material(shared) { name = key + "Instance" }; };
-            if (_helmetMat == null) _helmetMat = ensure("Mat_Helmet_Body"); if (_visorMat == null) _visorMat = ensure("Mat_Helmet_Visor");
-            if (_jacketMat == null) _jacketMat = ensure("Mat_Suit_Jacket"); if (_pantsMat == null) _pantsMat = ensure("Mat_Suit_Pants"); if (_bootsMat == null) _bootsMat = ensure("Mat_Suit_Boots");
-            // Подменяем общие Mat_* в рендерерах на уникальные экземпляры и обновляем карту материалов.
+            System.Func<string, Material> findAny = (key) => { foreach (Renderer r in GetComponentsInChildren<Renderer>(true)) { if (r == null) continue; foreach (Material mm in r.sharedMaterials) if (mm != null && IsUsableMaterial(mm) && (mm.name == key || mm.name == key + "Instance")) return mm; } return BaseMaterial(key); };
+            System.Func<string, Material, Material> ensure = (key, cur) => { if (IsUsableMaterial(cur)) return cur; Material src = findAny(key); if (src == null) return null; return new Material(src) { name = key + "Instance" }; };
+            _helmetMat = ensure("Mat_Helmet_Body", _helmetMat); _visorMat = ensure("Mat_Helmet_Visor", _visorMat);
+            _jacketMat = ensure("Mat_Suit_Jacket", _jacketMat); _pantsMat = ensure("Mat_Suit_Pants", _pantsMat); _bootsMat = ensure("Mat_Suit_Boots", _bootsMat);
             foreach (Renderer r in GetComponentsInChildren<Renderer>(true))
             {
                 if (r == null) continue; Material[] ms = r.sharedMaterials; bool ch = false;
                 for (int i = 0; i < ms.Length; i++)
                 {
-                    if (ms[i] == null) continue; string n = ms[i].name;
-                    Material rep = null;
-                    if (n == "Mat_Helmet_Body") rep = _helmetMat; else if (n == "Mat_Helmet_Visor") rep = _visorMat; else if (n == "Mat_Suit_Jacket") rep = _jacketMat; else if (n == "Mat_Suit_Pants") rep = _pantsMat; else if (n == "Mat_Suit_Boots") rep = _bootsMat;
-                    if (rep != null) { ms[i] = rep; ch = true; }
+                    if (ms[i] == null) continue; string n = ms[i].name; Material rep = null;
+                    if (n == "Mat_Helmet_Body" || n == "Mat_Helmet_BodyInstance") rep = _helmetMat;
+                    else if (n == "Mat_Helmet_Visor" || n == "Mat_Helmet_VisorInstance") rep = _visorMat;
+                    else if (n == "Mat_Suit_Jacket" || n == "Mat_Suit_JacketInstance") rep = _jacketMat;
+                    else if (n == "Mat_Suit_Pants" || n == "Mat_Suit_PantsInstance") rep = _pantsMat;
+                    else if (n == "Mat_Suit_Boots" || n == "Mat_Suit_BootsInstance") rep = _bootsMat;
+                    if (rep != null && ms[i] != rep) { ms[i] = rep; ch = true; }
                 }
                 if (ch) r.sharedMaterials = ms;
             }
@@ -357,10 +466,14 @@ namespace LunarVan
         // v1.62: удалённый напарник (!IsOwner) ВСЕГДА полностью видим: первый вид (LocalHeadHidden/ShadowsOnly) запрещён.
         // Принудительно включает все активные SkinnedMeshRenderer/MeshRenderer модели космонавта, ставит им обычный режим теней (On)
         // и стандартный видимый слой Default (0), оставляя выключенным только служебный дубль SuitBodyFirstPerson.
+        public void SetRemoteVisibleOnly(bool remote)
+        {
+            RemoteVisibleOnly = remote; if (remote) { _firstPerson = false; ApplyHeadRendererMode(); } // v1.63: удалённое тело никогда не скрывает голову/меш.
+        }
         public void ForceRemoteVisible()
         {
             if (IsPreviewModel) return; // Превью-модель рюкзака не трогаем.
-            _firstPerson = false; // Удалённый игрок никогда не в режиме 1-го лица.
+            RemoteVisibleOnly = true; _firstPerson = false; // Удалённый игрок (!IsOwner) никогда не в режиме 1-го лица.
             if (_headRoot != null) _headRoot.gameObject.SetActive(true); // Голова/шлем видны.
             if (_helmetRoot != null) _helmetRoot.gameObject.SetActive(true); // Шлем виден.
             if (_bareHeadRoot != null) _bareHeadRoot.gameObject.SetActive(false); // Внутренняя голова/лицо скрыты (шлем всегда надет).
@@ -373,19 +486,19 @@ namespace LunarVan
                 if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue; // Частицы/линии не трогаем.
                 if (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue; // Только меши космонавта.
                 if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный first-person дубль в 3-м лице не нужен.
-                if (!r.gameObject.activeInHierarchy) continue; // Скрытые логикой части (борода/визор/причёска) не включаем.
-                r.enabled = true; // Принудительно включён.
+                r.enabled = true; // Принудительно включён (даже если GameObject временно неактивен — тогда рендер просто не рисуется, но флаг снят).
                 r.shadowCastingMode = ShadowCastingMode.On; // Обычная видимая отрисовка (без LocalHeadHidden/ShadowsOnly).
                 r.receiveShadows = true; // Принимает тени.
                 if (r.gameObject.layer != 0) r.gameObject.layer = 0; // Стандартный видимый слой Default.
             }
             if (_suitBodySmr != null) { _suitBodySmr.enabled = true; _suitBodySmr.shadowCastingMode = ShadowCastingMode.On; _suitBodySmr.gameObject.layer = 0; } // Основной SuitBody гарантированно видим.
             if (_suitFirstPersonSmr != null) _suitFirstPersonSmr.enabled = false; // Дубль рук/ног 1-го лица выключен.
-            if (NicknameTag != null) NicknameTag.gameObject.SetActive(!string.IsNullOrEmpty(_profile != null ? _profile.nickname : "")); // Ник остаётся видимым.
+            if (NicknameTag != null) { EnsureNameplateAttached(); if (!string.IsNullOrEmpty(NicknameTag.Nickname) && !NicknameTag.gameObject.activeSelf) NicknameTag.gameObject.SetActive(true); } // Ник остаётся видимым над головой.
         }
 
         public void SetFirstPerson(bool firstPerson)
         {
+            if (RemoteVisibleOnly) firstPerson = false; // v1.63: удалённый напарник никогда не скрывает голову/тело (LocalHeadHidden только у IsOwner).
             if (_firstPerson == firstPerson && _headRoot != null) { if (_headRoot.gameObject.activeSelf && _eqInit) ApplyHeadRendererMode(); return; }
             _firstPerson = firstPerson; ApplyEquipment();
         }
@@ -405,11 +518,12 @@ namespace LunarVan
             if (_bareHeadRoot != null) _bareHeadRoot.gameObject.SetActive(false); // Внутренняя голова/волосы/лицо убраны из видимой модели.
             SetParts(_jacketParts, true); SetParts(_pantsParts, true); SetParts(_shoesParts, true); SetParts(_backpackParts, _eqBackpack);
             RefreshCustomizationVisual(); ApplyHeadRendererMode();
-            if (NicknameTag != null && _firstPerson) NicknameTag.gameObject.SetActive(false);
+            if (NicknameTag != null && _firstPerson && !RemoteVisibleOnly) NicknameTag.gameObject.SetActive(false);
         }
         void ApplyHeadRendererMode()
         {
-            ShadowCastingMode headMode = _firstPerson ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; // v1.28: в 1-м лице LocalHeadHidden (ShadowsOnly) для головы/шлема.
+            bool firstPersonHidden = _firstPerson && !RemoteVisibleOnly; // v1.63: ShadowsOnly/LocalHeadHidden строго не для удалённых (!IsOwner).
+            ShadowCastingMode headMode = firstPersonHidden ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; // v1.28: в 1-м лице LocalHeadHidden (ShadowsOnly) для головы/шлема.
             if (_headRoot != null)
             {
                 Renderer[] rs = _headRoot.GetComponentsInChildren<Renderer>(true);
@@ -419,10 +533,10 @@ namespace LunarVan
             // видимый меш 1-го лица (руки + ноги без торса/воротника) рисует отдельный SMR на том же скелете с выключенным дублирующим shadow-проходом.
             if (_suitSplitDone && _suitBodySmr != null)
             {
-                _suitBodySmr.shadowCastingMode = _firstPerson ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; _suitBodySmr.receiveShadows = true;
+                _suitBodySmr.shadowCastingMode = firstPersonHidden ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On; _suitBodySmr.receiveShadows = true;
                 if (_suitFirstPersonSmr != null)
                 {
-                    _suitFirstPersonSmr.enabled = _firstPerson;
+                    _suitFirstPersonSmr.enabled = firstPersonHidden;
                     _suitFirstPersonSmr.shadowCastingMode = ShadowCastingMode.Off; _suitFirstPersonSmr.receiveShadows = true;
                 }
             }
@@ -825,7 +939,7 @@ namespace LunarVan
         public void SetEquipLayerWeight(float weight) { if (EquipLayerReady) _animator.SetLayerWeight(EquipLayerIndex, Mathf.Clamp01(weight)); }
         public float EquipLayerWeight => EquipLayerReady ? _animator.GetLayerWeight(EquipLayerIndex) : 0f;
         // v1.20: LocalHeadHidden — голова/шлем скрыты ТОЛЬКО для локальной камеры 1-го лица (рендеры в ShadowsOnly); в 3-м лице/меню/коопе видны полностью.
-        public bool FirstPerson => _firstPerson; public bool LocalHeadHidden => _firstPerson && _headRoot != null && _headRoot.gameObject.activeInHierarchy; public bool HeadHidden => LocalHeadHidden;
+        public bool FirstPerson => _firstPerson; public bool LocalHeadHidden => _firstPerson && !RemoteVisibleOnly && _headRoot != null && _headRoot.gameObject.activeInHierarchy; public bool HeadHidden => LocalHeadHidden;
         public bool ArmsVisible => _armR != null && _armR.gameObject.activeInHierarchy && _armL != null && _armL.gameObject.activeInHierarchy;
         public Transform LeftArm => _armL; public Transform LeftElbow => _elbowL; public Transform RightArm => _armR; public Transform RightElbow => _elbowR;
         public int JumpAnimCount { get; private set; } public int LandAnimCount { get; private set; }

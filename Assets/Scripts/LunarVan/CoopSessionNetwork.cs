@@ -812,6 +812,44 @@ namespace LunarVan // Пространство имён игры.
             ApplyVoiceStopClientRpc(NetworkManager.LocalClientId); // Клиентам.
         }
 
+        // ——— v1.65: кооп-реанимация погибшего напарника (как клиента, так и хоста) удержанием E у тела ———
+        // Клиент/хост-напарник завершил 3.0 с удержания E и просит сервер воскресить targetClientId.
+        [Rpc(SendTo.Server)] public void RevivePlayerServerRpc(ulong targetClientId, RpcParams rpcParams = default)
+        {
+            if (!IsServer) return; // Только сервер принимает запрос.
+            if (!IsReviveTargetDead(targetClientId)) return; // Воскрешаем только погибшего участника.
+            ReviveClientRpc(targetClientId); // Синхронно всем участникам комнаты (включая хоста).
+        }
+
+        // Проверка на сервере: действительно ли участник targetClientId сейчас мёртв (хост — локальный PlayerRig, клиент — его прокси).
+        bool IsReviveTargetDead(ulong targetClientId)
+        {
+            NetworkManager nm = NetworkManager.Singleton; // Менеджер сети.
+            if (nm != null && nm.LocalClientId == targetClientId) { WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; return w != null && w.Player != null && w.Player.IsDead; } // Цель — сам хост/сервер.
+            CoopPlayerNetwork p = CoopNetwork.FindProxy(targetClientId); return p != null && p.RemoteDead; // Цель — клиент (его сетевой прокси мёртв).
+        }
+
+        // Синхронное воскрешение: на машине цели поднимается локальный PlayerRig (40% HP, 60% O2, 1-й вид, управление),
+        // на всех остальных машинах мгновенно поднимается удалённый прокси (ragdoll выключается, тело видно), плюс SFX скафандра.
+        [Rpc(SendTo.ClientsAndHost)] public void ReviveClientRpc(ulong targetClientId)
+        {
+            NetworkManager nm = NetworkManager.Singleton; // Менеджер сети.
+            CoopPlayerNetwork target = CoopNetwork.FindProxy(targetClientId); // Прокси цели на этой машине.
+            bool isLocalTarget = nm != null && nm.LocalClientId == targetClientId; // Этот игрок — владелец цели?
+            if (isLocalTarget) // Локальный владелец воскрешает своё тело.
+            {
+                WorldBootstrap w = CoopNetwork.World != null ? CoopNetwork.World : _world; PlayerRig player = w != null ? w.Player : null;
+                if (player != null && player.ReviveFromCoop()) { if (target != null) target.ForceSyncOwnerState(); } // Локальное воскрешение + мгновенная публикация IsDead/IsRagdoll=false.
+                return;
+            }
+            if (target == null) return; // Прокси цели ещё не заспавнен/уже удалён.
+            if (target.TryGetRevivePose(out Vector3 pos, out Quaternion rot)) // Точка подъёма из текущего ragdoll цели на этой машине.
+            {
+                target.ApplyRemoteRevive(pos, rot); // Мгновенно поднимаем удалённое тело.
+                Sfx.PlaySpatial(SfxId.HermeticBeep, pos + Vector3.up, 0.85f, 1.0f, 2f, 30f); // SFX запуска систем скафандра в точке тела.
+            }
+        }
+
         // ——— RPC сервер → клиент: снимки состояния ———
         [Rpc(SendTo.ClientsAndHost)] public void ApplyVehicleTransformClientRpc(VehicleSyncState state)
         {

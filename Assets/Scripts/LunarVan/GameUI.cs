@@ -64,6 +64,12 @@ namespace LunarVan // Пространство имён игры.
         public Image DropProgressFill => _dropProgressFill; // Заливка шкалы (для тестов).
         public bool DropProgressVisible => _dropProgressRoot != null && _dropProgressRoot.gameObject.activeSelf; // Видна ли шкала.
         public float DropProgress01 => _dropProgress01; // Текущий прогресс 0..1.
+        // --- v1.65: шкала реанимации напарника (удержание E, 3.0 с) под центральным прицелом ---
+        RectTransform _reviveProgressRoot; Image _reviveProgressFill; float _reviveProgress01; // Корень/заливка/текущее значение шкалы реанимации.
+        public RectTransform ReviveProgressRoot => _reviveProgressRoot; // Корень шкалы реанимации (для тестов).
+        public Image ReviveProgressFill => _reviveProgressFill; // Заливка шкалы реанимации (для тестов).
+        public bool ReviveProgressVisible => _reviveProgressRoot != null && _reviveProgressRoot.gameObject.activeSelf; // Видна ли шкала реанимации.
+        public float ReviveProgress01 => _reviveProgress01; // Текущий прогресс реанимации 0..1.
         // --- v1.46: подсказка подъёма из ragdoll внизу экрана («[Пробел] Встать» после 2.0 с) ---
         RectTransform _ragdollPromptRoot; Text _ragdollPromptText; // Корень и текст подсказки.
         public RectTransform RagdollPromptRoot => _ragdollPromptRoot; // Корень (для тестов).
@@ -237,6 +243,7 @@ namespace LunarVan // Пространство имён игры.
             BuildMap(canvasGo.transform); // Строим орбитальную карту.
             BuildOverlays(canvasGo.transform); // Строим титр и затемнение.
             BuildDropProgress(canvasGo.transform); // v1.45: шкала выброса предмета удержанием Q под прицелом (поверх HUD).
+            BuildReviveProgress(canvasGo.transform); // v1.65: шкала реанимации напарника удержанием E под прицелом.
             BuildRagdollPrompt(canvasGo.transform); // v1.46: подсказка «[Пробел] Встать» внизу экрана после 2.0 с ragdoll.
             ShowPrompt(""); // Изначально подсказка пустая.
             HideToast(); // Изначально сообщение скрыто.
@@ -1167,6 +1174,37 @@ namespace LunarVan // Пространство имён игры.
             _dropProgressRoot.gameObject.SetActive(false); _dropProgress01 = 0f; // Скрыта до удержания Q.
         }
 
+        // v1.65: создаёт скрытую шкалу реанимации напарника — полоса под прицелом (заполняется 3.0 с удержания E).
+        void BuildReviveProgress(Transform canvas)
+        {
+            _reviveProgressRoot = RuntimeKit.UiPanel("ReviveProgress", canvas, new Color(0.02f, 0.05f, 0.07f, 0.90f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -26f), new Vector2(220f, 14f)); // Подложка шкалы.
+            Image bg = _reviveProgressRoot.GetComponent<Image>(); bg.raycastTarget = false; bg.sprite = HudRoundedSprite(7); bg.type = Image.Type.Sliced; // Скруглённая подложка, не ловит клики.
+            RectTransform fill = RuntimeKit.UiPanel("Fill", _reviveProgressRoot, new Color(0.30f, 0.90f, 0.68f, 1f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(3f, 0f), new Vector2(0f, 7f)); // Полоса заполнения (бирюзовая).
+            _reviveProgressFill = fill.GetComponent<Image>(); _reviveProgressFill.raycastTarget = false; _reviveProgressFill.sprite = HudRoundedSprite(4); _reviveProgressFill.type = Image.Type.Sliced; // Скруглённая заливка.
+            _reviveProgressRoot.gameObject.SetActive(false); _reviveProgress01 = 0f; // Скрыта до наведения на погибшего напарника.
+        }
+
+        // v1.65: обновляет шкалу реанимации под прицелом (0..1, visible=false — скрыть) и сдвигает подсказку ниже шкалы.
+        public void SetReviveProgress(float progress01, bool visible)
+        {
+            progress01 = Mathf.Clamp01(progress01); // 0..1.
+            _reviveProgress01 = visible ? progress01 : 0f; // Запоминаем для тестов.
+            if (_reviveProgressRoot != null) // Шкала построена.
+            {
+                if (_reviveProgressRoot.gameObject.activeSelf != visible) _reviveProgressRoot.gameObject.SetActive(visible); // Вкл/выкл.
+                if (_reviveProgressFill != null) _reviveProgressFill.rectTransform.sizeDelta = new Vector2(Mathf.Max(0f, 214f * _reviveProgress01), 7f); // Ширина заливки по прогрессу.
+            }
+            ApplyUnderCrosshairPromptOffset(); // Подсказка под прицелом не перекрывает активную шкалу.
+        }
+
+        void ApplyUnderCrosshairPromptOffset()
+        {
+            if (_promptPanel == null || _drivingCleanHud) return; // За рулём подсказка скрыта.
+            bool anyBar = DropProgressVisible || ReviveProgressVisible; // Активна ли какая-либо шкала под прицелом.
+            float py = anyBar ? -52f : -18f; // Опускаем подсказку на время шкалы.
+            if (!Mathf.Approximately(_promptPanel.anchoredPosition.y, py)) _promptPanel.anchoredPosition = new Vector2(0f, py); // Применяем при изменении.
+        }
+
         // v1.46: создаёт скрытую подсказку подъёма из ragdoll внизу экрана (появляется ровно через 2.0 с после падения).
         void BuildRagdollPrompt(Transform canvas)
         {
@@ -1201,11 +1239,7 @@ namespace LunarVan // Пространство имён игры.
                 if (_dropProgressRoot.gameObject.activeSelf != visible) _dropProgressRoot.gameObject.SetActive(visible); // Вкл/выкл.
                 if (_dropProgressFill != null) _dropProgressFill.rectTransform.sizeDelta = new Vector2(Mathf.Max(0f, 166f * _dropProgress01), 6f); // Ширина заливки по прогрессу.
             }
-            if (_promptPanel != null) // Подсказка под прицелом не должна перекрывать шкалу.
-            {
-                float py = visible ? -52f : -18f; // Опускаем подсказку на время удержания Q.
-                if (!Mathf.Approximately(_promptPanel.anchoredPosition.y, py)) _promptPanel.anchoredPosition = new Vector2(0f, py); // Применяем при изменении.
-            }
+            ApplyUnderCrosshairPromptOffset(); // Подсказка под прицелом не должна перекрывать шкалу (Q или реанимация).
         }
 
         // v1.24: обновляет трекер квоты (строки пересобираются только при изменении значений).

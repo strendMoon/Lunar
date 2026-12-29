@@ -70,7 +70,7 @@ namespace LunarVan // Пространство имён игры.
         public static float MasterDecibels => LinearToDecibels(GameSettings.MasterVolume); // Мастер.
         public static float SfxDecibels => LinearToDecibels(GameSettings.SfxVolume); // SFX.
         public static float MusicDecibels => LinearToDecibels(GameSettings.MusicVolume); // Музыка.
-        public static float VoiceChatDecibels => LinearToDecibels(GameSettings.VoiceVolume); // Голосовой чат.
+        public static float VoiceChatDecibels => 0f; // v1.64: группа VoiceChat нейтральна (0 дБ) — громкость голоса применяется напрямую к сэмплам и AudioSource.volume (без двойного усиления/аттенюации).
         public static float VoiceChatVolumeLinear => Mathf.Clamp(GameSettings.VoiceVolume, 0f, MaxVoiceLinear); // v1.61: линейная громкость голоса 0..2 (0–200%).
         public static float DialogueDecibels => LinearToDecibels(GameSettings.DialogueVolume); // v1.27: громкость диалогов/радиопереговоров в дБ.
         public static float DialogueVolumeLinear => Mathf.Clamp01(GameSettings.DialogueVolume); // v1.27: линейная громкость диалогов (0..1).
@@ -84,7 +84,7 @@ namespace LunarVan // Пространство имён игры.
                 SetMixerParam(ParamMaster, MasterDecibels); // Master.
                 SetMixerParam(ParamSfx, SfxDecibels); // SFX.
                 SetMixerParam(ParamMusic, MusicDecibels); // Music.
-                SetMixerParam(ParamVoiceChat, VoiceChatDecibels); // VoiceChat.
+                SetMixerParam(ParamVoiceChat, 0f); // v1.64: VoiceChat всегда 0 дБ — регулировка 0–200% идёт в CoopVoiceChat (сэмплы + AudioSource.volume).
                 SetMixerParam(ParamDialogue, DialogueDecibels); // v1.27: отдельная группа Dialogue (сюжетные радиопереговоры/озвучка).
                 AudioListener.volume = 1f; // Общая громкость полностью через мастер-группу микшера.
             }
@@ -109,19 +109,20 @@ namespace LunarVan // Пространство имён игры.
         public static void ApplyVoiceChatSource(AudioSource source)
         {
             if (source == null) return; // Нет источника.
-            AudioMixerGroup g = VoiceChatOutput; if (g != null) source.outputAudioMixerGroup = g; // Группа VoiceChat (локальная громкость у каждого клиента).
-            source.volume = Mathf.Clamp(GameSettings.VoiceVolume, 0f, MaxVoiceLinear); // v1.61: прямой множитель громкости входящего голоса (0–200%), в т.ч. для новых игроков.
+            AudioMixerGroup g = VoiceChatOutput; if (g != null) source.outputAudioMixerGroup = g; // Группа VoiceChat (нейтральная, 0 дБ).
+            source.bypassEffects = true; source.bypassListenerEffects = true; source.bypassReverbZones = true; source.reverbZoneMix = 0f; // v1.64: чистый голос без фильтров/реверба.
+            source.volume = Mathf.Clamp01(GameSettings.VoiceVolume); // v1.64: AudioSource.volume ограничен 1.0; дополнительное усиление 0–200% идёт по сэмплам в CoopVoiceChat.
         }
 
-        // v1.61: мгновенно применяет множитель громкости ко всем AudioSource голосового чата напарников в комнате.
+        // v1.61/v1.64: мгновенно применяет громкость ползунка (0–200%) ко всем голосовым каналам напарников в комнате (хост и клиенты).
         public static void ApplyVoiceVolumeToAllSources()
         {
             float vol = Mathf.Clamp(GameSettings.VoiceVolume, 0f, MaxVoiceLinear); // 0..2 (0–200%).
-            foreach (CoopPlayerNetwork p in CoopNetwork.AllProxies) // Все сетевые игроки на этой машине.
+            foreach (CoopPlayerNetwork p in CoopNetwork.AllProxies) // Все сетевые игроки на этой машине (и хост, и клиенты).
             {
-                if (p == null || p.Voice == null || p.Voice.Source == null) continue; // Нет голосового канала.
-                p.Voice.Source.volume = vol; // Прямая громкость AudioSource напарника.
-                AudioMixerGroup g = VoiceChatOutput; if (g != null && p.Voice.Source.outputAudioMixerGroup != g) p.Voice.Source.outputAudioMixerGroup = g; // Гарантируем группу VoiceChat.
+                if (p == null || p.Voice == null) continue; // Нет голосового канала.
+                p.Voice.SetPlaybackVolume(vol); // Source.volume = clamp01(vol), программный множитель сэмплов читает GameSettings.VoiceVolume в Update.
+                if (p.Voice.Source != null) { AudioMixerGroup g = VoiceChatOutput; if (g != null && p.Voice.Source.outputAudioMixerGroup != g) p.Voice.Source.outputAudioMixerGroup = g; } // Гарантируем нейтральную группу VoiceChat.
             }
         }
 
@@ -129,8 +130,8 @@ namespace LunarVan // Пространство имён игры.
         public static void SetVoiceChatVolume(float linear)
         {
             GameSettings.VoiceVolume = Mathf.Clamp(linear, 0f, MaxVoiceLinear); // Запоминаем линейное значение 0..2.
-            EnsureInitialized(); if (Mixer != null) SetMixerParam(ParamVoiceChat, LinearToDecibels(GameSettings.VoiceVolume)); // В дБ в группу VoiceChat (−80…+6 дБ).
-            ApplyVoiceVolumeToAllSources(); // v1.61: и напрямую ко всем AudioSource голосового чата.
+            EnsureInitialized(); if (Mixer != null) SetMixerParam(ParamVoiceChat, 0f); // Микшер-группа VoiceChat нейтральна (0 дБ), без двойной регулировки.
+            ApplyVoiceVolumeToAllSources(); // v1.64: сразу ко всем играющим голосовым каналам (сэмплы + Source.volume).
         }
 
         // Назначает группу микшера для AudioSource (null-safe).

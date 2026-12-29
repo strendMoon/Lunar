@@ -27,6 +27,7 @@ namespace LunarVan // Пространство имён игры.
         // v1.41: сетевые компоненты префаба и NetworkVariable (предмет в руке, цвета скафандра, гибель).
         ClientNetworkTransform _netTransform; NetworkAnimator _netAnimator; bool _prefabBodyBound;
         public readonly NetworkVariable<FixedString64Bytes> HandItemId = new NetworkVariable<FixedString64Bytes>(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Текущий предмет в руке (NetworkVariable).
+        public readonly NetworkVariable<FixedString64Bytes> NicknameNet = new NetworkVariable<FixedString64Bytes>(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // v1.63: ник для 3D-плашки над головой удалённого игрока.
         public readonly NetworkVariable<float> SuitHelmetColor = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Цвет шлема (палитра 0..1).
         public readonly NetworkVariable<float> SuitJacketColor = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Цвет куртки/скафандра.
         public readonly NetworkVariable<float> SuitPantsColor = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner); // Цвет штанов.
@@ -37,8 +38,9 @@ namespace LunarVan // Пространство имён игры.
         bool _netVarsHooked; string _netHandItem = ""; CharacterProfile _remoteProfile; // Кэш сетевых значений и профиль удалённого игрока.
         int _ownerAnimLastJump = -1, _ownerAnimLastLand = -1; // Счётчики для NetworkAnimator владельца.
         // v1.15: состояние гибели и ник удалённого напарника (для орбитального наблюдателя и экрана поражения всех игроков).
-        public bool RemoteDead => _remoteDeadState || IsDeadNet.Value; // v1.41: гибель по сетевым снимкам/NetworkVariable.
+        public bool RemoteDead => _remoteReviveOverride ? false : (_remoteDeadState || IsDeadNet.Value); // v1.41/v1.65: гибель по сетевым снимкам/NetworkVariable (+ мгновенный override после ReviveClientRpc).
         bool _remoteDeadState; // Гибель из PlayerSyncState (фолбэк/совместимость).
+        bool _remoteReviveOverride; // v1.65: только что воскрешён RPC — считаем живым до прихода NetworkVariable false (без мигания/скрытия тела).
         public string NetworkHandItemId => HandItemId.Value.ToString(); // Для тестов/отладки.
         public float NetworkHelmetColor => SuitHelmetColor.Value; public float NetworkJacketColor => SuitJacketColor.Value; // Для тестов.
         public float NetworkPantsColor => SuitPantsColor.Value; public float NetworkBootsColor => SuitBootsColor.Value; // Для тестов.
@@ -89,16 +91,19 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_netVarsHooked) return; _netVarsHooked = true;
             HandItemId.OnValueChanged += OnHandItemNetChanged;
+            NicknameNet.OnValueChanged += OnNicknameNetChanged; // v1.63: плашка ника над головой.
             SuitHelmetColor.OnValueChanged += OnSuitColorNetChanged; SuitJacketColor.OnValueChanged += OnSuitColorNetChanged; SuitPantsColor.OnValueChanged += OnSuitColorNetChanged; SuitBootsColor.OnValueChanged += OnSuitColorNetChanged;
             IsDeadNet.OnValueChanged += OnDeadNetChanged;
             IsRagdollNet.OnValueChanged += OnRagdollNetChanged; RagdollImpulseNet.OnValueChanged += OnRagdollImpulseNetChanged; // v1.46: ragdoll-синхронизация.
             _netHandItem = HandItemId.Value.ToString(); // Начальное значение (может прийти синхронизацией при спавне).
+            string initialNick = NicknameNet.Value.ToString(); if (!string.IsNullOrWhiteSpace(initialNick)) _remoteNickname = initialNick.Trim(); // v1.63: стартовый ник из NetworkVariable.
         }
 
         void UnhookNetworkVariables()
         {
             if (!_netVarsHooked) return; _netVarsHooked = false;
             HandItemId.OnValueChanged -= OnHandItemNetChanged;
+            NicknameNet.OnValueChanged -= OnNicknameNetChanged;
             SuitHelmetColor.OnValueChanged -= OnSuitColorNetChanged; SuitJacketColor.OnValueChanged -= OnSuitColorNetChanged; SuitPantsColor.OnValueChanged -= OnSuitColorNetChanged; SuitBootsColor.OnValueChanged -= OnSuitColorNetChanged;
             IsDeadNet.OnValueChanged -= OnDeadNetChanged;
             IsRagdollNet.OnValueChanged -= OnRagdollNetChanged; RagdollImpulseNet.OnValueChanged -= OnRagdollImpulseNetChanged; // v1.46.
@@ -116,6 +121,15 @@ namespace LunarVan // Пространство имён игры.
             ApplyNetworkHandVisual();
         }
 
+        // v1.63: ник из NetworkVariable<FixedString64Bytes> — обновляем 3D-плашку над головой у всех, кроме владельца.
+        void OnNicknameNetChanged(FixedString64Bytes previous, FixedString64Bytes next)
+        {
+            if (IsOwner) return; // Себе плашку не показываем.
+            string nick = next.ToString(); if (string.IsNullOrWhiteSpace(nick)) return;
+            _remoteNickname = nick.Trim();
+            if (_body != null) _body.SetRemoteNickname(_remoteNickname);
+        }
+
         void OnSuitColorNetChanged(float previous, float next)
         {
             if (IsOwner) return;
@@ -125,6 +139,7 @@ namespace LunarVan // Пространство имён игры.
         void OnDeadNetChanged(bool previous, bool next)
         {
             if (IsOwner) return;
+            _remoteReviveOverride = false; // v1.65: пришло актуальное сетевое значение смерти — override снят.
             // v1.52: гибель теперь тоже ragdoll — тело остаётся видимым, пока им управляет физика.
             if (RemoteDead && IsRagdollNet.Value) BeginRemoteRagdoll(RagdollImpulseNet.Value);
             RefreshRemoteVisibility();
@@ -184,6 +199,7 @@ namespace LunarVan // Пространство имён игры.
         {
             TryBindPrefabBody(true); // v1.41: используем тело из сетевого префаба (для NetworkAnimator); визуал владельца отключён — рисует локальный PlayerRig.
             DisableOwnerProxyVisual(); // Никаких камер/слушателей/рендереров у локального сетевого префаба (дубль локального тела не нужен).
+            if (_body != null) { _body.SetNicknameVisible(false); if (_body.NicknameTag != null) _body.NicknameTag.gameObject.SetActive(false); } // v1.63: плашка ника скрыта только у самого себя (IsOwner).
             SyncOwnerNetworkVariables(true); // Сразу публикуем предмет/цвета/гибель в NetworkVariable.
             _sendTimer = 0f; _profileTimer = 0f; _vaultTimer = 0f; _lastSentVault = ""; _vaultAckPending = false; // Отправка с первого кадра (v1.12: профиль и инвентарь — сразу после готовности мира).
             _voiceCapture = gameObject.AddComponent<CoopVoiceCapture>(); _voiceCapture.Initialize(); // v1.07: захват микрофона строго в кооп-сессии (в одиночной игре компонент не создаётся; PTT/VAD/усиление читаются из настроек).
@@ -213,10 +229,11 @@ namespace LunarVan // Пространство имён игры.
             _visualRoot = vr; _body = body; _body.gameObject.SetActive(true);
             _body.RebindExisting(false);
             if (_body.AnimatorComponent != null && _body.AnimatorComponent.runtimeAnimatorController == null) _body.AnimatorComponent.runtimeAnimatorController = Resources.Load<RuntimeAnimatorController>("Prototype/Anim/PlayerLocomotion");
+            if (!ownerProxy) _body.SetRemoteVisibleOnly(true); // v1.63: удалённое тело (!IsOwner) никогда не переключается в 1-й вид/ShadowsOnly.
             _body.SetWorld(_world); _body.SetFirstPerson(false); // Удалённые игроки всегда в 3-м лице: голова/шлем и весь меш включены.
             _body.SetEquipment(true, true, true, true, true);
             _prefabBodyBound = true;
-            if (!ownerProxy) { _body.ForceRemoteVisible(); EnsureRemoteRenderersEnabled(); } // v1.62: жёстко возвращаем видимость мешей удалённому телу.
+            if (!ownerProxy) { _body.ForceRemoteVisible(); EnsureRemoteRenderersEnabled(); } // v1.62/v1.63: жёстко возвращаем видимость мешей удалённому телу.
             return true;
         }
 
@@ -231,8 +248,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 Renderer r = rs[i]; if (r == null || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue; // Только геометрия.
                 if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный SMR 1-го лица в 3-м лице выключен (полный меш рисует основной SuitBody).
-                if (!r.gameObject.activeInHierarchy) continue; // Не включаем намеренно скрытые части (борода/визор/причёска/внутренняя голова).
-                r.enabled = true; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On; r.gameObject.layer = 0; // Видимая отрисовка на слое Default (не LocalHeadHidden).
+                r.enabled = true; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On; r.receiveShadows = true; r.gameObject.layer = 0; // Видимая отрисовка на слое Default (не LocalHeadHidden).
             }
             if (_hand != null && _hand.HeldModel != null) { Renderer[] hr = _hand.HeldModel.GetComponentsInChildren<Renderer>(true); for (int i = 0; i < hr.Length; i++) if (hr[i] != null) { hr[i].enabled = true; hr[i].gameObject.layer = 0; } } // Инструмент в руке напарника тоже видим.
         }
@@ -240,9 +256,11 @@ namespace LunarVan // Пространство имён игры.
         // v1.62: вызывается в OnNetworkSpawn() и каждом Update() для !IsOwner — гарантирует, что удалённый скафандр никогда не останется невидимым.
         void EnforceRemoteVisibility()
         {
-            if (IsOwner) return; // Строго ограничено: никакого скрытия у удалённых игроков.
-            if (_body != null) _body.ForceRemoteVisible(); // Принудительно включаем все SkinnedMeshRenderer/MeshRenderer и снимаем ShadowsOnly/LocalHeadHidden.
-            EnsureRemoteRenderersEnabled(); // Слой Default + видимость рендереров контейнера RemoteVisual.
+            if (IsOwner) return; // Строго ограничено: никакого скрытия у удалённых игроков (IsOwner, не IsServer/IsHost).
+            if (!_remoteBuilt) { _world = _world != null ? _world : CoopNetwork.World; if (_world != null) TryBuildRemote(); } // v1.63: догоняем сборку модели, если мир появился позже спавна (включая хост для клиента).
+            if (_body != null) { if (!_body.gameObject.activeSelf) _body.gameObject.SetActive(true); _body.ForceRemoteVisible(); } // Принудительно включаем все SkinnedMeshRenderer/MeshRenderer и снимаем ShadowsOnly/LocalHeadHidden.
+            EnsureRemoteRenderersEnabled(); // Слой Default + видимость рендереров контейнера RemoteVisual (работает и для IsServer && !IsOwner).
+            RefreshRemoteVisibility(); // Живой напарник видим (мёртвый — только ragdoll).
         }
 
         public void TryBuildRemote()
@@ -255,6 +273,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 _visualRoot = new GameObject("RemoteVisual").transform; _visualRoot.SetParent(transform, false); // Контейнер модели.
                 _body = PlayerBody.Create(_visualRoot, "RemoteBody", false); // Полная 3D-модель персонажа (без камеры/слушателя).
+                _body.SetRemoteVisibleOnly(true); // v1.63: удалённое тело никогда не уходит в 1-й вид/ShadowsOnly.
                 _body.SetWorld(_world); _body.SetFirstPerson(false); // Вид от третьего лица (голова/шлем видны).
                 _body.SetEquipment(true, true, true, true, true); // Стартовая экипировка до первого снимка.
             }
@@ -283,6 +302,8 @@ namespace LunarVan // Пространство имён игры.
             CharacterProfile prof = CharacterProfile.Current;
             if (prof != null)
             {
+                FixedString64Bytes nickFixed = ToFixed64(prof.nickname); // v1.63: ник в NetworkVariable для плашки над головой.
+                if (force || !NicknameNet.Value.Equals(nickFixed)) NicknameNet.Value = nickFixed;
                 if (force || Mathf.Abs(SuitHelmetColor.Value - prof.helmetColor) > 0.0005f) SuitHelmetColor.Value = prof.helmetColor;
                 if (force || Mathf.Abs(SuitJacketColor.Value - prof.jacketColor) > 0.0005f) SuitJacketColor.Value = prof.jacketColor;
                 if (force || Mathf.Abs(SuitPantsColor.Value - prof.pantsColor) > 0.0005f) SuitPantsColor.Value = prof.pantsColor;
@@ -302,6 +323,7 @@ namespace LunarVan // Пространство имён игры.
             if (_remoteProfile == null) _remoteProfile = new CharacterProfile { nickname = _remoteNickname };
             ApplySuitColorsToProfile(_remoteProfile);
             _body.ApplyProfile(_remoteProfile, true);
+            _body.SetRemoteNickname(_remoteNickname); // v1.63: плашка ника остаётся на месте.
             _body.ForceRemoteVisible(); // v1.62: обновление цветов не должно скрывать меш скафандра.
         }
 
@@ -317,8 +339,9 @@ namespace LunarVan // Пространство имён игры.
             if (IsOwner) return;
             if (_body != null)
             {
+                string netNick = NicknameNet.Value.ToString(); if (!string.IsNullOrWhiteSpace(netNick)) _remoteNickname = netNick.Trim();
                 if (_remoteProfile == null) _remoteProfile = new CharacterProfile { nickname = _remoteNickname };
-                ApplySuitColorsToProfile(_remoteProfile); _body.ApplyProfile(_remoteProfile, true);
+                _remoteProfile.nickname = _remoteNickname; ApplySuitColorsToProfile(_remoteProfile); _body.ApplyProfile(_remoteProfile, true); _body.SetRemoteNickname(_remoteNickname);
             }
             ApplyNetworkHandVisual();
             if (IsRagdollNet.Value) BeginRemoteRagdoll(RagdollImpulseNet.Value); // v1.46/v1.52: поздний вход/спавн — если игрок уже валяется (в т.ч. мёртв), запускаем куклу.
@@ -434,9 +457,10 @@ namespace LunarVan // Пространство имён игры.
             try // Профиль может быть от старой версии — не падаем.
             {
                 CharacterProfile p = JsonUtility.FromJson<CharacterProfile>(json); if (p == null) return; p.Sanitize(); // Разбор.
-                _remoteNickname = string.IsNullOrWhiteSpace(p.nickname) ? "Напарник" : p.nickname.Trim(); // v1.15: ник для плашки наблюдателя.
-                _remoteProfile = p; ApplySuitColorsToProfile(_remoteProfile); // v1.41: цвета скафандра приоритетно из NetworkVariable.
-                if (_body != null) _body.ApplyProfile(_remoteProfile, true); // Внешность, одежда и 3D-ник над головой.
+                string netNick = NicknameNet.Value.ToString(); // v1.63: приоритет у NetworkVariable<FixedString64Bytes>.
+                _remoteNickname = !string.IsNullOrWhiteSpace(netNick) ? netNick.Trim() : (string.IsNullOrWhiteSpace(p.nickname) ? "Напарник" : p.nickname.Trim()); // v1.15: ник для плашки наблюдателя.
+                _remoteProfile = p; _remoteProfile.nickname = _remoteNickname; ApplySuitColorsToProfile(_remoteProfile); // v1.41: цвета скафандра приоритетно из NetworkVariable.
+                if (_body != null) { _body.ApplyProfile(_remoteProfile, true); _body.SetRemoteNickname(_remoteNickname); } // Внешность, одежда и 3D-ник над головой.
             }
             catch { /* Игнорируем повреждённый JSON. */ }
         }
@@ -487,6 +511,43 @@ namespace LunarVan // Пространство имён игры.
             if (_visualRoot != null) _visualRoot.position = transform.position; // Синхронизация корня визуала.
             if (!_hasState) _hasState = true; // Первое состояние получено.
             RefreshRemoteVisibility(); // v1.15/v1.52: живого показываем; мёртвого — только пока валяется ragdoll.
+        }
+
+        // v1.65: принудительная публикация состояния владельца сразу после локального воскрешения (IsDeadNet/IsRagdollNet = false).
+        public void ForceSyncOwnerState()
+        {
+            if (!IsOwner) return; SyncOwnerNetworkVariables(true);
+        }
+
+        // v1.65: точка подъёма удалённого тела (Raycast к земле в точке таза Hips) для мгновенного воскрешения прокси у всех.
+        public bool TryGetRevivePose(out Vector3 pos, out Quaternion rot)
+        {
+            pos = transform.position; rot = transform.rotation;
+            Vector3 hips = _body != null && _body.Ragdoll != null && _body.Ragdoll.IsRagdoll ? _body.Ragdoll.HipsPosition : transform.position; // Текущая точка тела.
+            WorldBootstrap world = _world != null ? _world : CoopNetwork.World;
+            Vector3 up = world != null && world.Planet != null ? LunarMath.Up(hips, world.Planet.Center) : Vector3.up; // Нормаль планеты.
+            int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Твёрдые поверхности под телом.
+            if (Physics.Raycast(hips + up * 1.5f, -up, out RaycastHit hit, 9f, groundMask, QueryTriggerInteraction.Ignore)) pos = hit.point + up * 0.04f; // На землю/пол.
+            else if (world != null && world.Planet != null) pos = new Vector3(hips.x, Mathf.Max(hips.y, world.Planet.SurfaceHeight(hips.x, hips.z) + 0.04f), hips.z); // Фолбэк — высота рельефа.
+            else pos = hips;
+            Vector3 fwd = LunarMath.Tangent(transform.forward, up); if (fwd.sqrMagnitude < 0.001f) fwd = LunarMath.Tangent(Vector3.forward, up); if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward; // Взгляд вперёд.
+            rot = Quaternion.LookRotation(fwd.normalized, up); return true;
+        }
+
+        // v1.65: синхронное воскрешение удалённого прокси на всех машинах (вызывается по ReviveClientRpc): тело встаёт в точке подъёма, ragdoll выключается.
+        public void ApplyRemoteRevive(Vector3 pos, Quaternion rot)
+        {
+            if (IsOwner) return; // Владелец воскрешает своё локальное тело сам (PlayerRig.ReviveFromCoop).
+            _remoteReviveOverride = true; _remoteDeadState = false; _hasState = true; // Живой, без мигания до прихода NetworkVariable false.
+            transform.position = pos; transform.rotation = rot; // Корень прокси — в точке подъёма на земле.
+            if (_visualRoot != null) { _visualRoot.position = pos; _visualRoot.gameObject.SetActive(true); } // Видимый контейнер на месте.
+            if (_body != null)
+            {
+                if (_body.Ragdoll != null && _body.Ragdoll.IsRagdoll) _body.Ragdoll.Exit(); // Кости isKinematic = true, коллайдеры выкл., Animator вкл.
+                _body.gameObject.SetActive(true); _body.SetRagdollActive(false); _body.ForceRemoteVisible(); // Видимый полный скафандр.
+            }
+            if (_hand != null) _hand.enabled = true; // Предмет в руке снова анимируется.
+            RefreshRemoteVisibility(); // Показываем тело (RemoteDead теперь false).
         }
 
         // Удалённый игрок: плавная интерполяция в мирском или локальном пространстве фургона + анимация.

@@ -117,6 +117,9 @@ namespace LunarVan // Общее пространство имён игры.
         public static Shader LitShader()
         {
             if (_litShader == null) _litShader = Shader.Find("Universal Render Pipeline/Lit"); // Ищем стандартный lit-шейдер URP.
+            // v1.63: в собранном билде Shader.Find может не найти шейдер — берём его из рабочего материала персонажа в Resources.
+            if (_litShader == null) { Material fallbackMat = Resources.Load<Material>("Prototype/Character/Materials/Mat_Suit_Jacket"); if (fallbackMat != null) _litShader = fallbackMat.shader; }
+            if (_litShader == null) { Material fbGlass = Resources.Load<Material>("Prototype/Character/Materials/Mat_Helmet_Visor"); if (fbGlass != null) _litShader = fbGlass.shader; }
             if (_litShader == null) _litShader = Shader.Find("Sprites/Default"); // Аварийный запасной вариант.
             return _litShader; // Отдаём найденный шейдер.
         }

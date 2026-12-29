@@ -11,6 +11,7 @@ namespace LunarVan // Пространство имён игры.
     /// открытая боковая дверь со ступенями (вход/выход без клавиш), камера водителя от первого лица с обзором мышью,
     /// зеркала-экраны и радио. Конструкция собрана из примитивов; модели RV There Yet не копируются.
     /// </summary>
+    [DefaultExecutionOrder(-100)] // v1.66: сетевая интерполяция кузова в LateUpdate выполняется до камеры пассажира (PlayerRig.LateUpdate).
     public class VanRig : MonoBehaviour
     {
         // --- Публичные ссылки/состояние ---
@@ -23,6 +24,8 @@ namespace LunarVan // Пространство имён игры.
         public bool FuelLoaded; // Заправлен ли орбитальный модуль.
         public bool OrbitalModuleInstalled = true; // Модуль установлен (в прототипе сразу).
         public float SpeedMps => _rb != null ? _rb.linearVelocity.magnitude : 0f; // Скорость.
+        public Vector3 BodyLinearVelocity => _rb != null ? _rb.linearVelocity : Vector3.zero; // v1.66: линейная скорость Rigidbody водителя (для сети).
+        public Vector3 BodyAngularVelocity => _rb != null ? _rb.angularVelocity : Vector3.zero; // v1.66: угловая скорость Rigidbody водителя (для сети).
         public float SteerSmoothNow => _steerSmooth; // Сглаженный угол передних колёс, градусы (для сети — нормируется при отправке).
         public float SteerInputNow => _steer; // v1.05: нормированный ввод руля -1..1 после сглаживания (синхронно ведёт руль и руки).
         public bool RemoteDriven => _remoteDriven; // Управляется сетевым снимком водителя (не локальным вводом).
@@ -178,7 +181,18 @@ namespace LunarVan // Пространство имён игры.
         public bool Coasting => _coasting; // Идёт ли накат по инерции (для тестов/подсказок).
         // v0.32: удалённое управление движением (клиенты-не-водители плавно интерполируют кузов от водителя).
         bool _remoteDriven; Vector3 _remoteTargetPos; Quaternion _remoteTargetRot; Vector3 _remoteLinVel; float _remoteSteer; // Цели интерполяции.
-        bool _networkRemote; // v1.42: кузов ведёт NetworkTransform (не локальная физика/интерполяция) — мы не водитель-владелец.
+        bool _networkRemote; // v1.42/v1.66: мы не водитель-владелец — кинематический кузов + плавная интерполяция сетевых снимков позы.
+        // --- v1.66: буфер снимков позы кузова и плавная интерполяция для пассажиров/наблюдателей ---
+        struct RemotePoseSnapshot { public Vector3 Pos; public Quaternion Rot; public Vector3 LinVel; public Vector3 AngVel; public float Steer; public float Speed; public float Time; }
+        readonly List<RemotePoseSnapshot> _remotePoses = new List<RemotePoseSnapshot>(16); // Буфер последних снимков (локальное время приёма).
+        bool _hasRemotePose; Vector3 _remotePoseCurrentPos; Quaternion _remotePoseCurrentRot; Vector3 _remotePoseSmoothVel; float _remotePoseSpeed; uint _lastRemotePoseSeq; bool _hasRemotePoseSeq; // Текущее интерполированное состояние.
+        public const float RemotePoseInterpolationDelay = 0.12f; // Буфер задержки (2–4 сетевых тика) — сглаживает джиттер Hamachi/Radmin VPN.
+        public const float RemotePoseMaxExtrapolation = 0.20f; // Максимальная экстраполяция по скорости при пропуске пакета, сек.
+        public const float RemotePoseMaxDistance = 30f; // Дальше — мгновенный snap (телепорт/новый спавн).
+        public float RemotePoseSmoothTime = 0.035f; // Плавность SmoothDamp позиции кузова.
+        public bool RemotePoseReady => _networkRemote && _hasRemotePose; // v1.66: интерполяция активна (для тестов).
+        public int RemotePoseBufferCount => _remotePoses.Count; // Сколько снимков в буфере (для тестов).
+        public Vector3 RemotePoseVelocity => _remotePoseSmoothVel; // Текущая сглаженная скорость интерполяции (для тестов).
         float _remoteThrottle; byte _remoteEngineFlags; float _remoteEngineLoad; // v0.99: газ/работа/форсаж/нагрузка двигателя удалённого водителя (кооп).
         float _doorOpen; // 0 закрыта, 1 открыта.
         float _doorHold; // Таймер авто-закрытия.
@@ -3267,17 +3281,27 @@ namespace LunarVan // Пространство имён игры.
         // v1.42: переключение между локальной физикой (водитель-владелец) и сетевым кузовом (NetworkTransform у остальных).
         public void SetNetworkRemote(bool remote)
         {
-            if (_networkRemote == remote) return; // Уже в нужном режиме.
+            if (_networkRemote == remote) { if (remote) EnforceRemoteKinematic(); return; } // Уже в нужном режиме (страховка: кинематический кузов).
             _networkRemote = remote; // Запоминаем.
-            if (remote) // Кузов ведёт NetworkTransform: кинематический, без локального ввода/физики.
+            if (remote) // !IsDriverOwner: кинематический кузов, физика/ввод полностью выключены.
             {
-                _remoteDriven = true; // Ветка удалённого движения в Update (без собственной интерполяции transform).
+                _remoteDriven = true; // Ветка удалённого движения в Update.
                 if (_rb != null && !_parked) SetParked(true); // Кинематический кузов.
+                EnforceRemoteKinematic(); // v1.66: rb.isKinematic = true и нулевые скорости.
             }
             else // Локальная физика (водитель-владелец или соло).
             {
                 _remoteDriven = false; _remoteThrottle = 0f; _remoteEngineLoad = 0f; _remoteEngineFlags = 0; // Локальные газ/обороты.
+                _remotePoses.Clear(); _hasRemotePose = false; _hasRemotePoseSeq = false; _remotePoseSmoothVel = Vector3.zero; // Чистый буфер интерполяции.
             }
+        }
+
+        // v1.66: жёстко переводит кузов не-водителя в кинематический режим — локальная физика не борется с сетевыми координатами.
+        public void EnforceRemoteKinematic()
+        {
+            if (_rb == null) return; // Физика ещё не создана.
+            if (!_rb.isKinematic) { _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; _rb.isKinematic = true; } // Отключаем динамику.
+            if (_rb.detectCollisions) _rb.detectCollisions = true; // Коллайдеры кузова остаются для Raycast/промптов (кинематический объект не двигается физикой).
         }
 
         // v1.42: применение синхронизированного состояния вождения (руль/газ/скорость/обороты/ручник) к удалённому кузову.
@@ -3289,10 +3313,93 @@ namespace LunarVan // Пространство имён игры.
             _remoteThrottle = Mathf.Clamp(throttle, -1f, 1f); // Газ.
             _remoteEngineLoad = Mathf.Clamp01(engineLoad01); // Нагрузка/обороты.
             _remoteEngineFlags = engineFlags; // Двигатель/форсаж.
-            _remoteLinVel = transform.forward * Mathf.Max(0f, speed); // Скорость для вращения колёс/звука.
+            if (_remoteLinVel.sqrMagnitude < 0.0001f) _remoteLinVel = transform.forward * Mathf.Max(0f, speed); // Скорость для вращения колёс/звука (если снимок позы ещё не пришёл).
             _remoteHandbrakeThrottle = handbrakeThrottle; // Газ на ручнике.
             if (_handbrakeLatched != handbrake) ToggleHandbrake(handbrake); // Ручник синхронизирован у всех.
             if (!_parked) SetParked(true); // Кинематический кузов.
+            EnforceRemoteKinematic(); // v1.66: физика у не-водителя всегда выключена.
+        }
+
+        // v1.66: приём снимка позы кузова от водителя-владельца (вызывается из VanNetworkSync.ApplyVehiclePoseClientRpc/сервера).
+        // Снимок кладётся в буфер; LateUpdate плавно интерполирует позицию (SmoothDamp/Lerp) и поворот (Slerp) с учётом скорости.
+        public void ApplyRemoteVehiclePose(Vector3 pos, Quaternion rot, Vector3 linVel, Vector3 angVel, float steer, float speed, bool snap = false, uint seq = 0)
+        {
+            if (_rb == null) return; // Физика ещё не создана.
+            if (!_networkRemote) SetNetworkRemote(true); // !IsDriverOwner: кинематический кузов и удалённый режим.
+            EnforceRemoteKinematic(); // Принудительно isKinematic = true.
+            if (!_parked) SetParked(true); // Без локальной физики/гравитации.
+            if (!snap && _hasRemotePoseSeq && seq != 0 && seq <= _lastRemotePoseSeq) return; // Устаревший/переупорядоченный снимок (unreliable).
+            if (seq != 0) { _lastRemotePoseSeq = seq; _hasRemotePoseSeq = true; } // Запоминаем номер последнего принятого снимка.
+            _remoteSteer = Mathf.Clamp(steer, -1f, 1f); // Руль -1..1.
+            _remoteLinVel = linVel.sqrMagnitude > 0.0001f ? linVel : transform.forward * Mathf.Max(0f, speed); // Вектор скорости для колёс/звука.
+            _remotePoseSpeed = Mathf.Max(0f, speed); // Модуль скорости.
+            _remoteTargetPos = pos; _remoteTargetRot = rot; // Актуальная цель (для совместимости/диагностики).
+            float now = Time.unscaledTime; // Локальная метка приёма (не требует синхронизации часов).
+            RemotePoseSnapshot snapData = new RemotePoseSnapshot { Pos = pos, Rot = rot, LinVel = linVel, AngVel = angVel, Steer = _remoteSteer, Speed = _remotePoseSpeed, Time = now };
+            bool first = !_hasRemotePose || _remotePoses.Count == 0; // Первый снимок — мгновенный snap без переезда.
+            bool far = (transform.position - pos).sqrMagnitude > RemotePoseMaxDistance * RemotePoseMaxDistance; // Дальний телепорт.
+            if (first || snap || far) // Мгновенная установка (спавн/телепорт/первый снимок).
+            {
+                _remotePoses.Clear(); _remotePoses.Add(snapData); _hasRemotePose = true; // Буфер из одного снимка.
+                _remotePoseCurrentPos = pos; _remotePoseCurrentRot = rot; _remotePoseSmoothVel = Vector3.zero; // Текущее состояние = снимок.
+                transform.position = pos; transform.rotation = rot; // Визуал.
+                if (_rb != null) { _rb.isKinematic = true; _rb.position = pos; _rb.rotation = rot; _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; } // Кинематический кузов на месте.
+                return;
+            }
+            _remotePoses.Add(snapData); // В буфер интерполяции.
+            while (_remotePoses.Count > 16) _remotePoses.RemoveAt(0); // Ограничиваем размер буфера.
+        }
+
+        // v1.66: сброс буфера интерполяции при телепорте кузова (старт/перелёт/загрузка).
+        public void ResetRemotePose(Vector3 pos, Quaternion rot)
+        {
+            _remotePoses.Clear(); _hasRemotePose = false; _hasRemotePoseSeq = false; _remotePoseSmoothVel = Vector3.zero; // Чистый буфер.
+            _remotePoseCurrentPos = pos; _remotePoseCurrentRot = rot; _remoteTargetPos = pos; _remoteTargetRot = rot; // Текущая точка.
+            if (_networkRemote) // У не-водителя фиксируем кузов мгновенно.
+            {
+                RemotePoseSnapshot s = new RemotePoseSnapshot { Pos = pos, Rot = rot, LinVel = Vector3.zero, AngVel = Vector3.zero, Steer = 0f, Speed = 0f, Time = Time.unscaledTime };
+                _remotePoses.Add(s); _hasRemotePose = true; transform.position = pos; transform.rotation = rot; EnforceRemoteKinematic(); // Snap.
+                if (_rb != null) { _rb.isKinematic = true; _rb.position = pos; _rb.rotation = rot; _rb.linearVelocity = Vector3.zero; _rb.angularVelocity = Vector3.zero; } // Физика выключена.
+            }
+        }
+
+        // v1.66: плавная интерполяция кузова у пассажиров/наблюдателей — вызывается в LateUpdate ДО камеры пассажира.
+        void UpdateRemoteVehiclePose(float dt)
+        {
+            if (!_networkRemote || !_hasRemotePose || _remotePoses.Count == 0) return; // Нет данных/не удалённый режим.
+            EnforceRemoteKinematic(); // v1.66: rb.isKinematic = true каждый кадр — локальная физика не дёргает кузов.
+            float step = Mathf.Max(0.0001f, dt); // Безопасный шаг.
+            float now = Time.unscaledTime; // Текущее время.
+            float renderTime = now - RemotePoseInterpolationDelay; // Время отображения с задержкой-буфером (сглаживает джиттер сети).
+            Vector3 targetPos; Quaternion targetRot; // Цель интерполяции на этот кадр.
+            int last = _remotePoses.Count - 1; // Индекс последнего снимка.
+            if (renderTime <= _remotePoses[0].Time) // Ещё до первого снимка буфера — стоим в первой точке.
+            {
+                targetPos = _remotePoses[0].Pos; targetRot = _remotePoses[0].Rot;
+            }
+            else if (renderTime >= _remotePoses[last].Time) // Буфер исчерпан — экстраполируем по скорости (не дольше RemotePoseMaxExtrapolation).
+            {
+                RemotePoseSnapshot lastPose = _remotePoses[last]; float ahead = Mathf.Min(RemotePoseMaxExtrapolation, renderTime - lastPose.Time);
+                targetPos = lastPose.Pos + lastPose.LinVel * ahead; // Продолжение движения по скорости.
+                float angSpeed = lastPose.AngVel.magnitude; // Угловая скорость.
+                targetRot = angSpeed > 0.0001f ? Quaternion.AngleAxis(angSpeed * Mathf.Rad2Deg * ahead, lastPose.AngVel / angSpeed) * lastPose.Rot : lastPose.Rot; // Поворот по угловой скорости.
+            }
+            else // Между двумя снимками — плавная интерполяция по времени.
+            {
+                int i = 0; while (i < last && _remotePoses[i + 1].Time <= renderTime) i++; // Сегмент [i, i+1].
+                RemotePoseSnapshot a = _remotePoses[i]; RemotePoseSnapshot b = _remotePoses[Mathf.Min(i + 1, last)]; // Соседние снимки.
+                float span = Mathf.Max(0.0001f, b.Time - a.Time); float t = Mathf.Clamp01((renderTime - a.Time) / span); // Доля внутри тика.
+                targetPos = Vector3.Lerp(a.Pos, b.Pos, t) + Vector3.Lerp(a.LinVel, b.LinVel, t) * ((t - 0.5f) * span * 0.35f); // Lerp позиции с лёгкой поправкой по скорости (плавная дуга).
+                targetRot = Quaternion.Slerp(a.Rot, b.Rot, t); // Плавный поворот.
+            }
+            // Сглаживание позиции (SmoothDamp) и поворота (Slerp) — убирает микрорывки между кадрами и тиками.
+            Vector3 nextPos = Vector3.SmoothDamp(_remotePoseCurrentPos, targetPos, ref _remotePoseSmoothVel, Mathf.Max(0.005f, RemotePoseSmoothTime), Mathf.Infinity, step);
+            if ((nextPos - targetPos).sqrMagnitude > 9f) { nextPos = targetPos; _remotePoseSmoothVel = Vector3.zero; } // Защита от далёкого скачка.
+            _remotePoseCurrentPos = nextPos;
+            _remotePoseCurrentRot = Quaternion.Slerp(_remotePoseCurrentRot, targetRot, 1f - Mathf.Exp(-24f * step)); // Плавный доворот кузова.
+            transform.position = _remotePoseCurrentPos; transform.rotation = _remotePoseCurrentRot; // Применяем к кузову.
+            if (_rb != null) { _rb.isKinematic = true; _rb.position = _remotePoseCurrentPos; _rb.rotation = _remotePoseCurrentRot; } // Кинематический Rigidbody следует за визуалом (без физики/скоростей).
+            while (_remotePoses.Count > 2 && _remotePoses[1].Time < renderTime - 0.25f) _remotePoses.RemoveAt(0); // Чистим устаревшие снимки (оставляя актуальный сегмент).
         }
 
         // v1.42: сброс локальных систем броневика при перезапуске экспедиции (сетевой корень переживает загрузку сцены).
@@ -3393,7 +3500,8 @@ namespace LunarVan // Пространство имён игры.
             ApplySideDoorFold(); // Складная дверь мгновенно в закрытой плоскости, коллайдеры створок включены.
             SyncStairs(); // Ступени следуют за фургоном.
             ResetBridgeCrossing(); // v1.13: сброс гула/скрипа/тряски моста на новом месте.
-            if (NetSync != null && NetworkSyncActive) NetSync.NotifyTeleported(pos, rot); // v1.42: у владельца — мгновенный NetworkTransform.Teleport для всех.
+            if (NetworkSyncActive) ResetRemotePose(pos, rot); // v1.66: сброс буфера интерполяции позы кузова при телепорте.
+            if (NetSync != null && NetworkSyncActive) NetSync.NotifyTeleported(pos, rot); // v1.42/v1.66: мгновенный snap/снимок позы для всех участников.
         }
 
         // Ставит фургон на колёса по удержанию R.
@@ -3424,15 +3532,16 @@ namespace LunarVan // Пространство имён игры.
             if (_remoteDriven) // Удалённое движение.
             {
                 if (!_parked) SetParked(true); // Кинематический кузов.
+                if (_networkRemote) EnforceRemoteKinematic(); // v1.66: у не-водителя rb.isKinematic = true (физика выключена).
                 float k = 1f - Mathf.Exp(-14f * dt); // Плавность интерполяции.
                 if (!_networkRemote) // v0.32: старый режим ручной интерполяции по снимку (соло/фолбэк).
                 {
                     Vector3 np = Vector3.Lerp(transform.position, _remoteTargetPos, k); Quaternion nr = Quaternion.Slerp(transform.rotation, _remoteTargetRot, k); // Цели.
                     transform.position = np; transform.rotation = nr; _rb.position = np; _rb.rotation = nr; // Кузов и физическое тело.
-                } // v1.42: в сети позицию/поворот кузова уже плавно интерполирует ClientNetworkTransform (владелец-водитель → все).
+                } // v1.66: в сети позицию/поворот кузова плавно интерполирует UpdateRemoteVehiclePose() в LateUpdate (перед камерой пассажира).
                 _steer = Mathf.Lerp(_steer, _remoteSteer, k); _steerSmooth = _steer * MaxSteerAngleDegrees; _throttle = 0f; // v1.05: _remoteSteer — нормированный руль -1..1 из сети; руль/руки/колёса синхронны (25°). Ручник приходит флагом сети (v1.10).
-                if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Визуал руля.
-                float spd = _remoteLinVel.magnitude; for (int wi = 0; wi < 4; wi++) _spin[wi] += (spd / WheelRadius) * Mathf.Rad2Deg * dt; // Вращение колёс по скорости.
+                if (_steeringWheel != null) _steeringWheel.localRotation = Quaternion.Euler(0f, 0f, -_steer * 140f); // Визуал руля (плавно по сети).
+                float spd = _remoteLinVel.magnitude; for (int wi = 0; wi < 4; wi++) _spin[wi] += (spd / WheelRadius) * dt; // Вращение колёс плавно по полученной скорости (рад; LateUpdate переводит в градусы).
                 _doorOpen = Mathf.MoveTowards(_doorOpen, SideDoorClosed ? 0f : 1f, dt / DoorFoldSeconds); // v1.42: створки двери синхронно складываются/раскрываются и у удалённых игроков.
                 ApplySideDoorFold(); // Повороты створок вокруг петель + коллайдеры.
                 UpdateAutoDoor(dt); UpdateStairsAnimation(dt); SyncStairs(); UpdateWorkbenchAnimation(dt); // Дверь/трап/верстак (состояния из сети).
@@ -3711,6 +3820,7 @@ namespace LunarVan // Пространство имён игры.
         void LateUpdate()
         {
             if (World == null || World.Planet == null || _rb == null) return; // Не готово.
+            UpdateRemoteVehiclePose(Time.unscaledDeltaTime); // v1.66: плавная интерполяция кузова у пассажиров/наблюдателей ДО камеры и визуала колёс.
             SyncStairs(); // Ступени всегда следуют за фургоном.
             Vector3 up = LunarMath.Up(transform.position, World.Planet.Center); // Нормаль.
             Vector3 fwd = LunarMath.Tangent(transform.forward, up).normalized; // Вперёд.

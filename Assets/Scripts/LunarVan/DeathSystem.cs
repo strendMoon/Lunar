@@ -82,7 +82,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_handled) return; // Уже обработано.
             _handled = true; LastDeathCause = cause; // Запоминаем причину.
-            if (_world != null && _world.UI != null) { _world.UI.CloseAllModals(); _world.UI.ShowPrompt(""); _world.UI.SetRagdollPrompt(false); _world.UI.SetDropProgress(0f, false); } // Закрываем рюкзак/верстак/записку/карту и подсказки.
+            if (_world != null && _world.UI != null) { _world.UI.CloseAllModals(); _world.UI.ShowPrompt(""); _world.UI.SetRagdollPrompt(false); _world.UI.SetDropProgress(0f, false); _world.UI.SetReviveProgress(0f, false); } // Закрываем рюкзак/верстак/записку/карту и подсказки.
             if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) PauseMenu.Instance.Close(); // Меню паузы не должно перекрывать смерть.
             _defeatTimer = 0f; _defeatCountdown = false; _deadElapsed = 0f; BodyStopped = false; // Сброс таймеров.
             if (_spectator != null) _spectator.SetHudTopOffset(SpectatorHudTopPixels); // Плашка наблюдателя под баннером.

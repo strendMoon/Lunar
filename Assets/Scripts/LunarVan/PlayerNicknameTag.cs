@@ -7,6 +7,7 @@ namespace LunarVan // Пространство имён игры.
     /// 3D-никнейм над головой удалённого игрока (v0.26). Использует TextMeshPro (динамический шрифт из Resources/Prototype/Fonts),
     /// всегда повёрнут к активной камере (billboard) и плавно исчезает на большой дистанции или в густом тумане лунной бури.
     /// </summary>
+    [DefaultExecutionOrder(20000)] // v1.63: билборд/позиция обновляются после IK/анимации тела (PlayerBody = 10000).
     public class PlayerNicknameTag : MonoBehaviour
     {
         public const float FadeStartDistance = 7f; // С какой дистанции начинает плавно гаснуть.

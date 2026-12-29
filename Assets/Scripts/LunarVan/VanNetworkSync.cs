@@ -19,6 +19,7 @@ namespace LunarVan // Пространство имён игры.
     ///   любые запросы клиентов идут через ServerRpc и мгновенно применяются у всех участников.
     /// </summary>
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(-150)] // v1.66: обновление сетевого режима до VanRig.Update (-100) и LateUpdate-интерполяции.
     public class VanNetworkSync : NetworkBehaviour
     {
         public const ulong EmptyClientId = ulong.MaxValue; // Пустое кресло.
@@ -26,6 +27,7 @@ namespace LunarVan // Пространство имён игры.
         public const int DoorWindowIndex = 6; // Индекс дверной шторки в оконных запросах.
         public const int FrontShutterIndex = 7; // Индекс лобовых бронешторок в оконных запросах.
         const float DrivingSendInterval = 0.05f; // 20 Гц — руль/газ/обороты для удалённых наблюдателей.
+        const float PoseSendInterval = 0.033f; // v1.66: ~30 Гц — снимки позиции/поворота/скорости кузова для пассажиров/наблюдателей.
 
         // ——— Блокировка кресел (сервер пишет, все читают) ———
         public readonly NetworkVariable<ulong> DriverClientId = new NetworkVariable<ulong>(EmptyClientId, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -61,6 +63,7 @@ namespace LunarVan // Пространство имён игры.
         public bool IsNetworkActive => IsSpawned && NetworkManager != null && NetworkManager.IsListening; // Сеть активна.
         public bool IsServerSide => IsNetworkActive && IsServer; // Сервер (хост).
         public bool IsLocalDriverAuthority => IsNetworkActive && IsOwner && DriverClientId.Value == LocalClientId; // Локальный владелец-водитель.
+        public bool IsDriverOwner => IsLocalDriverAuthority; // v1.66: чёткое разделение — физика только у водителя-владельца, у остальных (!IsDriverOwner) кинематический кузов и интерполяция.
         public ulong LocalClientId => NetworkManager != null ? NetworkManager.LocalClientId : 0UL; // Локальный clientId.
         public bool DriverSeatOccupied => DriverClientId.Value != EmptyClientId; // Кресло водителя занято.
         public bool PassengerSeatOccupied => PassengerClientId.Value != EmptyClientId; // Кресло пассажира занято.
@@ -69,6 +72,9 @@ namespace LunarVan // Пространство имён игры.
 
         bool _hooked; // Подписки на NetworkVariable.
         float _driveSendTimer; // Таймер отправки состояния вождения.
+        float _poseSendTimer; // v1.66: таймер отправки снимков позы кузова.
+        uint _poseSeqOut; // v1.66: исходящий номер снимка позы (защита от переупорядочивания).
+        bool _serverPoseValid; Vector3 _serverPosePos; Quaternion _serverPoseRot; // v1.66: последняя позиция кузова на сервере (финальный снимок при выходе водителя).
 
         // Гарантирует наличие на корне броневика NetworkObject + ClientNetworkTransform (владелец-водитель/сервер) + VanNetworkSync.
         public static VanNetworkSync EnsureOn(GameObject root)
@@ -85,7 +91,19 @@ namespace LunarVan // Пространство имён игры.
             }
             VanNetworkSync sync = root.GetComponent<VanNetworkSync>(); // Компонент синхронизации.
             if (sync == null) sync = root.AddComponent<VanNetworkSync>(); // Создаём при отсутствии.
+            sync.DisableBuiltInTransformSync(); // v1.66: движение кузова ведёт наш интерполятор (NetworkTransform не трогает transform).
             return sync; // Готово.
+        }
+
+        // v1.66: отключаем встроенную синхронизацию позиции/поворота/масштаба у ClientNetworkTransform —
+        // водитель-владелец шлёт снимки позы (позиция/поворот/скорость), а не-водители плавно интерполируют их в VanRig.
+        void DisableBuiltInTransformSync()
+        {
+            ClientNetworkTransform cnt = GetComponent<ClientNetworkTransform>(); if (cnt == null) return; // Нет встроенного трансформа.
+            cnt.SyncPositionX = false; cnt.SyncPositionY = false; cnt.SyncPositionZ = false; // Позицию ведёт наш снимок позы.
+            cnt.SyncRotAngleX = false; cnt.SyncRotAngleY = false; cnt.SyncRotAngleZ = false; // Поворот ведёт наш снимок позы.
+            cnt.SyncScaleX = false; cnt.SyncScaleY = false; cnt.SyncScaleZ = false; // Масштаб кузова не меняется.
+            cnt.Interpolate = false; // Никакой двойной интерполяции NetworkTransform поверх нашей.
         }
 
         public override void OnNetworkSpawn()
@@ -93,6 +111,7 @@ namespace LunarVan // Пространство имён игры.
             CoopNetwork.NotifyVanAvailable(this); // Регистрируем в статическом менеджере.
             if (transform.parent == null) DontDestroyOnLoad(gameObject); // Переживает сетевую загрузку сцен/перезапуск экспедиции.
             HookVariables(); // Подписываемся на изменения NetworkVariable.
+            DisableBuiltInTransformSync(); // v1.66: наш собственный синхронизатор позы кузова.
             Van = GetComponent<VanRig>(); // Если визуал уже собран на этом корне.
             if (Van != null) { BindVan(Van); } // Привязываем и применяем начальное состояние.
             else { ApplyLocalSeatState(); RefreshLocalAuthorityState(); } // Ждём BindVan после сборки мира.
@@ -125,6 +144,7 @@ namespace LunarVan // Пространство имён игры.
             Van = van; // Запоминаем.
             if (Van == null) return; // Защита.
             Van.SetNetworkSync(this); // Сообщаем броневику о наличии сетевой синхронизации.
+            DisableBuiltInTransformSync(); // v1.66: встроенный NetworkTransform не двигает кузов.
             HookVariables(); // Подписки (идемпотентно).
             ApplyAllToVan(true); // Применяем текущие серверные значения (двери/шторки/свет/радио/радар/кресла).
         }
@@ -197,12 +217,17 @@ namespace LunarVan // Пространство имён игры.
             Van.ApplyWorkbenchCraftingFromNetwork(WorkbenchCrafting.Value); // Верстак.
         }
 
-        // v1.42: мгновенный телепорт NetworkTransform у владельца (без плавной интерполяции через всю карту).
+        // v1.42/v1.66: телепорт кузова — сбрасываем буфер интерполяции у не-водителей и (если едем) рассылаем мгновенный снимок позы.
         public void NotifyTeleported(Vector3 pos, Quaternion rot)
         {
-            ClientNetworkTransform cnt = GetComponent<ClientNetworkTransform>(); // Сетевой трансформ.
-            if (cnt == null || !IsSpawned || !cnt.CanCommitToTransform) return; // Только владелец/сервер.
-            try { cnt.Teleport(pos, rot, Vector3.one); } catch { /* Защита от вызова вне авторитета. */ }
+            if (!IsNetworkActive) return; // Вне сети нечего синхронизировать.
+            if (Van != null) Van.ResetRemotePose(pos, rot); // Мгновенно фиксируем точку у всех (без плавного переезда через карту).
+            ulong drv = DriverClientId.Value; // Текущий водитель.
+            if (drv != EmptyClientId && Van != null)
+            {
+                if (IsServerSide && drv == LocalClientId) BroadcastVehiclePoseFromHost(pos, rot, Vector3.zero, Vector3.zero, 0f, 0f, true); // Хост-водитель.
+                else if (!IsServerSide && drv == LocalClientId) SubmitVehiclePoseServerRpc(pos, rot, Vector3.zero, Vector3.zero, 0f, 0f, true); // Клиент-водитель.
+            }
         }
 
         // ——— Кресла: локальная реакция на серверные NetworkVariable ———
@@ -239,8 +264,9 @@ namespace LunarVan // Пространство имён игры.
             if (!IsNetworkActive) { Van.SetNetworkRemote(false); return; } // Вне сети (соло) — обычное локальное управление.
             WorldBootstrap world = Van.World != null ? Van.World : CoopNetwork.World; // Мир.
             PlayerRig pl = world != null ? world.Player : null; // Локальный игрок.
-            bool localDriver = IsOwner && DriverClientId.Value == LocalClientId && pl != null && pl.Mode == PlayerMode.Driving && !pl.IsDead; // Мы авторитетны для движения.
-            Van.SetNetworkRemote(!localDriver); // Не-водитель: кинематический кузов + интерполяция NetworkTransform.
+            bool localDriver = IsDriverOwner && pl != null && pl.Mode == PlayerMode.Driving && !pl.IsDead; // v1.66: физика строго у водителя-владельца (IsDriverOwner).
+            Van.SetNetworkRemote(!localDriver); // Не-водитель (!IsDriverOwner): кинематический кузов + плавная интерполяция снимков позы.
+            if (!localDriver) Van.EnforceRemoteKinematic(); // v1.66: жёстко rb.isKinematic = true у пассажиров/наблюдателей (локальная физика не борется с сетью).
         }
 
         // ——— Запросы посадки (клиент → сервер), строгая проверка занятости ———
@@ -323,8 +349,14 @@ namespace LunarVan // Пространство имён игры.
             if (!IsNetworkActive || !IsServer) return; // Только сервер.
             if (seat == (int)VanSeatKind.Driver && DriverClientId.Value == clientId) // Водитель выходит.
             {
+                if (Van != null) { _serverPosePos = Van.transform.position; _serverPoseRot = Van.transform.rotation; _serverPoseValid = true; } // v1.66: финальная точка кузова.
                 DriverClientId.Value = EmptyClientId; // Сначала снимаем кресло (клиент выходит из режима вождения).
                 SetDrivingState(0f, 0f, 0f, 0f, 0, HandbrakeOnNet.Value, false); // Гасим руль/газ/обороты.
+                if (_serverPoseValid) // v1.66: финальный снимок с нулевой скоростью — кузов плавно останавливается у всех, без рывка.
+                {
+                    ApplyVehiclePoseClientRpc(_serverPosePos, _serverPoseRot, Vector3.zero, Vector3.zero, 0f, 0f, ++_poseSeqOut, false);
+                    if (Van != null) Van.ApplyRemoteVehiclePose(_serverPosePos, _serverPoseRot, Vector3.zero, Vector3.zero, 0f, 0f, false);
+                }
                 if (transferOwnership && NetworkObject != null && NetworkObject.IsSpawned && NetworkObject.OwnerClientId != NetworkManager.ServerClientId) NetworkObject.ChangeOwnership(NetworkManager.ServerClientId); // Владение — серверу (стоянка).
             }
             else if (seat == (int)VanSeatKind.Passenger && PassengerClientId.Value == clientId) // Пассажир выходит.
@@ -513,12 +545,56 @@ namespace LunarVan // Пространство имён игры.
             SetDrivingState(steer, throttle, speed, load01, flags, handbrake, handbrakeThrottle); // Ретрансляция через NetworkVariable.
         }
 
+        // ——— v1.66: снимки позы кузова (позиция/поворот/скорость) от водителя-владельца ———
+        // Клиент-водитель → сервер (unreliable, 30 Гц); сервер применяет у себя (если сам не за рулём) и ретранслирует клиентам.
+        [Rpc(SendTo.Server, Delivery = RpcDelivery.Unreliable)] public void SubmitVehiclePoseServerRpc(Vector3 pos, Quaternion rot, Vector3 linVel, Vector3 angVel, float steer, float speed, bool snap = false, RpcParams rpcParams = default)
+        {
+            if (!IsNetworkActive || !IsServer) return; // Только сервер.
+            ulong sender = rpcParams.Receive.SenderClientId; // Кто прислал.
+            if (DriverClientId.Value != sender) return; // Принимаем только от текущего водителя.
+            _serverPoseValid = true; _serverPosePos = pos; _serverPoseRot = rot; // Кэш последней позы на сервере.
+            if (Van != null && !IsDriverOwner) Van.ApplyRemoteVehiclePose(pos, rot, linVel, angVel, steer, speed, snap); // Хост не за рулём — плавно интерполирует кузов.
+            ApplyVehiclePoseClientRpc(pos, rot, linVel, angVel, steer, speed, ++_poseSeqOut, snap); // Остальным клиентам (водитель игнорирует свой эхо-снимок).
+        }
+
+        // Сервер → клиентам: снимок позы кузова для плавной интерполяции у пассажиров и наблюдателей.
+        [Rpc(SendTo.NotServer, Delivery = RpcDelivery.Unreliable)] public void ApplyVehiclePoseClientRpc(Vector3 pos, Quaternion rot, Vector3 linVel, Vector3 angVel, float steer, float speed, uint seq, bool snap = false)
+        {
+            if (!IsNetworkActive || IsServerSide || Van == null) return; // Только клиенты.
+            if (IsDriverOwner) return; // Водитель-владелец сам ведёт физику — эхо не применяем.
+            Van.ApplyRemoteVehiclePose(pos, rot, linVel, angVel, steer, speed, snap, seq); // Плавная интерполяция позиции/поворота + колёса/руль по скорости.
+        }
+
+        void SendLocalVehiclePose()
+        {
+            if (Van == null) return; // Нет броневика.
+            Vector3 pos = Van.transform.position; Quaternion rot = Van.transform.rotation; // Текущая поза кузова.
+            Vector3 linVel = Van.BodyLinearVelocity; Vector3 angVel = Van.BodyAngularVelocity; // Скорости Rigidbody водителя.
+            float steer = Mathf.Clamp(Van.SteerSmoothNow / VanRig.MaxSteerAngleDegrees, -1f, 1f); // Фактический угол колёс.
+            float speed = linVel.magnitude; // Модуль скорости.
+            if (IsServerSide) BroadcastVehiclePoseFromHost(pos, rot, linVel, angVel, steer, speed, false); // Хост-водитель → клиентам.
+            else SubmitVehiclePoseServerRpc(pos, rot, linVel, angVel, steer, speed, false); // Клиент-водитель → серверу → всем.
+        }
+
+        // Хост-водитель: кэшируем позу и рассылаем клиентам снимок (включая финальный snap при телепорте/остановке).
+        void BroadcastVehiclePoseFromHost(Vector3 pos, Quaternion rot, Vector3 linVel, Vector3 angVel, float steer, float speed, bool snap)
+        {
+            if (!IsServerSide) return; // Только сервер.
+            _serverPoseValid = true; _serverPosePos = pos; _serverPoseRot = rot; // Кэш для финального снимка.
+            ApplyVehiclePoseClientRpc(pos, rot, linVel, angVel, steer, speed, ++_poseSeqOut, snap); // Всем клиентам.
+        }
+
         void Update()
         {
             if (!IsNetworkActive || Van == null) return; // Нет активной сессии/броневика.
             RefreshLocalAuthorityState(); // Постоянно держим локальную физику только у водителя-владельца.
-            bool localDriver = IsLocalDriverAuthority && Van.World != null && Van.World.Player != null && Van.World.Player.Mode == PlayerMode.Driving && !Van.World.Player.IsDead; // Локальный игрок реально за рулём.
-            if (!localDriver) return; // Остальные только принимают NetworkVariable/NetworkTransform.
+            bool localDriver = IsDriverOwner && Van.World != null && Van.World.Player != null && Van.World.Player.Mode == PlayerMode.Driving && !Van.World.Player.IsDead; // v1.66: строго водитель-владелец.
+            if (!localDriver) // Пассажиры/наблюдатели: физика выключена, кузов ведёт наша интерполяция.
+            {
+                Van.EnforceRemoteKinematic(); _poseSendTimer = 0f; return; // Ничего не отправляем.
+            }
+            _poseSendTimer -= Time.unscaledDeltaTime; // v1.66: ~30 Гц снимки позиции/поворота/скорости.
+            if (_poseSendTimer <= 0f) { _poseSendTimer = PoseSendInterval; SendLocalVehiclePose(); } // Отправка снимка позы.
             _driveSendTimer -= Time.unscaledDeltaTime; if (_driveSendTimer > 0f) return; // 20 Гц.
             _driveSendTimer = DrivingSendInterval; // Следующий тик.
             float steer = Mathf.Clamp(Van.SteerSmoothNow / VanRig.MaxSteerAngleDegrees, -1f, 1f); // Фактический угол передних колёс -1..1 (идентичен у всех).

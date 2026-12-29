@@ -153,6 +153,18 @@ namespace LunarVan // Пространство имён игры.
         bool _dropHoldActive; // Идёт ли сейчас заряд броска (шкала видна).
         public bool DropHoldActive => _dropHoldActive; // Идёт ли удержание Q (для тестов/отладки).
         public float DropHoldProgress => _dropHoldActive ? Mathf.Clamp01(_dropHoldTime / DropHoldSeconds) : 0f; // Прогресс шкалы 0..1.
+        // --- v1.65: кооп-реанимация погибшего напарника удержанием E рядом с телом ---
+        public const float ReviveRadius = 2.5f; // Радиус появления подсказки/начала реанимации, м.
+        public const float ReviveBreakRadius = 3.0f; // При отходе дальше 3.0 м прогресс сбрасывается.
+        public const float ReviveHoldSeconds = 3.0f; // Время удержания E до 100%, сек.
+        public const float ReviveAimDot = 0.20f; // Минимальное совпадение взгляда с направлением на тело (наводит взглядом).
+        public const float ReviveHealthPercent = 0.40f; // Стартовое здоровье после воскрешения (40%).
+        public const float ReviveOxygenPercent = 0.60f; // Стартовый кислород после воскрешения (60%).
+        CoopPlayerNetwork _reviveTarget; float _reviveHoldTime; bool _reviveSuppressInteract; bool _reviveUiShown; // Цель/прогресс/подавление E/видимость подсказки.
+        public bool RevivePromptVisible => _reviveUiShown; // Показана ли подсказка реанимации (для тестов/отладки).
+        public float ReviveProgress01 => Mathf.Clamp01(_reviveHoldTime / ReviveHoldSeconds); // Прогресс шкалы реанимации 0..1.
+        public CoopPlayerNetwork ReviveTarget => _reviveTarget; // Текущая цель реанимации (для тестов).
+        public bool IsReviving => _reviveHoldTime > 0f; // Идёт ли удержание E (для тестов).
         // --- v1.46: комедийный Ragdoll (тряпичная кукла / падение сосиской) ---
         public bool IsRagdoll { get; private set; } // Активен ли ragdoll у локального игрока.
         public RagdollController Ragdoll => _ragdoll; // Контроллер 11 костей (для тестов/сети).
@@ -293,7 +305,8 @@ namespace LunarVan // Пространство имён игры.
             UpdateCameraTransform(); // Ставим камеру.
             IsRagdoll = false; RagdollPromptShown = false; RagdollPromptVisible = false; LastRagdollTrigger = RagdollTrigger.None; RagdollImpulse = Vector3.zero; // v1.46: новый спавн — не в ragdoll.
             _firstPersonTorsoBack = 0f; if (_body != null) _body.SetFirstPersonEyeLocalZ(0.40f); // v1.47: сброс сдвига туловища/якоря камеры.
-            if (UI != null) UI.SetRagdollPrompt(false); // Прячем подсказку подъёма.
+            if (UI != null) { UI.SetRagdollPrompt(false); UI.SetReviveProgress(0f, false); } // Прячем подсказку подъёма/шкалу реанимации.
+            _reviveHoldTime = 0f; _reviveTarget = null; _reviveSuppressInteract = false; _reviveUiShown = false; // v1.65: сброс реанимации при новом спавне.
             if (_controller != null) _controller.enabled = true; // CharacterController снова активен.
         }
 
@@ -312,12 +325,13 @@ namespace LunarVan // Пространство имён игры.
             // в режиме наблюдателя UI нет — курсор захватывается для орбитального обзора (SpectatorOrbitalCamera).
             GameUI.ApplyCursorState(GameUI.IsAnyUIOpen);
             if (UI != null) UI.SetDrivingCleanHud(Mode == PlayerMode.Driving); // v1.51: за рулём прячем прицел и все подсказки (чистое лобовое стекло).
-            if (IsRagdoll) { if (PauseMenu.Instance == null || !PauseMenu.Instance.IsOpen) UpdateRagdoll(Time.deltaTime); return; } // v1.46: валяемся — только таймер 2.0 с, подсказка и подъём по Пробелу.
-            if (_dead) { CancelDropHold(); return; } // v1.15: окончательная гибель — PlayerRig больше не управляется; экран поражения/орбитальный наблюдатель ведёт DeathSystem.
-            if (_respawning) { CancelDropHold(); return; } // Совместимость.
+            if (IsRagdoll) { ResetReviveInteraction(); if (PauseMenu.Instance == null || !PauseMenu.Instance.IsOpen) UpdateRagdoll(Time.deltaTime); return; } // v1.46: валяемся — только таймер 2.0 с, подсказка и подъём по Пробелу.
+            if (_dead) { CancelDropHold(); ResetReviveInteraction(); return; } // v1.15: окончательная гибель — PlayerRig больше не управляется; экран поражения/орбитальный наблюдатель ведёт DeathSystem.
+            if (_respawning) { CancelDropHold(); ResetReviveInteraction(); return; } // Совместимость.
+            if (GameUI.IsAnyUIOpen) ResetReviveInteraction(); // v1.65: в открытом UI реанимация не идёт/шкала скрыта.
             if (WakeUpCutscene.BlocksGameplay || SummitFinaleCutscene.BlocksGameplay) // v1.23/v1.25: вступительная или финальная катсцена (и окно итогов) сами ведут камеру и тело; управление заблокировано.
             {
-                CancelDropHold(); // v1.45: в катсцене выброс недоступен.
+                CancelDropHold(); ResetReviveInteraction(); // v1.45/v1.65: в катсцене выброс/реанимация недоступны.
                 UI.ShowPrompt(""); // Без подсказок.
                 Vector3 cup = Up; Vector3 cp = transform.position; // Аккуратно прижимаем ноги к рельефу, чтобы после катсцены не было скачка камеры.
                 if (TrySnapToGround(cp, cup, 1.6f, out Vector3 cgp, out Vector3 cgn) && Vector3.Angle(cgn, cup) <= 52f) { transform.position = cgp; _grounded = true; _verticalSpeed = 0f; }
@@ -327,7 +341,7 @@ namespace LunarVan // Пространство имён игры.
             float dt = Time.deltaTime; // Шаг кадра.
             if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) // v1.14: меню открыто — локальное управление персонажем и камерой заблокировано.
             {
-                CancelDropHold(); // v1.45: в паузе удержание Q сбрасывается.
+                CancelDropHold(); ResetReviveInteraction(); // v1.45/v1.65: в паузе удержание Q/реанимация сбрасываются.
                 UI.ShowPrompt(""); // Подсказка мира скрыта.
                 if (Time.timeScale > 0f) UpdateHealthAndStatus(dt); // В коопе мир идёт в реальном времени — кислород/радиация/HP локального героя продолжают считаться.
                 return; // Ввод, движение и обзор не обрабатываем до закрытия меню.
@@ -371,6 +385,8 @@ namespace LunarVan // Пространство имён игры.
 
             // 3б. v1.45: выброс активного предмета из руки удержанием Q (1.0 с, шкала под прицелом).
             UpdateDropHold(dt);
+            // v1.65: если взгляд наведён на тело погибшего напарника в радиусе — E удерживается на реанимацию, а не на подбор/двери.
+            _reviveSuppressInteract = FindReviveTarget(out _, out _) != null;
 
             // 4. Выбор быстрого слота цифрами 1–5 (работает и пешком, и в фургоне, кроме рюкзака).
             HandleQuickSlots();
@@ -386,10 +402,112 @@ namespace LunarVan // Пространство имён игры.
             if (Mode == PlayerMode.OnFoot) UpdateOnFoot(dt); // Пешком.
             else if (Mode == PlayerMode.InVan) UpdateInVan(dt); // В салоне.
             else UpdateDriving(dt); // За рулём.
-            if (IsRagdoll) return; // v1.46: падение/попадание включило ragdoll — не трогаем тело/камеру штатным путём.
+            if (IsRagdoll) { ResetReviveInteraction(); return; } // v1.46: падение/попадание включило ragdoll — не трогаем тело/камеру штатным путём.
 
             UpdateBody(dt); // Поворачиваем и анимируем видимое тело (руки/ноги) под камеру.
             UpdateHealthAndStatus(dt); // Здоровье, урон/реген, статус HUD.
+            if (!IsRagdoll && !_dead) UpdateReviveInteraction(dt); else ResetReviveInteraction(); // v1.65: подсказка/шкала реанимации и отправка RevivePlayerServerRpc.
+        }
+
+        // ================= v1.65: кооп-реанимация погибшего напарника (удержание E у тела) =================
+        // Ищет ближайшего погибшего удалённого напарника (IsDead + Ragdoll) в радиусе 2.5 м (до 3.0 м при уже идущем удержании), на которого наведён взгляд.
+        CoopPlayerNetwork FindReviveTarget(out float distance, out Vector3 aimPoint)
+        {
+            distance = 999f; aimPoint = Vector3.zero;
+            if (_dead || IsRagdoll || Mode == PlayerMode.Driving || _camera == null) return null; // Только живой не за рулём.
+            Vector3 up = Up; Vector3 selfCenter = transform.position + up * 0.9f; // Центр корпуса наблюдателя.
+            Vector3 camPos = _camera.transform.position; Vector3 camFwd = _camera.transform.forward; // Взгляд камеры.
+            CoopPlayerNetwork best = null; float bestScore = float.NegativeInfinity; float bestDist = 999f; Vector3 bestAim = Vector3.zero;
+            foreach (CoopPlayerNetwork p in CoopNetwork.AllProxies) // Все удалённые игроки на этой машине (хост видит клиентов, клиент — хоста/других).
+            {
+                if (p == null || p.IsOwner) continue; // Себя не реанимируем.
+                if (!p.RemoteDead) continue; // Только погибший (IsDead == true).
+                PlayerBody b = p.RemoteBody; if (b == null || b.Ragdoll == null || !b.Ragdoll.IsRagdoll) continue; // Только тело в Ragdoll.
+                Vector3 hips = b.Ragdoll.HipsPosition; // Кость таза Hips текущего тела.
+                float dist = Vector3.Distance(selfCenter, hips); // Дистанция до тела.
+                bool continuing = _reviveTarget == p && _reviveHoldTime > 0f; // Продолжаем уже начатое удержание — допускаем до 3.0 м.
+                if (continuing ? dist > ReviveBreakRadius : dist > ReviveRadius) continue; // Радиус взаимодействия 2.5 м / сброс дальше 3.0 м.
+                Vector3 aim = Vector3.Lerp(hips, b.Ragdoll.CenterPosition, 0.35f) + up * 0.10f; // Точка тела, на которую наводим взгляд.
+                Vector3 to = aim - camPos; float mag = to.magnitude; if (mag < 0.001f) continue;
+                float dot = Vector3.Dot(camFwd, to / mag); // Наведён ли взгляд на тело.
+                if (dot < ReviveAimDot) continue;
+                float score = dot - dist * 0.05f; // Ближе и точнее по центру — приоритетнее.
+                if (score > bestScore) { bestScore = score; best = p; bestDist = dist; bestAim = aim; }
+            }
+            distance = bestDist; aimPoint = bestAim; return best;
+        }
+
+        void ResetReviveInteraction(bool clearPrompt = true)
+        {
+            if (_reviveHoldTime <= 0f && _reviveTarget == null && !_reviveSuppressInteract && !_reviveUiShown) return; // Уже сброшено.
+            _reviveHoldTime = 0f; _reviveTarget = null; _reviveSuppressInteract = false; // Сброс удержания/цели.
+            if (UI != null) { UI.SetReviveProgress(0f, false); if (clearPrompt && _reviveUiShown) UI.ShowPrompt(""); } // Прячем шкалу/подсказку.
+            _reviveUiShown = false;
+        }
+
+        void UpdateReviveInteraction(float dt)
+        {
+            if (_dead || IsRagdoll || Mode == PlayerMode.Driving || UI == null) { ResetReviveInteraction(); return; }
+            CoopPlayerNetwork target = FindReviveTarget(out float dist, out Vector3 aim); // Цель под прицелом рядом.
+            if (target == null) { ResetReviveInteraction(false); return; } // Нет цели — прогресс сброшен (подсказку уже обновил режим движения).
+            if (target != _reviveTarget) { _reviveTarget = target; _reviveHoldTime = 0f; } // Сменилась цель — начинаем заново.
+            _reviveUiShown = true; // Подсказка реанимации активна.
+            string key = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия (по умолчанию E).
+            UI.ShowPrompt($"[Удерживайте {key}] Вернуть к жизни {target.RemoteNickname}"); // Подсказка по ТЗ.
+            bool held = GameSettings.Held(GameAction.Interact); // Удержание E (новый Input System / тестовое удержание).
+            if (held) // Кнопка удерживается — плавно заполняем шкалу 3.0 с.
+            {
+                if (dist > ReviveBreakRadius) { _reviveHoldTime = 0f; } // Отошёл дальше 3.0 м — сброс.
+                else
+                {
+                    _reviveHoldTime += Mathf.Max(0f, dt);
+                    if (_reviveHoldTime >= ReviveHoldSeconds) // 100% — запрос серверу на синхронное воскрешение.
+                    {
+                        _reviveHoldTime = 0f;
+                        if (CoopNetwork.Session != null) CoopNetwork.Session.RevivePlayerServerRpc(target.OwnerClientId);
+                    }
+                }
+            }
+            else _reviveHoldTime = 0f; // Отпустил E — прогресс мгновенно сбрасывается.
+            UI.SetReviveProgress(ReviveProgress01, true); // Шкала-бар под центральным прицелом.
+        }
+
+        // v1.65: локальное воскрешение погибшего игрока (вызывается на машине владельца по ReviveClientRpc):
+        // подъём в текущей точке тела (Raycast к земле), сброс флагов смерти/ragdoll, 40% HP, 60% O2, SFX скафандра,
+        // отключение наблюдателя/баннера «ВЫ ПОГИБЛИ» и возврат камеры/управления в нормальный вид от 1-го лица.
+        public bool ReviveFromCoop()
+        {
+            if (!_dead) return false; // Воскрешаем только погибшего.
+            Vector3 hips = _ragdoll != null && _ragdoll.IsRagdoll ? _ragdoll.HipsPosition : (_body != null ? _body.transform.position : transform.position); // Точка тела (таз Hips).
+            Vector3 up = World != null && World.Planet != null ? LunarMath.Up(hips, World.Planet.Center) : Vector3.up; // Нормаль планеты.
+            int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Твёрдые поверхности под телом.
+            Vector3 target; // Новая позиция корня (ноги) — ровно в текущей точке тела с проверкой земли.
+            if (Physics.Raycast(hips + up * 1.5f, -up, out RaycastHit hit, 9f, groundMask, QueryTriggerInteraction.Ignore)) target = hit.point + up * 0.04f; // На землю/пол, не проваливаясь.
+            else if (World != null && World.Planet != null) target = new Vector3(hips.x, Mathf.Max(hips.y, World.Planet.SurfaceHeight(hips.x, hips.z) + 0.04f), hips.z); // Фолбэк — высота рельефа.
+            else target = hips; // Крайний фолбэк.
+            Vector3 look = LunarMath.Tangent(_lookForward, up); // Текущий взгляд в касательной плоскости.
+            if (look.sqrMagnitude < 0.001f) look = LunarMath.Tangent(transform.forward, up); if (look.sqrMagnitude < 0.001f) look = LunarMath.Tangent(Vector3.forward, up); if (look.sqrMagnitude < 0.001f) look = Vector3.forward; // Защита от вырождения.
+            look.Normalize();
+            _dead = false; _respawning = false; LastDeathCause = DamageCause.None; // Сброс флагов смерти.
+            _reviveHoldTime = 0f; _reviveTarget = null; _reviveSuppressInteract = false; _reviveUiShown = false; // Сброс реанимации.
+            Mode = PlayerMode.OnFoot; _passengerSeated = false; _vanLocal = Vector3.zero; // Всегда поднимаемся на ноги.
+            transform.position = target; transform.rotation = Quaternion.LookRotation(look, up); // Корень — в точке тела на земле.
+            _lookForward = look; _bodyForward = look; _pitch = 0f; _thirdPersonView = false; _cabinYaw = 0f; _cabinPitch = 0f; // Нормальный вид от 1-го лица.
+            if (_ragdoll != null && _ragdoll.IsRagdoll) _ragdoll.Exit(); // Кости обратно isKinematic = true, коллайдеры выключены, Animator включается.
+            IsRagdoll = false; RagdollPromptShown = false; RagdollPromptVisible = false; LastRagdollTrigger = RagdollTrigger.None; RagdollImpulse = Vector3.zero; // Флаги ragdoll.
+            RestoreDeathVisuals(); // Возвращает тело/шаги/руки/эффекты/камеру/слушатель/CharacterController и блокировки ввода.
+            if (_body != null) { _body.gameObject.SetActive(true); _body.SetDrivingWheelIK(false, null, null); _body.SetRagdollActive(false); _body.SetFirstPerson(true); _body.transform.position = target; _body.transform.rotation = Quaternion.LookRotation(look, up); } // Тело в стойке, 1-й вид.
+            _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _grounded = true; _groundSmoothVel = Vector3.zero; _jumpAnimPending = false; _landAnimPending = false; // Стоим на месте.
+            _hp = HealthSystem.MaxHp * ReviveHealthPercent; _oxygen = 60f; _warnedOxygenLow = false; _warnedOxygenEmpty = false; // 40% HP и 60% кислорода.
+            if (Health != null) { Health.NotifyRespawn(); } // Чистый статус радиации/удушья/эффектов.
+            if (Van != null) { Van.SetDrivingView(false); Van.ControlBlocked = false; Van.InputEnabled = false; } // Игрок снова пеший; фургон не блокирован для других.
+            if (PauseMenu.Instance != null && PauseMenu.Instance.IsOpen) PauseMenu.Instance.Close(); // Снимаем паузу, если была открыта.
+            if (UI != null) { UI.CloseAllModals(); UI.SetRagdollPrompt(false); UI.SetDropProgress(0f, false); UI.SetReviveProgress(0f, false); UI.ShowPrompt(""); UI.RefreshHotbar(); } // Чистый HUD.
+            if (World != null && World.Death != null) World.Death.ResetAlive(); // Выключаем наблюдатель, экран поражения и верхний баннер «ВЫ ПОГИБЛИ».
+            UpdateBody(0f); UpdateCameraTransform(); // Камера сразу в нормальном 1-м лице, тело в позе Idle.
+            Sfx.PlayUi(SfxId.HermeticBeep, 0.9f); // SFX запуска систем скафандра (группа SFX).
+            if (UI != null) UI.Toast("Скафандр перезапущен — вы снова в строю", 3f); // Уведомление.
+            return true;
         }
 
         // Проверяет, была ли нажата клавиша в этом кадре (безопасно для null).
@@ -578,7 +696,7 @@ namespace LunarVan // Пространство имён игры.
                 ArmorWindow aimedWindow = FindAimedWindow(); // Окно, на которое смотрит камера (Raycast по слою Window).
                 FrontArmorShutter aimedFront = FindAimedFrontShutter(); // v0.24: лобовые бронешторки под прицелом.
                 bool aimedDoor = FindAimedSideDoor(); // v0.76: нижняя панель/ручка входной двери — приоритетнее окна/шторки.
-                bool interactPressedOut = GameSettings.Pressed(GameAction.Interact); // E в этом кадре.
+                bool interactPressedOut = GameSettings.Pressed(GameAction.Interact) && !_reviveSuppressInteract; // E в этом кадре (не во время реанимации напарника).
                 string keyOut = GameSettings.KeyLabel(GameSettings.KeyFor(GameAction.Interact)); // Клавиша взаимодействия.
                 if (aimedDoor) // v0.76: навели на саму дверь (нижняя панель/ручка) — открыть/закрыть дверь, а не шторку окна.
                 {
@@ -614,14 +732,14 @@ namespace LunarVan // Пространство имён игры.
                 {
                     _footPromptTimer -= dt; // v1.11: опрос подсказки мира 7 раз в секунду (0.15 с) — без Raycast и строк в каждом кадре.
                     if (_footPromptTimer <= 0f) { _footPromptTimer = 0.15f; string prompt = World.FootPrompt(transform.position, this, true); CurrentPrompt = prompt; UI.ShowPrompt(prompt); } // v0.77: предметы/осколки — строго по прицелу в точный коллайдер.
-                    if (GameSettings.Pressed(GameAction.Interact)) World.FootInteract(transform.position, this, true); // Взаимодействие.
+                    if (!_reviveSuppressInteract && GameSettings.Pressed(GameAction.Interact)) World.FootInteract(transform.position, this, true); // Взаимодействие.
                 }
             }
             else // Фургона нет.
             {
                 _footPromptTimer -= dt; // v1.11: тот же троттлинг 0.15 с.
                 if (_footPromptTimer <= 0f) { _footPromptTimer = 0.15f; string prompt = World.FootPrompt(transform.position, this, true); CurrentPrompt = prompt; UI.ShowPrompt(prompt); } // v0.77: предметы/осколки — строго по прицелу.
-                if (GameSettings.Pressed(GameAction.Interact)) World.FootInteract(transform.position, this, true); // Взаимодействие.
+                if (!_reviveSuppressInteract && GameSettings.Pressed(GameAction.Interact)) World.FootInteract(transform.position, this, true); // Взаимодействие.
             }
             // Сканер: ЛКМ, если выбран слот со сканером.
             if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && Inventory.SelectedQuickItem() != null && Inventory.SelectedQuickItem().Id == "scanner") // Выбран сканер и нажата ЛКМ.
@@ -799,6 +917,18 @@ namespace LunarVan // Пространство имён игры.
                 if (!spectating) UpdateRagdollCamera(Time.deltaTime); // Своё тело (временное падение или труп до остановки).
                 return;
             }
+            // v1.66: пассажир в салоне — корень/тело/камера обновляются строго в LateUpdate ПОСЛЕ интерполяции кузова (VanRig.LateUpdate, order -100).
+            // Благодаря этому камера не отстаёт от броневика на кадр и пассажира не трясёт относительно торпедо и сиденья.
+            if (Mode == PlayerMode.InVan && _passengerSeated && Van != null && !_dead)
+            {
+                Vector3 up = Van.transform.up; // Верх фургона.
+                Vector3 bodyForward = LunarMath.Tangent(Van.transform.forward, up).normalized; if (bodyForward.sqrMagnitude < 0.001f) bodyForward = transform.forward; // Вперёд по кузову.
+                Quaternion bodyRot = Quaternion.LookRotation(bodyForward, up); // Ориентация тела/корня по кузову.
+                transform.position = Van.transform.TransformPoint(_vanLocal); transform.rotation = bodyRot; // Корень ровно в точке кресла после интерполяции кузова.
+                if (_body != null) { _body.transform.position = Van.transform.TransformPoint(PassengerBodyRootLocal); _body.transform.rotation = bodyRot; } // Тело на сиденье без лага.
+                if (_camera != null && _camera.enabled) UpdateCameraTransform(); // Камера пассажира (1-е лицо — PassengerEyeAnchor, 3-е — орбита салона).
+                return;
+            }
             if (!MiningHeld || !_miningAimActive || _miningFx == null || !MiningTools.IsLaser(_miningToolId)) return;
             if (_laserBeamSyncedFrame == Time.frameCount) return; // Уже обновлено в LateUpdate после доворота инструмента.
             SyncLaserBeamToCrosshair();
@@ -972,7 +1102,7 @@ namespace LunarVan // Пространство имён игры.
                     if (!GameUI.IsAnyUIOpen) // v0.41: не мешаем открытым окнам.
                     {
                         bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame; // ЛКМ.
-                        bool interactE = GameSettings.Pressed(GameAction.Interact); // E.
+                        bool interactE = GameSettings.Pressed(GameAction.Interact) && !_reviveSuppressInteract; // E (не во время реанимации).
                         if (click || interactE) aimedCockpit.Press(); // E или ЛКМ — нажать кнопку/тумблер/монитор; из кресла не высаживает.
                     }
                 }
@@ -982,7 +1112,7 @@ namespace LunarVan // Пространство имён игры.
                     if (!GameUI.IsAnyUIOpen) // Не мешаем открытым окнам.
                     {
                         bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame; // ЛКМ.
-                        bool interactE = GameSettings.Pressed(GameAction.Interact); // E.
+                        bool interactE = GameSettings.Pressed(GameAction.Interact) && !_reviveSuppressInteract; // E (не во время реанимации).
                         if (click || interactE) paxFront.Toggle(); // Открыть/закрыть лобовые шторки, не вставая с кресла.
                     }
                 }
@@ -1004,8 +1134,8 @@ namespace LunarVan // Пространство имён игры.
             bool aimedDoor = FindAimedSideDoor(); // v0.76: нижняя панель/ручка входной двери — приоритетнее окна/шторки.
             Workbench aimedWorkbench = FindAimedWorkbench(); // Верстак под прицелом (Raycast по слою Workbench).
             VanInteriorInteractable aimedVan = FindAimedVanInteractable(); // Новая интерактивная точка салона под прицелом.
-            bool interactPressed = GameSettings.Pressed(GameAction.Interact); // E нажата в этом кадре (взаимодействие с верстаком/окнами/щитком/тумблерами/генератором).
-            bool interactHeld = GameSettings.Held(GameAction.Interact); // E удерживается (для сброса на щитке).
+            bool interactPressed = GameSettings.Pressed(GameAction.Interact) && !_reviveSuppressInteract; // E нажата в этом кадре (не во время реанимации напарника).
+            bool interactHeld = GameSettings.Held(GameAction.Interact) && !_reviveSuppressInteract; // E удерживается (для сброса на щитке; не во время реанимации).
             bool fuseAimed = aimedVan != null && aimedVan.Kind == VanInteractKind.FusePanel; // Смотрим на щиток предохранителей.
             if (!fuseAimed) _fuseHoldTime = 0f; // Ушли со щитка — сброс удержания.
             // v0.68: кнопки и тумблеры торпеды имеют приоритет над лобовым стеклом/шторками — пешком в салоне они нажимаются ЛКМ и E.
@@ -2262,6 +2392,8 @@ namespace LunarVan // Пространство имён игры.
             if (_dead) return; // Уже мертв — повторно не обрабатываем.
             _dead = true; _respawning = false; LastDeathCause = cause; // Финальная гибель в текущем забеге.
             StopMining(); CancelDropHold(); _miningHoldSimulated = false; // Гасим добычу/удержание Q.
+            _reviveHoldTime = 0f; _reviveTarget = null; _reviveSuppressInteract = false; _reviveUiShown = false; // v1.65: сброс реанимации при гибели.
+            if (UI != null) UI.SetReviveProgress(0f, false); // Прячем шкалу реанимации.
             _pitch = 0f; // Гасим наклон взгляда.
             bool wasDriving = Mode == PlayerMode.Driving; // Погиб за рулём?
             bool wasPassenger = _passengerSeated; // Погиб на пассажирском кресле?

@@ -74,10 +74,17 @@ namespace LunarVan // Пространство имён игры.
     {
         public const float StopSilenceSeconds = 0.15f; // v1.60: если новые голосовые пакеты не приходят 0.15 с — источник останавливается и буфер обнуляется.
         public const int StreamBufferSeconds = 10; // v1.60: длина потокового клипа (запас под длинную фразу; loop=false).
+        // v1.64: чистый живой голос без фильтров/эффектов. Базовое усиление входящего голоса 2x (диапазон 1.8–2.2) + мягкий лимитер
+        // от перегруза; громкость ползунка 0–200% применяется программно к сэмплам (AudioSource.volume режется на 1.0).
+        public const float VoiceGain = 2.0f; // Базовое усиление входящего голоса (1.8–2.2).
+        public const float VoiceSpatialBlend = 1.0f; // Полностью 3D-голос (чисто и разборчиво рядом/в машине).
+        public const float VoiceMinDistance = 8.0f; // В пределах 8 м — полная громкость.
+        public const float VoiceMaxDistance = 45.0f; // Линейное затухание до 45 м.
+        const float LimiterKnee = 0.85f; // Мягкий лимитер: до 0.85 — линейно (без искажений), выше — плавное насыщение.
         public AudioSource Source { get; private set; } // Источник голоса (3D, группа VoiceChat).
         Queue<float[]> _queue = new Queue<float[]>(); // Очередь декодированных PCM-чанков.
         AudioClip _clip; int _sampleRate = CoopVoiceCodec.SampleRate; int _writePos; // Потоковый клип и позиция записи.
-        float[] _tailZeros; float[] _allZeros; float _lastPacketRealtime = -100f; // Тишина/таймер последнего пакета.
+        float[] _tailZeros; float[] _allZeros; float[] _scaled; float _lastPacketRealtime = -100f; // Тишина/таймер последнего пакета, буфер усиления.
         public UnityEngine.Audio.AudioMixerGroup OutputGroup => Source != null ? Source.outputAudioMixerGroup : null; // Группа VoiceChat.
         public int ReceivedPackets { get; private set; } // Принято голосовых пакетов (для тестов/отладки).
         public int ReceivedBytes { get; private set; } // Принято байт сжатого голоса.
@@ -89,13 +96,37 @@ namespace LunarVan // Пространство имён игры.
         public int BufferedChunks => _queue.Count; // Сколько чанков ещё в очереди.
         public int WritePosition => _writePos; // Позиция записи в потоковом клипе (для тестов).
         public float LastPacketRealtime => _lastPacketRealtime; // Время последнего пакета этого канала.
+        public float UserVolume => Mathf.Clamp(GameSettings.VoiceVolume, 0f, 2f); // v1.64: значение ползунка «Голосовой чат» 0..2 (0–200%).
+        public float EffectiveSampleGain => VoiceGain * UserVolume; // v1.64: программный множитель сэмплов (без учёта AudioSource.volume).
+        public static float SoftLimit(float sample) { float a = Mathf.Abs(sample); if (a <= LimiterKnee) return sample; float over = (a - LimiterKnee) / (1f - LimiterKnee); float lim = LimiterKnee + (1f - LimiterKnee) * (float)System.Math.Tanh(over); return sample < 0f ? -lim : lim; } // Мягкий лимитер (не хрипит при усилении).
 
         public void InitializeRemote()
         {
             Source = gameObject.AddComponent<AudioSource>(); // Источник.
-            Source.playOnAwake = false; Source.loop = false; Source.spatialBlend = 1f; Source.dopplerLevel = 0f; Source.volume = 1f; // v1.60: loop=false — хвост буфера больше не зацикливается.
-            Source.rolloffMode = AudioRolloffMode.Logarithmic; Source.minDistance = 2f; Source.maxDistance = 40f; Source.spread = 25f; // Слышно рядом и на расстоянии, тише вдали.
-            AudioManager.ApplyVoiceChatSource(Source); // Группа VoiceChat в MainAudioMixer (громкость «Голос голоса (напарников)» / ползунок VoiceChat).
+            StripVoiceFilters(); // v1.64: удаляем любые аудио-фильтры (HighPass/LowPass/Distortion/Reverb/Echo/Chorus) с объекта голоса.
+            Source.playOnAwake = false; Source.loop = false; Source.spatialBlend = VoiceSpatialBlend; Source.dopplerLevel = 0f; Source.volume = 1f; // v1.60: loop=false — хвост буфера больше не зацикливается.
+            Source.rolloffMode = AudioRolloffMode.Linear; Source.minDistance = VoiceMinDistance; Source.maxDistance = VoiceMaxDistance; Source.spread = 0f; // v1.64: 8 м полная громкость → 45 м линейно.
+            Source.reverbZoneMix = 0f; Source.spatialize = false; Source.priority = 0; Source.bypassEffects = true; Source.bypassListenerEffects = true; Source.bypassReverbZones = true; // Чистый сухой голос без реверб/эффектов слушателя.
+            AudioManager.ApplyVoiceChatSource(Source); // Группа VoiceChat в MainAudioMixer (нейтральная) + текущая громкость ползунка.
+            SetPlaybackVolume(GameSettings.VoiceVolume); // v1.64: Source.volume = clamp01(voiceVolume), программное усиление читается при записи сэмплов.
+        }
+
+        // v1.64: удаляет с AudioSource/объекта голоса все аудио-фильтры — голос идёт абсолютно чисто, без DSP/помех/компрессии.
+        void StripVoiceFilters()
+        {
+            AudioHighPassFilter[] hp = gameObject.GetComponentsInChildren<AudioHighPassFilter>(true); for (int i = 0; i < hp.Length; i++) if (hp[i] != null) Destroy(hp[i]);
+            AudioLowPassFilter[] lp = gameObject.GetComponentsInChildren<AudioLowPassFilter>(true); for (int i = 0; i < lp.Length; i++) if (lp[i] != null) Destroy(lp[i]);
+            AudioDistortionFilter[] df = gameObject.GetComponentsInChildren<AudioDistortionFilter>(true); for (int i = 0; i < df.Length; i++) if (df[i] != null) Destroy(df[i]);
+            AudioReverbFilter[] rf = gameObject.GetComponentsInChildren<AudioReverbFilter>(true); for (int i = 0; i < rf.Length; i++) if (rf[i] != null) Destroy(rf[i]);
+            AudioEchoFilter[] ef = gameObject.GetComponentsInChildren<AudioEchoFilter>(true); for (int i = 0; i < ef.Length; i++) if (ef[i] != null) Destroy(ef[i]);
+            AudioChorusFilter[] cf = gameObject.GetComponentsInChildren<AudioChorusFilter>(true); for (int i = 0; i < cf.Length; i++) if (cf[i] != null) Destroy(cf[i]);
+        }
+
+        // v1.64: громкость голоса 0..2 → AudioSource.volume (0..1) + программный множитель к сэмплам (в Update при записи буфера).
+        public void SetPlaybackVolume(float linear)
+        {
+            float v = Mathf.Clamp(linear, 0f, 2f);
+            if (Source != null) Source.volume = Mathf.Clamp01(v); // AudioSource.volume в Unity ограничен 1.0 — остальное даёт программное усиление.
         }
 
         // Принимает сжатый μ-law пакет от напарника (вызывается сетевым слоем RPC).
@@ -145,6 +176,9 @@ namespace LunarVan // Пространство имён игры.
         void Update()
         {
             if (Source == null) return; // Нет источника.
+            // v1.64: синхронизируем AudioSource.volume с ползунком в реальном времени (в т.ч. для уже играющих источников).
+            float userVol = Mathf.Clamp(GameSettings.VoiceVolume, 0f, 2f); float srcVol = Mathf.Clamp01(userVol);
+            if (Mathf.Abs(Source.volume - srcVol) > 0.0001f) Source.volume = srcVol;
             // v1.60: если новые пакеты не приходят 0.15 с — принудительно останавливаем источник и обнуляем буфер (никакого зацикливания хвоста).
             if (Time.unscaledTime - _lastPacketRealtime > StopSilenceSeconds)
             {
@@ -169,7 +203,11 @@ namespace LunarVan // Пространство имён игры.
                 {
                     _queue.Clear(); _writePos = 0; if (Source.isPlaying) Source.Stop(); _clip.SetData(_allZeros, 0); Source.timeSamples = 0; // Чистый старт.
                 }
-                _clip.SetData(data, _writePos); // Пишем чанк.
+                // v1.64: программное усиление сэмплов: VoiceGain (2x) × громкость ползунка (0..2) + мягкий лимитер (без хрипа/клиппинга).
+                if (_scaled == null || _scaled.Length != data.Length) _scaled = new float[data.Length];
+                float sampleGain = VoiceGain * userVol;
+                for (int si = 0; si < data.Length; si++) _scaled[si] = SoftLimit(data[si] * sampleGain);
+                _clip.SetData(_scaled, _writePos); // Пишем усиленный чанк.
                 int tail = Mathf.Min(_tailZeros.Length, clipSamples - (_writePos + data.Length)); // Хвост после чанка.
                 if (tail > 0) _clip.SetData(_tailZeros, _writePos + data.Length); // v1.60: хвост буфера сразу после данных — нули (тишина), а не старые сэмплы.
                 _writePos += data.Length; _queue.Dequeue(); // Сдвигаем позицию и снимаем чанк.

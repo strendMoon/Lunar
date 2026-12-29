@@ -75,6 +75,10 @@ namespace LunarVan.EditorTools // Редакторные инструменты.
                 }
                 if (tempPlayer != null) UnityEngine.Object.DestroyImmediate(tempPlayer);
                 if (bodyGo == null) bodyGo = PlayerBody.Create(visual, "NetworkBody", false).gameObject; // Запасной вариант, если Player.prefab ещё не испечён.
+                // v1.63: удалённое тело (!IsOwner) в префабе сразу полностью видимое — без ShadowsOnly/LocalHeadHidden и выключенных рендереров.
+                PlayerBody copiedBody = bodyGo.GetComponent<PlayerBody>();
+                if (copiedBody != null) { copiedBody.SetRemoteVisibleOnly(true); copiedBody.SetFirstPerson(false); copiedBody.ForceRemoteVisible(); }
+                foreach (Renderer rr in bodyGo.GetComponentsInChildren<Renderer>(true)) { if (rr == null) continue; rr.enabled = true; rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On; rr.receiveShadows = true; rr.gameObject.layer = 0; }
                 Animator bodyAnimator = bodyGo.GetComponent<Animator>(); if (bodyAnimator == null) bodyAnimator = bodyGo.AddComponent<Animator>();
                 if (bodyAnimator.runtimeAnimatorController == null) bodyAnimator.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Resources/Prototype/Anim/PlayerLocomotion.controller");
                 bodyGo.layer = 0; foreach (Transform t in bodyGo.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = 0;
