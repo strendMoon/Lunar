@@ -791,7 +791,28 @@ namespace LunarVan // Пространство имён игры.
             ApplyVoiceClientRpc(NetworkManager.LocalClientId, encoded, sampleRate); // Клиентам.
         }
 
-        // ——— RPC сервер → клиентам: снимки состояния ———
+        // v1.60: сигнал конца фразы (StopTalking): клиент → сервер → остальным; хост → клиентам. Слушатели мгновенно чистят буфер.
+        [Rpc(SendTo.Server)] public void SubmitVoiceStopServerRpc(RpcParams rpcParams = default)
+        {
+            if (!IsServer) return; // Только сервер.
+            ulong sender = rpcParams.Receive.SenderClientId; // Кто закончил фразу.
+            CoopPlayerNetwork sp = CoopNetwork.FindProxy(sender); if (sp != null && sp.Voice != null) sp.Voice.StopTalking(); // Хост слышит клиента — обнуляем его канал.
+            ApplyVoiceStopClientRpc(sender); // Остальные клиенты.
+        }
+
+        [Rpc(SendTo.NotServer)] public void ApplyVoiceStopClientRpc(ulong senderId)
+        {
+            if (IsServer || senderId == NetworkManager.LocalClientId) return; // Только клиенты/не свой голос.
+            CoopPlayerNetwork sp = CoopNetwork.FindProxy(senderId); if (sp != null && sp.Voice != null) sp.Voice.StopTalking(); // Мгновенная тишина у слушателя.
+        }
+
+        public void BroadcastVoiceStopFromHost()
+        {
+            if (!IsServer) return; // Только хост.
+            ApplyVoiceStopClientRpc(NetworkManager.LocalClientId); // Клиентам.
+        }
+
+        // ——— RPC сервер → клиент: снимки состояния ———
         [Rpc(SendTo.ClientsAndHost)] public void ApplyVehicleTransformClientRpc(VehicleSyncState state)
         {
             if (_world == null || _world.Van == null) return; // Нет мира/фургона.

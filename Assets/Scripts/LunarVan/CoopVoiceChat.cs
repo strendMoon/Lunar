@@ -72,20 +72,28 @@ namespace LunarVan // Пространство имён игры.
     /// </summary>
     public class CoopVoiceChat : MonoBehaviour
     {
+        public const float StopSilenceSeconds = 0.15f; // v1.60: если новые голосовые пакеты не приходят 0.15 с — источник останавливается и буфер обнуляется.
+        public const int StreamBufferSeconds = 10; // v1.60: длина потокового клипа (запас под длинную фразу; loop=false).
         public AudioSource Source { get; private set; } // Источник голоса (3D, группа VoiceChat).
         Queue<float[]> _queue = new Queue<float[]>(); // Очередь декодированных PCM-чанков.
-        AudioClip _clip; int _sampleRate = CoopVoiceCodec.SampleRate; int _channels = 1; int _writePos; // Потоковый клип.
+        AudioClip _clip; int _sampleRate = CoopVoiceCodec.SampleRate; int _writePos; // Потоковый клип и позиция записи.
+        float[] _tailZeros; float[] _allZeros; float _lastPacketRealtime = -100f; // Тишина/таймер последнего пакета.
         public UnityEngine.Audio.AudioMixerGroup OutputGroup => Source != null ? Source.outputAudioMixerGroup : null; // Группа VoiceChat.
         public int ReceivedPackets { get; private set; } // Принято голосовых пакетов (для тестов/отладки).
         public int ReceivedBytes { get; private set; } // Принято байт сжатого голоса.
         public float LastPacketRms { get; private set; } // RMS последнего принятого пакета.
         public static float LastAnyPacketRealtime { get; private set; } = -100f; // Время последнего принятого голоса (любой напарник).
         public static bool AnyRemoteSpeaking => Time.unscaledTime - LastAnyPacketRealtime < 0.5f; // Кто-то из напарников сейчас говорит.
+        public bool IsPlaying => Source != null && Source.isPlaying; // Идёт ли воспроизведение сейчас.
+        public bool HasBufferedAudio => _queue.Count > 0 || IsPlaying; // Есть ли активный/поставленный в очередь голос.
+        public int BufferedChunks => _queue.Count; // Сколько чанков ещё в очереди.
+        public int WritePosition => _writePos; // Позиция записи в потоковом клипе (для тестов).
+        public float LastPacketRealtime => _lastPacketRealtime; // Время последнего пакета этого канала.
 
         public void InitializeRemote()
         {
             Source = gameObject.AddComponent<AudioSource>(); // Источник.
-            Source.playOnAwake = false; Source.loop = true; Source.spatialBlend = 1f; Source.dopplerLevel = 0f; Source.volume = 1f; // 3D-голос от персонажа напарника.
+            Source.playOnAwake = false; Source.loop = false; Source.spatialBlend = 1f; Source.dopplerLevel = 0f; Source.volume = 1f; // v1.60: loop=false — хвост буфера больше не зацикливается.
             Source.rolloffMode = AudioRolloffMode.Logarithmic; Source.minDistance = 2f; Source.maxDistance = 40f; Source.spread = 25f; // Слышно рядом и на расстоянии, тише вдали.
             AudioManager.ApplyVoiceChatSource(Source); // Группа VoiceChat в MainAudioMixer (громкость «Голос голоса (напарников)» / ползунок VoiceChat).
         }
@@ -96,24 +104,39 @@ namespace LunarVan // Пространство имён игры.
             if (encoded == null || encoded.Length == 0 || encoded.Length > CoopVoiceCodec.MaxPacketBytes) return; // Пусто/слишком большой пакет.
             float[] samples = CoopVoiceCodec.Decode(encoded); // Декодируем μ-law → float.
             if (samples.Length == 0) return; // Нет данных.
-            _sampleRate = Mathf.Clamp(sampleRate, 8000, 24000); _channels = 1; // Формат (16 кГц моно).
+            _sampleRate = Mathf.Clamp(sampleRate, 8000, 24000); // Формат (16 кГц моно).
             _queue.Enqueue(samples); // В очередь воспроизведения.
-            ReceivedPackets++; ReceivedBytes += encoded.Length; LastPacketRms = CoopVoiceCodec.Rms(samples, samples.Length); LastAnyPacketRealtime = Time.unscaledTime; // Статистика/индикатор «кто-то говорит».
+            ReceivedPackets++; ReceivedBytes += encoded.Length; LastPacketRms = CoopVoiceCodec.Rms(samples, samples.Length); // Статистика/индикатор «кто-то говорит».
+            _lastPacketRealtime = Time.unscaledTime; LastAnyPacketRealtime = Time.unscaledTime; // Отметка приёма для авто-стопа через 0.15 с.
         }
 
         // Совместимость: приём несжатых float PCM-чанков (например, из тестов/старых вызовов).
         public void PushPcm(float[] samples, int sampleRate = CoopVoiceCodec.SampleRate)
         {
             if (samples == null || samples.Length == 0) return; // Пусто.
-            _sampleRate = Mathf.Clamp(sampleRate, 8000, 24000); _channels = 1; // Формат.
+            _sampleRate = Mathf.Clamp(sampleRate, 8000, 24000); // Формат.
             _queue.Enqueue(samples); // В очередь.
-            ReceivedPackets++; ReceivedBytes += samples.Length * 2; LastPacketRms = CoopVoiceCodec.Rms(samples, samples.Length); LastAnyPacketRealtime = Time.unscaledTime; // Статистика.
+            ReceivedPackets++; ReceivedBytes += samples.Length * 2; LastPacketRms = CoopVoiceCodec.Rms(samples, samples.Length); // Статистика.
+            _lastPacketRealtime = Time.unscaledTime; LastAnyPacketRealtime = Time.unscaledTime; // Отметка приёма.
+        }
+
+        // v1.60: сигнал конца фразы от говорящего (StopTalking) — моментально обнуляет буфер и гасит источник.
+        public void StopTalking() { FlushAndStop(); }
+
+        // v1.60: полная очистка буфера воспроизведения (хвост заполняется нулями) и остановка источника.
+        void FlushAndStop()
+        {
+            _queue.Clear(); // Очередь чанков.
+            _writePos = 0; // С начала клипа для следующей фразы.
+            if (_clip != null && _allZeros != null) _clip.SetData(_allZeros, 0); // Весь клип — чистая тишина (нет зацикленных последних слов).
+            if (Source != null) { Source.Stop(); Source.timeSamples = 0; } // Источник остановлен.
         }
 
         // Очистка при выходе игрока из сети/смене сцены.
         public void Clear()
         {
-            _queue.Clear(); _clip = null; _writePos = 0; // Сброс буфера.
+            FlushAndStop(); // Очередь/буфер/источник.
+            _clip = null; _tailZeros = null; _allZeros = null; // Освобождаем клип.
             if (Source != null) { Source.Stop(); Source.clip = null; } // Тишина.
         }
 
@@ -122,20 +145,36 @@ namespace LunarVan // Пространство имён игры.
         void Update()
         {
             if (Source == null) return; // Нет источника.
-            if (_queue.Count == 0) return; // Нет новых данных (уже проигрываемый клип продолжает звучать).
-            if (_clip == null) // Создаём потоковый клип при первом пакете (2 секунды кольцевого буфера).
+            // v1.60: если новые пакеты не приходят 0.15 с — принудительно останавливаем источник и обнуляем буфер (никакого зацикливания хвоста).
+            if (Time.unscaledTime - _lastPacketRealtime > StopSilenceSeconds)
             {
-                _clip = AudioClip.Create("CoopVoiceStream", _sampleRate * 2, _channels, _sampleRate, false); // 2 секунды буфера.
-                Source.clip = _clip; _writePos = 0; // Назначаем.
+                if (Source.isPlaying || _queue.Count > 0 || _writePos > 0) FlushAndStop(); // Хвост буфера — в тишину.
+                return; // Нет новых данных.
             }
+            if (_queue.Count == 0) return; // Нет новых данных, но таймер ещё не истёк (звучит только что записанное).
+            if (_clip == null) // Создаём потоковый клип при первом пакете (10 секунд буфера, loop=false).
+            {
+                _clip = AudioClip.Create("CoopVoiceStream", _sampleRate * StreamBufferSeconds, 1, _sampleRate, false); // Потоковый клип.
+                _allZeros = new float[_clip.samples]; // Полная тишина для сброса.
+                _tailZeros = new float[Mathf.CeilToInt(StopSilenceSeconds * _sampleRate) + 8]; // Короткий хвост нулей после каждого чанка.
+                Source.clip = _clip; Source.loop = false; _writePos = 0; // Назначаем.
+            }
+            int clipSamples = _clip.samples; // Размер буфера.
+            if (!Source.isPlaying) _writePos = 0; // Новая фраза начинается с начала клипа (после FlushAndStop буфер уже в нулях).
             while (_queue.Count > 0) // Заполняем буфер.
             {
-                float[] data = _queue.Peek(); int clipSamples = _clip.samples; // Данные/размер.
+                float[] data = _queue.Peek(); // Очередной чанк.
                 if (data.Length > clipSamples) { _queue.Dequeue(); continue; } // Аномально длинный чанк — пропускаем.
-                if (_writePos + data.Length > clipSamples) _writePos = 0; // Кольцевой буфер.
-                _clip.SetData(data, _writePos); _writePos += data.Length; _queue.Dequeue(); // Пишем и снимаем.
+                if (_writePos + data.Length > clipSamples) // Переполнение буфера (очень длинная фраза > 10 с): начинаем клип заново без зацикливания.
+                {
+                    _queue.Clear(); _writePos = 0; if (Source.isPlaying) Source.Stop(); _clip.SetData(_allZeros, 0); Source.timeSamples = 0; // Чистый старт.
+                }
+                _clip.SetData(data, _writePos); // Пишем чанк.
+                int tail = Mathf.Min(_tailZeros.Length, clipSamples - (_writePos + data.Length)); // Хвост после чанка.
+                if (tail > 0) _clip.SetData(_tailZeros, _writePos + data.Length); // v1.60: хвост буфера сразу после данных — нули (тишина), а не старые сэмплы.
+                _writePos += data.Length; _queue.Dequeue(); // Сдвигаем позицию и снимаем чанк.
             }
-            if (!Source.isPlaying) Source.Play(); // Запускаем воспроизведение.
+            if (!Source.isPlaying) { Source.clip = _clip; Source.loop = false; Source.timeSamples = 0; Source.Play(); } // Запускаем воспроизведение с начала фразы.
         }
     }
 
@@ -153,7 +192,11 @@ namespace LunarVan // Пространство имён игры.
         public const int ChunkSamples = CoopVoiceCodec.ChunkSamples; // 640 сэмплов = 40 мс.
         AudioClip _clip; int _lastPos; readonly List<float> _pending = new List<float>(); float[] _temp = new float[SampleRate]; float[] _chunk = new float[ChunkSamples]; // Буферы.
         bool _micStarted; // Был ли запуск Microphone.Start (для корректного Microphone.End).
+        string _activeMicDevice = ""; // v1.60: имя устройства, с которым реально запущен Microphone.Start (а не null).
+        bool _phraseActive; // v1.60: была ли отправлена хотя бы одна фраза, для которой нужен пакет конца фразы (StopTalking).
         public static CoopVoiceCapture Local { get; private set; } // Текущий локальный захват (для HUD-иконки/тестов).
+        public string ActiveMicrophone => _activeMicDevice; // v1.60: активное устройство записи (для настроек/тестов).
+        public bool PhraseActive => _phraseActive; // v1.60: идёт ли сейчас передаваемая фраза (для тестов).
         public bool Active { get; private set; } // Захватывается ли микрофон сейчас (только в кооп-сессии).
         public bool IsTransmitting { get; private set; } // Передаётся ли голос в данный момент (HUD-иконка).
         public bool PttHeld { get; private set; } // Зажата ли клавиша PTT сейчас.
@@ -169,9 +212,31 @@ namespace LunarVan // Пространство имён игры.
         // Инициализация: в одиночной игре микрофон НЕ запускается; в кооп-сессии (хост/клиент) — запускаем захват.
         public void Initialize()
         {
-            Local = this; _pending.Clear(); IsTransmitting = false; PttHeld = false; // Сброс.
+            Local = this; _pending.Clear(); IsTransmitting = false; PttHeld = false; _phraseActive = false; // Сброс.
             if (!CoopNetwork.IsCoopActive) { Active = false; return; } // Строго только мультиплеер: в одиночной игре микрофон не трогаем.
             TryStartMicrophone(); // Запуск микрофона (если есть устройство).
+        }
+
+        // v1.60: реальный список доступных микрофонов системы (без исключений в средах без аудиоустройств).
+        public static string[] AvailableMicrophones()
+        {
+            try { string[] d = Microphone.devices; return d ?? new string[0]; } catch { return new string[0]; } // Список устройств или пусто.
+        }
+        // v1.60: выбор устройства: сохранённое игроком имя, если оно есть в системе, иначе первый доступный; "" — микрофонов нет.
+        public static string ResolveMicrophoneDevice()
+        {
+            string[] devices = AvailableMicrophones(); if (devices.Length == 0) return ""; // Микрофонов нет.
+            string saved = GameSettings.VoiceMicrophoneName ?? ""; // Сохранённый выбор.
+            if (!string.IsNullOrEmpty(saved) && System.Array.IndexOf(devices, saved) >= 0) return saved; // Сохранённое устройство доступно.
+            return devices[0]; // Первый доступный по умолчанию.
+        }
+        // v1.60: смена микрофона в настройках — немедленно остановить старую запись и запустить с новым устройством.
+        public static void NotifyMicrophoneSettingChanged() { if (Local != null) Local.ReloadMicrophone(); }
+        public void ReloadMicrophone()
+        {
+            SendStopIfActive(); // Сообщаем слушателям конец фразы на старом устройстве.
+            StopMicrophone(); // Microphone.End(старое имя).
+            if (CoopNetwork.IsCoopActive) TryStartMicrophone(); // Запуск Microphone.Start(новое имя) в активной кооп-сессии.
         }
 
         void TryStartMicrophone()
@@ -180,37 +245,50 @@ namespace LunarVan // Пространство имён игры.
             if (!CoopNetwork.IsCoopActive) return; // Строгая привязка к кооп-сессии.
             try // Микрофон может отсутствовать/быть запрещён — не ломаем игру.
             {
-                string[] devices = Microphone.devices; // Список устройств.
-                if (devices == null || devices.Length == 0) return; // Нет микрофона.
-                _clip = Microphone.Start(null, true, 1, SampleRate); // 1-секундный кольцевой буфер 16 кГц моно.
+                string device = ResolveMicrophoneDevice(); // v1.60: строго выбранное имя устройства (не null).
+                if (string.IsNullOrEmpty(device)) return; // Нет микрофона.
+                _clip = Microphone.Start(device, true, 1, SampleRate); // 1-секундный кольцевой буфер 16 кГц моно с выбранным устройством.
                 if (_clip == null) return; // Не удалось запустить.
-                _micStarted = true; _lastPos = Mathf.Max(0, Microphone.GetPosition(null)); Active = true; // Готово.
+                _activeMicDevice = device; // Запоминаем реально запущенное устройство для GetPosition/End.
+                _micStarted = true; _lastPos = Mathf.Max(0, Microphone.GetPosition(device)); Active = true; _phraseActive = false; // Готово.
                 _pending.Clear(); // Чистый буфер.
             }
-            catch { Active = false; _micStarted = false; _clip = null; } // При ошибке захват выключен.
+            catch { Active = false; _micStarted = false; _clip = null; _activeMicDevice = ""; } // При ошибке захват выключен.
         }
 
         void StopMicrophone()
         {
-            try { if (_micStarted) Microphone.End(null); } catch { } // Освобождаем устройство.
-            _micStarted = false; Active = false; _clip = null; _pending.Clear(); IsTransmitting = false; PttHeld = false; // Сброс.
+            try { if (_micStarted && !string.IsNullOrEmpty(_activeMicDevice)) Microphone.End(_activeMicDevice); } catch { } // v1.60: освобождаем именно запущенное устройство.
+            _micStarted = false; Active = false; _clip = null; _activeMicDevice = ""; _pending.Clear(); IsTransmitting = false; PttHeld = false; _phraseActive = false; // Сброс.
+        }
+
+        // v1.60: короткий сигнал конца фразы слушателям — мгновенно обнуляет их буфер воспроизведения (StopTalking).
+        void SendStopIfActive()
+        {
+            if (!_phraseActive) return; // Фразы не было — не спамим.
+            _phraseActive = false; // Один сигнал на фразу.
+            CoopNetwork.SendVoiceStop(); // Хост → клиентам / клиент → серверу → остальным.
         }
 
         // Полное завершение (выход из сети/уничтожение префаба).
-        public void Shutdown() { StopMicrophone(); if (Local == this) Local = null; }
+        public void Shutdown() { SendStopIfActive(); StopMicrophone(); if (Local == this) Local = null; }
 
-        void OnDisable() { StopMicrophone(); if (Local == this) Local = null; } // Освобождаем микрофон.
-        void OnDestroy() { StopMicrophone(); if (Local == this) Local = null; }
+        void OnDisable() { SendStopIfActive(); StopMicrophone(); if (Local == this) Local = null; } // Освобождаем микрофон и завершаем фразу.
+        void OnDestroy() { SendStopIfActive(); StopMicrophone(); if (Local == this) Local = null; }
 
         void Update()
         {
             if (!CoopNetwork.IsCoopActive) { if (Active || _micStarted || IsTransmitting) StopMicrophone(); IsTransmitting = false; return; } // Одиночная игра/сессия закрыта — микрофон не захватываем.
             if (!Active) { TryStartMicrophone(); if (!Active) { if (GameSettings.VoicePushToTalk && !GameSettings.VoiceKeyHeld()) IsTransmitting = false; return; } } // Ленивый запуск при наличии устройства.
             bool ptt = GameSettings.VoicePushToTalk; bool held = ptt && GameSettings.VoiceKeyHeld(); PttHeld = held; // PTT-клавиша/кнопка мыши.
-            if (ptt && !held) IsTransmitting = false; // Клавиша отпущена — сразу гасим индикатор передачи (следующий чанк не отправится).
+            if (ptt && !held) // Клавиша отпущена — сразу гасим индикатор и шлём пакет конца фразы слушателям.
+            {
+                IsTransmitting = false; SendStopIfActive(); _pending.Clear(); // v1.60: StopTalking + чистый буфер для следующей фразы.
+            }
             try // Читаем новые сэмплы из кольцевого клипа микрофона.
             {
-                int pos = Microphone.GetPosition(null); if (pos < 0 || pos == _lastPos) return; // Нет новых данных.
+                if (string.IsNullOrEmpty(_activeMicDevice)) return; // Нет активного устройства.
+                int pos = Microphone.GetPosition(_activeMicDevice); if (pos < 0 || pos == _lastPos) return; // Нет новых данных (у выбранного устройства).
                 int total = _clip.samples; int count = pos - _lastPos; if (count < 0) count += total; // Сколько сэмплов пришло.
                 if (count <= 0 || count > _temp.Length) { _lastPos = pos; return; } // Аномалия — пропускаем.
                 _clip.GetData(_temp, _lastPos); _lastPos = pos; // Читаем.
@@ -248,7 +326,8 @@ namespace LunarVan // Пространство имён игры.
             bool ptt = GameSettings.VoicePushToTalk; bool held = ptt && GameSettings.VoiceKeyHeld(); PttHeld = held; // PTT-режим.
             bool transmit = ptt ? held : rms >= Mathf.Clamp(GameSettings.VoiceActivationThreshold, 0f, 1f); // PTT: только при зажатой клавише; VAD: выше порога тишины.
             IsTransmitting = transmit; // Состояние для HUD.
-            if (!transmit) return; // Тишина/клавиша отпущена — пакет не отправляем.
+            if (!transmit) { SendStopIfActive(); return; } // v1.60: тишина/клавиша отпущена — короткий пакет конца фразы и тишина у слушателей.
+            _phraseActive = true; // Начата/продолжается передаваемая фраза.
             byte[] encoded = CoopVoiceCodec.Encode(chunk, chunk.Length); // Сжатие μ-law (640 байт вместо 2560 байт float).
             LastEncodedPacket = encoded; // Для тестов/отладки.
             CoopNetwork.SendVoiceChunk(encoded, SampleRate); // Хост → клиентам напрямую; клиент → серверу → остальным.

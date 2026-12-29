@@ -114,29 +114,93 @@ namespace LunarVan // Пространство имён игры.
             AudioRow(0, "Общая громкость", GameSettings.MasterVolume, v => { GameSettings.MasterVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // Мастер-громкость (по умолчанию 70%).
             AudioRow(1, "Музыка", GameSettings.MusicVolume, v => { GameSettings.MusicVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // Музыка (группа Music).
             AudioRow(2, "Звуки и эффекты", GameSettings.SfxVolume, v => { GameSettings.SfxVolume = v; GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // SFX (шаги, буря, верстак, броневик, интерфейс).
-            AudioRow(3, "Громкость голоса (напарников)", GameSettings.VoiceVolume, v => { GameSettings.VoiceVolume = Mathf.Clamp01(v); GameSettings.ApplyAudioAndControls(); GameSettings.Save(); }, 1f, 54f); // v1.07: входящий голос (группа VoiceChat) 0–100%.
+            AudioRow(3, "Голосовой чат", GameSettings.VoiceVolume, v => { AudioManager.SetVoiceChatVolume(v); GameSettings.Save(); }, 2f, 54f, 0.05f); // v1.61: входящий голос напарников 0–200% (шаг 5%), микшер VoiceChat + AudioSource всех напарников, сохраняется в PlayerPrefs/профиль.00%.
             AudioRow(4, "Диалоги", GameSettings.DialogueVolume, v => { GameSettings.SetDialogueVolume(v); GameSettings.Save(); }, 1f, 54f); // v1.27: сюжетные радиопереговоры и озвучка (группа Dialogue: intro_helios, radio_intercept, outro_helios, щелчки и шум эфира) 0–100%.
             AudioRow(5, "Громкость микрофона (усиление)", GameSettings.MicGain, v => { GameSettings.SetMicGain(v); }, 2f, 54f); // v1.07: усиление микрофона 0–200%.
             AudioRow(6, "Порог активации микрофона", GameSettings.VoiceActivationThreshold, v => { GameSettings.SetVoiceActivationThreshold(v); }, 1f, 54f); // v1.07: порог отсечения фоновой тишины (режим без PTT).
             // v1.07: блок голосового чата всегда виден в настройках (даже в одиночной игре — настроить можно заранее).
-            AddLabel(_content, "ГОЛОСОВОЙ ЧАТ · ТОЛЬКО В КООПЕРАТИВЕ (RADMIN VPN)", 0f, 384f, 760f, 24f, 16, Accent, TextAnchor.MiddleLeft); // Заголовок блока.
-            AddLabel(_content, "Push-to-Talk (Нажми и говори)", 0f, 410f, 420f, 40f, 20, Ink, TextAnchor.MiddleLeft); // Подпись переключателя.
-            UiWidgets.MakeButton(_content, GameSettings.VoicePushToTalk ? "ВКЛ" : "ВЫКЛ", 440f, 408f, 140f, 36f, () => { GameSettings.SetVoicePushToTalk(!GameSettings.VoicePushToTalk); Rebuild(); }, 18); // Toggle PTT (по умолчанию ВКЛ).
-            AddLabel(_content, "Клавиша голосового чата", 0f, 450f, 300f, 36f, 20, Ink, TextAnchor.MiddleLeft); // Подпись привязки.
+            AddLabel(_content, "ГОЛОСОВОЙ ЧАТ · ТОЛЬКО В КООПЕРАТИВЕ (RADMIN VPN)", 0f, 388f, 760f, 24f, 16, Accent, TextAnchor.MiddleLeft); // Заголовок блока.
+            // v1.60: выбор реального микрофона системы (Microphone.devices) через выпадающий список.
+            AddLabel(_content, "Микрофон", 0f, 342f, 300f, 36f, 20, Ink, TextAnchor.MiddleLeft); // Подпись устройства ввода.
+            BuildMicrophoneDropdown(360f, 342f, 480f, 36f); // Реальный Dropdown со списком доступных микрофонов.
+            AddLabel(_content, "Push-to-Talk (Нажми и говори)", 0f, 418f, 420f, 40f, 20, Ink, TextAnchor.MiddleLeft); // Подпись переключателя.
+            UiWidgets.MakeButton(_content, GameSettings.VoicePushToTalk ? "ВКЛ" : "ВЫКЛ", 440f, 416f, 140f, 36f, () => { GameSettings.SetVoicePushToTalk(!GameSettings.VoicePushToTalk); Rebuild(); }, 18); // Toggle PTT (по умолчанию ВКЛ).
+            AddLabel(_content, "Клавиша голосового чата", 0f, 458f, 300f, 36f, 20, Ink, TextAnchor.MiddleLeft); // Подпись привязки.
             bool waiting = _awaitingVoiceKey; // Ждём назначение?
-            AddLabel(_content, waiting ? "…" : GameSettings.VoiceKeyLabel(), 300f, 450f, 180f, 36f, 20, Accent, TextAnchor.MiddleLeft); // Текущая клавиша/кнопка (V / М по умолчанию).
-            UiWidgets.MakeButton(_content, waiting ? "Нажмите клавишу/мышь…" : "Изменить", 500f, 448f, 300f, 36f, () => { _awaiting = null; _awaitingVoiceKey = true; _voiceBindFrame = Time.frameCount; Rebuild(); }, 17); // Запуск переназначения (клавиатура или мышь).
-            AddLabel(_content, "В одиночной игре голосовой чат отключён: микрофон не захватывается, иконки в HUD нет. PTT: передача только пока зажата клавиша; без PTT — постоянная передача выше порога тишины. По умолчанию V / М; можно назначить любую клавишу или кнопку мыши в разделе «Управление».", 0f, 494f, 1000f, 70f, 14, Muted, TextAnchor.UpperLeft); // Пояснение.
+            AddLabel(_content, waiting ? "…" : GameSettings.VoiceKeyLabel(), 300f, 458f, 180f, 36f, 20, Accent, TextAnchor.MiddleLeft); // Текущая клавиша/кнопка (V / М по умолчанию).
+            UiWidgets.MakeButton(_content, waiting ? "Нажмите клавишу/мышь…" : "Изменить", 500f, 456f, 300f, 36f, () => { _awaiting = null; _awaitingVoiceKey = true; _voiceBindFrame = Time.frameCount; Rebuild(); }, 17); // Запуск переназначения (клавиатура или мышь).
+            AddLabel(_content, "В одиночной игре голосовой чат отключён: микрофон не захватывается, иконки в HUD нет. PTT: передача только пока зажата клавиша; без PTT — постоянная передача выше порога тишины. Микрофон выбирается из устройств системы и сохраняется в профиль; запись идёт строго с выбранного устройства.", 0f, 500f, 1000f, 72f, 14, Muted, TextAnchor.UpperLeft); // Пояснение.
+        }
+
+        // v1.60: выпадающий список реальных микрофонов (Microphone.devices) на вкладке «Аудио».
+        // Если микрофонов нет — показывает «Микрофон не найден» и блокирует выбор. Выбор сохраняется в PlayerPrefs/профиль
+        // и сразу перезапускает запись с новым устройством (Microphone.End(старое) → Microphone.Start(новое)).
+        Dropdown BuildMicrophoneDropdown(float x, float y, float w, float h)
+        {
+            string[] devices = CoopVoiceCapture.AvailableMicrophones(); // Реальный список устройств системы.
+            bool hasDevices = devices != null && devices.Length > 0; // Есть ли микрофоны.
+            string saved = GameSettings.VoiceMicrophoneName ?? ""; // Сохранённый выбор.
+            int selected = 0; // Выбранный индекс.
+            if (hasDevices) { selected = System.Array.IndexOf(devices, saved); if (selected < 0) selected = 0; } // Сохранённое устройство или первый доступный.
+            GameObject root = new GameObject("MicrophoneDropdown", typeof(RectTransform), typeof(Image), typeof(Dropdown)); // Корень Dropdown.
+            root.transform.SetParent(_content, false); // В контент вкладки.
+            RectTransform rt = root.GetComponent<RectTransform>(); rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(0f, 1f); rt.pivot = new Vector2(0f, 1f); rt.anchoredPosition = new Vector2(x, -y); rt.sizeDelta = new Vector2(w, h); // Позиция/размер.
+            Image bg = root.GetComponent<Image>(); bg.color = new Color(0.10f, 0.15f, 0.23f, 0.95f); bg.raycastTarget = true; // Фон поля.
+            Dropdown dd = root.GetComponent<Dropdown>(); dd.targetGraphic = bg; dd.transition = Selectable.Transition.ColorTint; // Компонент Dropdown.
+            // Подпись выбранного значения.
+            GameObject capGo = new GameObject("Label", typeof(RectTransform), typeof(Text)); capGo.transform.SetParent(root.transform, false); // Текст.
+            RectTransform capRt = capGo.GetComponent<RectTransform>(); capRt.anchorMin = Vector2.zero; capRt.anchorMax = Vector2.one; capRt.offsetMin = new Vector2(12f, 2f); capRt.offsetMax = new Vector2(-30f, -2f); // Растянут по полю.
+            Text cap = capGo.GetComponent<Text>(); cap.font = RuntimeKit.UiFont(); cap.fontSize = 18; cap.color = Accent; cap.alignment = TextAnchor.MiddleLeft; cap.raycastTarget = false; cap.horizontalOverflow = HorizontalWrapMode.Overflow; // Стиль подписи.
+            // Стрелка раскрытия.
+            GameObject arrowGo = new GameObject("Arrow", typeof(RectTransform), typeof(Text)); arrowGo.transform.SetParent(root.transform, false); // Стрелка.
+            RectTransform arrRt = arrowGo.GetComponent<RectTransform>(); arrRt.anchorMin = new Vector2(1f, 0f); arrRt.anchorMax = new Vector2(1f, 1f); arrRt.pivot = new Vector2(1f, 0.5f); arrRt.anchoredPosition = new Vector2(-8f, 0f); arrRt.sizeDelta = new Vector2(22f, 0f); // Справа.
+            Text arrow = arrowGo.GetComponent<Text>(); arrow.font = RuntimeKit.UiFont(); arrow.fontSize = 14; arrow.color = Muted; arrow.alignment = TextAnchor.MiddleCenter; arrow.text = "▼"; arrow.raycastTarget = false; // Текст стрелки.
+            // Шаблон выпадающего списка (Viewport → Content → Item(Toggle)).
+            GameObject tpl = new GameObject("Template", typeof(RectTransform), typeof(Image), typeof(ScrollRect)); tpl.transform.SetParent(root.transform, false); // Шаблон.
+            RectTransform trt = tpl.GetComponent<RectTransform>(); trt.anchorMin = new Vector2(0f, 0f); trt.anchorMax = new Vector2(1f, 0f); trt.pivot = new Vector2(0.5f, 1f); trt.anchoredPosition = new Vector2(0f, -2f); trt.sizeDelta = new Vector2(0f, 180f); // Под полем.
+            Image tplImg = tpl.GetComponent<Image>(); tplImg.color = new Color(0.05f, 0.09f, 0.15f, 0.98f); tplImg.raycastTarget = true; // Фон списка.
+            ScrollRect sr = tpl.GetComponent<ScrollRect>(); sr.horizontal = false; sr.vertical = true; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 20f; // Прокрутка.
+            GameObject vp = new GameObject("Viewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D)); vp.transform.SetParent(tpl.transform, false); // Вьюпорт.
+            RectTransform vrt = vp.GetComponent<RectTransform>(); vrt.anchorMin = Vector2.zero; vrt.anchorMax = Vector2.one; vrt.offsetMin = Vector2.zero; vrt.offsetMax = Vector2.zero; // На весь шаблон.
+            Image vimg = vp.GetComponent<Image>(); vimg.color = new Color(0f, 0f, 0f, 0.01f); vimg.raycastTarget = true; // Прозрачная маска.
+            GameObject content = new GameObject("Content", typeof(RectTransform)); content.transform.SetParent(vp.transform, false); // Контент списка.
+            RectTransform crt = content.GetComponent<RectTransform>(); crt.anchorMin = new Vector2(0f, 1f); crt.anchorMax = new Vector2(1f, 1f); crt.pivot = new Vector2(0.5f, 1f); crt.anchoredPosition = Vector2.zero; crt.sizeDelta = new Vector2(0f, 36f); // Сверху вниз.
+            GameObject item = new GameObject("Item", typeof(RectTransform), typeof(Toggle)); item.transform.SetParent(content.transform, false); // Строка списка.
+            RectTransform irt = item.GetComponent<RectTransform>(); irt.anchorMin = new Vector2(0f, 1f); irt.anchorMax = new Vector2(1f, 1f); irt.pivot = new Vector2(0.5f, 1f); irt.anchoredPosition = Vector2.zero; irt.sizeDelta = new Vector2(0f, 36f); // Размер строки.
+            Image itemImg = item.AddComponent<Image>(); itemImg.color = new Color(0.08f, 0.13f, 0.20f, 0.98f); itemImg.raycastTarget = true; // Фон строки.
+            Toggle toggle = item.GetComponent<Toggle>(); toggle.targetGraphic = itemImg; // Переключатель строки.
+            GameObject checkGo = new GameObject("Item Checkmark", typeof(RectTransform), typeof(Image)); checkGo.transform.SetParent(item.transform, false); // Галочка.
+            RectTransform chkRt = checkGo.GetComponent<RectTransform>(); chkRt.anchorMin = new Vector2(0f, 0.5f); chkRt.anchorMax = new Vector2(0f, 0.5f); chkRt.pivot = new Vector2(0f, 0.5f); chkRt.anchoredPosition = new Vector2(6f, 0f); chkRt.sizeDelta = new Vector2(12f, 12f); // Слева.
+            Image checkImg = checkGo.GetComponent<Image>(); checkImg.color = Accent; checkImg.raycastTarget = false; toggle.graphic = checkImg; // Индикатор выбора.
+            GameObject labelGo = new GameObject("Item Label", typeof(RectTransform), typeof(Text)); labelGo.transform.SetParent(item.transform, false); // Текст строки.
+            RectTransform lrt = labelGo.GetComponent<RectTransform>(); lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one; lrt.offsetMin = new Vector2(24f, 0f); lrt.offsetMax = new Vector2(-8f, 0f); // Поля.
+            Text itemLabel = labelGo.GetComponent<Text>(); itemLabel.font = RuntimeKit.UiFont(); itemLabel.fontSize = 18; itemLabel.color = Ink; itemLabel.alignment = TextAnchor.MiddleLeft; itemLabel.raycastTarget = false; itemLabel.horizontalOverflow = HorizontalWrapMode.Overflow; // Стиль строки.
+            sr.viewport = vrt; sr.content = crt; // Связи ScrollRect.
+            dd.template = trt; dd.captionText = cap; dd.itemText = itemLabel; dd.itemImage = itemImg; // Связи Dropdown.
+            tpl.SetActive(false); // Шаблон скрыт до раскрытия.
+            dd.options.Clear(); // Заполняем список.
+            if (hasDevices) // Реальные микрофоны системы.
+            {
+                for (int i = 0; i < devices.Length; i++) dd.options.Add(new Dropdown.OptionData(devices[i])); // Имена устройств.
+                dd.value = Mathf.Clamp(selected, 0, devices.Length - 1); cap.text = devices[dd.value]; dd.interactable = true; // Текущий выбор.
+                dd.onValueChanged.AddListener(idx => { if (idx < 0 || idx >= devices.Length) return; GameSettings.SetVoiceMicrophone(devices[idx]); CoopVoiceCapture.NotifyMicrophoneSettingChanged(); }); // Сохранение + перезапуск записи с новым устройством.
+            }
+            else // Микрофонов нет.
+            {
+                dd.options.Add(new Dropdown.OptionData("Микрофон не найден")); // Заглушка.
+                dd.value = 0; cap.text = "Микрофон не найден"; dd.interactable = false; // Неактивен.
+            }
+            return dd; // Готово.
         }
 
         // Одна строка аудио: подпись, слайдер (0..max), числовое значение в процентах (0%..max*100%).
-        void AudioRow(int row, string label, float value, Action<float> setter, float max = 1f, float rowHeight = 78f)
+        void AudioRow(int row, string label, float value, Action<float> setter, float max = 1f, float rowHeight = 78f, float step = 0f)
         {
             float y = row * rowHeight; // Y строки.
             AddLabel(_content, label, 0f, y + 10f, 340f, 40f, 21, Ink, TextAnchor.MiddleLeft); // Подпись.
-            Text valueText = AddLabel(_content, "", 890f, y + 10f, 90f, 40f, 21, Accent, TextAnchor.MiddleRight); // Текущее значение.
-            valueText.text = Mathf.RoundToInt(value * 100f) + "%"; // Проценты (для усиления микрофона 0..2 → 0..200%).
-            UiWidgets.MakeSlider(_content, 360f, y + 8f, 500f, 44f, 0f, max, value, v => { setter(v); valueText.text = Mathf.RoundToInt(v * 100f) + "%"; }); // Слайдер.
+            Text valueText = AddLabel(_content, "", 890f, y + 10f, 90f, 40f, 21, Accent, TextAnchor.MiddleRight); // Текущее значение справа от ползунка.
+            valueText.text = Mathf.RoundToInt(value * 100f) + "%"; // Проценты (0..200% для голосового чата/усиления).
+            UiWidgets.MakeSlider(_content, 360f, y + 8f, 500f, 44f, 0f, max, value, v => { setter(v); valueText.text = Mathf.RoundToInt(v * 100f) + "%"; }, false, step); // Слайдер (v1.61: опциональный шаг 5%).
         }
 
         // --- Вкладка «Графика» ---

@@ -1,12 +1,23 @@
 # Lunar Board — история версий (ранее «Лунный фургон»)
 
-Текущая версия: **v1.20.1** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · Windows-сборка v1.20.1 (x64): `LunarVan_Windows_x64_v1.20.1.zip` 174 452 738 Б, папка сборки 543 952 509 Б — [релиз v1.20.1](https://github.com/strendMoon/Lunar/releases/tag/v1.20.1).
+Текущая версия: **v1.20.2** · [Все релизы](https://github.com/strendMoon/Lunar/releases) · Windows-сборка v1.20.2 (x64): `LunarVan_Windows_x64_v1.20.2.zip` 174 454 460 Б, папка сборки 543 971 157 Б — [релиз v1.20.2](https://github.com/strendMoon/Lunar/releases/tag/v1.20.2).
 
 ## Релизы
 
 Релизы выходят по версиям (`vX.Y.Z`), а не на каждое исправление: в релиз попадает законченный набор изменений, прошедший PlayMode-тесты, `ForceBake`/`BakeAll` и Windows-сборку. В git хранится только актуальный снапшот (один коммит, force-push), а к релизу прикладываются Windows-zip и скриншоты.
 
-## Скриншоты текущей сборки (Lunar Board, v1.20.1)
+## Скриншоты текущей сборки (Lunar Board, v1.20.2)
+
+### Голосовой чат, громкость входящего голоса и видимость удалённых игроков · v1.20.2
+
+- **Голосовой чат без зацикливания (v1.60):** `CoopVoiceChat` — `AudioSource.loop = false`, после каждого чанка в буфер пишется хвост из нулей (0.15 с), при отсутствии новых пакетов 0.15 с (`StopSilenceSeconds`) источник останавливается и клип полностью очищается; добавлен `StopTalking()` и сетевые RPC конца фразы (`SubmitVoiceStopServerRpc` / `ApplyVoiceStopClientRpc`, `BroadcastVoiceStopFromHost`) — при отпускании PTT / тишине VAD слушатели мгновенно обнуляют буфер и не слышат повтор последних слов.
+- **Выбор микрофона в «Настройки → Аудио» (v1.60):** реальный `Dropdown` со списком `Microphone.devices` (если устройств нет — «Микрофон не найден»); выбор сохраняется в PlayerPrefs (`lv_voice_mic`) и профиле (`voiceMicrophone`); `CoopVoiceCapture` запускает `Microphone.Start(выбранное_имя, ...)` (не `null`), при смене устройства выполняет `Microphone.End(старое)` → `Microphone.Start(новое)`; `GetPosition`/`End` используют то же имя.
+- **Слайдер «Голосовой чат» 0–200% (v1.61):** в «Настройки → Аудио» (главное меню и пауза ESC) — диапазон 0–200%, по умолчанию 100%, шаг 5%, проценты справа от ползунка; сохраняется в PlayerPrefs/профиль. Множитель применяется мгновенно и через группу `VoiceChat` в `MainAudioMixer` (0% → −80 дБ, 200% → +6 дБ), и напрямую к `AudioSource.volume` всех напарников в комнате (`ApplyVoiceVolumeToAllSources`), включая новых подключившихся.
+- **Видимость удалённых напарников в коопе (v1.62):** скрытие визуала префаба ограничено строго `if (IsOwner)`; для `!IsOwner` в `OnNetworkSpawn()` и каждом `Update()` вызывается `EnforceRemoteVisibility()` → `PlayerBody.ForceRemoteVisible()`: все активные `SkinnedMeshRenderer`/`MeshRenderer` космонавта принудительно включены, `shadowCastingMode = On` (без `ShadowsOnly`/LocalHeadHidden), слой `Default (0)`, выключен только служебный дубль `SuitBodyFirstPerson`. Хост и все клиенты видят полный скафандр, голову/шлем, руки, ноги, рюкзак и инструмент в руке.
+- **Проверка:** `LunarBakeAll.BakeAll` → `BAKE_ALL_OK`; `ReleaseV1180Tests` — 6/6 Passed.
+- **Сборка:** Windows x64 (Intel/AMD, Mono2x) `BUILD_WINDOWS_RESULT=Succeeded errors=0`, папка сборки 543 971 157 Б; архив `Builds/LunarVan_Windows_x64_v1.20.2.zip` 174 454 460 Б (SHA-256 `f92e37174bd1c7d329d288563827732429b2567ba9e48dac1d0c06136457e97f`). Дополнительно локально пересобран Mac M1 (arm64): `/Users/user/new/LunarBoard.app` (Info.plist 1.20.2, в релиз не загружается).
+
+## Скриншоты сборки v1.20.1 (архив)
 
 ### Модель персонажа, окружение, кристаллы, пассажирское кресло, LOD, Space и экран · v1.20.1
 

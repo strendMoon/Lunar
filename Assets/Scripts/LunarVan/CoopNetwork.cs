@@ -580,6 +580,14 @@ namespace LunarVan // Пространство имён игры.
             else if (IsConnectedClient) Session.SubmitVoiceServerRpc(encoded, sampleRate); // Клиент → серверу → остальным (Radmin VPN).
         }
 
+        // v1.60: короткий сетевой сигнал конца фразы (PTT отпущена/VAD тишина) — слушатели мгновенно обнуляют буфер и останавливают AudioSource.
+        internal static void SendVoiceStop()
+        {
+            if (!IsCoopActive || Session == null) return; // Нет активной кооп-сессии.
+            if (Role == CoopRole.Host) Session.BroadcastVoiceStopFromHost(); // Хост → клиентам.
+            else if (IsConnectedClient) Session.SubmitVoiceStopServerRpc(); // Клиент → серверу → остальным.
+        }
+
         // Раннер (DontDestroyOnLoad): таймаут подключения и внутриигровой кооп-HUD с IP/копированием.
         internal static void TickRuntime()
         {

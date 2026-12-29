@@ -354,6 +354,36 @@ namespace LunarVan
 
         static void SetMatColor(Material m, Color c) { if (m == null) return; if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c); if (m.HasProperty("_Color")) m.SetColor("_Color", c); }
 
+        // v1.62: удалённый напарник (!IsOwner) ВСЕГДА полностью видим: первый вид (LocalHeadHidden/ShadowsOnly) запрещён.
+        // Принудительно включает все активные SkinnedMeshRenderer/MeshRenderer модели космонавта, ставит им обычный режим теней (On)
+        // и стандартный видимый слой Default (0), оставляя выключенным только служебный дубль SuitBodyFirstPerson.
+        public void ForceRemoteVisible()
+        {
+            if (IsPreviewModel) return; // Превью-модель рюкзака не трогаем.
+            _firstPerson = false; // Удалённый игрок никогда не в режиме 1-го лица.
+            if (_headRoot != null) _headRoot.gameObject.SetActive(true); // Голова/шлем видны.
+            if (_helmetRoot != null) _helmetRoot.gameObject.SetActive(true); // Шлем виден.
+            if (_bareHeadRoot != null) _bareHeadRoot.gameObject.SetActive(false); // Внутренняя голова/лицо скрыты (шлем всегда надет).
+            SetParts(_jacketParts, true); SetParts(_pantsParts, true); SetParts(_shoesParts, true); // Скафандр/сапоги включены.
+            ApplyHeadRendererMode(); // Голова и SuitBody — ShadowCastingMode.On (не ShadowsOnly), SuitBodyFirstPerson выключен.
+            Renderer[] rs = GetComponentsInChildren<Renderer>(true); // Все рендереры тела.
+            for (int i = 0; i < rs.Length; i++)
+            {
+                Renderer r = rs[i]; if (r == null) continue; // Защита.
+                if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue; // Частицы/линии не трогаем.
+                if (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue; // Только меши космонавта.
+                if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный first-person дубль в 3-м лице не нужен.
+                if (!r.gameObject.activeInHierarchy) continue; // Скрытые логикой части (борода/визор/причёска) не включаем.
+                r.enabled = true; // Принудительно включён.
+                r.shadowCastingMode = ShadowCastingMode.On; // Обычная видимая отрисовка (без LocalHeadHidden/ShadowsOnly).
+                r.receiveShadows = true; // Принимает тени.
+                if (r.gameObject.layer != 0) r.gameObject.layer = 0; // Стандартный видимый слой Default.
+            }
+            if (_suitBodySmr != null) { _suitBodySmr.enabled = true; _suitBodySmr.shadowCastingMode = ShadowCastingMode.On; _suitBodySmr.gameObject.layer = 0; } // Основной SuitBody гарантированно видим.
+            if (_suitFirstPersonSmr != null) _suitFirstPersonSmr.enabled = false; // Дубль рук/ног 1-го лица выключен.
+            if (NicknameTag != null) NicknameTag.gameObject.SetActive(!string.IsNullOrEmpty(_profile != null ? _profile.nickname : "")); // Ник остаётся видимым.
+        }
+
         public void SetFirstPerson(bool firstPerson)
         {
             if (_firstPerson == firstPerson && _headRoot != null) { if (_headRoot.gameObject.activeSelf && _eqInit) ApplyHeadRendererMode(); return; }

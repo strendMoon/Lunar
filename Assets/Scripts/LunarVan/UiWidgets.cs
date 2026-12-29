@@ -74,7 +74,7 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Создаёт горизонтальный слайдер в координатах от левого верхнего угла.
-        public static Slider MakeSlider(Transform parent, float x, float y, float w, float h, float min, float max, float value, Action<float> onChange, bool wholeNumbers = false)
+        public static Slider MakeSlider(Transform parent, float x, float y, float w, float h, float min, float max, float value, Action<float> onChange, bool wholeNumbers = false, float step = 0f)
         {
             GameObject root = new GameObject("Slider", typeof(RectTransform), typeof(Slider)); // Корень слайдера.
             root.transform.SetParent(parent, false); // В родителя.
@@ -103,7 +103,7 @@ namespace LunarVan // Пространство имён игры.
             s.direction = Slider.Direction.LeftToRight; // Слева направо.
             s.minValue = min; s.maxValue = max; s.wholeNumbers = wholeNumbers; // Диапазон.
             s.SetValueWithoutNotify(Mathf.Clamp(value, min, max)); // Начальное значение без вызова колбэка.
-            s.onValueChanged.AddListener(v => onChange?.Invoke(v)); // Колбэк.
+            s.onValueChanged.AddListener(v => { if (step > 0f) { float q = Mathf.Clamp(Mathf.Round(v / step) * step, min, max); if (Mathf.Abs(q - v) > 0.0001f) s.SetValueWithoutNotify(q); v = q; } onChange?.Invoke(v); }); // v1.61: опциональный шаг (например, 5% = 0.05) с подтягиванием ползунка.
             return s; // Возвращаем.
         }
     }

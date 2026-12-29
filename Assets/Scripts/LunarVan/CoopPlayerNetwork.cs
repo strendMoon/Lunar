@@ -74,7 +74,7 @@ namespace LunarVan // Пространство имён игры.
             _netTransform = GetComponent<ClientNetworkTransform>(); _netAnimator = GetComponent<NetworkAnimator>();
             if (_netAnimator != null) _netAnimator.AuthorityMode = NetworkAnimator.AuthorityModes.Owner; // v1.41: владелец-клиент шлёт анимацию.
             HookNetworkVariables(); // NetworkVariable callbacks (предмет/цвета/гибель).
-            if (IsOwner) SetupOwner(); else TryBuildRemote(); // Владелец не показывает свой префаб; остальные видят удалённую модель.
+            if (IsOwner) SetupOwner(); else { TryBuildRemote(); EnforceRemoteVisibility(); } // Владелец не показывает свой префаб; остальные видят удалённую модель (v1.62: принудительно видимую).
         }
 
         public override void OnNetworkDespawn()
@@ -164,6 +164,7 @@ namespace LunarVan // Пространство имён игры.
             if (_visualRoot != null) _visualRoot.gameObject.SetActive(true); // Тело видно (v1.52: и у мёртвого игрока).
             _body.SetDrivingWheelIK(false, null, null); // IK руля не нужен.
             _body.SetFirstPerson(false); _body.SetEquipment(true, true, true, true, true); // Полный скафандр и шлем в 3-м лице.
+            _body.ForceRemoteVisible(); // v1.62: ragdoll-тело напарника полностью видимо.
             if (_hand != null) _hand.enabled = false; // Предмет в руке теперь следует за костью предплечья.
             _body.Ragdoll.Enter(impulse); // Физика костей + импульс.
         }
@@ -198,6 +199,7 @@ namespace LunarVan // Пространство имён игры.
         // Владелец: скрываем рендереры дублирующего сетевого префаба (своё тело рисует локальный PlayerRig с LocalHeadHidden только для своей камеры).
         void DisableOwnerProxyVisual()
         {
+            if (!IsOwner) return; // v1.62: скрытие дублирующего визуала СТРОГО только у локального владельца (IsOwner); удалённых игроков никогда не выключаем.
             DisableForeignCamerasAndListeners();
             Renderer[] rs = GetComponentsInChildren<Renderer>(true); for (int i = 0; i < rs.Length; i++) if (rs[i] != null) rs[i].enabled = false; // Прячем дубль визуала префаба у владельца.
         }
@@ -214,20 +216,33 @@ namespace LunarVan // Пространство имён игры.
             _body.SetWorld(_world); _body.SetFirstPerson(false); // Удалённые игроки всегда в 3-м лице: голова/шлем и весь меш включены.
             _body.SetEquipment(true, true, true, true, true);
             _prefabBodyBound = true;
-            if (!ownerProxy) EnsureRemoteRenderersEnabled();
+            if (!ownerProxy) { _body.ForceRemoteVisible(); EnsureRemoteRenderersEnabled(); } // v1.62: жёстко возвращаем видимость мешей удалённому телу.
             return true;
         }
 
+        // v1.62: удалённый игрок (!IsOwner) — все меши космонавта включены, обычный видимый режим и слой Default (без LocalHeadHidden).
         void EnsureRemoteRenderersEnabled()
         {
-            if (_visualRoot == null) return;
-            Renderer[] rs = _visualRoot.GetComponentsInChildren<Renderer>(true);
+            if (IsOwner) return; // Только удалённые игроки; владелец рисует себя локальным PlayerRig.
+            if (_body != null) _body.ForceRemoteVisible(); // Основное тело: SuitBody/Helmet/руки/ноги/ботинки/рюкзак.
+            if (_visualRoot == null) return; // Модель ещё не создана.
+            Renderer[] rs = _visualRoot.GetComponentsInChildren<Renderer>(true); // Все рендереры удалённой модели.
             for (int i = 0; i < rs.Length; i++)
             {
-                Renderer r = rs[i]; if (r == null || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
-                if (r.gameObject.name == "SuitBodyFirstPerson") continue; // Служебный SMR 1-го лица в 3-м лице выключен (полный меш рисует основной SuitBody).
-                r.enabled = true;
+                Renderer r = rs[i]; if (r == null || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue; // Только геометрия.
+                if (r.gameObject.name == "SuitBodyFirstPerson") { r.enabled = false; continue; } // Служебный SMR 1-го лица в 3-м лице выключен (полный меш рисует основной SuitBody).
+                if (!r.gameObject.activeInHierarchy) continue; // Не включаем намеренно скрытые части (борода/визор/причёска/внутренняя голова).
+                r.enabled = true; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On; r.gameObject.layer = 0; // Видимая отрисовка на слое Default (не LocalHeadHidden).
             }
+            if (_hand != null && _hand.HeldModel != null) { Renderer[] hr = _hand.HeldModel.GetComponentsInChildren<Renderer>(true); for (int i = 0; i < hr.Length; i++) if (hr[i] != null) { hr[i].enabled = true; hr[i].gameObject.layer = 0; } } // Инструмент в руке напарника тоже видим.
+        }
+
+        // v1.62: вызывается в OnNetworkSpawn() и каждом Update() для !IsOwner — гарантирует, что удалённый скафандр никогда не останется невидимым.
+        void EnforceRemoteVisibility()
+        {
+            if (IsOwner) return; // Строго ограничено: никакого скрытия у удалённых игроков.
+            if (_body != null) _body.ForceRemoteVisible(); // Принудительно включаем все SkinnedMeshRenderer/MeshRenderer и снимаем ShadowsOnly/LocalHeadHidden.
+            EnsureRemoteRenderersEnabled(); // Слой Default + видимость рендереров контейнера RemoteVisual.
         }
 
         public void TryBuildRemote()
@@ -249,6 +264,7 @@ namespace LunarVan // Пространство имён игры.
             _remoteBuilt = true; // Готово.
             if (!string.IsNullOrEmpty(_pendingProfile)) ApplyRemoteProfile(_pendingProfile); // Профиль, пришедший раньше модели.
             ApplyNetworkVariablesToVisual(); // v1.41: цвета скафандра/предмет/гибель из NetworkVariable.
+            EnforceRemoteVisibility(); // v1.62: удалённая модель сразу полностью видима (все меши, слой Default, без LocalHeadHidden).
         }
 
         void SyncOwnerNetworkVariables(bool force = false)
@@ -286,6 +302,7 @@ namespace LunarVan // Пространство имён игры.
             if (_remoteProfile == null) _remoteProfile = new CharacterProfile { nickname = _remoteNickname };
             ApplySuitColorsToProfile(_remoteProfile);
             _body.ApplyProfile(_remoteProfile, true);
+            _body.ForceRemoteVisible(); // v1.62: обновление цветов не должно скрывать меш скафандра.
         }
 
         void ApplyNetworkHandVisual()
@@ -307,12 +324,13 @@ namespace LunarVan // Пространство имён игры.
             if (IsRagdollNet.Value) BeginRemoteRagdoll(RagdollImpulseNet.Value); // v1.46/v1.52: поздний вход/спавн — если игрок уже валяется (в т.ч. мёртв), запускаем куклу.
             else EndRemoteRagdoll(); // Иначе гарантированно в стойке.
             RefreshRemoteVisibility(); // v1.52: тело видно, если игрок жив или валяется в ragdoll.
+            EnforceRemoteVisibility(); // v1.62: после применения профиля/состояния снова гарантируем видимость всех мешей.
         }
 
         // Владелец каждый тик шлёт своё состояние и (редко) профиль.
         void Update()
         {
-            if (!IsOwner) { UpdateRemote(); return; } // Удалённые игроки интерполируются/анимируются.
+            if (!IsOwner) { EnforceRemoteVisibility(); UpdateRemote(); return; } // v1.62: удалённые игроки всегда полностью видимы + интерполируются/анимируются.
             if (CoopNetwork.World == null || CoopNetwork.World.Player == null) return; // Мир ещё не готов.
             if (NetworkManager == null || !NetworkManager.IsListening) return; // Сеть не активна.
             PlayerRig localPlayer = CoopNetwork.World.Player;
