@@ -559,8 +559,9 @@ namespace LunarVan // Пространство имён игры.
             ApplyPickupTakenClientRpc(p.Index, netKey); // Мгновенно скрываем у всех клиентов.
             if (!legacyNoGrant) // Новая схема: выдаём предмет запросившему после серверного разрешения.
             {
-                if (sender == NetworkManager.LocalClientId) _world.ApplyLocalPickupGrant(p.Index, netKey, p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Хост — локально.
-                else GrantPickupClientRpc(sender, p.Index, netKey, p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Клиенту адресно.
+                int preferredSlot = p.OwnerClientId >= 0 && p.OwnerClientId == (long)sender ? p.HotbarSlotIndex : -1; // v1.50: владельцу — в исходный слот хотбара.
+                if (sender == NetworkManager.LocalClientId) _world.ApplyLocalPickupGrant(p.Index, netKey, p.Id, p.Name, p.Count, p.MaxStack, p.Resource, preferredSlot); // Хост — локально.
+                else GrantPickupClientRpc(sender, p.Index, netKey, p.Id, p.Name, p.Count, p.MaxStack, p.Resource, preferredSlot); // Клиенту адресно.
             }
             _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
             return true; // Успех.
@@ -585,10 +586,10 @@ namespace LunarVan // Пространство имён игры.
             if (!string.IsNullOrEmpty(key)) _knownTakenDropped.Add(key); else _knownTaken.Add(index); // v1.43: синхронизируем известные множества, чтобы старый монитор не слал повторный запрос.
         }
 
-        [Rpc(SendTo.ClientsAndHost)] public void GrantPickupClientRpc(ulong targetClientId, int index, string key, string id, string name, int count, int maxStack, bool resource)
+        [Rpc(SendTo.ClientsAndHost)] public void GrantPickupClientRpc(ulong targetClientId, int index, string key, string id, string name, int count, int maxStack, bool resource, int preferredHotbarSlot = -1)
         {
             if (_world == null || NetworkManager.LocalClientId != targetClientId) return; // Только адресату.
-            _world.ApplyLocalPickupGrant(index, key, id, name, count, maxStack, resource); // Начисляем предмет в инвентарь.
+            _world.ApplyLocalPickupGrant(index, key, id, name, count, maxStack, resource, preferredHotbarSlot); // v1.50: начисляем с возвратом в слот хотбара.
         }
 
         public void BroadcastPickupTaken(WorldPickup p)
@@ -599,10 +600,11 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // v0.86/v1.43: клиент выбросил предмет — сервер спавнит его и мгновенно рассылает всем (плюс снимок как резерв).
-        [Rpc(SendTo.Server)] public void RequestDropPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward)
+        [Rpc(SendTo.Server)] public void RequestDropPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, int hotbarSlot = -1, RpcParams rpcParams = default)
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
-            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward); // Спавним выброшенный предмет на сервере.
+            ulong sender = rpcParams.Receive.SenderClientId; // v1.50: владелец выброшенного предмета — отправитель.
+            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, null, default, hotbarSlot, (long)sender); // Спавним выброшенный предмет на сервере.
             if (rec != null) BroadcastDroppedPickup(rec); // Мгновенно создаём копию у всех клиентов.
             _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре.
         }
@@ -610,14 +612,15 @@ namespace LunarVan // Пространство имён игры.
         public void BroadcastDroppedPickup(WorldPickup rec)
         {
             if (!IsServer || rec == null) return; // Только сервер.
-            SpawnDroppedPickupClientRpc(rec.DropKey ?? "", rec.Id ?? "", rec.Name ?? "", Mathf.Max(1, rec.Count), rec.Pos, rec.DropForward, rec.Taken); // RPC всем клиентам.
+            SpawnDroppedPickupClientRpc(rec.DropKey ?? "", rec.Id ?? "", rec.Name ?? "", Mathf.Max(1, rec.Count), rec.Pos, rec.DropForward, rec.Taken, rec.HotbarSlotIndex, rec.OwnerClientId); // RPC всем клиентам (v1.50: слот/владелец).
         }
 
         // v1.46: клиент бросил предмет на Q — сервер спавнит с полётом и рассылает всем старт/скорость (одинаковая дуга и попадания).
-        [Rpc(SendTo.Server)] public void RequestThrowPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
+        [Rpc(SendTo.Server)] public void RequestThrowPickupServerRpc(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity, int hotbarSlot = -1, RpcParams rpcParams = default)
         {
             if (!IsServer || !_bound || _world == null) return; // Только сервер.
-            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, null, velocity); // Спавним брошенный предмет с полётом.
+            ulong sender = rpcParams.Receive.SenderClientId; // v1.50: владелец брошенного предмета — отправитель.
+            WorldPickup rec = _world.SpawnDroppedPickupLocal(id, name, count, pos, forward, null, velocity, hotbarSlot, (long)sender); // Спавним брошенный предмет с полётом.
             if (rec != null) BroadcastThrownPickup(rec, pos, forward, velocity); // Мгновенно запускаем полёт у всех клиентов.
             _worldTimer = 0f; // Снимок мира уйдёт в ближайшем кадре (позиция обновится при приземлении).
         }
@@ -625,19 +628,19 @@ namespace LunarVan // Пространство имён игры.
         public void BroadcastThrownPickup(WorldPickup rec, Vector3 pos, Vector3 forward, Vector3 velocity)
         {
             if (!IsServer || rec == null) return; // Только сервер.
-            SpawnThrownPickupClientRpc(rec.DropKey ?? "", rec.Id ?? "", rec.Name ?? "", Mathf.Max(1, rec.DroppedCount > 0 ? rec.DroppedCount : rec.Count), pos, forward, velocity); // RPC всем клиентам.
+            SpawnThrownPickupClientRpc(rec.DropKey ?? "", rec.Id ?? "", rec.Name ?? "", Mathf.Max(1, rec.DroppedCount > 0 ? rec.DroppedCount : rec.Count), pos, forward, velocity, rec.HotbarSlotIndex, rec.OwnerClientId); // RPC всем клиентам (v1.50: слот/владелец).
         }
 
-        [Rpc(SendTo.NotServer)] public void SpawnThrownPickupClientRpc(string key, string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
+        [Rpc(SendTo.NotServer)] public void SpawnThrownPickupClientRpc(string key, string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity, int hotbarSlot = -1, long ownerClientId = -1)
         {
             if (IsServer || _world == null || string.IsNullOrEmpty(id)) return; // Только клиенты.
-            _world.ApplyThrownPickupNetwork(key, id, name, count, pos, forward, velocity); // Создаём предмет и запускаем тот же полёт.
+            _world.ApplyThrownPickupNetwork(key, id, name, count, pos, forward, velocity, hotbarSlot, ownerClientId); // Создаём предмет и запускаем тот же полёт.
         }
 
-        [Rpc(SendTo.NotServer)] public void SpawnDroppedPickupClientRpc(string key, string id, string name, int count, Vector3 pos, Vector3 forward, bool taken)
+        [Rpc(SendTo.NotServer)] public void SpawnDroppedPickupClientRpc(string key, string id, string name, int count, Vector3 pos, Vector3 forward, bool taken, int hotbarSlot = -1, long ownerClientId = -1)
         {
             if (IsServer || _world == null || string.IsNullOrEmpty(id)) return; // Только клиенты.
-            _world.ApplyDroppedPickupsNetwork(new[] { new DroppedPickupNet { key = key, id = id, name = name, count = count, pos = pos, forward = forward, taken = taken } }); // Создаём/обновляем по ключу.
+            _world.ApplyDroppedPickupsNetwork(new[] { new DroppedPickupNet { key = key, id = id, name = name, count = count, pos = pos, forward = forward, taken = taken, hotbarSlot = hotbarSlot, ownerClientId = ownerClientId } }); // Создаём/обновляем по ключу.
         }
 
         // v0.86/v1.43: резервный запрос подбора выброшенного предмета по ключу (сервер контролирует).

@@ -55,6 +55,8 @@ namespace LunarVan // Пространство имён игры.
         public bool LastSphereCastHit { get; private set; } // Последний SphereCast что-то встретил (диагностика/тесты).
         public bool LastWaterClamp { get; private set; } // v1.16: последний кадр камера была приподнята над поверхностью океана.
         public Transform CurrentTargetTransform => _targetIndex >= 0 && _targetIndex < _targets.Count ? _targets[_targetIndex].Root : null; // Текущая цель.
+        public bool HasExternalTargets => _hasExternalTargets; // v1.52: задан ли внешний/тестовый список целей (для проверок DeathSystem).
+        public float HudTopOffset { get; private set; } = 22f; // v1.52: отступ верхней плашки наблюдателя от верхнего края, px.
 
         // --- Внутреннее состояние ---
         WorldBootstrap _world; // Мир.
@@ -100,6 +102,14 @@ namespace LunarVan // Пространство имён игры.
             _hintText.raycastTarget = false; // Не перехватывает клики.
             _hintPlate.gameObject.SetActive(false); // Показывается только при 2+ живых напарниках.
             _hudRoot.SetActive(false); // Скрыт до активации режима.
+        }
+
+        // v1.52: сдвигает HUD наблюдателя вниз, чтобы он не перекрывал верхний баннер «ВЫ ПОГИБЛИ» (плашка на 46 px, подсказка через 6 px).
+        public void SetHudTopOffset(float plateTopPixels)
+        {
+            HudTopOffset = plateTopPixels; // Запоминаем отступ.
+            if (_hudPlate != null) _hudPlate.anchoredPosition = new Vector2(0f, -plateTopPixels); // Основная плашка.
+            if (_hintPlate != null) _hintPlate.anchoredPosition = new Vector2(0f, -(plateTopPixels + 52f)); // Подсказка переключения под ней.
         }
 
         // Включает режим наблюдателя: сбрасывает ракурс, выбирает живого напарника, показывает плашку.
@@ -193,7 +203,7 @@ namespace LunarVan // Пространство имён игры.
             if (_hintText != null && _hintPlate != null) // Подсказка только при нескольких живых.
             {
                 bool multi = _targets.Count > 1; _hintPlate.gameObject.SetActive(multi); // Показ.
-                if (multi) _hintText.text = $"ЛКМ / ПКМ — сменить напарника ({_targetIndex + 1}/{_targets.Count})"; // Текст.
+                if (multi) _hintText.text = $"ЛКМ — следующий напарник / вернуться к телу ({_targetIndex + 1}/{_targets.Count})"; // v1.52: ЛКМ листает живых и возвращает на своё тело.
             }
         }
 
@@ -237,11 +247,7 @@ namespace LunarVan // Пространство имён игры.
                 OrbitYaw = Mathf.Repeat(OrbitYaw + GameSettings.MouseLookYawDelta(md.x), 360f); // Азимут вокруг напарника.
                 OrbitPitch = Mathf.Clamp(OrbitPitch - GameSettings.MouseLookPitchDelta(md.y), MinPitchDegrees, MaxPitchDegrees); // Наклон (мышь вверх — камера выше).
             }
-            if (_targets.Count > 1 && Mouse.current != null) // Переключение живых напарников по ЛКМ/ПКМ.
-            {
-                if (Mouse.current.leftButton.wasPressedThisFrame) NextTarget(); // ЛКМ — следующий.
-                else if (Mouse.current.rightButton.wasPressedThisFrame) PreviousTarget(); // ПКМ — предыдущий.
-            }
+            // v1.52: ЛКМ/ПКМ-переключение (своё тело → живые напарники → своё тело) централизованно обрабатывает DeathSystem.
         }
 
         void LateUpdate()

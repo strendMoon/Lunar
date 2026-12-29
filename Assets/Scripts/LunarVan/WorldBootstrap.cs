@@ -29,6 +29,8 @@ namespace LunarVan // Пространство имён игры.
         public bool Shard; // v1.43: физический осколок кристаллической жилы (серверный спавн/приземление).
         public Vector3 DropForward = Vector3.forward; // v0.86: ориентация выброшенного предмета.
         public int DroppedCount; // v0.86: исходное количество в выброшенном стаке (для сетевого снимка).
+        public int HotbarSlotIndex = -1; // v1.50: индекс слота хотбара, из которого выброшен предмет (-1 — не из хотбара).
+        public long OwnerClientId = -1; // v1.50: владелец брошенного предмета (clientId; 0 — хост/соло, -1 — нет).
     }
 
     /// <summary>Почтомат с письмом: стоит на чекпоинте/ключевой стоянке, открывается по E, подсвечивается сканером.</summary>
@@ -1485,7 +1487,7 @@ namespace LunarVan // Пространство имён игры.
         // v0.86: локальный спавн выброшенного из инвентаря предмета в мире (хост/оффлайн или применение сетевого снимка).
         // Создаёт 3D-модель (Blender-префаб ресурса/инструмента или примитивы), коллайдер подбора, маркер и запись WorldPickup.
         // keyOverride — стабильный ключ из сетевого снимка; пустой — генерируем новый (хост/оффлайн).
-        public WorldPickup SpawnDroppedPickupLocal(string id, string name, int count, Vector3 pos, Vector3 forward, string keyOverride = null, Vector3 throwVelocity = default)
+        public WorldPickup SpawnDroppedPickupLocal(string id, string name, int count, Vector3 pos, Vector3 forward, string keyOverride = null, Vector3 throwVelocity = default, int hotbarSlot = -1, long ownerClientId = -1)
         {
             if (count <= 0 || string.IsNullOrWhiteSpace(id)) return null; // Нечего спавнить.
             ItemDef def = ItemCatalog.Get(id, name, 0, null); // Единый itemId/название/лимит стака.
@@ -1500,7 +1502,7 @@ namespace LunarVan // Пространство имён игры.
             WorldPickup rec = SpawnPickup(pos, def.Id, def.DisplayName, Mathf.Min(count, def.MaxStack), def.MaxStack, def.IsResource, forward, _pickups.Count, metal, ice, board, chip, crystal, polymer, markerMat, false, -1);
             if (rec != null)
             {
-                rec.Dropped = true; rec.NetKey = baseKey; rec.DropKey = baseKey; rec.DropForward = forward; rec.DroppedCount = rec.Count; LastDroppedPickup = rec; // Помечаем как выброшенный и запоминаем последний.
+                rec.Dropped = true; rec.NetKey = baseKey; rec.DropKey = baseKey; rec.DropForward = forward; rec.DroppedCount = rec.Count; LastDroppedPickup = rec; rec.HotbarSlotIndex = hotbarSlot; rec.OwnerClientId = ownerClientId; // v1.50: запоминаем слот хотбара и владельца.
                 _droppedByKey[baseKey] = rec; // Регистрируем по ключу (независимо от индекса _pickups).
                 _dynamicByKey[baseKey] = rec; // v1.43: единый реестр динамических предметов.
                 if (count > def.MaxStack) // Если стак больше лимита — остаток отдельными стаками рядом (редкий случай).
@@ -1535,40 +1537,40 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // v1.46: бросить предмет из руки (удержание Q) — с баллистическим полётом и сбиванием игрока при попадании.
-        public WorldPickup ThrowPickupItem(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
+        public WorldPickup ThrowPickupItem(string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity, int hotbarSlot = -1, long ownerClientId = -1)
         {
             if (count <= 0 || string.IsNullOrWhiteSpace(id)) return null; // Нечего бросать.
             ItemDef def = ItemCatalog.Get(id, name, 0, null); // Канонический itemId.
             if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // Клиент кооп-сессии: авторитетный спавн/полёт на хосте.
             {
-                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestThrowPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, velocity); // Запрос серверу.
+                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestThrowPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, velocity, hotbarSlot); // Запрос серверу (владелец — отправитель).
                 return null; // Появится у всех после RPC хоста.
             }
-            WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, null, velocity); // Локальный/хост-спавн с полётом.
+            WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, null, velocity, hotbarSlot, ownerClientId); // Локальный/хост-спавн с полётом.
             if (CoopNetwork.IsCoopActive) CoopNetwork.NotifyWorldChanged(); // Ускоряем отправку снимка клиентам.
             if (rec != null && CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastThrownPickup(rec, pos, forward, velocity); // Мгновенно запускаем полёт у всех клиентов.
             return rec;
         }
 
-        // v1.46: клиент создаёт брошенный предмет по RPC хоста (тот же старт/скорость → одинаковый полёт и попадания).
-        public void ApplyThrownPickupNetwork(string key, string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity)
+        // v1.46/v1.50: клиент создаёт брошенный предмет по RPC хоста (тот же старт/скорость/слот/владелец).
+        public void ApplyThrownPickupNetwork(string key, string id, string name, int count, Vector3 pos, Vector3 forward, Vector3 velocity, int hotbarSlot = -1, long ownerClientId = -1)
         {
             if (string.IsNullOrWhiteSpace(id) || count <= 0) return; // Защита.
             string k = string.IsNullOrEmpty(key) ? ("throw_" + _nextDropKey++) : key; // Ключ.
-            WorldPickup rec; if (!_droppedByKey.TryGetValue(k, out rec) || rec == null) rec = SpawnDroppedPickupLocal(id, name, count, pos, forward, k, velocity); // Создаём с полётом, если ещё нет.
+            WorldPickup rec; if (!_droppedByKey.TryGetValue(k, out rec) || rec == null) rec = SpawnDroppedPickupLocal(id, name, count, pos, forward, k, velocity, hotbarSlot, ownerClientId); // Создаём с полётом, если ещё нет.
         }
 
         // v0.86: выброс предмета из инвентаря игроком. Клиент коопа отправляет запрос хосту (Radmin VPN), хост/оффлайн спавнит локально и рассылает снимком.
-        public WorldPickup DropPickupItem(string id, string name, int count, Vector3 pos, Vector3 forward)
+        public WorldPickup DropPickupItem(string id, string name, int count, Vector3 pos, Vector3 forward, int hotbarSlot = -1, long ownerClientId = -1)
         {
             if (count <= 0 || string.IsNullOrWhiteSpace(id)) return null; // Нечего выбрасывать.
             ItemDef def = ItemCatalog.Get(id, name, 0, null); // Канонический itemId.
             if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // Клиент кооп-сессии: авторитетный спавн на хосте.
             {
-                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestDropPickupServerRpc(def.Id, def.DisplayName, count, pos, forward); // Запрос серверу.
+                if (CoopNetwork.Session != null) CoopNetwork.Session.RequestDropPickupServerRpc(def.Id, def.DisplayName, count, pos, forward, hotbarSlot); // Запрос серверу (владелец — отправитель).
                 return null; // Появится у всех после снимка мира хоста.
             }
-            WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward); // Локальный/хост-спавн.
+            WorldPickup rec = SpawnDroppedPickupLocal(def.Id, def.DisplayName, count, pos, forward, null, default, hotbarSlot, ownerClientId); // Локальный/хост-спавн.
             if (CoopNetwork.IsCoopActive) CoopNetwork.NotifyWorldChanged(); // Ускоряем отправку снимка клиентам.
             if (rec != null && CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastDroppedPickup(rec); // v1.43: мгновенно создаём брошенный предмет у всех клиентов.
             return rec;
@@ -1582,7 +1584,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 WorldPickup p = _pickups[i]; if (p == null || !p.Dropped) continue; // Только выброшенные игроками.
                 string key = !string.IsNullOrEmpty(p.DropKey) ? p.DropKey : "drop_idx_" + i; // Защита от старых записей без ключа.
-                list.Add(new DroppedPickupNet { key = key, id = p.Id, name = p.Name, count = Mathf.Max(1, p.Count), pos = p.Pos, forward = p.DropForward, taken = p.Taken }); // Данные для спавна/состояния у клиентов.
+                list.Add(new DroppedPickupNet { key = key, id = p.Id, name = p.Name, count = Mathf.Max(1, p.Count), pos = p.Pos, forward = p.DropForward, taken = p.Taken, hotbarSlot = p.HotbarSlotIndex, ownerClientId = p.OwnerClientId }); // Данные для спавна/состояния у клиентов (v1.50: слот/владелец).
             }
             return list.ToArray(); // JSON-сериализуемый массив.
         }
@@ -1596,7 +1598,7 @@ namespace LunarVan // Пространство имён игры.
             {
                 DroppedPickupNet d = list[i]; if (d == null || string.IsNullOrWhiteSpace(d.id) || d.count <= 0) continue; // Защита.
                 string key = !string.IsNullOrEmpty(d.key) ? d.key : "drop_idx_" + i; // Ключ (совместимость со старым снимком).
-                WorldPickup rec; if (!_droppedByKey.TryGetValue(key, out rec) || rec == null) rec = SpawnDroppedPickupLocal(d.id, d.name, d.count, d.pos, d.forward, key); // Создаём локальную копию, если ещё нет.
+                WorldPickup rec; if (!_droppedByKey.TryGetValue(key, out rec) || rec == null) rec = SpawnDroppedPickupLocal(d.id, d.name, d.count, d.pos, d.forward, key, default, d.hotbarSlot, d.ownerClientId); // Создаём локальную копию, если ещё нет (v1.50: слот/владелец).
                 if (d.taken) MarkDroppedPickupTakenNetwork(key); // Уже подобран кем-то — скрываем.
             }
         }
@@ -2833,10 +2835,10 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // v1.43: применить выдачу подобранного предмета локальному игроку (после серверного разрешения).
-        public void ApplyLocalPickupGrant(int index, string key, string id, string name, int count, int maxStack, bool resource)
+        public void ApplyLocalPickupGrant(int index, string key, string id, string name, int count, int maxStack, bool resource, int preferredHotbarSlot = -1)
         {
             if (Inventory == null || count <= 0) return; // Защита.
-            int left = Inventory.Add(id, name, count, maxStack, resource); // Пытаемся положить в инвентарь.
+            int left = Inventory.AddWithHotbarPreference(id, name, count, maxStack, resource, preferredHotbarSlot); // v1.50: сначала слот хотбара, затем рюкзак.
             int added = count - Mathf.Max(0, left); // Сколько реально поместилось.
             if (added <= 0) { if (UI != null) UI.Toast("Рюкзак полон — освободите место"); return; } // Не поместилось.
             RecordCollectedFromPickup(id, resource, added); // Учитываем в квоте/статистике.
@@ -2849,6 +2851,7 @@ namespace LunarVan // Пространство имён игры.
                 DropPickupItem(id, name, left, pos, fwd); // Через серверный запрос сброса.
             }
             if (UI != null) UI.RefreshHotbar(); // Обновить HUD.
+            if (Player != null && Player.HandItems != null) Player.HandItems.RefreshNow(true); // v1.50: если восстановлен активный слот — предмет сразу в руке.
         }
 
         // v1.43: серверный старт осколка → RPC всем клиентам (одинаковая стартовая позиция/импульс).
@@ -3284,20 +3287,22 @@ namespace LunarVan // Пространство имён игры.
         public bool PickupRecordFromInteraction(WorldPickup p, PlayerRig player = null)
         {
             if (p == null || p.Taken || Inventory == null) return false; // Нечего подбирать.
+            int preferredSlot = p.OwnerClientId >= 0 && p.OwnerClientId == CoopNetwork.LocalOwnerId ? p.HotbarSlotIndex : -1; // v1.50: исходный слот хотбара только для владельца.
             if (CoopNetwork.IsConnectedClient && !CoopNetwork.IsHost) // v1.43: подбор контролирует сервер (предмет выдаётся после разрешения/проверки занятости).
             {
-                if (!Inventory.HasSpaceFor(p.Id, 1, p.MaxStack)) { if (UI != null) UI.Toast("Рюкзак полон — освободите место"); return true; } // Нет места — не беспокоим сервер.
+                if (!Inventory.HasSpaceForPickup(p.Id, 1, p.MaxStack, preferredSlot)) { if (UI != null) UI.Toast("Рюкзак полон — освободите место"); return true; } // Нет места ни в хотбаре, ни в рюкзаке.
                 if (CoopNetwork.Session != null) CoopNetwork.Session.RequestPickupKeyServerRpc(p.Index, !string.IsNullOrEmpty(p.NetKey) ? p.NetKey : (p.DropKey ?? "")); // ServerRpc подбора.
                 return true; // Обработано (предмет появится после GrantPickupClientRpc).
             }
-            int left = Inventory.Add(p.Id, p.Name, p.Count, p.MaxStack, p.Resource); // Пытаемся положить в инвентарь (хост/соло).
+            int left = Inventory.AddWithHotbarPreference(p.Id, p.Name, p.Count, p.MaxStack, p.Resource, preferredSlot); // v1.50: сначала исходный/свободный слот хотбара, затем рюкзак.
             if (left == p.Count) { if (UI != null) UI.Toast("Рюкзак полон — освободите место"); return true; } // Не поместилось ничего.
             if (left > 0) { p.Count = left; if (UI != null) UI.Toast($"Взято частично, осталось {left}"); return true; } // Поместилось частично.
             p.Taken = true; // Помечаем подобранным.
             RecordCollectedFromPickup(p.Id, p.Resource, p.Count); // v1.25: учитываем вклад в квоту/статистику забега.
             HidePickupVisual(p); // Скрываем визуал + физический контейнер выброшенного предмета (если есть Rigidbody).
             if (CoopNetwork.IsHost && CoopNetwork.Session != null) CoopNetwork.Session.BroadcastPickupTaken(p); // v1.43: мгновенно скрываем у всех клиентов.
-            if (UI != null) UI.Toast($"Получено: {p.Name} ×{p.Count}"); // Сообщение.
+            if (UI != null) { UI.Toast($"Получено: {p.Name} ×{p.Count}"); UI.RefreshHotbar(); } // Сообщение + HUD.
+            if (Player != null && Player.HandItems != null) Player.HandItems.RefreshNow(true); // v1.50: если подобранный предмет лёг в активный слот — сразу в руке.
             if (ContextHints != null) ContextHints.NotifyPickedUp(p.Id); // Первый кристалл → микро-подсказка о заправке (v0.19).
             if (Tutorial != null && p.Id == "crystal") Tutorial.NotifyCrystalPicked(); // Обучение: шаг «Ресурсы и кристаллы».
             return true; // Обработано.

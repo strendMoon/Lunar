@@ -125,7 +125,18 @@ namespace LunarVan // Пространство имён игры.
         void OnDeadNetChanged(bool previous, bool next)
         {
             if (IsOwner) return;
-            if (_visualRoot != null) _visualRoot.gameObject.SetActive(_hasState && !RemoteDead);
+            // v1.52: гибель теперь тоже ragdoll — тело остаётся видимым, пока им управляет физика.
+            if (RemoteDead && IsRagdollNet.Value) BeginRemoteRagdoll(RagdollImpulseNet.Value);
+            RefreshRemoteVisibility();
+        }
+
+        // v1.52: тело удалённого игрока видно, пока он жив ИЛИ пока его тело валяется в ragdoll (в т.ч. мёртвое).
+        void RefreshRemoteVisibility()
+        {
+            if (_visualRoot == null) return; // Модель ещё не создана.
+            bool ragdoll = _body != null && _body.Ragdoll != null && _body.Ragdoll.IsRagdoll; // Активен ли физический ragdoll.
+            bool visible = _hasState && (!RemoteDead || ragdoll); // Мёртвое тело показываем только как ragdoll.
+            if (_visualRoot.gameObject.activeSelf != visible) _visualRoot.gameObject.SetActive(visible); // Применяем.
         }
 
         // v1.46: удалённый игрок вошёл/вышел из ragdoll по NetworkVariable владельца.
@@ -133,6 +144,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (IsOwner) return; // Владелец управляет своим ragdoll локально.
             if (next) BeginRemoteRagdoll(RagdollImpulseNet.Value); else EndRemoteRagdoll(); // Запуск/остановка физической куклы у всех.
+            RefreshRemoteVisibility(); // v1.52: мёртвое ragdoll-тело остаётся видимым.
         }
 
         // v1.46: импульс мог прийти отдельным пакетом — если флаг уже true, а ragdoll ещё не запущен, запускаем с актуальным импульсом.
@@ -149,7 +161,7 @@ namespace LunarVan // Пространство имён игры.
             if (_body == null) return; // Модель ещё не готова.
             if (_body.Ragdoll == null) _body.BindRagdoll(); // v1.46: страховка для тел, привязанных до появления компонента.
             if (_body.Ragdoll == null || _body.Ragdoll.IsRagdoll) return; // Нет контроллера/уже валяется.
-            if (_visualRoot != null) _visualRoot.gameObject.SetActive(true); // Тело видно.
+            if (_visualRoot != null) _visualRoot.gameObject.SetActive(true); // Тело видно (v1.52: и у мёртвого игрока).
             _body.SetDrivingWheelIK(false, null, null); // IK руля не нужен.
             _body.SetFirstPerson(false); _body.SetEquipment(true, true, true, true, true); // Полный скафандр и шлем в 3-м лице.
             if (_hand != null) _hand.enabled = false; // Предмет в руке теперь следует за костью предплечья.
@@ -161,6 +173,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (_body != null && _body.Ragdoll != null && _body.Ragdoll.IsRagdoll) _body.Ragdoll.Exit(); // Возврат в стойку.
             if (_hand != null) _hand.enabled = true; // Рука снова анимируется.
+            RefreshRemoteVisibility(); // v1.52: если игрок мёртв без ragdoll — тело скрыто.
         }
 
         // Владелец: локальный персонаж уже есть в мире (WorldBootstrap.Player) — сетевой префаб только шлёт его состояние.
@@ -285,15 +298,15 @@ namespace LunarVan // Пространство имён игры.
         void ApplyNetworkVariablesToVisual()
         {
             if (IsOwner) return;
-            if (_visualRoot != null) _visualRoot.gameObject.SetActive(_hasState && !RemoteDead);
             if (_body != null)
             {
                 if (_remoteProfile == null) _remoteProfile = new CharacterProfile { nickname = _remoteNickname };
                 ApplySuitColorsToProfile(_remoteProfile); _body.ApplyProfile(_remoteProfile, true);
             }
             ApplyNetworkHandVisual();
-            if (IsRagdollNet.Value && !RemoteDead) BeginRemoteRagdoll(RagdollImpulseNet.Value); // v1.46: поздний вход/спавн — если игрок уже валяется, запускаем куклу.
+            if (IsRagdollNet.Value) BeginRemoteRagdoll(RagdollImpulseNet.Value); // v1.46/v1.52: поздний вход/спавн — если игрок уже валяется (в т.ч. мёртв), запускаем куклу.
             else EndRemoteRagdoll(); // Иначе гарантированно в стойке.
+            RefreshRemoteVisibility(); // v1.52: тело видно, если игрок жив или валяется в ragdoll.
         }
 
         // Владелец каждый тик шлёт своё состояние и (редко) профиль.
@@ -455,7 +468,7 @@ namespace LunarVan // Пространство имён игры.
             }
             if (_visualRoot != null) _visualRoot.position = transform.position; // Синхронизация корня визуала.
             if (!_hasState) _hasState = true; // Первое состояние получено.
-            if (_visualRoot != null) _visualRoot.gameObject.SetActive(!RemoteDead); // v1.15: тело погибшего напарника скрываем (он не цель наблюдателя).
+            RefreshRemoteVisibility(); // v1.15/v1.52: живого показываем; мёртвого — только пока валяется ragdoll.
         }
 
         // Удалённый игрок: плавная интерполяция в мирском или локальном пространстве фургона + анимация.

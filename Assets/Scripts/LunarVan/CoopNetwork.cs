@@ -27,6 +27,8 @@ namespace LunarVan // Пространство имён игры.
         public Vector3 pos; // Мировая точка сброса (X/Z; Y проецируется на рельеф).
         public Vector3 forward; // Ориентация визуала.
         public bool taken; // v0.86: предмет уже подобран кем-то (хост авторитетно сообщает).
+        public int hotbarSlot = -1; // v1.50: слот хотбара, из которого выбросил владелец (-1 — не из хотбара).
+        public long ownerClientId = -1; // v1.50: clientId владельца, выбросившего предмет (-1 — неизвестен).
     }
 
     /// <summary>Сериализуемый снимок состояния мира для синхронизации хост → клиенты (жилы, буровые, предметы, чекпоинты, почтоматы).</summary>
@@ -92,6 +94,7 @@ namespace LunarVan // Пространство имён игры.
         public static bool IsCoopActive => Role != CoopRole.None && State != CoopConnectionState.Offline && State != CoopConnectionState.Error; // Активна ли кооп-сессия.
         public static bool IsHost => Role == CoopRole.Host && (State == CoopConnectionState.Hosting || State == CoopConnectionState.Connected); // Хост.
         public static bool IsConnectedClient => Role == CoopRole.Client && State == CoopConnectionState.Connected; // Подключённый клиент.
+        public static long LocalOwnerId => Manager != null && Manager.IsListening ? (long)Manager.LocalClientId : 0L; // v1.50: id владельца для возврата предмета в слот (0 — хост/соло).
         public static int ConnectedPlayerCount { get { try { return Manager != null && Manager.IsListening ? Manager.ConnectedClientsIds.Count : 0; } catch { return 0; } } } // Игроков в комнате.
         public static GameObject PlayerPrefab => _playerTemplate; // Шаблон для спавна игроков.
 

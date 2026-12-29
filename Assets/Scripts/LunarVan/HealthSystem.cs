@@ -115,7 +115,7 @@ namespace LunarVan // Пространство имён игры.
             if (_player == null || _player.IsDead || amount <= 0f) return; // Уже мёртв/нет урона.
             _player._hp = Mathf.Clamp(_player._hp - amount, 0f, MaxHp); // Списываем HP.
             RegisterDamage(cause, amount); // Вспышка/причина/событие.
-            if (_player._hp <= 0f) { TriggerDeath(cause); return; } // Финальная гибель без респавна (ragdoll не запускаем).
+            if (_player._hp <= 0f) { TriggerDeath(cause); return; } // Финальная гибель (v1.52: OnHealthDepleted переводит тело в ragdoll и включает DeathSystem).
             if (cause == DamageCause.Fall) _player.NotifyFallDamage(amount); // v1.46: несмертельный урон от падения — комедийный ragdoll.
         }
 

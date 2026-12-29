@@ -29,6 +29,10 @@ namespace LunarVan // Пространство имён игры.
         SettingsPanel _settings; // Панель настроек.
         Text _status; // Строка «Сохранено / ошибка».
         RectTransform _buttons; // v0.53: вертикальный контейнер кнопок (VerticalLayoutGroup).
+        Text _waitStatus; // v1.52: статус «Ожидание решения хоста» у клиента коопа (вместо кнопки «Начать заново»).
+        public string RestartWaitStatusText => _waitStatus != null ? _waitStatus.text : ""; // Текст статуса ожидания (для тестов).
+        public bool RestartWaitStatusVisible => _waitStatus != null && _waitStatus.gameObject.activeSelf; // Видим ли статус ожидания.
+        public bool RestartButtonVisible => _restartButton != null && _restartButton.gameObject.activeSelf; // Видна ли кнопка «Начать заново» (в коопе — только хосту).
         Button _continueButton, _restartButton, _saveButton, _settingsButton, _mainMenuButton; // Кнопки в строгом порядке сверху вниз.
         public RectTransform ButtonsRoot => _buttons; // Доступ для тестов/отладки.
         public Button ContinueButton => _continueButton; // 1. Продолжить.
@@ -85,6 +89,10 @@ namespace LunarVan // Пространство имён игры.
             vlg.childControlWidth = true; vlg.childControlHeight = true; vlg.childForceExpandWidth = true; vlg.childForceExpandHeight = false; // Кнопки одинаковой ширины, высота из LayoutElement.
             _continueButton = MakePauseButton("ПРОДОЛЖИТЬ", Close, 22); // 1. Продолжить.
             _restartButton = MakePauseButton("НАЧАТЬ ЗАНОВО", RestartExpedition, 22); // 2. Начать заново.
+            // v1.52: у клиента коопа вместо кнопки рестарта показывается статус «Ожидание решения хоста» (тот же слот списка).
+            _waitStatus = RuntimeKit.UiText("RestartWaitStatus", _buttons, DeathScreen.ClientWaitStatus, RuntimeKit.UiFont(), 19, Muted, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -58f), new Vector2(0f, 0f));
+            LayoutElement wle = _waitStatus.gameObject.AddComponent<LayoutElement>(); wle.preferredHeight = 58f; wle.minHeight = 58f; wle.preferredWidth = 472f; wle.flexibleWidth = 1f; wle.flexibleHeight = 0f; // Высота/ширина как у кнопки.
+            _waitStatus.gameObject.SetActive(false); // Показывается только клиенту в кооперативе.
             _saveButton = MakePauseButton("СОХРАНИТЬ", SaveNow, 22); // 3. Сохранить (строго над «Главное меню»).
             _settingsButton = MakePauseButton("НАСТРОЙКИ", OpenSettings, 22); // 4. Настройки (в паузе есть).
             _mainMenuButton = MakePauseButton("В ГЛАВНОЕ МЕНЮ", GoMainMenu, 22); // 5. Главное меню.
@@ -180,13 +188,25 @@ namespace LunarVan // Пространство имён игры.
             RefreshCoopPanel(); // Актуализируем текст (число игроков/роль).
         }
 
-        // v0.53: включает/выключает кнопку «Начать заново» в зависимости от роли в мультиплеере (одиночка/хост — активна, клиент — нет).
+        // v0.53/v1.52: в коопе кнопка «Начать заново» видна и активна ТОЛЬКО хосту; у клиентов вместо неё статус «Ожидание решения хоста».
         public void RefreshRestartAvailability()
         {
-            if (_restartButton == null) return; // Кнопки ещё нет.
-            bool allowed = RestartAllowed; // Одиночная игра или хост комнаты.
-            _restartButton.interactable = allowed; // Активность.
-            Text t = _restartButton.GetComponentInChildren<Text>(true); if (t != null) t.color = allowed ? new Color(0.96f, 0.94f, 0.87f) : new Color(0.65f, 0.68f, 0.73f); // Серый текст у клиента.
+            bool waitStatus = IsMultiplayerListening && !RestartAllowed; // Клиент активной сетевой сессии.
+            bool layoutChanged = false; // Нужно ли пересобрать VerticalLayoutGroup.
+            if (_waitStatus != null && _waitStatus.gameObject.activeSelf != waitStatus)
+            {
+                _waitStatus.gameObject.SetActive(waitStatus); layoutChanged = true; // Показ/скрытие статуса.
+                if (waitStatus) _waitStatus.text = DeathScreen.ClientWaitStatus; // Точный текст статуса.
+            }
+            if (_restartButton != null)
+            {
+                bool visible = !waitStatus; // В одиночке и у хоста — видна; у клиента скрыта.
+                if (_restartButton.gameObject.activeSelf != visible) { _restartButton.gameObject.SetActive(visible); layoutChanged = true; } // Видимость.
+                bool allowed = RestartAllowed; // Одиночная игра или хост комнаты.
+                _restartButton.interactable = allowed; // Активность.
+                Text t = _restartButton.GetComponentInChildren<Text>(true); if (t != null) t.color = allowed ? new Color(0.96f, 0.94f, 0.87f) : new Color(0.65f, 0.68f, 0.73f); // Серый текст у клиента.
+            }
+            if (layoutChanged && _buttons != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_buttons); // Сразу переставляем кнопки без пустого места.
         }
 
         // v1.12: в мультиплеере кнопка «Сохранить» активна только у хоста; у клиента заблокирована с подписью «Сохраняет только хост».

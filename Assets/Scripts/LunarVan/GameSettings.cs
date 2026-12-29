@@ -362,6 +362,14 @@ namespace LunarVan // Пространство имён игры.
             return space != null && space.wasPressedThisFrame; // Нажата в этом кадре.
         }
 
+        // v1.52: нажат ли ЛКМ в этом кадре (наблюдение за напарником после гибели и др.).
+        public static bool SimLeftClickPressed; // Тестовое нажатие ЛКМ.
+        public static bool LeftClickPressed()
+        {
+            if (SimLeftClickPressed) return true; // Тестовое нажатие.
+            return Mouse.current != null && Mouse.current.leftButton != null && Mouse.current.leftButton.wasPressedThisFrame; // Реальная мышь.
+        }
+
         // Тестовый ввод для автотестов (в обычной игре — null): позволяет прогонять сценарии без физической клавиатуры.
         public static System.Collections.Generic.HashSet<GameAction> SimHeld; // Виртуально удерживаемые действия.
         public static System.Collections.Generic.HashSet<GameAction> SimPressed; // Виртуально нажатые в этом кадре действия.

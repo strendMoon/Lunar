@@ -8,7 +8,8 @@ namespace LunarVan // Пространство имён игры.
     {
         None = 0, // Не активен.
         Fall = 1, // Несмертельный урон от падения с высоты.
-        ItemHit = 2 // Попадание тяжёлого/брошенного предмета.
+        ItemHit = 2, // Попадание тяжёлого/брошенного предмета.
+        Death = 3 // v1.52: окончательная гибель (Health <= 0) — тело тоже падает тряпичной куклой.
     }
 
     /// <summary>
@@ -25,6 +26,9 @@ namespace LunarVan // Пространство имён игры.
         public const float HitRagdollSpeedThreshold = 5.0f; // Порог скорости физического объекта (м/с) для сбивания с ног.
         public const float HitRagdollMinMass = 0.8f; // Минимальная масса «тяжёлого» предмета (кг).
         public const float HitHazardRadius = 0.65f; // Радиус попадания предмета в корпус игрока (м).
+        public const float SettleLinearSpeed = 0.12f; // v1.52: порог линейной скорости костей «тело остановилось», м/с.
+        public const float SettleAngularSpeed = 0.35f; // v1.52: порог угловой скорости костей «тело остановилось», рад/с.
+        public const float SettleHoldSeconds = 0.35f; // v1.52: сколько секунд тело должно оставаться неподвижным, чтобы считаться остановившимся.
 
         // Индексы 11 костей физического скелета.
         public enum BoneId { Hips = 0, Chest = 1, Head = 2, UpperArmL = 3, UpperArmR = 4, ForearmL = 5, ForearmR = 6, ThighL = 7, ThighR = 8, ShinL = 9, ShinR = 10 }
@@ -61,7 +65,10 @@ namespace LunarVan // Пространство имён игры.
         public float RagdollElapsed { get; private set; } // Сколько секунд длится текущее падение.
         public RagdollTrigger LastTrigger { get; set; } // Причина текущего/последнего падения.
         public bool CanStandUp => IsRagdoll && RagdollElapsed >= MinRagdollSeconds; // Прошло ли минимум 2.0 с.
+        public bool BodySettled => IsRagdoll && _settledTime >= SettleHoldSeconds; // v1.52: тело полностью остановилось (все кости замерли).
+        public float SettledTime => _settledTime; // v1.52: сколько секунд тело неподвижно подряд.
         public int BoneCountActual => _bones[0] != null ? BoneCount : 0; // Сколько костей реально создано.
+        float _settledTime; // v1.52: накопленное время неподвижности всех костей.
         public Rigidbody[] BoneRigidbodies => _boneRigidbodies; // Все 11 Rigidbody (для тестов/отладки).
         public Collider[] BoneColliders => _boneColliders; // Все 11 коллайдеров (для тестов/отладки).
         public Rigidbody HipsBody => _bones[(int)BoneId.Hips] != null ? _bones[(int)BoneId.Hips].Rb : null; // Таз.
@@ -264,7 +271,7 @@ namespace LunarVan // Пространство имён игры.
             ConfigureJoints(); // Пересчитываем суставы.
             Physics.SyncTransforms(); // Синхронизируем физику с новой позой.
             SetPhysicsActive(true); // Включаем Rigidbody/коллайдеры/суставы.
-            RagdollElapsed = 0f; IsRagdoll = true; // Флаг и таймер 2.0 с.
+            RagdollElapsed = 0f; IsRagdoll = true; _settledTime = 0f; // Флаг, таймер 2.0 с и счётчик остановки (v1.52).
             if (_body != null) _body.SetRagdollActive(true); // Animator выключен, LateUpdate тела не трогает пивоты.
             // Импульс: в грудь (основной) и таз (чуть слабее), направление — от падения/прилетевшего предмета.
             Vector3 up = _body != null ? _body.transform.up : Vector3.up; // Верх тела.
@@ -287,13 +294,26 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Продвигает таймер ragdoll (локальный игрок вызывает из PlayerRig.UpdateRagdoll, удалённый — из своего Update).
-        public void TickTimer(float dt) { if (IsRagdoll && dt > 0f) RagdollElapsed += dt; }
+        // v1.52: заодно накапливает время полной неподвижности всех костей (BodySettled) для смерти/экрана поражения.
+        public void TickTimer(float dt)
+        {
+            if (!IsRagdoll || dt <= 0f) return; // Не активен/нет шага.
+            RagdollElapsed += dt; // Общий таймер минимума 2.0 с.
+            bool calm = true; // Все кости замерли?
+            for (int i = 0; i < BoneCount; i++)
+            {
+                Bone b = _bones[i]; if (b == null || b.Rb == null) continue; // Пропуск.
+                if (b.Rb.IsSleeping()) continue; // Спящее тело точно неподвижно.
+                if (b.Rb.linearVelocity.sqrMagnitude > SettleLinearSpeed * SettleLinearSpeed || b.Rb.angularVelocity.sqrMagnitude > SettleAngularSpeed * SettleAngularSpeed) { calm = false; break; } // Ещё катится/машет конечностями.
+            }
+            _settledTime = calm ? _settledTime + dt : 0f; // Непрерывное окно неподвижности (v1.52).
+        }
 
         // Завершение ragdoll: физика выключается, визуальные пивоты возвращаются в исходную локальную позу, Animator плавно уходит в Idle.
         public void Exit()
         {
             if (!IsRagdoll) return; // Не активен.
-            IsRagdoll = false; RagdollElapsed = 0f; // Сброс.
+            IsRagdoll = false; RagdollElapsed = 0f; _settledTime = 0f; // Сброс.
             SetPhysicsActive(false); // Kinematic, коллайдеры/суставы выключены.
             for (int i = 0; i < _visuals.Count; i++) // Возвращаем локальные позы пивотов.
             {

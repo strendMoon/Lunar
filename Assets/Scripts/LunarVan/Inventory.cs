@@ -238,6 +238,66 @@ namespace LunarVan // Пространство имён игры.
             return remaining; // Возвращаем остаток (0 — всё поместилось).
         }
 
+        // v1.50: подбор выброшенного предмета с возвратом в слот хотбара.
+        // 1) Сначала пробуем preferredQuickSlot (исходный слот, откуда предмет выбросили): пуст или тот же стакаемый предмет.
+        // 2) Если слот занят другим/не поместилось — первый свободный слот хотбара.
+        // 3) Только если весь хотбар забит — общий рюкзак (как Add).
+        // Возвращает сколько не поместилось (0 — всё легло).
+        public int AddWithHotbarPreference(string id, string displayName, int count, int maxStack, bool isResource, int preferredQuickSlot = -1)
+        {
+            if (count <= 0) return 0; // Нечего добавлять.
+            string cid = ItemCatalog.NormalizeId(id); if (string.IsNullOrEmpty(cid)) return count; // Нет id.
+            if (cid == "helmet") { EquipPermanentHelmet(); return 0; } // Шлем всегда надет.
+            if (EquipmentRules.IsLegacyClothing(cid)) return 0; // Устаревшая одежда.
+            ItemDef def = ItemCatalog.Get(cid, displayName, maxStack, isResource); // Канонический itemId/лимит стака.
+            Normalize(); // Схлопываем разорванные стаки.
+            int remaining = count;
+            if (preferredQuickSlot >= 0 && preferredQuickSlot < QuickCount) remaining = PutIntoQuickSlot(preferredQuickSlot, def, remaining); // 1) Исходный слот хотбара.
+            for (int i = 0; i < QuickCount && remaining > 0; i++) // 2) Любой первый свободный слот хотбара.
+            {
+                if (i == preferredQuickSlot || Quick[i] != null) continue; // Только пустые.
+                remaining = PutIntoQuickSlot(i, def, remaining);
+            }
+            if (remaining > 0) remaining = Add(def.Id, def.DisplayName, remaining, def.MaxStack, def.IsResource); // 3) Весь хотбар забит — в рюкзак.
+            return remaining;
+        }
+
+        // Кладёт до MaxStack предмета в конкретный быстрый слот, если он пуст или содержит тот же стакаемый предмет.
+        int PutIntoQuickSlot(int slot, ItemDef def, int remaining)
+        {
+            if (slot < 0 || slot >= QuickCount || remaining <= 0) return remaining; // Границы.
+            ItemStack q = Quick[slot]; // Текущее содержимое слота.
+            if (q == null) // Пустой слот — кладём стак.
+            {
+                int put = Mathf.Min(def.MaxStack, remaining); Quick[slot] = new ItemStack(def.Id, def.DisplayName, put, def.MaxStack, def.IsResource); return remaining - put;
+            }
+            ItemCatalog.Apply(q); // Канонизируем существующий стак.
+            if (def.MaxStack > 1 && q.Id == def.Id && q.Count < def.MaxStack) // Тот же стакаемый предмет — досыпаем.
+            {
+                int put = Mathf.Min(def.MaxStack - q.Count, remaining); q.Count += put; return remaining - put;
+            }
+            return remaining; // Слот занят другим/нестакаемым — не трогаем.
+        }
+
+        // v1.50: есть ли место для подбора предмета с учётом слотов хотбара (и приоритетного слота).
+        public bool HasSpaceForPickup(string id, int count, int maxStack, int preferredQuickSlot = -1)
+        {
+            if (count <= 0) return true; // Нечего класть.
+            ItemDef def = ItemCatalog.Get(id, null, maxStack, null); // Канонический itemId/лимит.
+            Normalize(); int free = 0;
+            for (int i = 0; i < QuickCount; i++) // Слоты хотбара.
+            {
+                ItemStack q = Quick[i]; if (q == null) { free += def.MaxStack; continue; }
+                ItemCatalog.Apply(q); if (def.MaxStack > 1 && q.Id == def.Id && q.Count < def.MaxStack) free += def.MaxStack - q.Count;
+            }
+            for (int i = 0; i < Slots.Length; i++) // Рюкзак.
+            {
+                ItemStack s = Slots[i]; if (s == null) { free += def.MaxStack; continue; }
+                if (def.MaxStack > 1 && ItemCatalog.NormalizeId(s.Id) == def.Id && s.Count < def.MaxStack) free += def.MaxStack - s.Count;
+            }
+            return free >= count;
+        }
+
         // Проверяет, есть ли место хотя бы для одного предмета (нужно для подсказки «Рюкзак полон»).
         public bool HasAnySpace()
         {

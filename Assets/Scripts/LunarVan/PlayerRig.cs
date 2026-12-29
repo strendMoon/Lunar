@@ -143,12 +143,13 @@ namespace LunarVan // Пространство имён игры.
         float _emoteUntil; // Короткий показ эмоции (клавиша Radio, по умолчанию B) — персонаж виден целиком в скафандре со шлемом.
         public bool EmoteActive => Time.time < _emoteUntil; // Активна ли эмоция (клавиша Radio, по умолчанию B).
         // --- v1.45: выброс активного предмета из руки удержанием Q (1.0 с, шкала под прицелом) ---
-        public const float DropHoldSeconds = 1.0f; // Сколько держать Q для выброса.
-        public const float ThrowForwardSpeed = 10.5f; // v1.48: сила броска Q по направлению взгляда камеры, м/с.
+        public const float DropHoldSeconds = 1.0f; // Сколько держать Q для полного заряда броска.
+        public const float MinThrowForce = 2.2f; // v1.50: минимальная сила броска (короткое нажатие Q — предмет падает рядом).
+        public const float MaxThrowForce = 10.5f; // v1.50: максимальная сила броска при 100% заряда.
+        public const float ThrowForwardSpeed = MaxThrowForce; // Совместимость с v1.48 (полный заряд).
         public const float ThrowUpImpulse = 1.5f; // v1.48: небольшой вертикальный импульс вверх при броске.
-        float _dropHoldTime; // Накопленное время удержания Q.
-        bool _dropHoldActive; // Идёт ли сейчас удержание (шкала видна).
-        bool _dropHoldLocked; // Выброс уже выполнен — ждём отпускания Q, чтобы не выбросить следующий предмет.
+        float _dropHoldTime; // Накопленное время удержания Q (0..1 с).
+        bool _dropHoldActive; // Идёт ли сейчас заряд броска (шкала видна).
         public bool DropHoldActive => _dropHoldActive; // Идёт ли удержание Q (для тестов/отладки).
         public float DropHoldProgress => _dropHoldActive ? Mathf.Clamp01(_dropHoldTime / DropHoldSeconds) : 0f; // Прогресс шкалы 0..1.
         // --- v1.46: комедийный Ragdoll (тряпичная кукла / падение сосиской) ---
@@ -295,8 +296,8 @@ namespace LunarVan // Пространство имён игры.
             if (_controller != null) _controller.enabled = true; // CharacterController снова активен.
         }
 
-        // Возвращает нормаль планеты в текущей точке.
-        Vector3 Up => LunarMath.Up(transform.position, World.Planet.Center);
+        // Возвращает нормаль планеты в текущей точке (без мира — собственная ось «вверх»).
+        Vector3 Up => World != null && World.Planet != null ? LunarMath.Up(transform.position, World.Planet.Center) : (transform.up.sqrMagnitude > 0.01f ? transform.up.normalized : Vector3.up);
 
         // Маска препятствий для капсульного движения: земля, фургон, декор.
         int MoveMask => (1 << Layers.Terrain) | (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Всё, что может быть препятствием (v0.50: + колёса броневика).
@@ -309,6 +310,7 @@ namespace LunarVan // Пространство имён игры.
             // v0.41: единый курсор по глобальному флагу UI — пока открыт рюкзак/верстак/карта/записка/пауза/экран поражения, курсор строго свободен и виден;
             // в режиме наблюдателя UI нет — курсор захватывается для орбитального обзора (SpectatorOrbitalCamera).
             GameUI.ApplyCursorState(GameUI.IsAnyUIOpen);
+            if (UI != null) UI.SetDrivingCleanHud(Mode == PlayerMode.Driving); // v1.51: за рулём прячем прицел и все подсказки (чистое лобовое стекло).
             if (IsRagdoll) { if (PauseMenu.Instance == null || !PauseMenu.Instance.IsOpen) UpdateRagdoll(Time.deltaTime); return; } // v1.46: валяемся — только таймер 2.0 с, подсказка и подъём по Пробелу.
             if (_dead) { CancelDropHold(); return; } // v1.15: окончательная гибель — PlayerRig больше не управляется; экран поражения/орбитальный наблюдатель ведёт DeathSystem.
             if (_respawning) { CancelDropHold(); return; } // Совместимость.
@@ -790,7 +792,12 @@ namespace LunarVan // Пространство имён игры.
         // v0.81: страховка — если HandItemVisualizer.LateUpdate не синхронизировал луч (например, модели ещё нет), обновляем здесь.
         void LateUpdate()
         {
-            if (IsRagdoll) { UpdateRagdollCamera(Time.deltaTime); return; } // v1.46: камера плавно облетает упавшее тело (3-е лицо).
+            if (IsRagdoll) // v1.46/v1.52: камера плавно облетает упавшее тело (3-е лицо), пока DeathSystem не переключил наблюдение за напарником.
+            {
+                bool spectating = _dead && World != null && World.Death != null && World.Death.IsSpectating; // В режиме наблюдателя камерой управляет SpectatorOrbitalCamera.
+                if (!spectating) UpdateRagdollCamera(Time.deltaTime); // Своё тело (временное падение или труп до остановки).
+                return;
+            }
             if (!MiningHeld || !_miningAimActive || _miningFx == null || !MiningTools.IsLaser(_miningToolId)) return;
             if (_laserBeamSyncedFrame == Time.frameCount) return; // Уже обновлено в LateUpdate после доворота инструмента.
             SyncLaserBeamToCrosshair();
@@ -1357,46 +1364,40 @@ namespace LunarVan // Пространство имён игры.
             return transform.position + DropForward() * distance; // На поверхности — на 1,25 м перед игроком.
         }
 
-        // v1.45: удержание Q (1.0 с) — шкала под прицелом заполняется; отпустил раньше — отмена; заполнилась — выбрасываем активный предмет.
+        // v1.50: заряд броска Q — пока Q удерживается (есть предмет в активном слоте, окна UI закрыты), шкала плавно
+        // заполняется за 1.0 с; сам бросок происходит СТРОГО в момент отпускания Q с силой Mathf.Lerp(MinThrowForce, MaxThrowForce, charge).
         void UpdateDropHold(float dt)
         {
             bool held = GameSettings.DropKeyHeld(); // Физическая Q (KeyCode.Q) или тестовое удержание.
-            if (_dropHoldLocked) // Выброс уже выполнен в этом удержании.
-            {
-                if (!held) _dropHoldLocked = false; // Ждём отпускания Q, чтобы не выбросить следующий предмет.
-                if (_dropHoldActive) { _dropHoldActive = false; _dropHoldTime = 0f; } // Шкала скрыта.
-                if (UI != null) UI.SetDropProgress(0f, false); // Гарантированно прячем шкалу.
-                return; // Готово.
-            }
             ItemStack active = Inventory != null ? Inventory.SelectedQuickItem() : null; // Предмет в активном слоте руки.
-            bool canDrop = active != null && active.Count > 0 && active.Id != "helmet" && (HandItems == null || !HandItems.Stowed); // Есть что выбросить из руки.
-            if (held && canDrop) // Держим Q с предметом в руке.
+            bool canDrop = active != null && active.Count > 0 && active.Id != "helmet" && (HandItems == null || !HandItems.Stowed); // Есть что бросить из руки.
+            if (held && canDrop) // Держим Q с предметом — только заряжаем шкалу, НЕ бросаем.
             {
-                if (!_dropHoldActive) { _dropHoldActive = true; _dropHoldTime = 0f; } // Старт удержания.
-                _dropHoldTime += dt; // Накапливаем время (1.0 с по умолчанию).
-                float p = Mathf.Clamp01(_dropHoldTime / DropHoldSeconds); // Прогресс 0..1.
-                if (UI != null) UI.SetDropProgress(p, true); // Показываем/двигаем шкалу под прицелом.
-                if (_dropHoldTime >= DropHoldSeconds) // Шкала заполнена.
-                {
-                    _dropHoldActive = false; _dropHoldTime = 0f; _dropHoldLocked = true; // Сброс удержания, блок до отпускания Q.
-                    if (UI != null) UI.SetDropProgress(0f, false); // Прячем шкалу.
-                    DropActiveHandItem(); // Выбрасываем предмет перед игроком (SFX + серверная синхронизация).
-                }
-                return; // Готово.
+                if (!_dropHoldActive) { _dropHoldActive = true; _dropHoldTime = 0f; } // Старт заряда.
+                _dropHoldTime = Mathf.Min(_dropHoldTime + dt, DropHoldSeconds); // Копим до 1.0 с (дальше шкала стоит на 100%).
+                if (UI != null) UI.SetDropProgress(Mathf.Clamp01(_dropHoldTime / DropHoldSeconds), true); // Шкала заряда под прицелом.
+                return; // Ждём KeyUp(Q).
             }
-            if (_dropHoldActive) { _dropHoldActive = false; _dropHoldTime = 0f; } // Q отпущена раньше 1.0 с — выброс отменён.
-            if (UI != null) UI.SetDropProgress(0f, false); // Шкала исчезает сразу.
+            if (_dropHoldActive) // Q только что отпущена (или предмет исчез/начался UI — тогда CancelDropHold сбросил _dropHoldActive).
+            {
+                float charge = Mathf.Clamp01(_dropHoldTime / DropHoldSeconds); // Сила заряда 0..1.
+                _dropHoldActive = false; _dropHoldTime = 0f; // Сброс удержания.
+                if (UI != null) UI.SetDropProgress(0f, false); // Шкала под прицелом скрывается сразу.
+                if (!held && canDrop) ThrowActiveHandItem(charge); // Бросок строго при отпускании Q с накопленной силой.
+                return;
+            }
+            if (UI != null) UI.SetDropProgress(0f, false); // Шкала скрыта, если заряд не идёт.
         }
 
-        // v1.45: отменяет удержание Q и прячет шкалу (пауза, рюкзак, записка, карта, верстак, катсцена, гибель).
+        // v1.45/v1.50: отменяет заряд Q и прячет шкалу (пауза, рюкзак, записка, карта, верстак, катсцена, гибель) — без броска.
         void CancelDropHold()
         {
-            _dropHoldActive = false; _dropHoldTime = 0f; _dropHoldLocked = false; // Полный сброс удержания.
+            _dropHoldActive = false; _dropHoldTime = 0f; // Полный сброс заряда.
             if (UI != null) UI.SetDropProgress(0f, false); // Прячем шкалу.
         }
 
-        // v1.45: выбросить весь стак активного предмета из руки перед игроком; SFX падения и сетевая синхронизация через World.DropPickupItem → RequestDropPickupServerRpc.
-        public bool DropActiveHandItem()
+        // v1.45/v1.50: выбросить весь стак активного предмета из руки с силой chargePercent (0..1), строго по взгляду камеры.
+        public bool ThrowActiveHandItem(float chargePercent)
         {
             if (Inventory == null) return false; // Нет инвентаря.
             int slot = Mathf.Clamp(Inventory.SelectedQuick, 0, Inventory.QuickCount - 1); // Активный слот быстрого доступа.
@@ -1404,12 +1405,21 @@ namespace LunarVan // Пространство имён игры.
             if (s == null || s.Count <= 0) return false; // Пусто.
             if (HandItems != null && HandItems.Stowed) return false; // Предмет убран за спину — в руке ничего нет.
             Vector3 pos = DropPointInFront(1.25f); // Точка выброса перед игроком (по горизонтали).
-            Vector3 aimDir = CenterAimRay().direction; if (aimDir.sqrMagnitude < 0.0001f) aimDir = _camera != null ? _camera.transform.forward : transform.forward; aimDir.Normalize(); // v1.48: строго направление взгляда камеры (включая вверх в небо и вниз).
-            Vector3 throwVelocity = aimDir * ThrowForwardSpeed + Vector3.up * ThrowUpImpulse; // v1.48: импульс по прицелу + небольшой подброс вверх 1.5 м/с.
-            bool ok = DropInventorySlot(true, slot, true, throwVelocity); // Списываем весь стак из активного слота, бросаем в мире + сеть.
+            Vector3 aimDir = _camera != null ? _camera.transform.forward : transform.forward; if (aimDir.sqrMagnitude < 0.0001f) aimDir = CenterAimRay().direction; aimDir.Normalize(); // v1.50: строго playerCamera.transform.forward (включая вверх/вниз).
+            float charge = Mathf.Clamp01(chargePercent); // Заряд 0..1.
+            float force = Mathf.Lerp(MinThrowForce, MaxThrowForce, charge); // v1.50: сила броска пропорциональна заполнению шкалы.
+            Vector3 throwVelocity = aimDir * force + Vector3.up * ThrowUpImpulse; // Направление взгляда + небольшой подброс вверх 1.5 м/с.
+            bool ok = DropInventorySlot(true, slot, true, throwVelocity); // Списываем весь стак из активного слота (слот очищается), бросаем в мире + сеть.
+            if (UI != null) UI.SetDropProgress(0f, false); // Шкала под прицелом скрывается в момент выброса.
             if (ok) Sfx.PlaySpatial(SfxId.BeltLatch, pos, 0.72f, 0.82f, 1.0f, 18f, null, 0.05f); // Короткий звук выброса/падения предмета (SFX).
             return ok; // Результат.
         }
+
+        // Совместимость: полный заряд (100%).
+        public bool DropActiveHandItem() { return ThrowActiveHandItem(1f); }
+
+        // v1.50: текущий заряд броска 0..1 (для тестов/отладки).
+        public float DropCharge01 => _dropHoldActive ? Mathf.Clamp01(_dropHoldTime / DropHoldSeconds) : 0f;
 
         // v0.86: выбросить 1 шт. или весь стак из основной/быстрой ячейки перед игроком (3D-модель в мире + сеть Radmin VPN).
         // v1.46: необязательная скорость броска (Q) — предмет летит по баллистической дуге и сбивает игрока при попадании.
@@ -1425,7 +1435,8 @@ namespace LunarVan // Пространство имён игры.
             string id = s.Id, name = s.DisplayName; // Данные предмета до изменения стака.
             Vector3 fwd = DropForward(), pos = DropPointInFront(1.25f); // Точка перед игроком (или снаружи у двери, если игрок в броневике).
             s.Count -= count; if (s.Count <= 0) arr[index] = null; // Списываем из выбранной ячейки.
-            if (World != null) { if (throwVelocity.sqrMagnitude > 0.01f) World.ThrowPickupItem(id, name, count, pos, fwd, throwVelocity); else World.DropPickupItem(id, name, count, pos, fwd); } // v1.46: бросок с полётом (Q) или обычный выброс.
+            int dropSlot = quick ? index : -1; long dropOwner = quick ? CoopNetwork.LocalOwnerId : -1; // v1.50: слот хотбара/владелец для возврата предмета при подборе.
+            if (World != null) { if (throwVelocity.sqrMagnitude > 0.01f) World.ThrowPickupItem(id, name, count, pos, fwd, throwVelocity, dropSlot, dropOwner); else World.DropPickupItem(id, name, count, pos, fwd, dropSlot, dropOwner); } // v1.46/v1.50: бросок с полётом (Q) или обычный выброс.
             if (HandItems != null) HandItems.RefreshNow(true); // Если выбрасываемый предмет был в руке — обновляем модель.
             if (UI != null) UI.Toast($"Выброшено: {name} ×{count}"); // Сообщение.
             RefreshEquipmentUI(); // Обновляем HUD/открытый рюкзак.
@@ -1608,7 +1619,7 @@ namespace LunarVan // Пространство имён игры.
                 cock.transform.localRotation = Quaternion.Euler(7f - _drivePitch, _driveYaw, 0f) * Quaternion.Euler(se * 0.65f); // Взгляд + лёгкий доворот.
             }
             // v1.37: за рулём взаимодействие полностью отключено — никаких Raycast-подсказок на E/кнопки, ЛКМ/E не нажимают кнопки торпедо.
-            UI.ShowPrompt(World.DrivingPrompt(this)); // Только дорожная подсказка водителю (F — выйти из-за руля, M — карта).
+            // v1.51: дорожная подсказка водителю удалена — за рулём экран лобового стекла остаётся чистым (без плашки и прицела).
         }
 
         // v0.21: кнопка/тумблер приборки под центром экрана активной камеры (для тестов/внешних систем).
@@ -2102,11 +2113,18 @@ namespace LunarVan // Пространство имён игры.
             return EnterRagdoll(RagdollTrigger.ItemHit, dir * strength + Vector3.up * 1.8f); // Импульс по направлению прилетевшего предмета + подброс.
         }
 
-        // Включает режим ragdoll: отключает Animator/CharacterController/ввод, включает физику костей и 3-е лицо над телом.
+        // Включает режим ragdoll (несмертельное падение/попадание): отключает Animator/CharacterController/ввод, включает физику костей и 3-е лицо над телом.
         public bool EnterRagdoll(RagdollTrigger trigger, Vector3 impulse)
         {
             if (_dead || IsRagdoll || _ragdoll == null || _body == null) return false; // Уже в ragdoll/мёртв/нет контроллера.
             if (Mode != PlayerMode.OnFoot) return false; // Только пешком (в фургоне/кресле ragdoll не запускаем).
+            return BeginRagdoll(trigger, impulse); // Общая часть входа в ragdoll.
+        }
+
+        // v1.52: общая точка входа в ragdoll для временных падений и гибели (гибель может случиться и в фургоне/за рулём — Mode уже переведён в OnFoot).
+        bool BeginRagdoll(RagdollTrigger trigger, Vector3 impulse)
+        {
+            if (IsRagdoll || _ragdoll == null || _body == null) return false; // Нет контроллера/уже валяемся.
             IsRagdoll = true; LastRagdollTrigger = trigger; RagdollImpulse = impulse; RagdollPromptShown = false; RagdollPromptVisible = false; // Флаги и причина.
             StopMining(); CancelDropHold(); // Гасим добычу/удержание Q.
             _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _grounded = false; _groundSmoothVel = Vector3.zero; // Гасим движение.
@@ -2116,24 +2134,38 @@ namespace LunarVan // Пространство имён игры.
             if (HandItems != null) HandItems.enabled = false; // Предмет в руке больше не анимируется (следует за костью руки).
             if (_controller != null) _controller.enabled = false; // CharacterController (если есть) выключен.
             _body.SetDrivingWheelIK(false, null, null); // IK руля не нужен.
-            _body.SetFirstPerson(false); // Показываем шлем и скафандр целиком (камера теперь снаружи).
+            _body.SetFirstPerson(false); // Показываем шлем и скафандр целиком (снимаем LocalHeadHidden — камера теперь снаружи).
             _body.SetEquipment(true, true, true, true, BackpackEquipped); // Полный скафандр + рюкзак по экипировке.
-            _ragdoll.LastTrigger = trigger; // Причина в контроллере.
             _ragdoll.Enter(impulse); // Физика костей + импульс в грудь/таз.
+            _ragdoll.LastTrigger = trigger; // v1.52: причина после Enter (сам Enter сбрасывает LastTrigger).
             Vector3 up = Up; Vector3 flat = LunarMath.Tangent(_lookForward, up); if (flat.sqrMagnitude < 0.001f) flat = LunarMath.Tangent(transform.forward, up); if (flat.sqrMagnitude < 0.001f) flat = transform.forward; // Направление обзора до падения.
             _ragdollCamForward = flat.normalized; // Камера будет смотреть сзади-сбоку-сверху.
             _ragdollCamPos = _camera.transform.position; _ragdollCamRot = _camera.transform.rotation; // Плавный старт из текущей позы камеры (1-е лицо).
+            ApplySeatCameraMode(); // Камера игрока активна (кабина водителя выключена).
             if (_camera != null) _camera.enabled = true; if (_listener != null) _listener.enabled = true; // Камера/слушатель активны.
-            if (UI != null) { UI.SetDropProgress(0f, false); UI.SetRagdollPrompt(false); } // Шкала выброса/подсказка скрыты.
+            if (UI != null) { UI.SetDropProgress(0f, false); UI.SetRagdollPrompt(false); UI.ShowPrompt(""); } // Шкала выброса/подсказка скрыты.
             return true; // Успех.
         }
 
+        // v1.52: мгновенно ставит камеру ragdoll в позицию обзора своего тела (возврат от наблюдателя/вход при гибели).
+        public void SnapRagdollCameraToBody()
+        {
+            if (!IsRagdoll || _ragdoll == null || _camera == null) return; // Только когда тело реально валяется.
+            UpdateRagdollCamera(0f, true); // Без сглаживания.
+        }
+
         // Кадровая логика ragdoll: таймер 2.0 с, подсказка «[Пробел] Встать», подъём по Пробелу.
+        // v1.52: при гибели (IsDead) подсказка и подъём строго отключены — тело просто докатывается в 3-м лице.
         void UpdateRagdoll(float dt)
         {
             if (_ragdoll == null || !IsRagdoll) return; // Уже встали/нет контроллера.
-            _ragdoll.TickTimer(dt); // Тикает таймер минимум 2.0 с.
+            _ragdoll.TickTimer(dt); // Тикает таймер 2.0 с и счётчик полной остановки тела.
             UI.ShowPrompt(""); // Мирная подсказка прицела не нужна.
+            if (_dead) // Мёртв: окно подъёма отключено.
+            {
+                if (RagdollPromptVisible || RagdollPromptShown) { RagdollPromptVisible = false; RagdollPromptShown = false; if (UI != null) UI.SetRagdollPrompt(false); } // Гарантированно прячем подсказку.
+                return; // Пробел не поднимает.
+            }
             bool canStand = _ragdoll.CanStandUp; // Прошло ли 2.0 с.
             if (canStand) // Ровно через 2.0 с появляется подсказка внизу экрана.
             {
@@ -2143,33 +2175,39 @@ namespace LunarVan // Пространство имён игры.
             else if (RagdollPromptVisible) { RagdollPromptVisible = false; if (UI != null) UI.SetRagdollPrompt(false); } // До 2.0 с подсказки нет.
         }
 
-        // Плавная камера от 3-го лица над упавшим телом: сзади-сбоку-сверху, с защитой от земли/стен.
-        void UpdateRagdollCamera(float dt)
+        // Плавная камера от 3-го лица вокруг упавшего тела (следит за тазом Hips): сзади-сбоку-сверху, с защитой от земли/стен через SphereCast.
+        void UpdateRagdollCamera(float dt, bool snap = false)
         {
             if (_ragdoll == null || _camera == null) return; // Нет камеры/контроллера.
             Vector3 up = Up; // Нормаль планеты.
-            Vector3 center = _ragdoll.CenterPosition; // Центр упавшего тела (таз+грудь).
+            Vector3 hips = _ragdoll.HipsPosition; // v1.52: основная точка слежения — таз Hips.
+            Vector3 center = Vector3.Lerp(hips, _ragdoll.CenterPosition, 0.5f); // Чуть выше таза, к центру корпуса (стабильный обзор всего тела).
             Vector3 fwd = LunarMath.Tangent(_ragdollCamForward, up).normalized; if (fwd.sqrMagnitude < 0.001f) fwd = LunarMath.Tangent(transform.forward, up).normalized; // Направление взгляда до падения.
             Vector3 right = Vector3.Cross(up, fwd).normalized; // Вправо.
             Vector3 desired = center - fwd * 2.7f + up * 1.35f + right * 0.8f; // Точка обзора над телом (виден шлем и скафандр).
-            Vector3 origin = center + up * 0.35f; Vector3 delta = desired - origin; float dist = delta.magnitude; // Не проваливаемся сквозь рельеф/фургон.
+            Vector3 origin = hips + up * 0.3f; Vector3 delta = desired - origin; float dist = delta.magnitude; // От таза к желаемой точке камеры.
             if (dist > 0.01f && Physics.SphereCast(origin, 0.2f, delta / dist, out RaycastHit hit, dist, (1 << Layers.Terrain) | (1 << Layers.Van) | (1 << Layers.Prop), QueryTriggerInteraction.Ignore))
-                desired = origin + delta / dist * Mathf.Max(0.7f, hit.distance - 0.05f); // Подтягиваем камеру ближе при препятствии.
+                desired = origin + delta / dist * Mathf.Max(0.7f, hit.distance - 0.05f); // Подтягиваем камеру ближе при препятствии (не входим в стены/рельеф).
             if (Physics.Raycast(desired + up * 3f, -up, out RaycastHit ground, 8f, (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van), QueryTriggerInteraction.Ignore))
             {
                 float minY = ground.point.y + 0.35f; if (desired.y < minY) desired.y = minY; // Не опускаемся под пол/грунт.
             }
-            float k = 1f - Mathf.Exp(-6f * Mathf.Max(0f, dt)); // Плавное приближение (в т.ч. первый кадр из 1-го лица).
-            _ragdollCamPos = Vector3.Lerp(_ragdollCamPos, desired, k); // Позиция.
-            Vector3 lookTarget = center + up * 0.15f; Vector3 lookDir = lookTarget - _ragdollCamPos; if (lookDir.sqrMagnitude < 0.0001f) lookDir = up; // Смотрим на тело.
-            _ragdollCamRot = Quaternion.Slerp(_ragdollCamRot, Quaternion.LookRotation(lookDir.normalized, up), k); // Поворот.
+            Vector3 lookTarget = center + up * 0.15f; Vector3 lookDir = lookTarget - desired; if (lookDir.sqrMagnitude < 0.0001f) lookDir = up; // Смотрим на тело.
+            Quaternion lookRot = Quaternion.LookRotation(lookDir.normalized, up); // Итоговый поворот.
+            if (snap || dt <= 0f) { _ragdollCamPos = desired; _ragdollCamRot = lookRot; } // Мгновенная установка (вход при гибели/возврат от наблюдателя).
+            else
+            {
+                float k = 1f - Mathf.Exp(-6f * dt); // Плавное приближение (в т.ч. первый кадр из 1-го лица).
+                _ragdollCamPos = Vector3.Lerp(_ragdollCamPos, desired, k); // Позиция.
+                _ragdollCamRot = Quaternion.Slerp(_ragdollCamRot, lookRot, k); // Поворот.
+            }
             _camera.transform.position = _ragdollCamPos; _camera.transform.rotation = _ragdollCamRot; // Применяем.
         }
 
         // Подъём на ноги по Пробелу (только после 2.0 с): корень переносится к тазу с проверкой земли, физика выключается, камера возвращается.
         public bool TryStandUpFromRagdoll()
         {
-            if (!IsRagdoll || _ragdoll == null || !_ragdoll.CanStandUp) return false; // Нельзя встать раньше 2.0 с.
+            if (_dead || !IsRagdoll || _ragdoll == null || !_ragdoll.CanStandUp) return false; // Нельзя встать раньше 2.0 с или после гибели.
             Vector3 hips = _ragdoll.HipsPosition; // Позиция кости таза.
             Vector3 up = World != null && World.Planet != null ? LunarMath.Up(hips, World.Planet.Center) : Vector3.up; // Нормаль планеты.
             int groundMask = (1 << Layers.Terrain) | (1 << Layers.Step) | (1 << Layers.Van) | (1 << Layers.Prop) | (1 << Layers.WheelBody); // Твёрдые поверхности под тазом.
@@ -2195,16 +2233,16 @@ namespace LunarVan // Пространство имён игры.
             return true; // Встали.
         }
 
-        // v1.15: вызывается HealthSystem при HP = 0 (или мгновенной гибели). Респавн на чекпоинте ОТКЛЮЧЁН:
-        // любая смерть окончательна в текущем забеге. Игрок помечается мёртвым, управление/визуал первого лица отключаются,
-        // а DeathSystem решает: экран поражения (одиночка или все мертвы) либо орбитальный наблюдатель за живым напарником (кооп).
+        // v1.15/v1.52: вызывается HealthSystem при HP = 0 (или мгновенной гибели). Респавна на чекпоинте ОТКЛЮЧЁН.
+        // При гибели локальное тело переводится в физический Ragdoll (IsDead = true, IsRagdoll = true, без подсказки «Встать»),
+        // камера остаётся в 3-м лице и наблюдает, как тело падает/катится; DeathSystem показывает надпись «ВЫ ПОГИБЛИ»,
+        // переключает наблюдение за напарниками по ЛКМ и открывает итоговое окно поражения после остановки тела / гибели всех.
         public void OnHealthDepleted(DamageCause cause)
         {
             if (_dead) return; // Уже мертв — повторно не обрабатываем.
             _dead = true; _respawning = false; LastDeathCause = cause; // Финальная гибель в текущем забеге.
-            if (IsRagdoll) { IsRagdoll = false; RagdollPromptVisible = false; RagdollPromptShown = false; if (_ragdoll != null && _ragdoll.IsRagdoll) _ragdoll.Exit(); if (UI != null) UI.SetRagdollPrompt(false); } // v1.46: гибель во время ragdoll — корректно выходим из физики.
-            StopMining(); // Гасим лазер/искры/звук добычи.
-            _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _pitch = 0f; _miningHoldSimulated = false; // Гасим скорости/ввод.
+            StopMining(); CancelDropHold(); _miningHoldSimulated = false; // Гасим добычу/удержание Q.
+            _pitch = 0f; // Гасим наклон взгляда.
             bool wasDriving = Mode == PlayerMode.Driving; // Погиб за рулём?
             bool wasPassenger = _passengerSeated; // Погиб на пассажирском кресле?
             if (Van != null && Van.NetworkSyncActive) // v1.42: освобождаем занятое кресло на сервере (другие игроки смогут сесть).
@@ -2219,15 +2257,36 @@ namespace LunarVan // Пространство имён игры.
                 Van.SetDrivingView(false); // Выключаем камеру водителя.
                 if (wasDriving) Van.ControlBlocked = true; else Van.InputEnabled = false; // Мёртвый водитель больше не управляет (физика фургона в коопе продолжается).
             }
+            _passengerSeated = false; // Мёртвый пассажир больше не сидит в кресле.
             if (_headBob != null) _headBob.enabled = false; // Покачивание головы выключено.
             if (Footsteps != null) Footsteps.enabled = false; // Шаги мертвеца молчат.
             if (_miningFx != null) { _miningFx.HideBeam(); _miningFx.SetLaserLoop(false); _miningFx.enabled = false; } // Эффекты инструмента выключены.
             if (HandItems != null) HandItems.enabled = false; // Предмет в руке больше не анимируется.
-            if (_body != null) _body.gameObject.SetActive(false); // Скрываем тело/руки локального игрока (камера переходит наблюдателю или экрану поражения).
-            if (_camera != null) _camera.enabled = true; // Камера игрока используется для обзора смерти/орбитального наблюдателя.
+            _velocity = Vector3.zero; _verticalSpeed = 0f; _vanMoveSpeed = 0f; _groundSmoothVel = Vector3.zero; _grounded = false; // Гасим движение.
+            _jumpAnimPending = false; _landAnimPending = false; // Без триггеров анимации.
+            // v1.52: гибель в фургоне/за рулём — переносим корень к визуальному телу и переводим в пеший режим, чтобы работал ragdoll и 3-я камера.
+            if (Mode != PlayerMode.OnFoot)
+            {
+                if (_body != null) { transform.position = _body.transform.position; transform.rotation = _body.transform.rotation; } // Корень — в точку тела в салоне.
+                Mode = PlayerMode.OnFoot; _vanLocal = Vector3.zero; // Дальше — обычный пеший ragdoll.
+            }
+            if (!IsRagdoll) // Ещё не валяемся (обычная гибель стоя/в фургоне) — запускаем физический ragdoll с импульсом вниз.
+            {
+                Vector3 up = World != null && World.Planet != null ? LunarMath.Up(transform.position, World.Planet.Center) : Vector3.up; // Нормаль планеты.
+                Vector3 deathImpulse = -up * 3.0f + LunarMath.Tangent(_lookForward, up) * 0.5f; // Мягкое оседание вниз с лёгким движением по инерции.
+                BeginRagdoll(RagdollTrigger.Death, deathImpulse); // Тот же единый ragdoll, что и при временном падении.
+            }
+            else // v1.52: гибель во время временного ragdoll — просто помечаем тело мёртвым, физика продолжается.
+            {
+                LastRagdollTrigger = RagdollTrigger.Death; if (_ragdoll != null) _ragdoll.LastTrigger = RagdollTrigger.Death; // Причина.
+                RagdollPromptVisible = false; RagdollPromptShown = false; // Окно подъёма отключено.
+            }
+            if (_controller != null) _controller.enabled = false; // v1.52: CharacterController строго выключен, пока тело в ragdoll.
+            if (_body != null) { _body.gameObject.SetActive(true); _body.SetRagdollActive(true); } // Тело видно и управляется физикой ragdoll (без Animator).
+            if (UI != null) { UI.SetDropProgress(0f, false); UI.SetRagdollPrompt(false); UI.ShowPrompt(""); } // HUD без подсказок.
+            if (_camera != null) _camera.enabled = true; // Камера игрока — 3-й вид на своё падающее тело.
             if (_listener != null) _listener.enabled = true; // Слушатель звука остаётся (слышно мир/напарников).
-            UpdateCameraTransform(); // Ставим камеру в точку гибели (фон экрана поражения); в коопе её перехватит SpectatorOrbitalCamera.
-            DeathSystem.NotifyLocalPlayerDied(World, this, cause); // Экран поражения (соло/все мертвы) или орбитальный наблюдатель (кооп, есть живые).
+            if (World != null) DeathSystem.NotifyLocalPlayerDied(World, this, cause); // v1.52: надпись «ВЫ ПОГИБЛИ», наблюдение и итоговое окно.
         }
 
         // v1.15: возвращает визуал/системы локального игрока после гибели при новом спавне/загрузке (в текущем забеге респавна нет).

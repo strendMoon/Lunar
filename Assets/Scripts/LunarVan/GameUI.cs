@@ -34,6 +34,11 @@ namespace LunarVan // Пространство имён игры.
         Text _oxygenText; // Текст заряда баллона и фильтра на HUD.
         public PlayerRig Player; // Ссылка на игрока (надевание/снятие экипировки, кислород, фильтр) — назначает WorldBootstrap.
         RectTransform _promptPanel, _toastPanel; // Подложки подсказки и всплывающего сообщения.
+        RectTransform _crosshairRoot; bool _drivingCleanHud; // v1.51: прицел и режим «чистого лобового стекла» за рулём (без подсказок/точки).
+        public bool DrivingCleanHudActive => _drivingCleanHud; // Активен ли режим скрытия прицела/подсказок за рулём.
+        public bool CrosshairVisible => _crosshairRoot != null && _crosshairRoot.gameObject.activeSelf; // Видна ли центральная точка прицела (для тестов).
+        public bool PromptPanelVisible => _promptPanel != null && _promptPanel.gameObject.activeSelf; // Видна ли чёрная плашка подсказки (для тестов).
+        public string PromptTextForTests => _prompt != null ? _prompt.text : ""; // Текст подсказки (для тестов).
         RectTransform _stormPanel; // Панель предупреждения о планетарной буре и радиации.
         public const float StormBannerMaxWidth = 840f; // v0.85: максимальная внутренняя ширина текста баннера бури (итого ≤ 876 px с отступами, а не 1220).
         public const float StormBannerMinWidth = 320f; // v0.85: минимальная внутренняя ширина текста (короткие статусы — компактная плашка).
@@ -265,7 +270,8 @@ namespace LunarVan // Пространство имён игры.
             _objectiveSubLayout = _objectiveSub.gameObject.AddComponent<LayoutElement>(); _objectiveSubLayout.preferredHeight = 18f; // Высота текста (пересчитывается в SetObjective).
             _objectiveRoot.gameObject.SetActive(false); // До первого задания баннер скрыт.
             // Прицел в центре экрана — маленькая точка.
-            TransparentHit(RuntimeKit.UiPanel("Crosshair", root, new Color(1f, 1f, 1f, 0.82f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(6f, 6f))); // v0.41: прицел не ловит клики.
+            _crosshairRoot = RuntimeKit.UiPanel("Crosshair", root, new Color(1f, 1f, 1f, 0.82f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(6f, 6f)); // v0.41: прицел не ловит клики.
+            TransparentHit(_crosshairRoot); // v1.51: сохраняем ссылку, чтобы скрывать точку за рулём.
             // (Текстовая инструкция управления в правом верхнем углу удалена: остаются обучение и контекстные подсказки.)
             // v0.75: компактная мини-плашка контекстной подсказки ровно по центру чуть ниже прицела (вне визор-корня — работает и без шлема).
             // Ширина/высота подгоняются строго под текст (HorizontalLayoutGroup + ContentSizeFitter), без растягивания на весь экран.
@@ -1320,9 +1326,30 @@ namespace LunarVan // Пространство имён игры.
         }
 
         // Показывает компактную контекстную подсказку под прицелом; пустая строка скрывает панель.
+        // v1.51: режим водителя — принудительно скрывает центральную точку прицела и любые подсказки (чёрную плашку) на лобовом стекле.
+        public void SetDrivingCleanHud(bool driving)
+        {
+            _drivingCleanHud = driving; // Запоминаем состояние.
+            if (_crosshairRoot != null && _crosshairRoot.gameObject.activeSelf == driving) _crosshairRoot.gameObject.SetActive(!driving); // Точка прицела скрыта за рулём.
+            if (driving) // За рулём — гасим плашку и текст принудительно, даже если кто-то вызвал ShowPrompt.
+            {
+                if (_prompt != null) _prompt.text = ""; // Пустой текст.
+                _lastPromptText = "\0"; // Следующий ShowPrompt после выхода из-за руля сработает.
+                if (_promptPanel != null && _promptPanel.gameObject.activeSelf) _promptPanel.gameObject.SetActive(false); // Плашка скрыта.
+            }
+        }
+
         public void ShowPrompt(string text)
         {
             if (_prompt == null) return; // UI ещё не построен.
+            if (_drivingCleanHud) // v1.51: за рулём подсказки полностью отключены (никакой чёрной плашки по центру лобового стекла).
+            {
+                if (_prompt.text.Length > 0) _prompt.text = ""; // Чистим текст.
+                _lastPromptText = "\0"; // Чтобы после выхода из-за руля подсказки снова могли появляться.
+                if (_promptPanel != null && _promptPanel.gameObject.activeSelf) _promptPanel.gameObject.SetActive(false); // Плашка скрыта.
+                if (_promptPanel != null && _promptPanel.anchoredPosition.y != -18f) _promptPanel.anchoredPosition = new Vector2(0f, -18f); // Возвращаем базовую позицию.
+                return; // Никаких подсказок за рулём.
+            }
             text = text ?? ""; // Текст подсказки.
             if (text == _lastPromptText) return; // v1.11: текст не изменился — не трогаем UGUI и не пересобираем layout каждый кадр.
             _lastPromptText = text; // Запоминаем.

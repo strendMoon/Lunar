@@ -35,6 +35,7 @@ namespace LunarVan // Пространство имён игры.
         public bool RestartAllowed { get; private set; } // Доступен ли перезапуск (одиночка или хост коопа).
         public bool IsCoopDefeat { get; private set; } // Экран поражения в кооперативе (все игроки мертвы).
         public DamageCause LastCause { get; private set; } // Причина гибели.
+        public bool RestartButtonVisible => _restartButton != null && _restartButton.gameObject.activeSelf; // v1.52: кнопка «Начать заново» видна только хосту/в одиночке.
         public Button RestartButton => _restartButton; // Кнопка 1 «Начать заново».
         public Button SettingsButton => _settingsButton; // Кнопка 2 «Настройки».
         public Button MainMenuButton => _mainMenuButton; // Кнопка 3 «Главное меню».
@@ -43,6 +44,16 @@ namespace LunarVan // Пространство имён игры.
         public string InfoText => _info != null ? _info.text : ""; // Пояснение режима (для тестов).
         public string RestartButtonText => _restartButton != null ? (_restartButton.GetComponentInChildren<Text>(true) != null ? _restartButton.GetComponentInChildren<Text>(true).text : "") : ""; // Подпись кнопки 1.
         public const string DefeatTitle = "ВЫ ПОГИБЛИ ВО ВРЕМЯ ЭКСПЕДИЦИИ"; // Точный заголовок по ТЗ.
+        // v1.52: верхняя надпись после гибели (до итогового окна поражения) — строго по центру, 15 px от верхнего края.
+        public const float BannerTopOffsetPixels = 15f; // Отступ от верхнего края экрана, px (1920×1080 reference).
+        public const string DeathBannerTitle = "ВЫ ПОГИБЛИ"; // Точный заголовок баннера.
+        public const string DeathBannerHintCoop = "[ЛКМ] Наблюдать за напарником • [ESC] Меню"; // Подсказка в кооперативе.
+        public const string DeathBannerHintSolo = "[ESC] Меню"; // Подсказка в одиночке (напарников нет).
+        public const string ClientWaitStatus = "Ожидание решения хоста"; // v1.52: статус клиента в коопе.
+        public bool BannerVisible => _bannerRoot != null && _bannerRoot.gameObject.activeSelf; // Виден ли верхний баннер «ВЫ ПОГИБЛИ».
+        public string BannerTitle => _bannerTitle != null ? _bannerTitle.text : ""; // Текст заголовка баннера (для тестов).
+        public string BannerHint => _bannerHint != null ? _bannerHint.text : ""; // Текст подсказки баннера (для тестов).
+        public float BannerTopOffset => _bannerRoot != null ? -_bannerRoot.anchoredPosition.y : 0f; // Фактический отступ баннера от верха, px.
 
         bool _active; // Экран поражения активен.
         Canvas _canvas; // Canvas экрана поражения (sortingOrder 400).
@@ -51,6 +62,9 @@ namespace LunarVan // Пространство имён игры.
         Button _restartButton, _settingsButton, _mainMenuButton; // Строго три кнопки.
         SettingsPanel _settings; // Стандартное окно настроек (отдельный Canvas 410, вне иерархии экрана поражения).
         GameObject _settingsCanvasGo; // Отдельный Canvas настроек.
+        GameObject _bannerCanvasGo; // v1.52: отдельный Canvas верхнего баннера «ВЫ ПОГИБЛИ» (sortingOrder 290 — под паузой 300 и поражением 400).
+        RectTransform _bannerRoot; // Корень баннера (верх по центру, отступ 15 px).
+        Text _bannerTitle, _bannerHint; // Заголовок и мелкая подсказка.
 
         static readonly Color Ink = new Color(0.96f, 0.94f, 0.88f); // Светлый текст.
         static readonly Color Muted = new Color(0.68f, 0.73f, 0.80f); // Второстепенный.
@@ -92,6 +106,19 @@ namespace LunarVan // Пространство имён игры.
             RuntimeKit.UiText("Hint", _panel, "Возврат на чекпоинт отключён · смерть окончательна в текущем забеге", RuntimeKit.UiFont(), 14, new Color(0.56f, 0.60f, 0.68f), TextAnchor.LowerCenter, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(40f, 24f), new Vector2(-40f, 52f)); // Нижняя подсказка (не кнопка).
             _root.gameObject.SetActive(false); // Скрыт до гибели.
 
+            // --- v1.52: верхний баннер «ВЫ ПОГИБЛИ» (строго по центру, 15 px от верхнего края; под паузой и итоговым окном) ---
+            _bannerCanvasGo = new GameObject("DeathBannerCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster)); // Отдельный Canvas баннера.
+            _bannerCanvasGo.transform.SetParent(transform, false); // Дочерний объект.
+            Canvas bCan = _bannerCanvasGo.GetComponent<Canvas>(); bCan.renderMode = RenderMode.ScreenSpaceOverlay; bCan.sortingOrder = 290; // Выше HUD (100) и наблюдателя (250), ниже паузы (300) и поражения (400).
+            CanvasScaler bSc = _bannerCanvasGo.GetComponent<CanvasScaler>(); bSc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; bSc.referenceResolution = new Vector2(1920f, 1080f); bSc.matchWidthOrHeight = 0.5f; // Как у остальных панелей.
+            _bannerRoot = RuntimeKit.UiPanel("DeathBanner", _bannerCanvasGo.transform, new Color(0f, 0f, 0f, 0f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -BannerTopOffsetPixels), new Vector2(1200f, 110f)); // Верх по центру, ровно 15 px от верхнего края.
+            Image bImg = _bannerRoot.GetComponent<Image>(); if (bImg != null) bImg.raycastTarget = false; // Не перехватывает клики/ЛКМ.
+            _bannerTitle = RuntimeKit.UiText("BannerTitle", _bannerRoot, DeathBannerTitle, RuntimeKit.UiFont(), 40, new Color(0.97f, 0.32f, 0.24f), TextAnchor.UpperCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -52f), new Vector2(0f, 0f), true); // Крупно «ВЫ ПОГИБЛИ».
+            _bannerTitle.fontStyle = FontStyle.Bold; _bannerTitle.horizontalOverflow = HorizontalWrapMode.Overflow; _bannerTitle.raycastTarget = false; // Жирный, не ловит мышь.
+            _bannerHint = RuntimeKit.UiText("BannerHint", _bannerRoot, DeathBannerHintCoop, RuntimeKit.UiFont(), 17, new Color(0.93f, 0.90f, 0.84f, 0.94f), TextAnchor.UpperCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -84f), new Vector2(0f, -58f), true); // Мелкая подсказка под заголовком.
+            _bannerHint.horizontalOverflow = HorizontalWrapMode.Overflow; _bannerHint.raycastTarget = false; // Не ловит мышь.
+            _bannerRoot.gameObject.SetActive(false); // Скрыт, пока игрок жив.
+
             // --- Стандартное окно настроек: отдельный Canvas 410 и отдельный корень (вне DeathScreen, чтобы на экране поражения было ровно 3 кнопки) ---
             _settingsCanvasGo = new GameObject("DeathSettingsCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster)); // Отдельный Canvas настроек.
             Canvas sCan = _settingsCanvasGo.GetComponent<Canvas>(); sCan.renderMode = RenderMode.ScreenSpaceOverlay; sCan.sortingOrder = 410; // Поверх экрана поражения.
@@ -109,14 +136,28 @@ namespace LunarVan // Пространство имён игры.
             return b; // Готова.
         }
 
+        // v1.52: показывает/прячет верхний баннер «ВЫ ПОГИБЛИ» с подсказкой (кооп — с ЛКМ-наблюдением, одиночка — только ESC).
+        public void SetDeathBanner(bool visible, bool coop)
+        {
+            if (_bannerRoot == null) return; // UI ещё не построен.
+            if (visible)
+            {
+                if (_bannerTitle != null) _bannerTitle.text = DeathBannerTitle; // Заголовок.
+                if (_bannerHint != null) _bannerHint.text = coop ? DeathBannerHintCoop : DeathBannerHintSolo; // Подсказка по режиму.
+                if (!_bannerRoot.gameObject.activeSelf) _bannerRoot.gameObject.SetActive(true); // Показываем.
+            }
+            else if (_bannerRoot.gameObject.activeSelf) _bannerRoot.gameObject.SetActive(false); // Прячем.
+        }
+
         // Показывает экран поражения с причиной гибели. Вызывается DeathSystem, когда живых напарников не осталось (или одиночка).
         public void Show(DamageCause cause, bool coopDefeat, bool restartAllowed)
         {
             LastCause = cause; IsCoopDefeat = coopDefeat; RestartAllowed = restartAllowed; _active = true; // Состояние.
+            SetDeathBanner(false, coopDefeat); // v1.52: итоговое окно перекрывает верхний баннер.
             if (_settings != null && _settings.IsOpen) _settings.Close(); // Закрываем настройки, если были открыты.
             if (_causeLine != null) _causeLine.text = "Причина гибели: " + DeathCauseText.Describe(cause); // Строка причины.
-            if (_info != null) _info.text = coopDefeat ? (restartAllowed ? "Кооперативная экспедиция · перезапуск для всей комнаты доступен хосту" : "Кооперативная экспедиция · перезапуск выполняет только хост") : "Одиночная экспедиция · начните заново с самого начала маршрута"; // Пояснение режима.
-            RefreshRestartAvailability(); // Активность кнопки «Начать заново» (в коопе только у хоста).
+            if (_info != null) _info.text = coopDefeat ? (restartAllowed ? "Кооперативная экспедиция · перезапуск для всей комнаты доступен хосту" : ClientWaitStatus) : "Одиночная экспедиция · начните заново с самого начала маршрута"; // Пояснение режима (у клиента — статус ожидания хоста).
+            RefreshRestartAvailability(); // Активность/видимость кнопки «Начать заново» (в коопе только у хоста).
             if (_panel != null) _panel.gameObject.SetActive(true); // Панель с кнопками.
             if (_root != null) _root.gameObject.SetActive(true); // Полупрозрачный оверлей поверх мира.
             if (_canvas != null) _canvas.enabled = true; // Canvas активен.
@@ -127,14 +168,16 @@ namespace LunarVan // Пространство имён игры.
         public void Hide()
         {
             _active = false; // Экран выключен.
+            SetDeathBanner(false, false); // v1.52: баннер тоже скрываем (новая экспедиция/сброс).
             if (_settings != null && _settings.IsOpen) _settings.Close(); // Настройки закрываем.
             if (_root != null) _root.gameObject.SetActive(false); // Прячем оверлей.
         }
 
-        // Обновляет доступность «Начать заново»: одиночка/хост — активна, клиент коопа — заблокирована.
+        // Обновляет доступность «Начать заново»: в одиночке/у хоста кнопка видна и активна, у клиента коопа скрыта (он видит статус «Ожидание решения хоста»).
         public void RefreshRestartAvailability()
         {
             if (_restartButton == null) return; // Кнопки ещё нет.
+            if (_restartButton.gameObject.activeSelf != RestartAllowed) _restartButton.gameObject.SetActive(RestartAllowed); // v1.52: клиент коопа не видит кнопку рестарта.
             _restartButton.interactable = RestartAllowed; // Активность.
             Text t = _restartButton.GetComponentInChildren<Text>(true); if (t != null) t.color = RestartAllowed ? Ink : new Color(0.62f, 0.66f, 0.72f, 0.85f); // Серый текст у клиента.
         }
@@ -190,6 +233,7 @@ namespace LunarVan // Пространство имён игры.
         {
             if (Instance == this) Instance = null; // Ссылка.
             if (_settingsCanvasGo != null) Destroy(_settingsCanvasGo); // Убираем отдельный Canvas настроек.
+            if (_bannerCanvasGo != null) Destroy(_bannerCanvasGo); // v1.52: убираем Canvas баннера.
         }
     }
 }
